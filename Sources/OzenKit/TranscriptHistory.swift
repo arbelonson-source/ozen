@@ -588,6 +588,7 @@ public struct TranscriptHistoryStore: Sendable {
     private let directoryURL: URL
     private let now: @Sendable () -> Date
     private let memory: TranscriptAutosaveMemory
+    private let encodedLines = TranscriptEncodedLines()
     private let lock: NSRecursiveLock
 
     /// Test-only: runs between an edit's read of a conversation file and its
@@ -604,6 +605,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// History's caches, for tests.
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
+    var linesEncoded: Int { encodedLines.encodes }
 
     /// Bumped whenever `TranscriptSessionSummary` changes meaning, so
     /// summaries written by an older build are rebuilt instead of trusted.
@@ -682,7 +684,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// remembered instead (and trusted only while the file still has the
     /// date and size of that write), and `throttleCaches` rebuilds the
     /// caches at most every `cacheRefreshInterval`; History rebuilds a stale
-    /// one from the conversation when it is opened meanwhile.
+    /// one from the conversation when it is opened meanwhile. Only the lines
+    /// that are new or changed since this store's last save of the same
+    /// conversation are encoded again (see `TranscriptEncodedLines`); the
+    /// file is written whole, as before.
     @discardableResult
     public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false) throws -> Bool {
         guard !record.segments.isEmpty else { return false }
@@ -692,7 +697,7 @@ public struct TranscriptHistoryStore: Sendable {
         let url = fileURL(for: record.id)
         let record = try keepingSavedDetails(of: record, at: url)
         memory.forget(url)
-        let data = try JSONEncoder().encode(record)
+        let data = try encodedLines.encode(record)
         try data.write(to: url, options: .privateFile)
         memory.remember(record, at: url)
         guard updateSearchCaches else { return true }
@@ -1323,6 +1328,7 @@ public struct TranscriptHistoryStore: Sendable {
         defer { lock.unlock() }
         let url = fileURL(for: id)
         memory.forget(url)
+        encodedLines.forget(id)
         try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
         try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
         for older in olderSearchTextURLs(forRecordFile: url) {
@@ -1336,6 +1342,7 @@ public struct TranscriptHistoryStore: Sendable {
         lock.lock()
         defer { lock.unlock() }
         memory.forgetAll()
+        encodedLines.forget()
         for url in recordFiles() {
             try FileManager.default.removeItem(at: url)
         }
