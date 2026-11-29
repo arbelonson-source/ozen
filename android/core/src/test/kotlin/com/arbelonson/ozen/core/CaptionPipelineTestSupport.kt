@@ -65,6 +65,15 @@ class FakeAudioCapturer : AudioCapturing {
     override var onInputsChanged: (() -> Unit)? = null
     override var onCaptureLost: (() -> Unit)? = null
 
+    /** What [silenceIsCall] answers, and how often it was asked. */
+    var callSilences: () -> Boolean = { false }
+    var silenceQuestions = 0
+
+    override fun silenceIsCall(): Boolean {
+        silenceQuestions += 1
+        return callSilences()
+    }
+
     var permissionAnswer: AudioPermission = AudioPermission.Granted
     var prepareError: Throwable? = null
     var startError: Throwable? = null

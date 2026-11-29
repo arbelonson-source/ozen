@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.tr
@@ -34,8 +35,17 @@ object ListeningRestart {
     fun isRestartAction(action: String?): Boolean =
         action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED
 
-    fun tell(context: Context, store: ListeningRecordStore = PreferencesListeningStore(context), now: Double = System.currentTimeMillis() / 1_000.0) {
+    fun resumesListening(sdk: Int): Boolean = sdk < Build.VERSION_CODES.R
+
+    fun tell(
+        context: Context,
+        store: ListeningRecordStore = PreferencesListeningStore(context),
+        now: Double = System.currentTimeMillis() / 1_000.0,
+        sdk: Int = Build.VERSION.SDK_INT,
+        resume: (Context) -> Unit = ListeningService::resumeAfterRestart,
+    ) {
         val notice = notice(runCatching { store.read() }.getOrNull(), now) ?: return
+        if (resumesListening(sdk) && runCatching { resume(context) }.isSuccess) return
         val app = context.applicationContext as OzenApplication
         if (!app.settings.current.value.notifyWhenInBackground) return
         StartCaptionsRequest.applyAppLanguage(app.settings)

@@ -58,6 +58,12 @@ class ListeningRestartTest {
     }
 
     @Test
+    fun `listening is taken up again only before Android 11, whose boot gives a silent microphone`() {
+        for (sdk in 26..29) assertTrue(ListeningRestart.resumesListening(sdk), "$sdk")
+        for (sdk in 30..36) assertFalse(ListeningRestart.resumesListening(sdk), "$sdk")
+    }
+
+    @Test
     fun `the title says the sound alerts are off`() {
         assertEquals("Sound alerts are off", Localization.withLanguage(UILanguage.English) { ListeningRestart.Notice(at(1, 10)).title() })
     }
