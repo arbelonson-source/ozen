@@ -558,13 +558,19 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(transcript.waitForExistence(timeout: 10), "\(size.name): the transcript never appeared")
             let settings = app.descendants(matching: .any)["settingsButton"]
             let reveal = app.descendants(matching: .any)["showControlsButton"]
-            for _ in 0..<20 {
+            // The turn and the bar sliding up both animate; a bar that came
+            // up near the end of its five idle seconds was hiding again by
+            // the picture (iPhone SE, run 46302215293), so it is brought
+            // back until it is still up after the wait.
+            for _ in 0..<4 {
+                for _ in 0..<20 {
+                    if settings.isHittable { break }
+                    if reveal.exists, reveal.isHittable { reveal.tap() }
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                Thread.sleep(forTimeInterval: 0.5)
                 if settings.isHittable { break }
-                if reveal.exists, reveal.isHittable { reveal.tap() }
-                Thread.sleep(forTimeInterval: 0.25)
             }
-            // The turn and the bar sliding up both animate.
-            Thread.sleep(forTimeInterval: 0.5)
             // The app's own screenshot, turned, kept a portrait-shaped slice
             // of the screen (run 37720563770); the device's has all of it.
             capture(XCUIScreen.main.screenshot(), name: "\(size.name)-controls-visible")
@@ -667,19 +673,24 @@ final class OzenScreenshotUITests: XCTestCase {
         let reveal = app.descendants(matching: .any)["showControlsButton"]
         let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 10), "\(prefix): the control bar is missing")
-        var last = CGRect.null
+        // The bar hides after five idle seconds, and on a slow simulator
+        // the wait below can outlast them (iPhone Duo, run 46302217696):
+        // bring it back and wait again.
         var settled = false
-        for _ in 0..<30 {
-            if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-            let now = bar.frame
-            if settings.isHittable, now == last { settled = true; break }
-            last = now
+        for _ in 0..<4 where !settled {
+            var last = CGRect.null
+            for _ in 0..<30 {
+                if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
+                Thread.sleep(forTimeInterval: 0.3)
+                let now = bar.frame
+                if settings.isHittable, now == last { break }
+                last = now
+            }
+            // The captions scroll back to the newest line after the bar is up.
+            Thread.sleep(forTimeInterval: 1.5)
+            settled = settings.isHittable
         }
-        XCTAssertTrue(settled, "\(prefix): the control bar never came to rest on screen")
-        // The captions scroll back to the newest line after the bar is up.
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(settings.isHittable, "\(prefix): the bar went away again before the check")
+        XCTAssertTrue(settled, "\(prefix): the control bar never stayed on screen for the check")
         let barTop = bar.frame.minY
         let captionsTop = captions.frame.minY
         let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
@@ -1662,7 +1673,8 @@ final class OzenScreenshotUITests: XCTestCase {
 
         openSettingsRow(app, rowIdentifier: "vocabularyRow", screenIdentifier: "vocabularyScreen", captureName: "vocabulary-accessibility-text")
 
-        let addSpeaker = scrollDownUntilVisible(app, identifier: "addSpeakerButton")
+        // Settings run 23 pages at this size on an iPhone SE (run 46302215293).
+        let addSpeaker = scrollDownUntilVisible(app, identifier: "addSpeakerButton", maxSwipes: 30)
         XCTAssertTrue(addSpeaker.exists, "secondary screens: the add-speaker button never appeared")
         bringOffBottomEdge(app, addSpeaker)
         addSpeaker.tap()
@@ -1782,7 +1794,10 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
             return
         }
-        button.tap()
+        // At its frame, not through the element: the bar can start hiding
+        // between the check and the tap, and the element's own tap then
+        // failed scrolling it back into view (iPhone Duo, run 46302217696).
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {
@@ -1871,6 +1886,10 @@ final class OzenScreenshotUITests: XCTestCase {
         // The seeded conversation says "to take" (lakachat) twice.
         let search = app.searchFields.firstMatch
         if !search.waitForExistence(timeout: 3) { app.swipeDown() }
+        // On the iPhone Duo the search field folds into a Search button in
+        // the column beside the side status bar (run 46302217696).
+        let searchButton = app.buttons["Search"].firstMatch
+        if !search.waitForExistence(timeout: 3), searchButton.exists { searchButton.tap() }
         if !search.waitForExistence(timeout: 10) {
             capture(app, name: "debug-search-no-field")
             print("search result: no search field on the screen: \(app.debugDescription)")

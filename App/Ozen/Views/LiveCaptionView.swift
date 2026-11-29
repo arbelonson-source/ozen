@@ -891,9 +891,10 @@ struct LiveCaptionView: View {
             // onDisappear never came, and each new line pulled a person
             // reading back down to the newest (iPhone SE and Duo, runs
             // 46292911718, 46292905767). How far the view is from the end
-            // says it directly.
-            .onDistanceFromBottomChange { distance in
-                if distance > 40 {
+            // says it directly. Only a move up counts: a new line, or the
+            // bar coming back, grows the room below without moving the view.
+            .onScrollUpFromBottom { distance, movedUp in
+                if movedUp, distance > 40 {
                     unpinIfReadingBack()
                 } else if distance <= 2, !isPinnedToBottom {
                     withAnimation { isPinnedToBottom = true }
