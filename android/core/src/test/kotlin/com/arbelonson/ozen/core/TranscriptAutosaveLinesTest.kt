@@ -154,4 +154,28 @@ class TranscriptAutosaveLinesTest {
         assertWrittenWhole(store, dir, record(id, lines))
         assertEquals("named later", assertNotNull(TranscriptHistoryStore(dir).load(id)).segments[3].text)
     }
+
+    @Test
+    fun `deleting a conversation, or all of them, lets go of its encoded lines`() = withDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val kept = record(UUID.randomUUID(), (0 until 5).map { line(it) })
+        for (forget in listOf({ store.delete(kept.id) }, { store.deleteAll() })) {
+            store.save(kept)
+            forget()
+            val before = store.linesEncoded.get()
+            store.save(kept)
+            assertEquals(5, store.linesEncoded.get() - before, "the deleted words were still held to be written from")
+        }
+    }
+
+    @Test
+    fun `deleting another conversation keeps the lines of the one being saved`() = withDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val live = record(UUID.randomUUID(), (0 until 5).map { line(it) })
+        store.save(live)
+        store.delete(UUID.randomUUID())
+        val before = store.linesEncoded.get()
+        store.save(live)
+        assertEquals(before, store.linesEncoded.get())
+    }
 }

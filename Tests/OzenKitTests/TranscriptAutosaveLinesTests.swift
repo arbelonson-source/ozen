@@ -208,4 +208,32 @@ struct TranscriptAutosaveLinesTests {
             #expect(TranscriptHistoryStore(directoryURL: dir).load(id: id)?.segments[3].text == "named later")
         }
     }
+
+    @Test("deleting a conversation, or all of them, lets go of its encoded lines")
+    func deletingForgetsTheEncodedLines() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let kept = record(UUID(), (0..<5).map { line($0) })
+            for forget in [{ try store.delete(id: kept.id) }, { try store.deleteAll() }] {
+                try store.save(kept)
+                try forget()
+                let before = store.linesEncoded
+                try store.save(kept)
+                #expect(store.linesEncoded - before == 5, "the deleted words were still held to be written from")
+            }
+        }
+    }
+
+    @Test("deleting another conversation keeps the lines of the one being saved")
+    func deletingAnotherKeepsTheLines() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let live = record(UUID(), (0..<5).map { line($0) })
+            try store.save(live)
+            try store.delete(id: UUID())
+            let before = store.linesEncoded
+            try store.save(live)
+            #expect(store.linesEncoded == before)
+        }
+    }
 }

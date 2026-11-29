@@ -819,6 +819,13 @@ class TranscriptHistoryStore(
         private var conversation: UUID? = null
         private var lines = HashMap<UUID, Pair<SavedSegment, ByteArray>>()
 
+        /** Lets go of the lines of a deleted conversation (of whichever is held, without an id), so its words don't stay in memory. */
+        fun forget(id: UUID? = null) {
+            if (id != null && conversation != id) return
+            conversation = null
+            lines = HashMap()
+        }
+
         fun encode(record: TranscriptSessionRecord): ByteArray {
             val shell = record.copy(segments = emptyList()).toJson().toByteArray(Charsets.UTF_8)
             val at = indexOf(shell, EMPTY_LINES, 0)
@@ -1282,6 +1289,7 @@ class TranscriptHistoryStore(
     fun delete(id: UUID): Unit = synchronized(lock) {
         sweepStrayTemporaries()
         forget(id)
+        encodedLines.forget(id)
         val file = fileFor(id)
         summaryFile(file).delete()
         searchTextFile(file).delete()
@@ -1293,6 +1301,7 @@ class TranscriptHistoryStore(
     fun deleteAll(): Unit = synchronized(lock) {
         shared.bumpAll()
         synchronized(memory) { memory.clear() }
+        encodedLines.forget()
         for (file in recordFiles()) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.

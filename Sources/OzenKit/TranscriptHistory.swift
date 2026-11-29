@@ -1328,6 +1328,7 @@ public struct TranscriptHistoryStore: Sendable {
         defer { lock.unlock() }
         let url = fileURL(for: id)
         memory.forget(url)
+        encodedLines.forget(id)
         try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
         try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
         for older in olderSearchTextURLs(forRecordFile: url) {
@@ -1341,6 +1342,7 @@ public struct TranscriptHistoryStore: Sendable {
         lock.lock()
         defer { lock.unlock() }
         memory.forgetAll()
+        encodedLines.forget()
         for url in recordFiles() {
             try FileManager.default.removeItem(at: url)
         }

@@ -189,6 +189,16 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         return count
     }
 
+    /// Lets go of the lines of a deleted conversation (of whichever is held,
+    /// without an id), so its words don't stay in memory.
+    func forget(_ id: UUID? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard id == nil || conversation == id else { return }
+        conversation = nil
+        lines = [:]
+    }
+
     func encode(_ record: TranscriptSessionRecord) throws -> Data {
         lock.lock()
         defer { lock.unlock() }
