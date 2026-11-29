@@ -491,6 +491,25 @@ class TranscriptHistoryWriterTest {
         assertNull(writer.lastFailure, "the refusal stayed with nothing left waiting")
     }
 
+    // The same warning stayed when the refused star went into a version of
+    // the conversation already waiting for room, written right after.
+    @Test
+    fun `a refused star put into a waiting save that is then written leaves no failure behind`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val writer = TranscriptHistoryWriter(store, SerialQueue("test.star-refused-waiting"))
+        val line = UUID.randomUUID()
+        val old = record(UUID.randomUUID(), 0, true).copy(segments = listOf(SavedSegment(line, "Take two pills", null, null, 100.0, true)))
+        writer.saveNow(old)
+        permissions(dir, "r-x------")
+        writer.saveNow(old.copy(segments = old.segments + SavedSegment(UUID.randomUUID(), "after lunch", null, null, 101.0, true)))
+        permissions(dir, "rwx------")
+        var refusals = 1
+        store.betweenPatchReadAndWrite = { if (refusals-- > 0) throw IOException("No space left on device") }
+        assertEquals(true, writer.toggleStarInTurn(old.id, line, keepingRefused = true, to = true)())
+        assertEquals(listOf(true, false), store.load(old.id)?.segments?.map { it.isStarred })
+        assertNull(writer.lastFailure, "the refusal stayed with nothing left waiting")
+    }
+
     // An unstar waiting for room, then a star of the same line while its
     // file couldn't be read: the read took the line for gone, the old unstar
     // stayed waiting and took the newer star away once there was room.

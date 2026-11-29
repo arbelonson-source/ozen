@@ -518,9 +518,10 @@ class TranscriptHistoryWriter(
      * of its line waits for room by itself when [keepingRefused], as a text
      * fix does: History took a refused star back after Clear captions had
      * saved its conversation with it, and the star came back once there was
-     * room. Written by the catch-up right after, with nothing left waiting,
-     * it leaves no error: the caption screen said the phone was probably
-     * full until the next save.
+     * room. Written by the catch-up right after, by itself or in the waiting
+     * version of its conversation, with nothing left waiting, it leaves no
+     * error: the caption screen said the phone was probably full until the
+     * next save.
      *
      * A star of a line that already has one waiting takes its place even
      * when the file couldn't be read just now: the read took the line for
@@ -556,16 +557,15 @@ class TranscriptHistoryWriter(
         }
         if (reached && result != null) pendingRenames.stars.removeAll(sameLine)
         val replacing = reached && result == null && pendingRenames.stars.any(sameLine)
-        var queuedHere = false
         if ((!reached || replacing) && keepingRefused && result == null && starring != null) {
             pendingRenames.stars.removeAll(sameLine)
             pendingRenames.stars += PendingStar(sessionID, segmentID, starring)
             result = starring
-            queuedHere = !reached
         }
+        val keptThoughRefused = !reached && keepingRefused && result != null
         if (!counted) {
             catchUpAfterFix()
-        } else if (catchUp(null) && queuedHere) {
+        } else if (catchUp(null) && keptThoughRefused) {
             failure.clear()
         }
         return result
