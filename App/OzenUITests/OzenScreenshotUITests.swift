@@ -1021,12 +1021,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "arabic: the settings button never appeared")
         // The picture above takes long enough for the bar to hide itself.
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !settingsButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "arabic: settings never appeared")
         capture(app, name: "arabic-accessibility-text-settings-page1")
         for index in 2...30 {
@@ -1828,24 +1823,26 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     /// A button in the navigation bar or its toolbar: the way back, Close.
-    /// On the iPhone Duo with iOS 27.1, XCTest reports these as "Other",
-    /// not as buttons ("Automation type mismatch: computed Other from
-    /// legacy attributes vs Button", run 46254711127), so a button query
-    /// found nothing although the chevron was on the screen. A back
-    /// chevron with no words may carry the system's "Back" instead of the
-    /// page's name. Whatever was there instead goes to the raw log.
+    /// On the iPhone Duo with iOS 27.1 the back chevron sits beside the
+    /// side status bar, outside the navigation bar's element, as a button
+    /// with no label and the system's "BackButton" identifier (run
+    /// 46292903411); a query for the page's name in the bar found nothing
+    /// although the chevron was on the screen. XCTest also reported the
+    /// bar's own buttons as "Other" there ("Automation type mismatch",
+    /// run 46254711127). Whatever was there instead goes to the raw log.
     private func barControl(_ app: XCUIApplication, named name: String) -> XCUIElement {
         let isClose = name == "Close" || name == "סגירה"
         let button = (isClose ? app.buttons : app.navigationBars.buttons)[name].firstMatch
         if button.waitForExistence(timeout: 2) { return button }
-        let named = isClose
-            ? NSPredicate(format: "label == %@ OR identifier == %@", name, name)
-            : NSPredicate(format: "label == %@ OR identifier == %@ OR identifier == 'BackButton' OR label == 'Back'", name, name)
-        let control = app.navigationBars.descendants(matching: .any).matching(named).firstMatch
+        let control = isClose
+            ? app.descendants(matching: .any).matching(NSPredicate(format: "(label == %@ OR identifier == %@) AND elementType != %d", name, name, XCUIElement.ElementType.key.rawValue)).firstMatch
+            : app.buttons.matching(identifier: "BackButton").firstMatch
         if !control.waitForExistence(timeout: 3) {
             print("no \(name) control on the screen: \(app.debugDescription)")
+            return control
         }
-        return control
+        // A page under the one on top keeps its own way back in the tree.
+        return isClose ? control : app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last(where: \.isHittable) ?? control
     }
 
     /// At the largest text size, a conversation opened from a search keeps
@@ -1859,12 +1856,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "search result: the settings button never appeared")
         // On an iPhone SE the bar had already slid below the screen's edge.
-        let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<5 where !settingsButton.isHittable {
-            if revealControls.exists { revealControls.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings")
         // At the largest text an iPhone SE's Settings run 23 pages, and 15
         // swipes stopped in the languages just above History (run
         // 46261694507).
@@ -2031,12 +2023,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(name): the settings button never appeared")
-        let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<5 where !settingsButton.isHittable {
-            if revealControls.exists { revealControls.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(name): settings never appeared")
         openSettingsRow(app, rowIdentifier: "soundAlertsRow", screenIdentifier: "soundAlertsScreen", captureName: "\(name)-sound-alerts") {
             let row = self.scrollDownUntilVisible(app, identifier: "nightAlertsRow", maxSwipes: 20)

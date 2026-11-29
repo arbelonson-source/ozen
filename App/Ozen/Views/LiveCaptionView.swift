@@ -810,6 +810,16 @@ struct LiveCaptionView: View {
             }
     }
 
+    /// Stops following the newest line once the person has scrolled away
+    /// from it. A line growing, or the scroll animation itself, also moves
+    /// the end out of view for a moment; that used to stop the captions
+    /// following part way.
+    private func unpinIfReadingBack() {
+        guard isPinnedToBottom, userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1 else { return }
+        lineCountWhenUnpinned = viewModel.segments.count
+        withAnimation { isPinnedToBottom = false }
+    }
+
     private var transcriptLineSpacing: CGFloat {
         max(12, liveDisplay.fontSize * 0.6)
     }
@@ -858,14 +868,7 @@ struct LiveCaptionView: View {
                         .frame(height: 1)
                         .id("bottom-sentinel")
                         .onAppear { withAnimation { isPinnedToBottom = true } }
-                        .onDisappear {
-                            // A line growing, or the scroll animation itself,
-                            // also moves this out of view for a moment; that
-                            // used to stop the captions following part way.
-                            guard userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1 else { return }
-                            lineCountWhenUnpinned = viewModel.segments.count
-                            withAnimation { isPinnedToBottom = false }
-                        }
+                        .onDisappear { unpinIfReadingBack() }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
@@ -883,6 +886,19 @@ struct LiveCaptionView: View {
                 .accessibilityIdentifier("transcriptScroll")
             }
             .scrollIndicators(.hidden)
+            // The sentinel alone stopped telling: on iOS 26 and 27 the
+            // lazy list kept it alive past the screen's edge, its
+            // onDisappear never came, and each new line pulled a person
+            // reading back down to the newest (iPhone SE and Duo, runs
+            // 46292911718, 46292905767). How far the view is from the end
+            // says it directly.
+            .onDistanceFromBottomChange { distance in
+                if distance > 40 {
+                    unpinIfReadingBack()
+                } else if distance <= 2, !isPinnedToBottom {
+                    withAnimation { isPinnedToBottom = true }
+                }
+            }
             .onUserScroll { scrolling in
                 if scrolling {
                     revealControls()
