@@ -444,4 +444,22 @@ class CaptionPipelineSleepTest {
     fun `captions back in sight during a long wait for the cloud ask it at once, keep the quick pace, and slow down again out of sight`() = runTest {
         askedAtOnceBackInSight(cloudKind, 30.seconds)
     }
+
+    @Test
+    fun `a quick retry lined up for half a minute runs at once when the captions come back in sight`() = runTest {
+        val engine = FakeEngine()
+        val captions = captionPipeline(
+            audio = FakeAudioCapturer(),
+            engineFactory = { engine },
+            recovery = AutoRecoveryPolicy(glitchDelays = listOf(30.0), downloadDelays = emptyList()),
+            retryWait = RetryWait(sinceBoot = SleepingPhone(this).sinceBoot),
+        )
+        captions.start(AppSettings.default)
+        engine.endStream(throwing = TestError())
+        assertTrue(eventually { captions.scheduledRetry != null })
+        delay(2.seconds)
+        assertFalse(captions.phase.isListening)
+        captions.watched = true
+        assertTrue(eventually(2.seconds) { captions.phase.isListening }, "still ${captions.phase} with the captions back in sight")
+    }
 }

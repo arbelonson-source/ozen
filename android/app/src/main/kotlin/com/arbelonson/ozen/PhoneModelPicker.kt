@@ -69,7 +69,9 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
     val memory = models.totalMemoryBytes
     val language = settings.spokenLanguage
     val speed = settings.effectiveGflops
-    val chosen = (switching.fileOrNull ?: settings.phoneModel.file)
+    // A model refused for too little memory is never used: the one in use
+    // stays chosen, and the refusal shows under the refused model's row.
+    val chosen = switching.takeIf { it !is PhoneModelSwitch.TooLittleMemory }?.fileOrNull ?: settings.phoneModel.file
     val best = recommendedPhoneModel(language, speed, memory)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PhoneTest(check, tested = speed != null, captionsBusy = busy) { models.runCheck(chooseBestAfterTest) }

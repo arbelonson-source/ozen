@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.UILanguage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -155,6 +157,74 @@ class PhoneVoiceDeviceTest {
         assertTrue("went quiet before the speech engine had stopped: $events", heldAfterStop)
         assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
         assertEquals(false, events.last())
+    }
+
+    // The same with the look held at the engine's thread: the stop waits
+    // behind it, and nothing goes quiet until the look is let through.
+    @Test
+    fun aStoppedReplyStaysHeldWhileALookAheadOfTheStopHoldsTheSpeechEnginesThread() {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        val looking = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        voice.onLookup = {
+            looking.countDown()
+            letThrough.await(20, TimeUnit.SECONDS)
+        }
+        instrumentation.runOnMainSync {
+            voice.refreshVoice()
+            voice.stop()
+        }
+        assertTrue("the look never reached the speech engine's thread", looking.await(10, TimeUnit.SECONDS))
+        Thread.sleep(500)
+        instrumentation.waitForIdleSync()
+        val early = events.toList()
+        val heldWhileLooking = voice.isBusy && voice.isSpeaking
+        letThrough.countDown()
+        assertEquals("went quiet before the speech engine had stopped", listOf(true), early)
+        assertTrue("let go of before the speech engine had stopped: $early", heldWhileLooking)
+        assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
+        assertEquals(listOf(true, false), events.toList())
+    }
+
+    // A look ahead of the stop that finds no voices on an engine still
+    // speaking connects again, and still goes quiet only once the engine has
+    // stopped the reply.
+    @Test
+    fun aStoppedReplyStaysHeldUntilTheSpeechEngineStopsItWhenALookAheadFindsNoVoices() {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        val stopping = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        voice.voicesListed = { false }
+        voice.onStopping = {
+            stopping.countDown()
+            letThrough.await(20, TimeUnit.SECONDS)
+        }
+        instrumentation.runOnMainSync {
+            voice.refreshVoice()
+            voice.stop()
+        }
+        assertTrue("the stop never reached the speech engine's thread", stopping.await(10, TimeUnit.SECONDS))
+        Thread.sleep(500)
+        instrumentation.waitForIdleSync()
+        val early = events.toList()
+        val heldWhileStopping = voice.isBusy && voice.isSpeaking
+        letThrough.countDown()
+        assertEquals("went quiet before the speech engine had stopped", listOf(true), early)
+        assertTrue("let go of before the speech engine had stopped: $early", heldWhileStopping)
+        assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
+        assertEquals(listOf(true, false), events.toList())
     }
 
     // The voices looked for as the app came back may be out of date: a reply

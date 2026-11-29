@@ -110,13 +110,19 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         engineThread.execute {
             val engine = made.engine
             onLookup?.invoke()
-            val found = if (ready && engine != null && engine.voices != null) languagesOn(engine) else null
+            val found = if (ready && engine != null && voicesListed(engine)) languagesOn(engine) else null
             main.post { looked(made, found) }
         }
     }
 
     /** Called on the thread each look for the voices runs on; a seam for tests. */
     @Volatile internal var onLookup: (() -> Unit)? = null
+
+    /** Whether the engine answers with a list of its voices at all; a seam for tests. */
+    @Volatile internal var voicesListed: (TextToSpeech) -> Boolean = { it.voices != null }
+
+    /** Called on the engine's thread just before it is told to stop; a seam for tests. */
+    @Volatile internal var onStopping: (() -> Unit)? = null
 
     /** A look for the voices, or a connection whose answer brings one, not finished yet. */
     internal val isLooking: Boolean get() = looking > 0 || connection?.answered == false
@@ -168,6 +174,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         val stopping = UUID.randomUUID().toString()
         if (talking) pending += stopping
         engineThread.execute {
+            onStopping?.invoke()
             made.engine?.stop()
             main.post { stopped(stopping) }
         }
@@ -271,7 +278,9 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             } else {
                 // A reply it was saying as it went is never finished by it;
                 // one still being handed over is said once it is connected.
-                if (current?.taken != false && pending.isNotEmpty()) {
+                // A stopped one stays held until the engine has stopped it:
+                // the stop waits behind this look on the engine's thread.
+                if (current?.taken == true && pending.isNotEmpty()) {
                     pending.clear()
                     quiet()
                 }

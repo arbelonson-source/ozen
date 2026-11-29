@@ -414,6 +414,18 @@ class CaptionPipeline(
     private var replayedLines: Set<UUID> = emptySet()
 
     private class HeardLine(val position: Long, val text: String)
+
+    /**
+     * Where a replay begins in [recentAudio], the last line's words it
+     * leaves out, and when each open line was first heard. A start that
+     * ends before its engine hears the replay (a phone model refused for
+     * memory or that fails to load) leaves its own in [unheardReplayFrom]:
+     * the next cover replays from there, not from the failed start's
+     * beginning, which left out what was said before the cloud was lost.
+     */
+    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val firstHeard: Map<UUID, Long>)
+    private var pendingReplayFrom: ReplayFrom? = null
+    private var unheardReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
     private var cloudRecheck: Job? = null
 
@@ -810,6 +822,8 @@ class CaptionPipeline(
         lastFinalHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
+        unheardReplayFrom = pendingReplayFrom
+        pendingReplayFrom = null
         replayDedupe = pendingReplayDedupe
         replayUtterance = null
         replayGraceCrossedMidUtterance = false
@@ -1026,6 +1040,7 @@ class CaptionPipeline(
         // run before it returns; the dead fan-out must not start listening.
         if (runID != run) return abandon(fan)
         fanOut = fan
+        unheardReplayFrom = null
         var crossing: ReplayCrossing? = null
         val engineAudio: Flow<FloatArray>
         if (replay.isEmpty()) {
@@ -1154,6 +1169,8 @@ class CaptionPipeline(
         pendingReplay = FloatArray(0)
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
+        pendingReplayFrom = null
+        unheardReplayFrom = null
         replayedLines = emptySet()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -3174,7 +3191,7 @@ class CaptionPipeline(
         homeComputerTriedAfterPhoneModel = true
         cancelScheduledRetry()
         logEvent(PipelineEvent.Kind.Note("the phone's model didn't load, the home computer took over"))
-        prepareReplay()
+        prepareReplay(unheardReplayFrom ?: replayFromNow())
         nextStartCoversCloud = true
         start(home)
     }
@@ -3741,6 +3758,8 @@ class CaptionPipeline(
         val token = UUID.randomUUID()
         retryToken = token
         val keepUp = keepsUpForQuickRetry(failure, delaySeconds)
+        // The captions back in sight retry at once, as the longer waits do.
+        val nudgedAtSchedule = retryWait.nudged
         logEvent(PipelineEvent.Kind.RetryScheduled(recovery.attempts, delaySeconds))
         retryTask = scope.launch {
             // Counted on a clock that goes on while the phone sleeps, with
@@ -3753,7 +3772,7 @@ class CaptionPipeline(
             // outage has used up its time kept up, only the retry is
             // (see `keepsUpForQuickRetry`).
             retryWait.whileDue {
-                retryWait.wait(delaySeconds.seconds, keepUp = keepUp)
+                retryWait.wait(delaySeconds.seconds, keepUp = keepUp, nudgedSince = nudgedAtSchedule)
                 if (!isActive || retryToken != token || phase !is PipelinePhase.Failed) return@launch
                 // Detach from this task before retrying: `retry` cancels any
                 // scheduled retry, and cancelling the task it's running on
@@ -4390,6 +4409,16 @@ class CaptionPipeline(
         fun toFloatArray(): FloatArray = data.copyOf(size)
     }
 
+    private fun replayFromNow(): ReplayFrom {
+        var begin = sessionAudioStart
+        var dedupe = emptyList<String>()
+        lastFinalHeard?.let { heard ->
+            begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
+            dedupe = comparableWords(heard.text)
+        }
+        return ReplayFrom(begin, dedupe, HashMap(utteranceFirstHeard))
+    }
+
     /**
      * What was said while the home computer or the cloud was already gone,
      * but before the phone gave up on it, never got a caption: the phone's
@@ -4397,15 +4426,12 @@ class CaptionPipeline(
      * speech after the last line that engine finished, from a little before it so
      * a half-heard word is whole, and never more than [REPLAY_MAX_SECONDS].
      */
-    private fun prepareReplay() {
+    private fun prepareReplay(from: ReplayFrom = replayFromNow()) {
         pendingReplay = FloatArray(0)
-        pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
-        var begin = sessionAudioStart
-        lastFinalHeard?.let { heard ->
-            begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
-            pendingReplayDedupe = comparableWords(heard.text)
-        }
+        pendingReplayFrom = from
+        val begin = from.begin
+        pendingReplayDedupe = from.dedupe
         val tailEnd = recentAudio.totalAppended
         val tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val detector = EnergyVoiceDetector()
@@ -4418,7 +4444,7 @@ class CaptionPipeline(
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
         val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
-        val inside = utteranceFirstHeard.filterValues { it >= windowStart + slack }.keys
+        val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
     }
 
