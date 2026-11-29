@@ -15,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.random.Random
 
 @RunWith(AndroidJUnit4::class)
 class YamnetSoundDetectorDeviceTest {
@@ -41,6 +42,15 @@ class YamnetSoundDetectorDeviceTest {
         assertTrue("no smoke alarm heard", smoke.isNotEmpty())
         val surest = smoke.maxOf { it.confidence }
         assertTrue("surest reading $surest", surest >= SoundEventPolicy().minimumConfidence)
+    }
+
+    @Test
+    fun aSmokeAlarmUnderNoiseThatHidesItFromTheModelIsStillHeardByItsBeat() {
+        val noise = Random(5)
+        val alarm = smokeAlarm()
+        val noisy = FloatArray(alarm.size) { alarm[it] + (0.2 * (noise.nextDouble() * 2 - 1)).toFloat() }
+        val surest = heard(noisy).filter { it.identifier == "smoke_detector" }.maxOfOrNull { it.confidence } ?: 0.0
+        assertTrue("surest smoke alarm reading $surest", surest >= SoundEventPolicy().minimumConfidence)
     }
 
     @Test
