@@ -191,6 +191,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         let firstTime = !store.hasLoadedBefore(variant: variant)
         var removedDamaged = false
         progress(EnginePreparationProgress(stage: .loadingModel, detail: modelVariant, isFirstTime: firstTime))
+        // iOS ends an app that goes over its memory limit without a word,
+        // and the next launch would load the same model again. The note
+        // is only cleared once this run lived through the load and the
+        // warm-up pass, so the next launch can tell (`ModelLoadCrash`).
+        let loadingMarker = store.loadingMarker
+        loadingMarker.begin(variant)
+        defer { loadingMarker.settle(variant) }
         do {
             let loaded: WhisperKit
             do {
@@ -206,6 +213,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
                 }
                 guard removedDamaged || plan.refetchesWhenIntact else { throw error }
+                loadingMarker.settle(variant)
                 do {
                     folder = try await downloadAndReport()
                 } catch let downloadError {
@@ -219,6 +227,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     ))
                 }
                 progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
+                loadingMarker.begin(variant)
                 loaded = try await load(folder: folder)
             }
             store.markComplete(variant: variant)
