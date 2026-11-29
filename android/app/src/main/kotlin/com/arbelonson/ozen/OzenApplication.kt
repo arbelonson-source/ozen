@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.app.Application
 import android.os.Debug
+import android.os.Handler
 import android.text.format.DateFormat
 import com.arbelonson.ozen.core.ClockFormat
 import com.arbelonson.ozen.core.CloudHTTP
@@ -35,8 +36,12 @@ class OzenApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (MemoryPressure.isWarning(level) && session.isInitialized()) {
-            captions.memoryShort(footprintBytes = Debug.getPss() * 1_024, outOfSight = MemoryPressure.outOfSight(level))
-        }
+        if (!MemoryPressure.isWarning(level) || !session.isInitialized()) return
+        val outOfSight = MemoryPressure.outOfSight(level)
+        val main = Handler(mainLooper)
+        Thread({
+            val footprint = Debug.getPss() * 1_024
+            main.post { captions.memoryShort(footprintBytes = footprint, outOfSight = outOfSight) }
+        }, "ozen-memory-reading").start()
     }
 }

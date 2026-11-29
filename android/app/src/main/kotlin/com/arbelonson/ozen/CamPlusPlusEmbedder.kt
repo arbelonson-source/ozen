@@ -34,6 +34,11 @@ class CamPlusPlusEmbedder(
         return output[0].takeIf { print -> print.all { it.isFinite() } }
     }
 
+    @Synchronized
+    override fun releaseModel() {
+        model.release { it.close() }
+    }
+
     private fun loadInterpreter(): Interpreter = Interpreter(readModel(context.assets, MODEL), Interpreter.Options().setNumThreads(1))
 
     companion object {

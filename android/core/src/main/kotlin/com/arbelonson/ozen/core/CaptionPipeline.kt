@@ -1176,6 +1176,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         phase = PipelinePhase.Idle
+        releaseVoiceModel()
     }
 
     /** Nothing to stop: captions are off and no sounds are listened for alone. */
@@ -1216,7 +1217,10 @@ class CaptionPipeline(
 
     /** Gives the loaded speech model back while captions are not running, so a recording can be transcribed with its own copy. */
     fun releaseModels() {
-        if (!phase.isListening && !phase.isTransitioning) dropEngines()
+        if (!phase.isListening && !phase.isTransitioning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
     }
 
     /** Gives the loaded speech model back for a recording, and holds automatic retries until [endRecordingTranscription]. */
@@ -1265,11 +1269,31 @@ class CaptionPipeline(
     fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false) {
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
-        when {
-            current == PipelinePhase.Idle -> dropEngines()
-            current == PipelinePhase.Paused && !pausedForSpeech -> dropEngines()
-            current is PipelinePhase.Failed && scheduledRetry == null -> dropEngines()
-            else -> Unit
+        val notRunning = when {
+            current == PipelinePhase.Idle -> true
+            current == PipelinePhase.Paused && !pausedForSpeech -> true
+            current is PipelinePhase.Failed && scheduledRetry == null -> true
+            else -> false
+        }
+        if (notRunning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
+    }
+
+    /**
+     * The speaker voice model (about 40 MB once TensorFlow Lite has made
+     * it ready) is let go once captions are not running: it was loaded on
+     * the first voice heard and kept for as long as the app ran, after
+     * captions stopped too. The next voice heard loads it again, off the
+     * main thread. Let go on the embedder's own thread, which waits out
+     * a voice print being made rather than holding the main thread.
+     */
+    private fun releaseVoiceModel() {
+        val embedder = this.embedder
+        scope.launch {
+            if (phase.isListening || phase.isTransitioning) return@launch
+            withContext(embedderContext) { embedder.releaseModel() }
         }
     }
 
@@ -2082,7 +2106,7 @@ class CaptionPipeline(
         val embedder = this.embedder
         return withContext(embedderContext) {
             averagePrint(windows, embedder, SAMPLE_RATE)
-        }
+        }.also { releaseVoiceModel() }
     }
 
     /**
@@ -3850,6 +3874,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         if (!loading) dropEngines()
+        releaseVoiceModel()
         soundsOnlyChosen = true
         soundsOnlyStoppedByItself = false
         soundsOnlyAttempts = 0
