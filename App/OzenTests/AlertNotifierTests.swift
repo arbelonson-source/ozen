@@ -101,8 +101,9 @@ struct AlertNotifierTests {
     func aLaterPostStaysBehindTheSweep() async throws {
         var policy = BackgroundAlertPolicy()
         let bell = try #require(SoundEventCatalog.event(for: "door_bell"))
-        let ring = try #require(policy.notification(
-            for: SoundAlert(event: bell, confidence: 0.9, timestamp: 0), appIsActive: false, now: 43_200))
+        let notice = policy.notification(
+            for: SoundAlert(event: bell, confidence: 0.9, timestamp: 0), appIsActive: false, now: 43_200)
+        let ring = try #require(notice)
         let service = SlowNotificationService(delivered: [(identifier: ring.identifier, date: Date().addingTimeInterval(-60))])
         let notifier = AlertNotifier(center: service)
 
