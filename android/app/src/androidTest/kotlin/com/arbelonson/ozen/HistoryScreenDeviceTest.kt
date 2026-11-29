@@ -496,15 +496,29 @@ class HistoryScreenDeviceTest {
                 gates += it
             }
 
-        override fun load(id: UUID) = TranscriptSessionRecord(
-            id = this.id,
-            startedAt = startedAt,
-            endedAt = startedAt + 30,
-            engine = TranscriptionEngineKind.HomeServer,
-            modelVariant = "home server",
-            inputName = null,
-            segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true) },
-        )
+        private val nextReading = AtomicReference<CountDownLatch?>()
+        val readingsHeld = AtomicInteger()
+
+        fun holdTheNextReading(): CountDownLatch = CountDownLatch(1).also {
+            gates += it
+            nextReading.set(it)
+        }
+
+        override fun load(id: UUID): TranscriptSessionRecord {
+            nextReading.getAndSet(null)?.let {
+                readingsHeld.incrementAndGet()
+                it.await(20, TimeUnit.SECONDS)
+            }
+            return TranscriptSessionRecord(
+                id = this.id,
+                startedAt = startedAt,
+                endedAt = startedAt + 30,
+                engine = TranscriptionEngineKind.HomeServer,
+                modelVariant = "home server",
+                inputName = null,
+                segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true) },
+            )
+        }
 
         override fun isCurrent(id: UUID) = false
 
@@ -592,6 +606,29 @@ class HistoryScreenDeviceTest {
             letTheAnswerArrive(conversation, 1)
             compose.waitUntil(5_000) { !fixDialogOpen() }
             compose.waitUntil(5_000) { shownLine("Turned fix test I spoke with Shira yesterday") }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // The phone turned after the fix went through, while the screen was
+    // still reading the conversation back: the answer had been taken, and
+    // the dialog opened again on the new screen with the old words.
+    @Test
+    fun aPhoneTurnedWhileASavedFixIsReadBackStillClosesItsDialog() {
+        val conversation = FixingConversation("Read back test I spoke with Shera yesterday")
+        val first = conversation.hold(0)
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            conversation.holdTheNextReading()
+            first.countDown()
+            compose.waitUntil(5_000) { conversation.readingsHeld.get() == 1 }
+            turnTheScreen(open)
+            compose.waitUntil(5_000) { shownLine("Read back test I spoke with Shira yesterday") && !fixDialogOpen() }
         } finally {
             conversation.gates.forEach { it.countDown() }
         }

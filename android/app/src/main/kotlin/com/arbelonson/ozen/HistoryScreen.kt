@@ -842,7 +842,6 @@ internal fun ConversationScreen(
     var nameRefused by rememberSaveable { mutableStateOf(false) }
     suspend fun answered(opening: String, answer: Deferred<WordFixResult>) {
         val result = answer.await()
-        HistoryFixes.done(opening)
         // Read again through show(), here on the main thread:
         // set straight from the reading, a fix of the word
         // searched for left the button on a match that was
@@ -862,6 +861,11 @@ internal fun ConversationScreen(
                 fixRefusal = result
             }
         }
+        // The answer is let go only once this screen has acted on it:
+        // taken before the reading above, it was lost with the screen
+        // when the phone turned meanwhile, and the new screen opened
+        // the dialog again, where Save could apply the fix twice.
+        HistoryFixes.done(opening)
         // Not read back just now, a fix in a conversation no
         // longer being captioned kept its old words on the
         // screen until it was opened again.
