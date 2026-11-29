@@ -786,7 +786,7 @@ class CaptionSession(
         val started = settings.current.value
         started.speakerProfiles.forEach(pipeline::enroll)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
-        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable) { _, _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
@@ -1617,6 +1617,7 @@ class CaptionSession(
             settingsFailed = settings.saveFailed.value,
             historyFailed = settings.current.value.saveHistory && conversations.lastSaveFailure != null,
             settingsUnreadable = settings.settingsUnreadable.value,
+            settingsSavesThatWorked = settings.savesThatWorked.value,
         )
         CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable)
     }

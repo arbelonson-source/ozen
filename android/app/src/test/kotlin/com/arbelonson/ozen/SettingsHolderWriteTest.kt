@@ -84,6 +84,26 @@ class SettingsHolderWriteTest {
     }
 
     @Test
+    fun `a save that worked is still known after one the disk refused right after it`() {
+        val holder = SettingsHolder(store, Executor { it.run() })
+        assertEquals(0, holder.savesThatWorked.value)
+        holder.changeAndSave { it.speechRate = 0.5f }
+        assertEquals(1, holder.savesThatWorked.value)
+
+        assertTrue(folder.setWritable(false, false))
+        holder.changeAndSave { it.speechRate = 0.7f }
+        assertTrue(holder.saveFailed.value)
+        assertEquals(1, holder.savesThatWorked.value, "a refused save counted as one that worked")
+
+        assertTrue(folder.setWritable(true, false))
+        holder.changeAndSave { it.speechRate = 0.8f }
+        assertTrue(folder.setWritable(false, false))
+        holder.changeAndSave { it.speechRate = 0.9f }
+        assertTrue(holder.saveFailed.value)
+        assertEquals(2, holder.savesThatWorked.value, "the save between the two refused ones was lost")
+    }
+
+    @Test
     fun `waiting for the writes, as the app leaves the screen, waits for one the slow disk still holds`() {
         val holder = slowDisk()
         onTheMainThread { holder.change { it.flashCameraLight = true } }
