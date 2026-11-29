@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,9 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
     // it was; the lines are still read again behind it.
     var lines by remember { mutableStateOf<List<StarredLine>?>(null) }
     val place = rememberLazyListState()
+    // A star refused after the phone turned is said here on the new screen.
+    val starScreen = rememberSaveable { UUID.randomUUID().toString() }
+    val refusedStars by HistoryStars.refused.collectAsState()
     val open = opened
     if (open != null) {
         ConversationScreen(conversations, open.first, query = "", marksUncertain = marksUncertain, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onClose = { opened = null }, line = open.second, languageCode = languageCode)
@@ -103,13 +107,12 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
     var reads by remember { mutableIntStateOf(0) }
     suspend fun reload() {
         val read = ++reads
-        val found = HistoryStars.inTurn { conversations.starredLines() }
+        val found = HistoryStars.read { conversations.starredLines() }
         if (read == reads) lines = found
     }
     // A line whose star is coming off can't be asked again before the list
     // is read back: the second ask would have put the star back.
     val removing = remember { mutableSetOf<UUID>() }
-    var starRefused by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { reload() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,8 +161,7 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
                                     if (removing.add(line.id)) {
                                         lines = lines?.filterNot { it.id == line.id }
                                         scope.launch {
-                                            if (HistoryStars.inTurn { conversations.toggleStar(line.sessionID, line.id, to = false) } == null) starRefused = true
-                                            else ScreenReader.said(context, tr("הסימון הוסר", "Star removed"))
+                                            if (HistoryStars.star(starScreen) { conversations.toggleStar(line.sessionID, line.id, to = false) } != null) ScreenReader.said(context, tr("הסימון הוסר", "Star removed"))
                                             reload()
                                             removing.remove(line.id)
                                         }
@@ -172,7 +174,7 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
             }
         }
     }
-    if (starRefused) StarNotChanged(onClose = { starRefused = false })
+    if (starScreen in refusedStars) StarNotChanged(onClose = { HistoryStars.seen(starScreen) })
 }
 
 /** A named conversation's heading says its name over its day and time, read as one heading, as on the iPhone. */
