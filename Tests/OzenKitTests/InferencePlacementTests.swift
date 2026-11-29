@@ -65,4 +65,17 @@ struct InferencePlacementTests {
         #expect(InferencePlacementPlan.countsTowardModelFit(.neuralEngine))
         #expect(!InferencePlacementPlan.countsTowardModelFit(.cpuOnly))
     }
+
+    @Test func silenceAfterComingBackDoesNotPostponeTheNeuralEngine() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: true, at: 0)
+        #expect(plan.wanted(inBackground: false, at: 100, onScreenSince: 10) == .neuralEngine)
+    }
+
+    @Test func aReturnOnlyJustMadeStillWaitsOutTheSettle() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: true, at: 0)
+        #expect(plan.wanted(inBackground: false, at: 11, onScreenSince: 10) == .cpuOnly)
+        #expect(plan.wanted(inBackground: false, at: 10 + InferencePlacementPlan.foregroundSettleSeconds, onScreenSince: 10) == .neuralEngine)
+    }
 }

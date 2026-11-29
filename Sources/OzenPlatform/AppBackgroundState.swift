@@ -8,6 +8,7 @@ public final class AppBackgroundState: @unchecked Sendable {
 
     private let lock = NSLock()
     private var background = false
+    private var returnedAt: Double?
     private var observers: [NSObjectProtocol] = []
 
     private init() {
@@ -35,7 +36,14 @@ public final class AppBackgroundState: @unchecked Sendable {
         lock.withLock { background }
     }
 
+    public var onScreenSince: Double? {
+        lock.withLock { returnedAt }
+    }
+
     private func set(_ value: Bool) {
-        lock.withLock { background = value }
+        lock.withLock {
+            background = value
+            returnedAt = value ? nil : ProcessInfo.processInfo.systemUptime
+        }
     }
 }

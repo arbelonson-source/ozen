@@ -311,7 +311,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
     }
 
     private func wantedPlacement() -> InferencePlacement {
-        placementPlan.wanted(inBackground: backgroundState.isInBackground, at: ProcessInfo.processInfo.systemUptime)
+        placementPlan.wanted(
+            inBackground: backgroundState.isInBackground,
+            at: ProcessInfo.processInfo.systemUptime,
+            onScreenSince: backgroundState.onScreenSince
+        )
     }
 
     /// Loads the model again where it should run now, before a pass. The

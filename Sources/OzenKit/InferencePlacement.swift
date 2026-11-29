@@ -24,20 +24,20 @@ public struct InferencePlacementPlan: Sendable, Equatable {
         restricted = Self.restrictsBackgroundNeuralEngine(osMajorVersion: osMajorVersion)
     }
 
-    public mutating func wanted(inBackground: Bool, at now: Double) -> InferencePlacement {
-        let placement = choose(inBackground: inBackground, at: now)
+    public mutating func wanted(inBackground: Bool, at now: Double, onScreenSince returned: Double? = nil) -> InferencePlacement {
+        let placement = choose(inBackground: inBackground, at: now, returned: returned)
         current = placement
         return placement
     }
 
-    private mutating func choose(inBackground: Bool, at now: Double) -> InferencePlacement {
+    private mutating func choose(inBackground: Bool, at now: Double, returned: Double?) -> InferencePlacement {
         guard restricted else { return .neuralEngine }
         if inBackground {
             onScreenSince = nil
             return .cpuOnly
         }
         guard current == .cpuOnly else { return .neuralEngine }
-        let since = onScreenSince ?? now
+        let since = returned ?? onScreenSince ?? now
         onScreenSince = since
         return now - since >= Self.foregroundSettleSeconds ? .neuralEngine : .cpuOnly
     }
