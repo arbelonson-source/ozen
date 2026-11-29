@@ -7,11 +7,20 @@ import OzenKit
 /// Isn't tied to the main actor: the notification center is fetched at
 /// each use, so nothing main-actor-owned is handed to the framework's own
 /// threads. The only state is the last scheduling error, behind a lock.
+///
+/// Every request goes out on one serial queue of its own. Removing a
+/// notification waits for the notification service's reply on the calling
+/// thread, and the callers are the main thread at launch and on each return
+/// to the screen: a service slow to answer froze the app there (on the
+/// simulator, for over a minute). One queue keeps the requests in the order
+/// they were made, so a reminder cancelled and then scheduled again is not
+/// cancelled after it was scheduled.
 nonisolated final class AlertNotifier: Sendable {
     static let shared = AlertNotifier()
     private let center: any NotificationRequests
     private let lastPostError = LockedErrorText()
     private let lockScreenTest = LockedLockScreenTest()
+    private let requests = DispatchQueue(label: "com.arbelonson.ozen.notification-requests", qos: .userInitiated)
 
     init(center: any NotificationRequests = SystemNotificationRequests()) {
         self.center = center
@@ -43,15 +52,17 @@ nonisolated final class AlertNotifier: Sendable {
             reviseIfDelivered(content)
             return
         }
-        add(UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: nil))
+        add(content, trigger: { nil })
     }
 
     /// A quiet update changes a notice that is still in Notification Center;
     /// one the person cleared is not brought back.
     private func reviseIfDelivered(_ content: AlertNotificationContent) {
-        center.deliveredNotifications { [self] delivered in
-            guard delivered.contains(where: { $0.identifier == content.identifier }) else { return }
-            add(UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: nil))
+        send { [self] center in
+            center.deliveredNotifications { [self] delivered in
+                guard delivered.contains(where: { $0.identifier == content.identifier }) else { return }
+                add(content, trigger: { nil })
+            }
         }
     }
 
@@ -59,15 +70,13 @@ nonisolated final class AlertNotifier: Sendable {
     /// under the same identifier.
     func schedule(_ content: AlertNotificationContent, at date: Date) {
         let components = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute], from: date)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-        add(UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: trigger))
+        add(content, trigger: { UNCalendarNotificationTrigger(dateMatching: components, repeats: false) })
     }
 
     /// Delivers `content` in `seconds`, e.g. a test notification to see on
     /// the lock screen.
     func schedule(_ content: AlertNotificationContent, after seconds: TimeInterval) {
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
-        add(UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: trigger))
+        add(content, trigger: { UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false) })
     }
 
     /// Arms the lock-screen test from Settings: it goes out once Ozen leaves
@@ -83,13 +92,22 @@ nonisolated final class AlertNotifier: Sendable {
     }
 
     func cancelScheduled(identifier: String) {
-        center.removePending(identifiers: [identifier])
+        send { $0.removePending(identifiers: [identifier]) }
     }
 
-    private func add(_ request: UNNotificationRequest) {
-        center.add(request) { [lastPostError] error in
-            lastPostError.set(error.map { String(describing: $0) })
+    /// The request is built on the queue: only plain values cross over.
+    private func add(_ content: AlertNotificationContent, trigger: @escaping @Sendable () -> UNNotificationTrigger?) {
+        send { [lastPostError] center in
+            let request = UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: trigger())
+            center.add(request) { error in
+                lastPostError.set(error.map { String(describing: $0) })
+            }
         }
+    }
+
+    private func send(_ request: @escaping @Sendable (any NotificationRequests) -> Void) {
+        let center = center
+        requests.async { request(center) }
     }
 
     private static func body(for content: AlertNotificationContent) -> UNMutableNotificationContent {
@@ -111,17 +129,19 @@ nonisolated final class AlertNotifier: Sendable {
     /// Takes a notification that no longer holds off the lock screen and
     /// out of Notification Center.
     func withdraw(identifier: String) {
-        center.removeDelivered(identifiers: [identifier])
+        send { $0.removeDelivered(identifiers: [identifier]) }
     }
 
     /// Takes every sound and word alert still in Notification Center away,
     /// including ones an earlier run of the app posted.
     func withdrawDeliveredAlerts() {
         let startedAt = Date()
-        center.deliveredNotifications { [center] delivered in
-            let identifiers = AlertNotificationContent.identifiersToWithdraw(delivered, startedAt: startedAt)
-            guard !identifiers.isEmpty else { return }
-            center.removeDelivered(identifiers: identifiers)
+        send { [self] center in
+            center.deliveredNotifications { [self] delivered in
+                let identifiers = AlertNotificationContent.identifiersToWithdraw(delivered, startedAt: startedAt)
+                guard !identifiers.isEmpty else { return }
+                send { $0.removeDelivered(identifiers: identifiers) }
+            }
         }
     }
 }
