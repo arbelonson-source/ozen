@@ -2964,6 +2964,10 @@ class CaptionPipeline(
         // microphone that stays silent from restarting for ever.
         val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
         if (!stalled && !silent) return
+        // Before Android 10 a call turns the recording to zeros without a
+        // word: asked, the capture reports it as the call, and captions come
+        // back when it ends instead of after retries of up to five minutes.
+        if (silent && audio.silenceIsCall()) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         val reason = if (stalled) "no audio from the microphone for ${audioWatchdog.stallSeconds.toInt()} s"

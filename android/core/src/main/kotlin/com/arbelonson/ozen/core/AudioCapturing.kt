@@ -19,6 +19,8 @@ interface AudioCapturing {
     var onInputsChanged: (() -> Unit)?
     var onCaptureLost: (() -> Unit)?
 
+    fun silenceIsCall(): Boolean = false
+
     suspend fun requestPermission(): AudioPermission
 
     suspend fun prepareSession(preferredInputUID: String?)

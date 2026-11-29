@@ -95,6 +95,14 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @Volatile
     private var silenced = false
 
+    // Set when the silencing was told by the audio mode rather than the
+    // system: its end is then watched while recording too.
+    @Volatile
+    private var silencedByMode = false
+
+    /** The Android version the silence is judged on; a seam for tests. */
+    internal var sdk: Int = Build.VERSION.SDK_INT
+
     /** The phone's audio mode, read to tell a call's end with nothing recording; a seam for tests. */
     internal var audioMode: () -> Int = { manager.mode }
 
@@ -110,7 +118,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     // during the call aren't left waiting on it.
     private val callEndCheck = object : Runnable {
         override fun run() {
-            if (record != null || !silenced) return
+            if ((record != null && !silencedByMode) || !silenced) return
             if (audioMode() == AudioManager.MODE_NORMAL) silencedChanged(false) else main.postDelayed(this, CALL_CHECK_MS)
         }
     }
@@ -156,7 +164,24 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (!phoneSound.heedsMicrophoneSilence) return
         if (now == silenced) return
         silenced = now
+        if (!now) silencedByMode = false
         onInterruption?.invoke(now)
+    }
+
+    /**
+     * From Android 10 the system says when a call silences the recording
+     * (see [recordingCallback]). Before it the recording only turns to
+     * zeros, which read as a failed microphone retried for up to five
+     * minutes: silence while the phone is in a call is taken for that call,
+     * and its end is the phone leaving call mode.
+     */
+    override fun silenceIsCall(): Boolean {
+        if (sdk >= Build.VERSION_CODES.Q || silenced || !phoneSound.heedsMicrophoneSilence || !callInProgress) return false
+        silencedByMode = true
+        silencedChanged(true)
+        main.removeCallbacks(callEndCheck)
+        main.postDelayed(callEndCheck, CALL_CHECK_MS)
+        return true
     }
 
     override suspend fun requestPermission(): AudioPermission =
