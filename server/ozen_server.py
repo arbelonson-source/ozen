@@ -28,12 +28,17 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
                                               {"type": "report_saved"})
   server -> phone
     {"type": "ready", "model": "...", "version": 1}
+      Sent again every 10 s to a captions session while models loaded on
+      demand are still on their way, so the phone does not give up.
     {"type": "error", "code": "unauthorized" | "bad_request" | "unsupported_language"
-                              | "transcription_failed" | "models_unavailable",
+                              | "transcription_failed" | "models_unavailable"
+                              | "report_not_saved",
      "detail": "..."}
-      The last two come after "ready", just before the server closes with
-      1011, so the phone can say the computer answered but could not
-      caption instead of calling it unreachable.
+      "transcription_failed" and "models_unavailable" come after "ready",
+      just before the server closes with 1011, so the phone can say the
+      computer answered but could not caption instead of calling it
+      unreachable. "report_not_saved" answers a report the computer had no
+      room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
      "confidence": 0.93, "end_s": 12.4,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
@@ -169,6 +174,8 @@ LOAD_RETRY_SECONDS = 60
 # the card than float16.
 SMALLER_COMPUTE_TYPE = "int8_float16"
 IDLE_CHECK_SECONDS = 30
+# A phone gives up on a computer that answers nothing for 35 s of speech.
+STILL_LOADING_EVERY = 10.0
 # How long the general model stays on the card after the last phone that
 # needed it, when --unload-after doesn't say: most phones speak Hebrew.
 GENERAL_IDLE_MINUTES = 10
@@ -315,6 +322,7 @@ class Transcriber:
     restart_pause_seconds = 600.0
     device = "cuda"
     warmed = frozenset()
+    final_failures = 0
     stuck = None
     stuck_watch = None
     hang_marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last-hang-restart")
@@ -342,44 +350,74 @@ class Transcriber:
         if self.stuck is not None:
             raise PassTooSlow("an earlier pass is still stuck on the model")
 
-    async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
+    async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None, fall_back=True):
         self.refuse_while_stuck()
         async with self.lock:
             self.refuse_while_stuck()
-            work = asyncio.ensure_future(asyncio.to_thread(self._run, audio, language, prompt, final, hotwords, gate, beam))
-            limit = self.pass_allowance(len(audio) / RATE, final)
-            deadline = time.monotonic() + limit
+            ran = final
             try:
-                await self._wait_or_restart(work, limit)
-                result = await asyncio.shield(work)
-            except asyncio.CancelledError:
-                # A thread can't be stopped. When the phone that asked hangs
-                # up mid-pass, the lock is held until the pass ends anyway:
-                # released at once, the next pass shared the card with it.
-                with contextlib.suppress(PassTooSlow):
-                    await self._wait_or_restart(work, deadline - time.monotonic())
-                if work.done() and not work.cancelled():
-                    work.exception()
-                raise
+                result = await self._pass(audio, language, prompt, final, hotwords, gate, beam)
             except PassTooSlow:
                 raise
-            except Exception:
-                self.failures += 1
-                if self.failures >= self.failures_before_exit:
-                    # A broken CUDA context fails every pass from here on while
-                    # the process looks alive; exiting lets run.cmd (or run.sh) start a
-                    # fresh one instead of every phone staying on its own model.
-                    log.critical("%d passes failed in a row; exiting to restart", self.failures)
-                    logging.shutdown()
-                    os._exit(3)
-                raise
+            except Exception as error:
+                if not (final and fall_back):
+                    self._failed()
+                    raise
+                # The stronger finished-line model can fail alone (out of
+                # graphics-card memory) while live passes work: every line
+                # then ended the session, and the live passes kept the count
+                # below a restart for good. The live model finishes the line
+                # instead; only a card that fails both counts toward a restart.
+                self.final_failures += 1
+                if self.final_failures == 1:
+                    log.warning("a finished-line pass failed (%s); finishing lines with the live model until "
+                                "it works again", error)
+                ran = False
+                try:
+                    result = await self._pass(audio, language, prompt, False, hotwords, gate, beam)
+                except PassTooSlow:
+                    raise
+                except Exception:
+                    self._failed()
+                    raise
             # Only a pass that reached the model says the card works: noise
             # the voice gate drops never touches it, and resetting on those
             # kept a broken card below the limit in a noisy room for good.
             if self.model_ran:
                 self.failures = 0
-                self.warmed = self.warmed | {final}
+                self.warmed = self.warmed | {ran}
+                if ran and self.final_failures:
+                    log.info("the finished-line model works again after %d lines the live model finished",
+                             self.final_failures)
+                    self.final_failures = 0
             return result
+
+    async def _pass(self, audio, language, prompt, final, hotwords, gate, beam):
+        work = asyncio.ensure_future(asyncio.to_thread(self._run, audio, language, prompt, final, hotwords, gate, beam))
+        limit = self.pass_allowance(len(audio) / RATE, final)
+        deadline = time.monotonic() + limit
+        try:
+            await self._wait_or_restart(work, limit)
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            # A thread can't be stopped. When the phone that asked hangs
+            # up mid-pass, the lock is held until the pass ends anyway:
+            # released at once, the next pass shared the card with it.
+            with contextlib.suppress(PassTooSlow):
+                await self._wait_or_restart(work, deadline - time.monotonic())
+            if work.done() and not work.cancelled():
+                work.exception()
+            raise
+
+    def _failed(self):
+        self.failures += 1
+        if self.failures >= self.failures_before_exit:
+            # A broken CUDA context fails every pass from here on while
+            # the process looks alive; exiting lets run.cmd (or run.sh) start a
+            # fresh one instead of every phone staying on its own model.
+            log.critical("%d passes failed in a row; exiting to restart", self.failures)
+            logging.shutdown()
+            os._exit(3)
 
     def pass_allowance(self, seconds, final):
         factor = self.pass_audio_factor if self.device.startswith("cuda") else self.cpu_pass_audio_factor
@@ -617,6 +655,10 @@ class OnDemandTranscriber:
         if self._loaded is not None:
             return self._loaded.count_tokens
         return lambda text: len(text) // 2
+
+    @property
+    def still_loading(self):
+        return self._loaded is None and self._loading is not None and not self._loading.done()
 
     def prepare(self):
         if self._loaded is None and self._loading is None:
@@ -969,9 +1011,16 @@ def save_report(text, client):
     # and ending the session. It is kept as a "?" instead.
     report = f"from: {client or 'unknown app'}\n\n{text[:MAX_REPORT_CHARS]}"
     report = report.encode("utf-8", "replace").decode("utf-8")
-    with open(os.path.join(REPORTS_DIR, name), "w", encoding="utf-8",
-              opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
-        f.write(report)
+    path = os.path.join(REPORTS_DIR, name)
+    try:
+        with open(path, "w", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+            f.write(report)
+    except OSError:
+        # A full disk fails the write with the file already made: an
+        # empty report left behind would push a real one out of the 50.
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
     reports = sorted((n for n in os.listdir(REPORTS_DIR) if n.endswith(".txt")), key=report_order)
     for old in reports[:-50]:
         os.remove(os.path.join(REPORTS_DIR, old))
@@ -1035,6 +1084,19 @@ async def close_failed(ws, code):
     with contextlib.suppress(websockets.ConnectionClosed):
         await ws.send(json.dumps({"type": "error", "code": code, "detail": ""}))
     await ws.close(code=1011, reason="transcription failed")
+
+
+async def say_still_loading(ws, models):
+    """A first start or download of the models can outlast the 35 s of
+    speech a phone waits for an answer, and then the phone gave up on the
+    computer. Both phones take any frame they read as a sign of life and
+    ignore a second "ready", so one goes out now and then until the models
+    are in memory."""
+    while True:
+        await asyncio.sleep(STILL_LOADING_EVERY)
+        if not models.still_loading:
+            return
+        await ws.send(json.dumps({"type": "ready", "model": models.name, "version": PROTOCOL_VERSION}))
 
 
 def worker_failed(error):
@@ -1107,6 +1169,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     if on_demand:
         transcriber.opened()
     worker = None
+    waiting = None
     session = None
     try:
         if on_demand:
@@ -1120,6 +1183,9 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         client = str(hello.get("client", ""))[:80]
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())
+        if on_demand and purpose == "captions":
+            waiting = asyncio.create_task(say_still_loading(ws, transcriber))
+            waiting.add_done_callback(lambda task: task.cancelled() or task.exception())
 
         # A pass that fails (a CUDA error, say) must end the connection: an
         # open socket that never sends text again would keep the phone waiting
@@ -1149,7 +1215,13 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
                 terms = msg.get("terms")
                 session.vocabulary = clean_vocabulary(terms)
             elif msg.get("type") == "report":
-                name = save_report(str(msg.get("text", "")), client)
+                try:
+                    name = save_report(str(msg.get("text", "")), client)
+                except OSError as error:
+                    # Raised, it ended the session with no answer at all.
+                    log.error("could not save the report from %s (%s)", peer, error)
+                    await ws.send(json.dumps({"type": "error", "code": "report_not_saved", "detail": ""}))
+                    continue
                 log.info("report from %s saved as %s", peer, name)
                 await ws.send(json.dumps({"type": "report_saved", "name": name}))
             elif msg.get("type") == "end":
@@ -1167,6 +1239,8 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     finally:
         if worker is not None:
             worker.cancel()
+        if waiting is not None:
+            waiting.cancel()
         if on_demand:
             transcriber.closed()
         if session is not None:
@@ -1225,7 +1299,9 @@ async def main():
         # CUDA library often shows only here, on the first pass; outside
         # the try below it ended the server with 1, which run.sh never restarts.
         await transcriber.transcribe(np.zeros(RATE, dtype=np.float32), "he", None, False, gate=False)
-        await transcriber.transcribe(np.zeros(RATE, dtype=np.float32), "he", None, True, gate=False)
+        # No live-model stand-in here: a finished-line model the card has no
+        # room for must fail the load, so a smaller compute type is tried.
+        await transcriber.transcribe(np.zeros(RATE, dtype=np.float32), "he", None, True, gate=False, fall_back=False)
         return transcriber
 
     started = time.monotonic()
