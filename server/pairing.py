@@ -4,6 +4,7 @@ import io
 import ipaddress
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -28,16 +29,35 @@ PRIVATE_NETWORKS = ["10.0.0.0/8", "127.0.0.0/8", "192.168.0.0/16", "172.16.0.0/1
                     "::1/128", "fe80::/10", "fc00::/7"]
 
 
+SERVER_PORT = 8765
+FUNNEL_TO_OZEN = re.compile(rf"(127\.0\.0\.1|localhost):{SERVER_PORT}(?!\d)")
+
+
+def ask(exe, *arguments):
+    return subprocess.run([exe, *arguments], capture_output=True, text=True, timeout=20, check=False,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+
+
+def funnel_reaches_ozen(exe):
+    """The Tailscale name answers only through a Funnel to the server's port,
+    as the Windows setup checks: with Tailscale merely signed in, the QR code
+    carried a name nothing answered on, and the phone couldn't connect even
+    at home."""
+    try:
+        status = ask(exe, "funnel", "status")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "(Funnel on)" in status and bool(FUNNEL_TO_OZEN.search(status))
+
+
 def tailscale_address():
     for exe in TAILSCALE_PATHS:
         try:
-            out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=20, check=False,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-            name = json.loads(out)["Self"]["DNSName"].rstrip(".")
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            name = json.loads(ask(exe, "status", "--json"))["Self"]["DNSName"].rstrip(".")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             continue
         if name:
-            return f"wss://{name}"
+            return f"wss://{name}" if funnel_reaches_ozen(exe) else None
     return None
 
 
@@ -112,7 +132,8 @@ def main():
     if not address and not args.lan:
         address = lan_address()
         if address:
-            print("Tailscale gave no address; this QR code works on the home Wi-Fi only.", file=sys.stderr)
+            print(f"No Tailscale Funnel reaches port {SERVER_PORT} (tailscale funnel --bg {SERVER_PORT}); this QR code works on "
+                  "the home Wi-Fi only.", file=sys.stderr)
     if not address:
         sys.exit("Couldn't work out this computer's address; pass --address wss://... or --address 192.168.1.20")
     address = phone_address(address)
