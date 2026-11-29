@@ -8,12 +8,19 @@ class SavingTroubleNotice {
     var onlyUnreadable: Boolean = false
         private set
     private var isDismissed: Boolean = false
+    private var settingsSavesSeen: Int = 0
 
     val shouldShow: Boolean get() = isFailing && !isDismissed
 
-    fun update(settingsFailed: Boolean, historyFailed: Boolean, settingsUnreadable: Boolean = false) {
+    fun update(
+        settingsFailed: Boolean,
+        historyFailed: Boolean,
+        settingsUnreadable: Boolean = false,
+        settingsSavesThatWorked: Int = settingsSavesSeen,
+    ) {
         val failing = settingsFailed || historyFailed || settingsUnreadable
-        if (!failing) isDismissed = false
+        if (!failing || (settingsSavesThatWorked != settingsSavesSeen && !historyFailed)) isDismissed = false
+        if (!historyFailed) settingsSavesSeen = settingsSavesThatWorked
         isFailing = failing
         this.settingsUnreadable = settingsUnreadable && !historyFailed
         onlyUnreadable = this.settingsUnreadable && !settingsFailed

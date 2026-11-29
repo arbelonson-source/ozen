@@ -243,6 +243,7 @@ struct LiveCaptionView: View {
                     .ozenGlass(in: Capsule())
                     .foregroundStyle(theme.chrome)
                     .frame(maxHeight: .infinity, alignment: .center)
+                    .padding(captionsPadding)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -802,7 +803,10 @@ struct LiveCaptionView: View {
                     ForEach(onScreenLines, id: \.segment.id) { index, segment in
                         transcriptRow(index: index, segment: segment, awayMark: mark, slots: slots)
                     }
-                    if !viewModel.segments.isEmpty, let fitOffer = modelFitOption {
+                    if !viewModel.segments.isEmpty, let crashOffer = modelLoadCrashOption {
+                        modelLoadCrashCard(running: crashOffer.running, lighter: crashOffer.lighter)
+                            .announcing(modelLoadCrashTitle, whenTurningTrue: true, alsoWhenFirstShown: true)
+                    } else if !viewModel.segments.isEmpty, let fitOffer = modelFitOption {
                         modelFitOfferCard(fitOffer)
                     }
                     // A sentinel at the very end: while it's on screen the
@@ -1154,10 +1158,15 @@ struct LiveCaptionView: View {
             }
             // Ahead of the recent conversation: a phone that always has one
             // would otherwise never be told its model is the weak one.
-            let fitOffer = modelFitOption
-            let better = fitOffer == nil && viewModel.settings.offersBetterModel() ? betterModelOption : nil
+            let crashOffer = modelLoadCrashOption
+            let fitOffer = crashOffer == nil ? modelFitOption : nil
+            let better = crashOffer == nil && fitOffer == nil && viewModel.settings.offersBetterModel() ? betterModelOption : nil
             // Each card is said once, as it appears, for a reader who can't see it.
-            if let fitOffer {
+            if let crashOffer {
+                modelLoadCrashCard(running: crashOffer.running, lighter: crashOffer.lighter)
+                    .padding(.top, 8)
+                    .announcing(modelLoadCrashTitle, whenTurningTrue: true, alsoWhenFirstShown: true)
+            } else if let fitOffer {
                 modelFitOfferCard(fitOffer)
                     .padding(.top, 8)
                     .announcing(tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone"), whenTurningTrue: true, alsoWhenFirstShown: true)
@@ -1231,6 +1240,62 @@ struct LiveCaptionView: View {
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
+        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var modelLoadCrashOption: (running: WhisperModelOption, lighter: WhisperModelOption)? {
+        guard let lighter = viewModel.modelLoadCrashOffer.flatMap({ WhisperModelCatalog.option(for: $0) }),
+              let running = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)
+        else { return nil }
+        return (running, lighter)
+    }
+
+    private var modelLoadCrashTitle: String {
+        tr("אוזן נסגרה בזמן שהכינה את מודל הדיבור", "Ozen closed while setting up the speech model")
+    }
+
+    /// iOS ended the app last time while it set up the model in use, most
+    /// likely for lack of memory: captions wait here instead of loading it
+    /// again by themselves.
+    private func modelLoadCrashCard(running: WhisperModelOption, lighter: WhisperModelOption) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "memorychip")
+                    .font(.title2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(modelLoadCrashTitle)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(tr("ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u{2068}%1\u{2069}״. המודל ״\u{2068}%2\u{2069}״ (%3) קל יותר.", "This phone may not have enough memory for %1. %2 (%3) is lighter.", args: ["\(running.displayName)", "\(lighter.displayName)", "\(lighter.sizeLabel)"]))
+                        .font(.subheadline)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 12) {
+                Button {
+                    Task { await viewModel.acceptModelLoadCrashOffer() }
+                } label: {
+                    Text(tr("החלפה", "Switch"))
+                        .font(.body.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityIdentifier("modelLoadCrashSwitch")
+                Button {
+                    Task { await viewModel.start() }
+                } label: {
+                    Text(tr("נסו שוב", "Try again"))
+                        .font(.body)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityIdentifier("modelLoadCrashRetry")
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(theme.chrome)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 

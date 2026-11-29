@@ -12,5 +12,6 @@ object FileModelChoice {
         return here.firstOrNull { it.comfortableRamBytes <= totalMemoryBytes } ?: here.minByOrNull { it.bytes }
     }
 
-    fun toDownload(language: UILanguage): PhoneModel = PhoneModelCatalog.recommended(language)
+    fun toDownload(language: UILanguage, measuredGflops: Double? = null, totalMemoryBytes: Long? = null): PhoneModel =
+        PhoneModelEstimate.recommend(language, measuredGflops, totalMemoryBytes)
 }

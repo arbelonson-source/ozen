@@ -33,6 +33,12 @@ class RetryingModel<T : Any>(
         }
     }
 
+    fun release(close: (T) -> Unit) {
+        val loaded = model ?: return
+        model = null
+        close(loaded)
+    }
+
     private fun failed(now: Long): T? {
         retry.failed(now)
         val gap = retry.nextGapSeconds

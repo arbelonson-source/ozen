@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -302,6 +303,20 @@ class LockScreenUpdateThrottleTest {
         throttle.sent(paused, at = 101.0)
         assertEquals(LockScreenUpdateThrottle.Decision.Wait(14.0), throttle.decide(second.copy(status = "paused"), now = 102.0))
         assertEquals(LockScreenUpdateThrottle.Decision.Send, throttle.decide(first, now = 102.0))
+    }
+
+    @Test
+    fun `how long new lines would wait is known from the status alone, and a new status or language is not made to wait`() {
+        val throttle = LockScreenUpdateThrottle(minimumInterval = 1.0)
+        val listening = LockScreenCaptionContent(lines = emptyList(), status = "Listening", language = UILanguage.English)
+        assertNull(throttle.linesWait(listening, now = 100.0), "nothing was sent yet")
+        throttle.sent(first.copy(status = "Listening", language = UILanguage.English), at = 100.0)
+        assertEquals(0.75, throttle.linesWait(listening, now = 100.25))
+        assertNull(throttle.linesWait(listening, now = 101.0), "the interval is over")
+        assertNull(throttle.linesWait(listening.copy(status = "Paused"), now = 100.25), "a new status goes at once")
+        assertNull(throttle.linesWait(listening.copy(language = UILanguage.Hebrew), now = 100.25), "a new language goes at once")
+        assertNull(throttle.linesWait(listening, now = 50.0), "the clock went backwards")
+        assertEquals(LockScreenUpdateThrottle.Decision.Wait(0.75), throttle.decide(second.copy(status = "Listening", language = UILanguage.English), now = 100.25))
     }
 
     @Test
