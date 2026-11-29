@@ -119,4 +119,49 @@ class AndroidAudioCaptureDeviceTest {
         while (told.size < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50)
         assertEquals(listOf(true, false), told.toList())
     }
+
+    @Test
+    fun silenceDuringACallBeforeAndroid10IsTheCallAndItsEndIsToldWhileRecording(): Unit = runBlocking {
+        val capture = AndroidAudioCapture(context)
+        val told = CopyOnWriteArrayList<Boolean>()
+        val mode = AtomicInteger(AudioManager.MODE_IN_CALL)
+        withContext(Dispatchers.Main) { capture.prepareSession(null) }
+        val recording = CompletableDeferred<Unit>()
+        val heard = async(Dispatchers.Default) { capture.startCapture().onEach { recording.complete(Unit) }.toList() }
+        withTimeout(10_000) { recording.await() }
+        var answer = false
+        instrumentation.runOnMainSync {
+            capture.sdk = 28
+            capture.onInterruption = { told += it }
+            capture.audioMode = { mode.get() }
+            answer = capture.silenceIsCall()
+        }
+        assertEquals(true, answer)
+        Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 3)
+        assertEquals("told while the call is still on", listOf(true), told.toList())
+        mode.set(AudioManager.MODE_NORMAL)
+        val deadline = System.currentTimeMillis() + AndroidAudioCapture.CALL_CHECK_MS * 5
+        while (told.size < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertEquals(listOf(true, false), told.toList())
+        capture.stopCapture()
+        withTimeout(3_000) { heard.await() }
+    }
+
+    @Test
+    fun silenceIsNotTakenForACallWithoutOneOrFromAndroid10() {
+        val capture = AndroidAudioCapture(context)
+        val told = CopyOnWriteArrayList<Boolean>()
+        val answers = ArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            capture.onInterruption = { told += it }
+            capture.sdk = 28
+            capture.audioMode = { AudioManager.MODE_NORMAL }
+            answers += capture.silenceIsCall()
+            capture.sdk = 29
+            capture.audioMode = { AudioManager.MODE_IN_CALL }
+            answers += capture.silenceIsCall()
+        }
+        assertEquals(listOf(false, false), answers)
+        assertEquals(emptyList<Boolean>(), told.toList())
+    }
 }

@@ -798,7 +798,7 @@ class CaptionSession(
         val started = settings.current.value
         started.speakerProfiles.forEach(pipeline::enroll)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
-        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable) { _, _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
@@ -1103,11 +1103,11 @@ class CaptionSession(
      * alerts, and a dark screen says nothing of it. Android has no word of
      * a call that ended without giving the microphone back.
      */
-    private fun checkCaptionsStillRunning() {
+    private fun checkCaptionsStillRunning(cause: StoppedCaptionsNotice.Cause? = stoppedCause()) {
         // Asked only when the answer counts: at every word it was a call into
         // the system on Android 8 to 10, for a refused restart that is rare.
         val microphone = restartRefused && appIsActive && microphoneGranted()
-        stoppedCaptions.update(stoppedCause(), ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphone), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
+        stoppedCaptions.update(cause, ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphone), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
     }
 
     private fun applyNoticeUpdate(update: StoppedCaptionsNotice.Update) {
@@ -1242,10 +1242,14 @@ class CaptionSession(
     }
 
     private fun publish() {
+        // Worked out once for the record and the notice: during an
+        // interruption it asks the system for the phone's audio mode, and
+        // this runs at every word.
+        val stopped = stoppedCause()
         // Kept through whatever comes back by itself (a retry, waiting for
         // Wi-Fi), ended by what the stopped-captions notice reports.
-        listeningRecord.phaseChanged(pipeline.phase, stopped = stoppedCause(), soundsOnly = pipeline.soundsOnlyShown)
-        checkCaptionsStillRunning()
+        listeningRecord.phaseChanged(pipeline.phase, stopped = stopped, soundsOnly = pipeline.soundsOnlyShown)
+        checkCaptionsStillRunning(stopped)
         NightStartCheck.latch.nightStart(NightStartCheck.isNightStart(pipeline.soundsOnlyShown, recordingHandover.pausedHere))
         val transcribing = pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings()
         askBuiltInLanguagesWhenWaiting()
@@ -1630,6 +1634,7 @@ class CaptionSession(
             settingsFailed = settings.saveFailed.value,
             historyFailed = settings.current.value.saveHistory && conversations.lastSaveFailure != null,
             settingsUnreadable = settings.settingsUnreadable.value,
+            settingsSavesThatWorked = settings.savesThatWorked.value,
         )
         CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable)
     }
@@ -1809,7 +1814,7 @@ class CaptionSession(
             val fileName = fileName(recording)
             val name = RecordingImport.personName(fileName)
             val samples = name?.let { withContext(Dispatchers.IO) { AudioFileSamples.load(context, recording) } }
-            val print = samples?.let { pipeline.embeddingInBackground(it) }
+            val print = samples?.let { pipeline.embeddingInBackground(it, keepModel = true) }
             if (name == null || print == null) {
                 unusable += fileName
                 continue
@@ -1817,6 +1822,8 @@ class CaptionSession(
             save(name, print)
             added[name] = (added[name] ?: 0) + 1
         }
+        // Kept between the recordings, which would each load it again.
+        pipeline.releaseVoiceModel()
         return RecordingImport.Result(added, unusable)
     }
 

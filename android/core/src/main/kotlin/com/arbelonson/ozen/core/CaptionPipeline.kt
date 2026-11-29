@@ -413,7 +413,7 @@ class CaptionPipeline(
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String)
+    private class HeardLine(val position: Long, val text: String, val endedAt: Long)
 
     /**
      * Where a replay begins in [recentAudio], the last line's words it
@@ -423,7 +423,7 @@ class CaptionPipeline(
      * the next cover replays from there, not from the failed start's
      * beginning, which left out what was said before the cloud was lost.
      */
-    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val firstHeard: Map<UUID, Long>)
+    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val dedupeEndedAt: Long?, val firstHeard: Map<UUID, Long>)
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
@@ -1193,6 +1193,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         phase = PipelinePhase.Idle
+        releaseVoiceModel()
     }
 
     /** Nothing to stop: captions are off and no sounds are listened for alone. */
@@ -1233,7 +1234,10 @@ class CaptionPipeline(
 
     /** Gives the loaded speech model back while captions are not running, so a recording can be transcribed with its own copy. */
     fun releaseModels() {
-        if (!phase.isListening && !phase.isTransitioning) dropEngines()
+        if (!phase.isListening && !phase.isTransitioning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
     }
 
     /** Gives the loaded speech model back for a recording, and holds automatic retries until [endRecordingTranscription]. */
@@ -1282,11 +1286,31 @@ class CaptionPipeline(
     fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false) {
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
-        when {
-            current == PipelinePhase.Idle -> dropEngines()
-            current == PipelinePhase.Paused && !pausedForSpeech -> dropEngines()
-            current is PipelinePhase.Failed && scheduledRetry == null -> dropEngines()
-            else -> Unit
+        val notRunning = when {
+            current == PipelinePhase.Idle -> true
+            current == PipelinePhase.Paused && !pausedForSpeech -> true
+            current is PipelinePhase.Failed && scheduledRetry == null -> true
+            else -> false
+        }
+        if (notRunning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
+    }
+
+    /**
+     * The speaker voice model (about 40 MB once TensorFlow Lite has made
+     * it ready) is let go once captions are not running: it was loaded on
+     * the first voice heard and kept for as long as the app ran, after
+     * captions stopped too. The next voice heard loads it again, off the
+     * main thread. Let go on the embedder's own thread, which waits out
+     * a voice print being made rather than holding the main thread.
+     */
+    fun releaseVoiceModel() {
+        val embedder = this.embedder
+        scope.launch {
+            if (phase.isListening || phase.isTransitioning) return@launch
+            withContext(embedderContext) { embedder.releaseModel() }
         }
     }
 
@@ -2094,12 +2118,12 @@ class CaptionPipeline(
      * the first time the speaker model is needed, and its first load can
      * take seconds: the screen stays responsive meanwhile.
      */
-    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray): FloatArray? {
+    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray, keepModel: Boolean = false): FloatArray? {
         val windows = speechWindows(forEnrollmentSamples)
         val embedder = this.embedder
         return withContext(embedderContext) {
             averagePrint(windows, embedder, SAMPLE_RATE)
-        }
+        }.also { if (!keepModel) releaseVoiceModel() }
     }
 
     /**
@@ -2500,7 +2524,7 @@ class CaptionPipeline(
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
             if (incoming.isFinal) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned)
+            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A sentence cleared from the screen mid-way keeps arriving with all
@@ -2964,6 +2988,10 @@ class CaptionPipeline(
         // microphone that stays silent from restarting for ever.
         val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
         if (!stalled && !silent) return
+        // Before Android 10 a call turns the recording to zeros without a
+        // word: asked, the capture reports it as the call, and captions come
+        // back when it ends instead of after retries of up to five minutes.
+        if (silent && audio.silenceIsCall()) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         val reason = if (stalled) "no audio from the microphone for ${audioWatchdog.stallSeconds.toInt()} s"
@@ -3869,6 +3897,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         if (!loading) dropEngines()
+        releaseVoiceModel()
         soundsOnlyChosen = true
         soundsOnlyStoppedByItself = false
         soundsOnlyAttempts = 0
@@ -4416,7 +4445,7 @@ class CaptionPipeline(
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
             dedupe = comparableWords(heard.text)
         }
-        return ReplayFrom(begin, dedupe, HashMap(utteranceFirstHeard))
+        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard))
     }
 
     /**
@@ -4443,6 +4472,9 @@ class CaptionPipeline(
         }
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if (windowStart > begin && from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
         val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
         val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()

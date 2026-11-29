@@ -362,6 +362,130 @@ class Restart(unittest.TestCase):
             S.os._exit, S.logging.shutdown = real_exit, real_shutdown
         self.assertEqual(exits, [])
         self.assertEqual(t.failures, 0)
+    def finished_line_card(self, final_model):
+        class Live:
+            def transcribe(self, audio, **kw):
+                return [types.SimpleNamespace(text=" שלום לכולם", no_speech_prob=0.01, avg_logprob=-0.1,
+                                              compression_ratio=1.2)], None
+
+        t = S.Transcriber.__new__(S.Transcriber)
+        t.model, t.final_model = Live(), final_model
+        t.beam, t.context, t.speech_gate = 5, 0, 0.0
+        t.failures, t.failures_before_exit, t.model_ran = 0, 3, False
+        return t
+
+    def test_a_finished_line_model_out_of_memory_has_its_lines_finished_by_the_live_model_without_a_restart(self):
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        exits, finished = [], []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(5):
+                await t.transcribe(speech, "he", None, False)
+                finished.append((await t.transcribe(speech, "he", None, True))[0])
+
+        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            asyncio.run(evening())
+        self.assertEqual(exits, [])
+        self.assertEqual(finished, ["שלום לכולם"] * 5)
+        self.assertEqual(sum("live model" in line for line in logged.output), 1, logged.output)
+
+    def test_what_the_failed_finished_line_pass_held_is_let_go_before_the_live_model_runs(self):
+        # On a nearly full card the failed pass's frames keep its encoder
+        # output there, and the live model then fails for want of room.
+        class EncoderOutput:
+            pass
+
+        held, alive_at_retry = [], []
+
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                output = EncoderOutput()
+                held.append(weakref.ref(output))
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        live = t.model.transcribe
+
+        def watching(audio, **kw):
+            alive_at_retry.append(held[-1]() is not None)
+            return live(audio, **kw)
+
+        t.model.transcribe = watching
+
+        async def line():
+            t.lock = asyncio.Lock()
+            await t.transcribe(np.full(1600, 0.1, dtype=np.float32), "he", None, True)
+
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(line())
+        self.assertEqual(alive_at_retry, [False])
+
+    def test_a_finished_line_model_that_works_again_finishes_the_next_line_itself(self):
+        class FullOnce:
+            passes = 0
+
+            def transcribe(self, audio, **kw):
+                self.passes += 1
+                if self.passes == 1:
+                    raise RuntimeError("CUDA failed with error out of memory")
+                return [types.SimpleNamespace(text=" שלום לכולם וגם לך", no_speech_prob=0.01, avg_logprob=-0.1,
+                                              compression_ratio=1.2)], None
+
+        t = self.finished_line_card(FullOnce())
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            return [(await t.transcribe(speech, "he", None, True))[0] for _ in range(2)]
+
+        with self.assertLogs(S.log, "INFO") as logged:
+            finished = asyncio.run(evening())
+        self.assertEqual(finished, ["שלום לכולם", "שלום לכולם וגם לך"])
+        self.assertTrue(any("works again" in line for line in logged.output), logged.output)
+
+    def test_a_card_that_fails_the_live_model_too_still_restarts_after_three_lines(self):
+        t = self.finished_line_card(BrokenGPU())
+        t.model = BrokenGPU()
+        exits, after = [], []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    await t.transcribe(speech, "he", None, True)
+                after.append(list(exits))
+
+        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log, "WARNING"):
+            asyncio.run(evening())
+        self.assertEqual(after, [[], [], [3]])
+
+    def test_the_warm_up_still_fails_when_the_finished_line_model_does_not_fit_so_a_smaller_load_is_tried(self):
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+
+        async def warm():
+            t.lock = asyncio.Lock()
+            await t.transcribe(np.zeros(S.RATE, dtype=np.float32), "he", None, True, gate=False, fall_back=False)
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(warm())
+        with open(S.__file__, encoding="utf-8") as f:
+            source = f.read()
+        start = source.index("    async def load(compute_type):")
+        warm_up = source[start:source.index("return transcriber", start)]
+        self.assertIn('"he", None, True, gate=False, fall_back=False)', warm_up)
 
 
 class HungUpMidPass(unittest.TestCase):
@@ -2098,7 +2222,7 @@ class OnDemand(unittest.TestCase):
             return LoadedGPU()
 
         models = self.models(load=slow_load)
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"}, [json.dumps({"type": "end"})])
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"}, [json.dumps({"type": "end"})])
 
         async def connect():
             await asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5)
@@ -2113,6 +2237,17 @@ class OnDemand(unittest.TestCase):
         self.assertEqual(json.loads(ws.sent[0])["model"], "turbo")
         self.assertEqual(loaded, [1])
         self.assertEqual(models.connections, 0)
+
+    def test_a_phone_that_only_checks_or_sends_a_report_leaves_the_card_alone(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+            self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION})
+            self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
+        self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
 
     def test_the_stand_in_offers_everything_a_session_reads_from_the_models(self):
         with open(S.__file__, encoding="utf-8") as f:
@@ -2516,7 +2651,7 @@ class HandshakeLeaks(unittest.TestCase):
             return LoadedGPU()
 
         models = S.OnDemandTranscriber(slow, "turbo", 5, 600, clock=lambda: clock[0])
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"},
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"},
                          [json.dumps({"type": "end"})])
 
         async def scenario():
@@ -2570,6 +2705,55 @@ class HandshakeLeaks(unittest.TestCase):
         errors = [json.loads(text) for text in ws.sent if json.loads(text)["type"] == "error"]
         self.assertEqual([e["code"] for e in errors], ["models_unavailable"])
         self.assertEqual(ws.closed, (1011, "transcription failed"))
+
+
+class SlowFirstLoad(unittest.TestCase):
+    """A first start or first download can take longer than the 35 s of
+    speech a phone waits for any answer before it gives up on the computer:
+    while the models load, a captions session hears "ready" again now and
+    then, a frame both phones read as a sign of life and otherwise ignore."""
+
+    def run_loading(self, purpose, messages, load_seconds=0.45):
+        release = threading.Event()
+
+        def slow():
+            release.wait(load_seconds)
+            return LoadedGPU()
+
+        models = S.OnDemandTranscriber(slow, "turbo", 5, 600)
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(S, "REPORTS_DIR", folder), \
+                mock.patch.object(S, "STILL_LOADING_EVERY", 0.1), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+        return [json.loads(text)["type"] for text in ws.sent]
+
+    def test_a_captions_session_hears_ready_again_while_the_models_load_and_not_after(self):
+        types_sent = self.run_loading("captions", [*speech_frames(1.5), 1.0, json.dumps({"type": "end"})])
+        first_text = types_sent.index("text")
+        self.assertGreaterEqual(types_sent[:first_text].count("ready"), 3, types_sent)
+        self.assertNotIn("ready", types_sent[first_text:], types_sent)
+
+    def test_a_load_longer_than_the_computer_can_hold_speech_for_stops_saying_ready(self):
+        # The computer holds 120 s of speech and drops the oldest after that,
+        # so a phone must be left to give up before then.
+        with mock.patch.object(S, "PHONE_GIVES_UP_AFTER", S.Session.max_backlog - 0.35):
+            types_sent = self.run_loading("captions", [1.5, json.dumps({"type": "end"})], load_seconds=1.2)
+        self.assertIn(types_sent.count("ready"), range(2, 6), types_sent)
+
+    def test_a_report_still_gets_report_saved_as_its_first_answer_after_ready(self):
+        types_sent = self.run_loading("report", [0.3, json.dumps({"type": "report", "text": "the diagnostics"}),
+                                                 0.3, json.dumps({"type": "end"})])
+        self.assertEqual(types_sent[:2], ["ready", "report_saved"], types_sent)
+        self.assertEqual(types_sent.count("ready"), 1, types_sent)
+
+    def test_models_already_in_memory_send_ready_once(self):
+        models = S.OnDemandTranscriber(LoadedGPU, "turbo", 5, 600)
+        models._loaded = LoadedGPU()
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, [*speech_frames(1.5), 0.5,
+                                                                          json.dumps({"type": "end"})])
+        with mock.patch.object(S, "STILL_LOADING_EVERY", 0.1), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+        self.assertEqual([json.loads(text)["type"] for text in ws.sent].count("ready"), 1)
 
 
 class OtherLanguages(unittest.TestCase):
@@ -2715,6 +2899,51 @@ class SessionAfterHello(unittest.TestCase):
         errors = [json.loads(text) for text in ws.sent if json.loads(text)["type"] == "error"]
         self.assertEqual([e["code"] for e in errors], ["transcription_failed"])
         self.assertEqual(ws.closed, (1011, "transcription failed"))
+
+    def test_a_report_that_was_written_is_saved_even_when_an_old_one_cannot_be_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for n in range(50):
+                with open(os.path.join(folder, f"20200101-0000{n:02d}.txt"), "w") as f:
+                    f.write("old")
+            with mock.patch.object(S, "REPORTS_DIR", folder), \
+                    mock.patch.object(S.os, "remove", side_effect=PermissionError("held open")):
+                name = S.save_report("the diagnostics", "app")
+            self.assertTrue(os.path.exists(os.path.join(folder, name)))
+
+    def test_a_report_the_disk_has_no_room_for_is_answered_leaves_no_empty_file_and_captions_go_on(self):
+        class FullDisk:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def write(self, text):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def full_open(*args, **kwargs):
+            return FullDisk(open(*args, **kwargs))
+
+        hello = {"type": "hello", "token": "example-code-123"}
+        ws = PhoneSocket(hello, [json.dumps({"type": "report", "text": "the diagnostics"}), *speech_frames(1.5),
+                                 json.dumps({"type": "end"})])
+        with tempfile.TemporaryDirectory() as folder:
+            reports = os.path.join(folder, "reports")
+            with mock.patch.object(S, "REPORTS_DIR", reports), mock.patch.object(S, "open", full_open, create=True), \
+                    self.assertLogs(S.log, "INFO") as logged:
+                asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+            left = os.listdir(reports)
+        frames = [json.loads(text) for text in ws.sent]
+        self.assertEqual([f["type"] for f in frames[:2]], ["ready", "error"], frames)
+        self.assertEqual(frames[1]["code"], "report_not_saved")
+        self.assertNotIn("report_saved", [f["type"] for f in frames])
+        self.assertEqual(left, [])
+        self.assertEqual([f["text"] for f in frames if f["type"] == "text" and f["final"]], ["שלום"])
+        self.assertIsNone(ws.closed)
+        self.assertTrue(any("No space left" in line for line in logged.output), logged.output)
 
 
 class OddNamesFromThePhone(unittest.TestCase):
@@ -3002,6 +3231,15 @@ class EncryptedLinkCannotOpen(unittest.TestCase):
             self.assertIn("'cryptography' library is missing", logged.output[0])
             with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
                 self.assertIn("Phones paired to it can't connect", f.read())
+
+    def test_certificate_files_that_cannot_be_read_leave_the_plain_port_working(self):
+        with tempfile.TemporaryDirectory() as folder:
+            damaged = mock.Mock(side_effect=ValueError("Unable to load PEM file"))
+            with self.assertLogs(S.log, "ERROR") as logged:
+                self.listen(folder, context=damaged)
+            self.assertIn("The plain port still works", logged.output[0])
+            with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
+                self.assertIn("Unable to load PEM file", f.read())
 
     def test_an_encrypted_link_that_opens_clears_an_old_problem(self):
         with tempfile.TemporaryDirectory() as folder:
