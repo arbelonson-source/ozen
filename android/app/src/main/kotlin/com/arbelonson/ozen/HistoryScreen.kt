@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -144,6 +145,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -750,7 +752,7 @@ internal fun ConversationScreen(
                 newer
             } else {
                 HistoryReadRetry.untilRead(unreadable = { cantRead = true }) {
-                    HistoryStars.inTurn { opened(conversations.load(id), query, marksUncertain, languageCode) }
+                    HistoryStars.read { opened(conversations.load(id), query, marksUncertain, languageCode) }
                 }
             }
             if (now != null) {
@@ -828,10 +830,49 @@ internal fun ConversationScreen(
     // answered whatever dialog was open when it was done: another line's
     // showed its "try again", the same line's opened again was closed, and
     // Save did nothing in either until it was done.
-    var fixOpening by remember { mutableIntStateOf(0) }
-    var fixSaving by remember { mutableStateOf<Int?>(null) }
-    var starRefused by rememberSaveable { mutableStateOf(false) }
+    // The opening outlives the phone turning, and so does its fix's answer:
+    // a fix still being saved as the screen went answered no one, and its
+    // dialog opened again on the new screen even when the fix went through.
+    var fixOpening by rememberSaveable { mutableStateOf("") }
+    var fixSaving by remember { mutableStateOf<String?>(null) }
+    // A star refused after the phone turned is said on the screen that took
+    // this one's place: the refusal came back to the screen that had gone.
+    val starScreen = rememberSaveable { UUID.randomUUID().toString() }
+    val refusedStars by HistoryStars.refused.collectAsState()
     var nameRefused by rememberSaveable { mutableStateOf(false) }
+    suspend fun answered(opening: String, answer: Deferred<WordFixResult>) {
+        val result = answer.await()
+        HistoryFixes.done(opening)
+        // Read again through show(), here on the main thread:
+        // set straight from the reading, a fix of the word
+        // searched for left the button on a match that was
+        // gone, "Next match (3 of 2)".
+        val readBackNow = result != WordFixResult.Saved || rereads.read({ readBack(it) }) { show(it) }
+        if (fixSaving == opening) fixSaving = null
+        if (fixOpening == opening && fixingID != null) {
+            if (result == WordFixResult.Saved) {
+                fixingID = null
+                // Said once the fix is known to have gone through,
+                // as the dialog closes. Said as it closed, the
+                // dialog going away while the fix was still being
+                // saved, as when the phone turns, said "Line
+                // fixed" before anything was known.
+                ScreenReader.said(context, tr("השורה תוקנה", "Line fixed"))
+            } else {
+                fixRefusal = result
+            }
+        }
+        // Not read back just now, a fix in a conversation no
+        // longer being captioned kept its old words on the
+        // screen until it was opened again.
+        if (!readBackNow) rereads.readAgainSoon(load = { readBack(it) }) { show(it) }
+    }
+    LaunchedEffect(fixOpening) {
+        HistoryFixes.pending(fixOpening)?.let {
+            fixSaving = fixOpening
+            answered(fixOpening, it)
+        }
+    }
     val fixingLine = fixingID?.let { wanted -> loaded?.lines?.firstOrNull { it.id.toString() == wanted } }
     fixingLine?.let { line ->
         FixWordDialog(
@@ -844,36 +885,12 @@ internal fun ConversationScreen(
                 if (fixSaving != opening) {
                     fixSaving = opening
                     fixRefusal = null
-                    marking.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            conversations.fixLine(id, line.id, heard, written).also {
-                                if (it == WordFixResult.Saved) conversations.saveWordFix(heard, written, everyTime)
-                            }
+                    val answer = HistoryFixes.start(opening) {
+                        conversations.fixLine(id, line.id, heard, written).also {
+                            if (it == WordFixResult.Saved) conversations.saveWordFix(heard, written, everyTime)
                         }
-                        // Read again through show(), here on the main thread:
-                        // set straight from the reading, a fix of the word
-                        // searched for left the button on a match that was
-                        // gone, "Next match (3 of 2)".
-                        val readBackNow = result != WordFixResult.Saved || rereads.read({ readBack(it) }) { show(it) }
-                        if (fixSaving == opening) fixSaving = null
-                        if (fixOpening == opening && fixingID != null) {
-                            if (result == WordFixResult.Saved) {
-                                fixingID = null
-                                // Said once the fix is known to have gone through,
-                                // as the dialog closes. Said as it closed, the
-                                // dialog going away while the fix was still being
-                                // saved, as when the phone turns, said "Line
-                                // fixed" before anything was known.
-                                ScreenReader.said(context, tr("השורה תוקנה", "Line fixed"))
-                            } else {
-                                fixRefusal = result
-                            }
-                        }
-                        // Not read back just now, a fix in a conversation no
-                        // longer being captioned kept its old words on the
-                        // screen until it was opened again.
-                        if (!readBackNow) rereads.readAgainSoon(load = { readBack(it) }) { show(it) }
                     }
+                    marking.launch { answered(opening, answer) }
                 }
             },
             onDismiss = { fixingID = null; fixRefusal = null },
@@ -969,7 +986,7 @@ internal fun ConversationScreen(
                                 }
                             }
                             items(shown.lines, key = { it.id.toString() }) { line ->
-                                SavedLineView(line, isMatch = line.id in matched, arrived = line.id == arrived, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onFix = { fixOpening++; fixingID = line.id.toString(); fixingText = line.text; fixRefusal = null }) {
+                                SavedLineView(line, isMatch = line.id in matched, arrived = line.id == arrived, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onFix = { fixOpening = UUID.randomUUID().toString(); fixingID = line.id.toString(); fixingText = line.text; fixRefusal = null }) {
                                     // A star is saved off the main thread: on a phone slow
                                     // to write, saved on it, the screen froze until the
                                     // conversation was written, and a write that stuck could
@@ -980,7 +997,7 @@ internal fun ConversationScreen(
                                     // app keeps their turns, not this screen: one waiting as
                                     // the screen went (the phone turned) was never given.
                                     scope.launch {
-                                        if (HistoryStars.inTurn { conversations.toggleStar(id, line.id) } == null) starRefused = true
+                                        HistoryStars.star(starScreen) { conversations.toggleStar(id, line.id) }
                                         rereads.afterChange(load = { readBack(it) }) { show(it) }
                                     }
                                 }
@@ -1045,7 +1062,7 @@ internal fun ConversationScreen(
         )
     }
     if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
-    if (starRefused) StarNotChanged(onClose = { starRefused = false })
+    if (starScreen in refusedStars) StarNotChanged(onClose = { HistoryStars.seen(starScreen) })
     if (nameRefused) NotSavedToHistory(tr("השם לא נשמר", "The name wasn’t saved"), onClose = { nameRefused = false })
 }
 

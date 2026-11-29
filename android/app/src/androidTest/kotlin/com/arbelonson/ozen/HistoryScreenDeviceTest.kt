@@ -7,8 +7,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
@@ -534,18 +536,87 @@ class HistoryScreenDeviceTest {
         override fun delete(id: UUID) {}
         override fun deleteAll() {}
         override fun rename(id: UUID, title: String) = false
-        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? = null
+        var starGate: CountDownLatch? = null
+        val starsTried = AtomicInteger()
+
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? {
+            starsTried.incrementAndGet()
+            starGate?.await(20, TimeUnit.SECONDS)
+            return null
+        }
         override fun switchSaving(on: Boolean) {}
         override suspend fun keepFor(retention: HistoryRetention) {}
     }
 
-    private fun showFixing(conversation: FixingConversation, query: String = "", open: MutableState<Boolean> = mutableStateOf(true)) {
+    // With [turning], the screen closed and shown again by [open] keeps what
+    // it saved, as when the phone turns.
+    private fun showFixing(conversation: FixingConversation, query: String = "", open: MutableState<Boolean> = mutableStateOf(true), turning: Boolean = false) {
         compose.runOnUiThread {
             compose.activity.setContent {
-                if (open.value) {
+                val kept = rememberSaveableStateHolder()
+                val screen: @Composable () -> Unit = {
                     ConversationScreen(conversation, conversation.id, query = query, marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
                 }
+                when {
+                    !open.value -> {}
+                    turning -> kept.SaveableStateProvider("screen", screen)
+                    else -> screen()
+                }
             }
+        }
+    }
+
+    private fun turnTheScreen(open: MutableState<Boolean>) {
+        compose.runOnUiThread { open.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { open.value = true }
+        compose.waitForIdle()
+    }
+
+    // The phone turned while a fix was still being saved: the fix went
+    // through, but its answer came back to the screen that had gone, and
+    // the dialog opened again on the new one as if nothing had been saved.
+    @Test
+    fun aFixSavedAsThePhoneTurnsClosesItsDialogOnTheNewScreen() {
+        val conversation = FixingConversation("Turned fix test I spoke with Shera yesterday")
+        val first = conversation.hold(0)
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            turnTheScreen(open)
+            compose.waitUntil(5_000) { fixDialogOpen() }
+            first.countDown()
+            letTheAnswerArrive(conversation, 1)
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            compose.waitUntil(5_000) { shownLine("Turned fix test I spoke with Shira yesterday") }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // A star refused after the phone turned came back to the screen that had
+    // gone: the new one never said the star wasn't changed.
+    @Test
+    fun aStarRefusedAsThePhoneTurnsIsSaidOnTheNewScreen() {
+        val conversation = FixingConversation("Turned star test the pharmacy closes at nine")
+        val gate = CountDownLatch(1).also { conversation.starGate = it; conversation.gates += it }
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            compose.waitUntil(5_000) { shownLine("Turned star test the pharmacy closes at nine") }
+            compose.onNodeWithContentDescription("Turned star test the pharmacy closes at nine", substring = true).performTouchInput { longClick() }
+            compose.onNodeWithText("Mark as important").performClick()
+            compose.waitUntil(5_000) { conversation.starsTried.get() == 1 }
+            turnTheScreen(open)
+            gate.countDown()
+            waitFor("The star wasn’t changed")
+            compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
         }
     }
 

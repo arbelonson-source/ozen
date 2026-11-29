@@ -473,6 +473,50 @@ class TranscriptHistoryWriterTest {
         assertEquals(listOf(true), store.load(old.id)?.segments?.map { it.isStarred })
     }
 
+    // A star the disk refused once, queued to wait for room and written by
+    // the catch-up right after it, left the refusal as the last outcome:
+    // the caption screen said the phone was probably full until the next
+    // save, with nothing left waiting.
+    @Test
+    fun `a refused star written at once by the catch up leaves no failure behind`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val writer = TranscriptHistoryWriter(store, SerialQueue("test.star-refused-once"))
+        val line = UUID.randomUUID()
+        val old = record(UUID.randomUUID(), 0, true).copy(segments = listOf(SavedSegment(line, "Take two pills", null, null, 100.0, true)))
+        writer.saveNow(old)
+        var refusals = 1
+        store.betweenPatchReadAndWrite = { if (refusals-- > 0) throw IOException("No space left on device") }
+        assertEquals(true, writer.toggleStarInTurn(old.id, line, keepingRefused = true, to = true)())
+        assertEquals(listOf(true), store.load(old.id)?.segments?.map { it.isStarred })
+        assertNull(writer.lastFailure, "the refusal stayed with nothing left waiting")
+    }
+
+    // An unstar waiting for room, then a star of the same line while its
+    // file couldn't be read: the read took the line for gone, the old unstar
+    // stayed waiting and took the newer star away once there was room.
+    @Test
+    fun `a newer star of a line whose file cannot be read replaces an older unstar still waiting`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val writer = TranscriptHistoryWriter(store, SerialQueue("test.star-newer"))
+        val line = UUID.randomUUID()
+        val old = record(UUID.randomUUID(), 0, true).copy(segments = listOf(SavedSegment(line, "Take two pills", null, null, 100.0, true, isStarred = true)))
+        writer.saveNow(old)
+        val file = dir.listFiles()!!.single { it.name.equals("${old.id}.json", ignoreCase = true) }
+        permissions(dir, "r-x------")
+        writer.toggleStarInTurn(old.id, line, keepingRefused = true, to = false)()
+        permissions(dir, "rwx------")
+        permissions(file, "---------")
+        try {
+            writer.toggleStarInBackground(listOf(old.id), line, to = true)
+            writer.waitUntilIdle()
+        } finally {
+            permissions(file, "rw-------")
+        }
+        writer.saveNow(record(UUID.randomUUID(), 1, true))
+        assertEquals(listOf(true), store.load(old.id)?.segments?.map { it.isStarred }, "the older unstar took the newer star away")
+        assertNull(writer.lastFailure)
+    }
+
     // A star waiting for room was tried again while its conversation's file
     // could not be read, taken for a conversation that was gone, and
     // dropped: the star taken back came back once the file could be read.
