@@ -165,4 +165,15 @@ class SavingTroubleNoticeTest {
             assertTrue(SavingTroubleNotice.unreadableSettingsDetail != SavingTroubleNotice.detail)
         }
     }
+
+    @Test
+    fun `settings that failed again while history also failed bring the card back once history saves again`() {
+        val notice = SavingTroubleNotice()
+        notice.update(settingsFailed = true, historyFailed = true, settingsSavesThatWorked = 0)
+        notice.dismiss()
+        notice.update(settingsFailed = true, historyFailed = true, settingsSavesThatWorked = 1)
+        assertFalse(notice.shouldShow)
+        notice.update(settingsFailed = true, historyFailed = false, settingsSavesThatWorked = 1)
+        assertTrue(notice.shouldShow)
+    }
 }

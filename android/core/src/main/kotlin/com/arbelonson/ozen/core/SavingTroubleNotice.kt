@@ -19,9 +19,8 @@ class SavingTroubleNotice {
         settingsSavesThatWorked: Int = settingsSavesSeen,
     ) {
         val failing = settingsFailed || historyFailed || settingsUnreadable
-        val settingsSavedSince = settingsSavesThatWorked != settingsSavesSeen
-        settingsSavesSeen = settingsSavesThatWorked
-        if (!failing || (settingsSavedSince && !historyFailed)) isDismissed = false
+        if (!failing || (settingsSavesThatWorked != settingsSavesSeen && !historyFailed)) isDismissed = false
+        if (!historyFailed) settingsSavesSeen = settingsSavesThatWorked
         isFailing = failing
         this.settingsUnreadable = settingsUnreadable && !historyFailed
         onlyUnreadable = this.settingsUnreadable && !settingsFailed
