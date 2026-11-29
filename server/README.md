@@ -204,7 +204,9 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
 - **Encrypted at home:** the pairing code for a home address also carries
   the fingerprint of a certificate this computer makes for itself (kept in
   `lan-cert.pem` and `lan-key.pem` next to the pairing code; never delete
-  them, or every phone has to be paired again). The phone then connects to
+  them, or every phone has to be paired again; if one of them is damaged, for
+  example by a power cut just after they were made, Ozen makes a new pair, says
+  so in its log, and the phones ask for the QR code again). The phone then connects to
   port 8766 over TLS and accepts only that certificate, so the sound, the
   code and the names list can't be read on the Wi-Fi. On Linux with a
   firewall, let port 8766 in the same way as 8765 (`--tls-port 0` turns the
