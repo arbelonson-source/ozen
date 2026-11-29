@@ -1306,7 +1306,7 @@ class CaptionPipeline(
      * main thread. Let go on the embedder's own thread, which waits out
      * a voice print being made rather than holding the main thread.
      */
-    private fun releaseVoiceModel() {
+    fun releaseVoiceModel() {
         val embedder = this.embedder
         scope.launch {
             if (phase.isListening || phase.isTransitioning) return@launch
@@ -2118,12 +2118,12 @@ class CaptionPipeline(
      * the first time the speaker model is needed, and its first load can
      * take seconds: the screen stays responsive meanwhile.
      */
-    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray): FloatArray? {
+    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray, keepModel: Boolean = false): FloatArray? {
         val windows = speechWindows(forEnrollmentSamples)
         val embedder = this.embedder
         return withContext(embedderContext) {
             averagePrint(windows, embedder, SAMPLE_RATE)
-        }.also { releaseVoiceModel() }
+        }.also { if (!keepModel) releaseVoiceModel() }
     }
 
     /**

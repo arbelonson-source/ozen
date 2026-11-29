@@ -63,9 +63,20 @@ class VoiceModelReleaseTest {
     @Test
     fun `a memory warning with captions off lets go of a voice model loaded to record a voice`() = runTest {
         val pipeline = pipeline()
-        pipeline.embeddingInBackground(FloatArray(48_000) { 0.5f })
+        pipeline.embeddingInBackground(FloatArray(48_000) { 0.5f }, keepModel = true)
+        assertEquals(0, embedder.releaseCount)
         pipeline.handleMemoryWarning()
-        assertTrue(eventually { embedder.releaseCount >= 1 }, "released ${embedder.releaseCount} times")
+        assertTrue(eventually { embedder.releaseCount == 1 }, "released ${embedder.releaseCount} times")
+    }
+
+    @Test
+    fun `several recordings in a row keep the voice model until it is let go after the last`() = runTest {
+        val pipeline = pipeline()
+        repeat(3) { pipeline.embeddingInBackground(FloatArray(48_000) { 0.5f }, keepModel = true) }
+        delay(200.milliseconds)
+        assertEquals(0, embedder.releaseCount)
+        pipeline.releaseVoiceModel()
+        assertTrue(eventually { embedder.releaseCount == 1 }, "released ${embedder.releaseCount} times")
     }
 
     @Test

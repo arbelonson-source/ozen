@@ -1814,7 +1814,7 @@ class CaptionSession(
             val fileName = fileName(recording)
             val name = RecordingImport.personName(fileName)
             val samples = name?.let { withContext(Dispatchers.IO) { AudioFileSamples.load(context, recording) } }
-            val print = samples?.let { pipeline.embeddingInBackground(it) }
+            val print = samples?.let { pipeline.embeddingInBackground(it, keepModel = true) }
             if (name == null || print == null) {
                 unusable += fileName
                 continue
@@ -1822,6 +1822,8 @@ class CaptionSession(
             save(name, print)
             added[name] = (added[name] ?: 0) + 1
         }
+        // Kept between the recordings, which would each load it again.
+        pipeline.releaseVoiceModel()
         return RecordingImport.Result(added, unusable)
     }
 
