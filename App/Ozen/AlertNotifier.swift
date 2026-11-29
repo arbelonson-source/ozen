@@ -58,11 +58,9 @@ nonisolated final class AlertNotifier: Sendable {
     /// A quiet update changes a notice that is still in Notification Center;
     /// one the person cleared is not brought back.
     private func reviseIfDelivered(_ content: AlertNotificationContent) {
-        send { [self] center in
-            center.deliveredNotifications { [self] delivered in
-                guard delivered.contains(where: { $0.identifier == content.identifier }) else { return }
-                add(content, trigger: { nil })
-            }
+        send { [lastPostError] center in
+            guard Self.delivered(by: center).contains(where: { $0.identifier == content.identifier }) else { return }
+            Self.add(content, trigger: nil, to: center, recording: lastPostError)
         }
     }
 
@@ -98,11 +96,26 @@ nonisolated final class AlertNotifier: Sendable {
     /// The request is built on the queue: only plain values cross over.
     private func add(_ content: AlertNotificationContent, trigger: @escaping @Sendable () -> UNNotificationTrigger?) {
         send { [lastPostError] center in
-            let request = UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: trigger())
-            center.add(request) { error in
-                lastPostError.set(error.map { String(describing: $0) })
-            }
+            Self.add(content, trigger: trigger(), to: center, recording: lastPostError)
         }
+    }
+
+    private static func add(_ content: AlertNotificationContent, trigger: UNNotificationTrigger?,
+                            to center: any NotificationRequests, recording lastPostError: LockedErrorText) {
+        let request = UNNotificationRequest(identifier: content.identifier, content: body(for: content), trigger: trigger)
+        center.add(request) { error in
+            lastPostError.set(error.map { String(describing: $0) })
+        }
+    }
+
+    /// What is in Notification Center, waited for on the request queue, so
+    /// that nothing asked later gets between the question and the change
+    /// that depends on the answer. With no answer in time, nothing is
+    /// changed.
+    private static func delivered(by center: any NotificationRequests) -> [(identifier: String, date: Date)] {
+        let answer = DeliveredAnswer()
+        center.deliveredNotifications { answer.set($0) }
+        return answer.wait(seconds: 10)
     }
 
     private func send(_ request: @escaping @Sendable (any NotificationRequests) -> Void) {
@@ -136,12 +149,10 @@ nonisolated final class AlertNotifier: Sendable {
     /// including ones an earlier run of the app posted.
     func withdrawDeliveredAlerts() {
         let startedAt = Date()
-        send { [self] center in
-            center.deliveredNotifications { [self] delivered in
-                let identifiers = AlertNotificationContent.identifiersToWithdraw(delivered, startedAt: startedAt)
-                guard !identifiers.isEmpty else { return }
-                send { $0.removeDelivered(identifiers: identifiers) }
-            }
+        send { center in
+            let identifiers = AlertNotificationContent.identifiersToWithdraw(Self.delivered(by: center), startedAt: startedAt)
+            guard !identifiers.isEmpty else { return }
+            center.removeDelivered(identifiers: identifiers)
         }
     }
 }
@@ -189,6 +200,26 @@ nonisolated private final class LockedErrorText: @unchecked Sendable {
         lock.lock()
         stored = text
         lock.unlock()
+    }
+}
+
+nonisolated private final class DeliveredAnswer: @unchecked Sendable {
+    private let answered = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var delivered: [(identifier: String, date: Date)] = []
+
+    func set(_ notifications: [(identifier: String, date: Date)]) {
+        lock.lock()
+        delivered = notifications
+        lock.unlock()
+        answered.signal()
+    }
+
+    func wait(seconds: Double) -> [(identifier: String, date: Date)] {
+        guard answered.wait(timeout: .now() + seconds) == .success else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        return delivered
     }
 }
 
