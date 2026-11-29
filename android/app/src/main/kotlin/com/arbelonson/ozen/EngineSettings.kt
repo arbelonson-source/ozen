@@ -167,11 +167,14 @@ class EngineSettings(
         }
     }
 
-    /** Whether the address reached the disk. An unchanged address counts as saved unless the last write failed, then it is written again. */
-    fun saveHomeComputerAddress(draft: String): Boolean {
-        val stored = storeHomeComputerAddress(draft)
+    /**
+     * Whether the address reached the disk. An unchanged address counts as saved unless the last write failed, then it is written again.
+     * Off the main thread: it waits for the disk, as do the writes still on their way.
+     */
+    suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
+        val stored = withContext(io) { storeHomeComputerAddress(draft) }
         if (stored.changed && homeComputerIsTheEngine) restart()
-        return stored.written
+        stored.written
     }
 
     private class AddressStored(val written: Boolean, val changed: Boolean)

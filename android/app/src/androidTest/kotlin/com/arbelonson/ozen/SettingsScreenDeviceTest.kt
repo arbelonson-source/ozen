@@ -842,6 +842,8 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("That address doesn’t look right").assertDoesNotExist()
         compose.onNodeWithText("Outside the home network, use the address that starts with wss://").assertDoesNotExist()
         address.performImeAction()
+        // The address is saved off the main thread, which the test rule does not wait for.
+        compose.waitUntil(5_000) { app.settings.current.value.homeServerAddress == "ws://192.168.1.20:8765" }
         assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(" device-test-code ")
         compose.onNodeWithText("The pairing code from the computer").performImeAction()

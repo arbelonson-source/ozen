@@ -113,6 +113,7 @@ import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1330,6 +1331,66 @@ class CaptionScreenDeviceTest {
             assertTrue("the lock screen's lines were not kept up once a second while away: $posts", redrawnForWords() in 2..5)
             assertWithin(3_000, { "away, the newest words never came: ${text()}" }) { word(words) in text() }
         } finally {
+            compose.runOnUiThread {
+                app.captions.pipeline.stop()
+                CaptionState.clear()
+            }
+            app.settings.change { it.display = before }
+        }
+    }
+
+    // With the phone locked and the captions on its lock screen, at most one
+    // post a second goes out, but the lines were worked out at every word
+    // only to be told to wait. Now a word that has to wait leaves the lines
+    // to the post the wait ends with, which still has the newest words.
+    @Test
+    fun awayWithLockScreenCaptionsTheLinesAreWorkedOutOnlyForWhatIsPostedAndTheNewestWordsStillCome() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val listening = { manager.activeNotifications.firstOrNull { it.notification.channelId == ListeningService.CHANNEL_ID } }
+        val text = { listening()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty() }
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
+        val before = app.settings.current.value.display
+        val line = UUID.randomUUID()
+        var words = 0
+        val word = { count: Int -> "x" + count.toString().padStart(4, '0').map { 'a' + (it - '0') }.joinToString("") }
+        val say = {
+            words += 1
+            val now = System.currentTimeMillis() / 1_000.0
+            val said = TranscriptSegment(id = line, text = "Pacing test ${word(words)}", isCommitted = false, startTimestamp = now, lastUpdateTimestamp = now)
+            compose.runOnUiThread { CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(said), languageCode = "en") }
+        }
+        val posts = mutableSetOf<Long>()
+        val workedOut = AtomicInteger()
+        val lines = ListeningService.lockScreenLines
+        try {
+            app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            compose.runOnUiThread { ListeningService.start(app) }
+            compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
+            assertWithin(10_000, { "never shown" }) { listening() != null }
+            shell("input keyevent KEYCODE_HOME")
+            waitForScenarioState(Lifecycle.State.CREATED)
+            say()
+            assertWithin(3_000, { "away, the first words never came: ${text()}" }) { word(words) in text() }
+            ListeningService.lockScreenLines = { count, size, names, language ->
+                workedOut.incrementAndGet()
+                lines(count, size, names, language)
+            }
+            val end = SystemClock.elapsedRealtime() + 4_000
+            var nextWord = 0L
+            while (SystemClock.elapsedRealtime() < end) {
+                if (SystemClock.elapsedRealtime() >= nextWord) {
+                    say()
+                    nextWord = SystemClock.elapsedRealtime() + 100
+                }
+                listening()?.let { posts += it.postTime }
+                Thread.sleep(20)
+            }
+            assertWithin(3_000, { "away, the newest words never came: ${text()}" }) { word(words) in text() }
+            assertTrue("the lock screen's lines were not kept up once a second while away: ${posts.size} posts", posts.size in 3..7)
+            assertTrue("the lines were worked out ${workedOut.get()} times for $words words and ${posts.size} posts", workedOut.get() <= posts.size + 3)
+        } finally {
+            ListeningService.lockScreenLines = lines
             compose.runOnUiThread {
                 app.captions.pipeline.stop()
                 CaptionState.clear()

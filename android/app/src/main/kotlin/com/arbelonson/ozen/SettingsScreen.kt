@@ -787,11 +787,6 @@ private fun HomeComputerSection(
         check = null
         checkGeneration += 1
     }
-    val saveAddress = {
-        forgetCheck()
-        addressNotKept = false
-        engineSettings.saveHomeComputerAddress(address)
-    }
     // The button vanishes the moment it is pressed, so the save is said
     // aloud and focus goes to the field instead of falling away.
     val keyboard = LocalSoftwareKeyboardController.current
@@ -816,9 +811,16 @@ private fun HomeComputerSection(
         Unit
     }
     val saveAddressAndSay = {
+        val typed = address
         val savedBefore = current.homeServerAddress
-        val written = saveAddress()
-        focusThenSay(addressFocus, HomeServer.addressSaveOutcome(address, HomeServer.announcementPin(address, savedBefore, current.homeServerCertificatePin), writeFailed = !written))
+        val pinBefore = current.homeServerCertificatePin
+        forgetCheck()
+        addressNotKept = false
+        scope.launch {
+            val written = engineSettings.saveHomeComputerAddress(typed)
+            focusThenSay(addressFocus, HomeServer.addressSaveOutcome(typed, HomeServer.announcementPin(typed, savedBefore, pinBefore), writeFailed = !written))
+        }
+        Unit
     }
     val saveCode: suspend () -> Boolean = {
         var stored = false
