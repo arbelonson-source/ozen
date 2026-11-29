@@ -1,6 +1,8 @@
 package com.arbelonson.ozen.core
 
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.Test
@@ -12,8 +14,23 @@ class SmokeAlarmPatternTest {
     private val rate = 16_000
     private val noise = Random(3)
 
-    private fun tone(hertz: Double, seconds: Double, level: Double = 0.1) =
-        FloatArray((rate * seconds).toInt()) { (level * sin(2 * PI * hertz * it / rate)).toFloat() }
+    private fun tone(hertz: Double, seconds: Double, level: Double = 0.1, fading: Double = 0.0) =
+        FloatArray((rate * seconds).toInt()) { (level * sin(2 * PI * hertz * it / rate) * exp(-fading * it / rate)).toFloat() }
+
+    private fun sliding(from: Double, to: Double, seconds: Double): FloatArray {
+        val count = (rate * seconds).toInt()
+        var phase = 0.0
+        return FloatArray(count) {
+            phase += 2 * PI * (from + (to - from) * it / count) / rate
+            (0.1 * sin(phase)).toFloat()
+        }
+    }
+
+    private fun joined(vararg parts: FloatArray): FloatArray {
+        var sound = FloatArray(0)
+        for (part in parts) sound += part
+        return sound
+    }
 
     private fun quiet(seconds: Double) = FloatArray((rate * seconds).toInt())
 
@@ -22,6 +39,9 @@ class SmokeAlarmPatternTest {
         repeat(count) { sound += tone(hertz, on) + quiet(off) }
         return sound + quiet(pause - off)
     }
+
+    private fun threeBeepsThen(other: FloatArray, rest: Double) =
+        repeated(6, joined(tone(3_100.0, 0.5), quiet(0.5), tone(3_100.0, 0.5), quiet(0.5), tone(3_100.0, 0.5), quiet(0.5), other, quiet(rest)))
 
     private fun repeated(times: Int, cycle: FloatArray): FloatArray {
         var sound = FloatArray(0)
@@ -55,10 +75,15 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
-    fun `chunks of any size hear the same thing`() {
-        val alarm = repeated(3, beeps(3))
-        assertEquals(heardAt(alarm, 1_600).size, heardAt(alarm, 777).size)
-        assertTrue(heardAt(alarm, 777).isNotEmpty())
+    fun `chunks of any size hear the same thing at the same moment`() {
+        val alarm = repeated(6, beeps(3))
+        val tenths = heardAt(alarm, 1_600)
+        assertTrue(tenths.isNotEmpty())
+        for (chunk in listOf(1, 160, 777, 4_096)) {
+            val other = heardAt(alarm, chunk)
+            assertEquals(tenths.size, other.size, "chunk $chunk")
+            tenths.zip(other).forEach { (a, b) -> assertTrue(abs(a - b) <= 4_096.0 / rate, "chunk $chunk heard at $b s, not $a s") }
+        }
     }
 
     @Test
@@ -84,8 +109,102 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
-    fun `the pattern in a low voice, well under the beeper's pitch, is not taken for one`() {
-        assertEquals(emptyList(), heardAt(repeated(3, beeps(3, hertz = 440.0))))
+    fun `the pattern just under or over the beeper's pitch is not taken for one`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 440.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 1_900.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 1_950.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 4_700.0))))
+        assertTrue(heardAt(repeated(4, beeps(3, hertz = 2_100.0))).isNotEmpty())
+        assertTrue(heardAt(repeated(4, beeps(3, hertz = 4_400.0))).isNotEmpty())
+    }
+
+    @Test
+    fun `three beeps and then a long tone, like a ringtone, are not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(threeBeepsThen(tone(3_100.0, 1.5), 0.5)))
+        assertEquals(emptyList(), heardAt(threeBeepsThen(tone(2_200.0, 1.5), 0.5)))
+    }
+
+    @Test
+    fun `three dings and a low dong, like a door chime, are not a smoke alarm`() {
+        val ding = tone(3_000.0, 0.5, level = 0.2, fading = 4.0)
+        val chime = joined(ding, quiet(0.5), ding, quiet(0.5), ding, quiet(0.5), tone(1_200.0, 0.8, level = 0.2, fading = 3.0), quiet(0.7))
+        assertEquals(emptyList(), heardAt(repeated(6, chime)))
+        assertEquals(emptyList(), heardAt(threeBeepsThen(tone(1_200.0, 0.8), 0.7)))
+    }
+
+    @Test
+    fun `three beeps and a short blip are not three beeps and a pause`() {
+        assertEquals(emptyList(), heardAt(threeBeepsThen(tone(3_100.0, 0.15), 0.85)))
+    }
+
+    @Test
+    fun `an even beeper with every fourth beep drowned by a clatter is not a smoke alarm`() {
+        val beeper = repeated(30, tone(2_800.0, 0.5) + quiet(0.5))
+        val clatter = Random(9)
+        var at = 3.0
+        while (at < 29) {
+            val first = (at * rate).toInt()
+            for (i in first until first + 5_600) beeper[i] += (0.9 * (clatter.nextDouble() * 2 - 1)).toFloat()
+            at += 4.0
+        }
+        assertEquals(emptyList(), heardAt(beeper))
+    }
+
+    @Test
+    fun `rounds of three beeps much more than four seconds apart are not the fire signal`() {
+        for (cycle in listOf(4.8, 5.2, 5.6, 6.0)) {
+            assertEquals(emptyList(), heardAt(repeated(6, beeps(3, pause = cycle - 2.5))), "rounds $cycle s apart")
+        }
+    }
+
+    @Test
+    fun `short quick beeps, like a kitchen timer, are not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(6, beeps(3, hertz = 2_700.0, on = 0.3, off = 0.6, pause = 2.0))))
+    }
+
+    @Test
+    fun `whistles that slide in pitch are not beeps`() {
+        val chirp = sliding(2_500.0, 3_500.0, 0.4)
+        assertEquals(emptyList(), heardAt(repeated(6, joined(chirp, quiet(0.6), chirp, quiet(0.6), chirp, quiet(2.0)))))
+    }
+
+    @Test
+    fun `short bird-like whistles in threes are not a smoke alarm`() {
+        val call = joined(tone(3_000.0, 0.3), quiet(0.8), tone(3_100.0, 0.3), quiet(0.8), tone(3_050.0, 0.3), quiet(2.5))
+        assertEquals(emptyList(), heardAt(repeated(6, call)))
+    }
+
+    @Test
+    fun `three notes of a tune in the fire rhythm are not a smoke alarm`() {
+        val tune = joined(tone(2_500.0, 0.5), quiet(0.5), tone(3_100.0, 0.5), quiet(0.5), tone(3_900.0, 0.5), quiet(1.5))
+        assertEquals(emptyList(), heardAt(repeated(6, tune)))
+    }
+
+    @Test
+    fun `long beeps with short gaps are not the fire signal's half-second beeps`() {
+        assertEquals(emptyList(), heardAt(repeated(6, beeps(3, on = 0.9, off = 0.1, pause = 1.1))))
+    }
+
+    @Test
+    fun `an alarm at the quick and slow ends of the standard's timing is heard`() {
+        assertTrue(heardAt(repeated(6, beeps(3, on = 0.45, off = 0.45, pause = 1.35))).isNotEmpty(), "quick")
+        assertTrue(heardAt(repeated(6, beeps(3, on = 0.55, off = 0.55, pause = 1.65))).isNotEmpty(), "slow")
+    }
+
+    @Test
+    fun `beeps that drop out for a moment in the middle are still whole beeps`() {
+        val beep = joined(tone(3_100.0, 0.25), quiet(0.04), tone(3_100.0, 0.21))
+        val alarm = repeated(4, joined(beep, quiet(0.5), beep, quiet(0.5), beep, quiet(1.5)))
+        assertTrue(heardAt(alarm).isNotEmpty())
+    }
+
+    @Test
+    fun `an alarm whose echo rings on quietly between the beeps is still heard`() {
+        val dry = repeated(4, beeps(3))
+        val echo = tone(3_100.0, dry.size.toDouble() / rate, level = 0.1 * 0.18)
+        val heard = heardAt(FloatArray(dry.size) { dry[it] + if (dry[it] == 0f) echo[it] else 0f })
+        assertTrue(heard.isNotEmpty(), "never heard")
+        assertTrue(heard.first() in 6.0..8.5, "heard at ${heard.first()} s")
     }
 
     @Test
