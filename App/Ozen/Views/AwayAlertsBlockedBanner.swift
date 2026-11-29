@@ -7,6 +7,10 @@ struct AwayAlertsBlockedBanner: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
+
     private var spoken: String {
         "\(AwayAlertsNotice.title). \(AwayAlertsNotice.detail)"
     }
@@ -17,7 +21,7 @@ struct AwayAlertsBlockedBanner: View {
                 openURL(url)
             }
         } label: {
-            BannerIconLayout.layout(at: dynamicTypeSize) {
+            iconLayout {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {

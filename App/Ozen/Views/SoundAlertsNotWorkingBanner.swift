@@ -6,12 +6,16 @@ struct SoundAlertsNotWorkingBanner: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
+
     private var spoken: String {
         "\(StoppedCaptionsNotice.soundAlertsNotWorkingTitle). \(StoppedCaptionsNotice.soundAlertsNotWorkingDetail)"
     }
 
     var body: some View {
-        BannerIconLayout.layout(at: dynamicTypeSize) {
+        iconLayout {
             Image(systemName: "bell.slash.fill")
                 .font(.system(size: iconSize, weight: .semibold))
             VStack(alignment: .leading, spacing: 2) {
