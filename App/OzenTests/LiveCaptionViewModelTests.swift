@@ -4493,4 +4493,23 @@ struct LiveCaptionViewModelModelLoadCrashTests {
         await viewModel.perform(.startCaptions)
         #expect(viewModel.modelLoadCrashOffer == nil)
     }
+
+    @Test("a model picked and put back before the card is answered doesn't bring the card back")
+    func switchingAwayAndBack() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.launch(pending: nil)
+        let offered = try #require(viewModel.modelLoadCrashOffer)
+        await viewModel.setWhisperModel(offered == "tiny" ? "base" : "tiny")
+        await viewModel.setWhisperModel(heavy)
+        #expect(viewModel.modelLoadCrashOffer == nil)
+    }
+
+    @Test("with another caption engine picked, the card for the phone's model is put away")
+    func anotherEngine() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.launch(pending: nil)
+        #expect(viewModel.modelLoadCrashOffer != nil)
+        await viewModel.setEngine(.appleSpeech)
+        #expect(viewModel.modelLoadCrashOffer == nil)
+    }
 }
