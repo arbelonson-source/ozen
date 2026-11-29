@@ -98,7 +98,9 @@ public final class LiveCaptionViewModel {
     /// away rather than "switching" back from the new pick.
     private var modelLoadCrash: (running: String, lighter: String)?
     public var modelLoadCrashOffer: String? {
-        guard let modelLoadCrash, modelLoadCrash.running == settings.whisperModelVariant else { return nil }
+        guard let modelLoadCrash, settings.engine == .whisperKit,
+              modelLoadCrash.running == settings.whisperModelVariant
+        else { return nil }
         return modelLoadCrash.lighter
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
@@ -1473,6 +1475,7 @@ public final class LiveCaptionViewModel {
 
     public func setWhisperModel(_ variant: String) async {
         guard settings.whisperModelVariant != variant else { return }
+        modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
            DeviceModelAdvisor.warns(about: DeviceModelAdvisor.fit(of: chosen, on: check)) {

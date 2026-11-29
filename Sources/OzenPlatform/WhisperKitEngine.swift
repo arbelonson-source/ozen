@@ -711,8 +711,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let acceptedSegments = pass.segments
             let text = pass.text
             let confidence = CaptionConfidence.whisperConfidence(of: acceptedSegments)
-            tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
-            if isFinal { tally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            if InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
+                tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
+                if isFinal { tally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            } else {
+                cpuTally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
+                if isFinal { cpuTally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            }
 
             // A final pass that comes back empty (the pad was silence and
             // the model changed its mind) must not erase what was shown --
