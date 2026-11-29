@@ -635,8 +635,9 @@ class OnDemandTranscriber:
     """The models, loaded only while a phone uses them (--unload-after).
 
     Loading takes several seconds and the phone waits 5 for "ready", so
-    the connection is answered at once and loading starts with the hello;
-    sound that arrives meanwhile waits in the session's buffer. After
+    the connection is answered at once and loading starts with a captions
+    hello (a check or a report sends no sound and loads nothing); sound
+    that arrives meanwhile waits in the session's buffer. After
     `unload_after` seconds with no phone connected and no pass running,
     the models leave the graphics card, so a computer that also runs
     other things only gives the card to Ozen while it captions. A load
@@ -1184,15 +1185,18 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     worker = None
     waiting = None
     session = None
+    purpose = str(hello.get("purpose", "captions"))[:20]
     try:
-        if on_demand:
+        # A check or a report sends no sound: loading for one would take
+        # the graphics card for a phone that only asked whether the
+        # computer is there. Sound that does come still loads the models.
+        if on_demand and purpose == "captions":
             transcriber.prepare()
         vocabulary = hello.get("vocabulary")
         session = Session(ws, transcriber, language,
                           clean_vocabulary(vocabulary),
                           live_interval, make_enhancer() if make_enhancer else None, beam)
         await ws.send(json.dumps({"type": "ready", "model": transcriber.name, "version": PROTOCOL_VERSION}))
-        purpose = str(hello.get("purpose", "captions"))[:20]
         client = str(hello.get("client", ""))[:80]
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())
