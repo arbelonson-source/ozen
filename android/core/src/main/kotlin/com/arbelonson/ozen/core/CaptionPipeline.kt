@@ -3740,6 +3740,7 @@ class CaptionPipeline(
 
         val token = UUID.randomUUID()
         retryToken = token
+        val keepUp = keepsUpForQuickRetry(failure, delaySeconds)
         logEvent(PipelineEvent.Kind.RetryScheduled(recovery.attempts, delaySeconds))
         retryTask = scope.launch {
             // Counted on a clock that goes on while the phone sleeps, with
@@ -3748,9 +3749,11 @@ class CaptionPipeline(
             // screen off a retry due in seconds came minutes late. It stays
             // up until the retry has started the engine too: let go when
             // the wait ended, the processor could sleep halfway through
-            // the connection or model load the retry begins.
+            // the connection or model load the retry begins. Once the
+            // outage has used up its time kept up, only the retry is
+            // (see `keepsUpForQuickRetry`).
             retryWait.whileDue {
-                retryWait.wait(delaySeconds.seconds)
+                retryWait.wait(delaySeconds.seconds, keepUp = keepUp)
                 if (!isActive || retryToken != token || phase !is PipelinePhase.Failed) return@launch
                 // Detach from this task before retrying: `retry` cancels any
                 // scheduled retry, and cancelling the task it's running on
@@ -3762,6 +3765,27 @@ class CaptionPipeline(
             }
         }
         listenForSoundsMeanwhile(failure)
+    }
+
+    /**
+     * Whether the processor stays up through the wait before a quick retry
+     * of [failure]. The quick retries (1, 3, 8 and 20 s) come again after
+     * every network return and every call's end, each time with the
+     * processor kept up: a connection dropping every few minutes kept the
+     * phone up half a minute each time, all through an outage whose ten
+     * minutes kept up were already spent. Their waits now count toward
+     * that time ([outageWaited], see [nextCheckWait]), and once it is
+     * spent the phone may sleep through them; the retry itself still runs
+     * kept up as soon as the phone is awake. A retry after a new
+     * connection still asks at once ([networkConditionsChanged]), and
+     * while someone watches the captions the screen keeps the phone up
+     * anyway. Only these quick retries count: a model download's are
+     * minutes apart for the download's own sake.
+     */
+    private fun keepsUpForQuickRetry(failure: PipelineFailure, delaySeconds: Double): Boolean {
+        if (watched || AutoRecoveryPolicy.schedule(failure) != AutoRecoveryPolicy.Schedule.Glitch) return true
+        outageWaited += delaySeconds
+        return outageWaited <= WaitingPace.KEPT_UP_SECONDS
     }
 
     /**
@@ -4255,11 +4279,12 @@ class CaptionPipeline(
      * changing would keep the phone up all day once more. Nor are they
      * given again when the wait itself starts over while captions stay
      * stopped (the network dropping and coming back, a call ending): what
-     * was spent is kept in [outageWaited].
+     * was spent is kept in [outageWaited], with the quick retries before
+     * each new wait (see [keepsUpForQuickRetry]).
      * Captions coming back end the wait; the next one starts afresh, as
      * does a stop or a Retry tap.
      */
-    /** The waits [nextCheckWait] has counted since captions last ran; see there. */
+    /** The waits [nextCheckWait] and [keepsUpForQuickRetry] have counted since captions last ran; see there. */
     private var outageWaited = 0.0
 
     private suspend fun nextCheckWait(pace: WaitingPace, seen: Long, asked: String) {
