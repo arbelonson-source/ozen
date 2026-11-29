@@ -90,6 +90,30 @@ public final class LiveCaptionViewModel {
     /// Siri request (or nothing at all) for the launch again, restarting
     /// captions paused by hand or ignoring "stop".
     @ObservationIgnored private var hasHandledLaunch = false
+    /// The lighter model offered because iOS ended the app last time while
+    /// it loaded the one in use, most likely for lack of memory. Captions
+    /// then wait for her choice instead of loading it again by themselves,
+    /// which would end the app again at every launch. Kept with the model
+    /// it was made for: with another one picked meanwhile, the card goes
+    /// away rather than "switching" back from the new pick. Held on disk
+    /// until it is answered: iOS may end the app while the card waits, and
+    /// the next launch would otherwise load that model again by itself.
+    private var modelLoadCrash: (running: String, lighter: String)? {
+        didSet {
+            if let modelLoadCrash {
+                modelLoadingMarker.hold(modelLoadCrash.running)
+            } else {
+                modelLoadingMarker.release()
+            }
+        }
+    }
+    public var modelLoadCrashOffer: String? {
+        guard let modelLoadCrash, settings.engine == .whisperKit,
+              modelLoadCrash.running == settings.whisperModelVariant
+        else { return nil }
+        return modelLoadCrash.lighter
+    }
+    @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -258,6 +282,11 @@ public final class LiveCaptionViewModel {
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
     public convenience init(settingsStore: SettingsStore) {
+        // Made here, on the main thread, so it reads whether the app
+        // started in the background (see InferencePlacementPlan).
+        let backgroundState = AppBackgroundState.shared
+        let loadingMarker = WhisperModelStore().loadingMarker
+        backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -267,7 +296,7 @@ public final class LiveCaptionViewModel {
             engineFactory: { settings in
                 switch settings.engine {
                 case .whisperKit:
-                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant, previewDemand: previewDemand)
+                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant, previewDemand: previewDemand, backgroundState: backgroundState)
                 case .appleSpeech:
                     return AppleSpeechEngine(allowServerFallback: settings.allowServerFallbackForAppleSpeech)
                 case .cloud:
@@ -320,7 +349,8 @@ public final class LiveCaptionViewModel {
             problemAudio: ProblemAudioStore(directory: support.appendingPathComponent("problem-audio", isDirectory: true)),
             listeningRecorder: ListeningRecords.makeRecorder(),
             awaySoundStore: UserDefaultsAwaySoundStore(),
-            previewDemand: previewDemand
+            previewDemand: previewDemand,
+            modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
     }
@@ -347,8 +377,10 @@ public final class LiveCaptionViewModel {
         problemAudio: ProblemAudioStore? = nil,
         listeningRecorder: ListeningRecorder? = nil,
         awaySoundStore: (any AwaySoundRecordStore)? = nil,
-        previewDemand: PreviewDemandBox = PreviewDemandBox()
+        previewDemand: PreviewDemandBox = PreviewDemandBox(),
+        modelLoadingMarker: ModelLoadingMarker = WhisperModelStore().loadingMarker
     ) {
+        self.modelLoadingMarker = modelLoadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
@@ -378,6 +410,12 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
+        // A check saved before the memory was kept would otherwise go on
+        // recommending a model a 3 GB iPad can't hold until it is redone.
+        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
+            settings.deviceModelCheck = filled
+            persist()
+        }
         refreshPreviewDemand()
         refreshSavingTrouble()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
@@ -1096,6 +1134,15 @@ public final class LiveCaptionViewModel {
     }
 
     public func launch(pending: AppAction?) async {
+        if let lighter = takeModelLoadCrash() {
+            modelLoadCrash = (settings.whisperModelVariant, lighter)
+            switch pending {
+            case .speak(let text): reportSpeak(speak(text))
+            case .showBigText: isShowingBigText = true
+            case .startCaptions, .stopCaptions, nil: break
+            }
+            return
+        }
         switch pending {
         case .stopCaptions:
             return
@@ -1138,6 +1185,7 @@ public final class LiveCaptionViewModel {
         switch action {
         case .startCaptions:
             captionsHeldForRecording = false
+            modelLoadCrash = nil
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
             // phone's own sentence. A phone that has gone quiet without
@@ -1168,7 +1216,23 @@ public final class LiveCaptionViewModel {
 
     // MARK: - Lifecycle
 
+    /// Read once per run, and only for a load of the model in use: a
+    /// recording transcribed with another model leaves its own note.
+    private func takeModelLoadCrash() -> String? {
+        let current = settings.whisperModelVariant
+        guard modelLoadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
+        let check = DeviceModelTable.check(measurement: DeviceModelAdvisor.timingToKeep(from: settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName))
+        return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
+    }
+
+    public func acceptModelLoadCrashOffer() async {
+        guard let lighter = modelLoadCrashOffer else { return }
+        await setWhisperModel(lighter)
+        await start()
+    }
+
     public func start() async {
+        modelLoadCrash = nil
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }
@@ -1427,6 +1491,7 @@ public final class LiveCaptionViewModel {
 
     public func setWhisperModel(_ variant: String) async {
         guard settings.whisperModelVariant != variant else { return }
+        modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
            DeviceModelAdvisor.warns(about: DeviceModelAdvisor.fit(of: chosen, on: check)) {

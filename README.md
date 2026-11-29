@@ -722,12 +722,16 @@ The full app (anything touching WhisperKit/Speech/AVFoundation/SwiftUI)
 only builds on iOS — `AVAudioSession` in particular doesn't exist on macOS
 at all, so this half is built and tested by CI
 (`.github/workflows/ci.yml`) against the iOS Simulator on GitHub's free
-macOS runners, not a plain macOS build. To build it yourself on a Mac:
+macOS runners, not a plain macOS build. CI and every release build use
+Xcode 27.1. An older Xcode can still build the app, but without the iPhone
+Duo layout: an opened iPhone Duo then shows Ozen as a window in the middle
+of the screen. To build it yourself on a Mac with Xcode 27.1:
 
 ```bash
 brew install xcodegen
 xcodegen generate
-xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=iPhone 16" test
+xcrun simctl list devices available   # pick an iPhone simulator's name
+xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=<that name>" test
 ```
 
 The Android app needs Java 21 and the Android SDK, plus the NDK for

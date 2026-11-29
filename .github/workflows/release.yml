@@ -123,6 +123,7 @@ jobs:
             find build/Build/Products -maxdepth 2 >&2 || true
             exit 1
           fi
+          bash scripts/check-bundled-models.sh "$APP_PATH"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r -q Ozen.ipa Payload
