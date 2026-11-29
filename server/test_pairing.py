@@ -87,6 +87,44 @@ class TailscaleAddress(unittest.TestCase):
         with mock.patch("subprocess.run", answers(FUNNEL_ON.replace("127.0.0.1", "localhost"))):
             self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
 
+    def test_a_funnel_to_a_server_on_another_port_counts_for_that_port(self):
+        funnel = FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(port=9000), "wss://desktop.tail0example.ts.net")
+            self.assertIsNone(pairing.tailscale_address())
+
+    def test_a_funnel_that_reaches_ozen_only_on_a_path_gives_no_address(self):
+        for mount in ("/ozen", "/ozen/"):
+            with mock.patch("subprocess.run", answers(FUNNEL_ON.replace("|-- / proxy", f"|-- {mount} proxy"))):
+                self.assertIsNone(pairing.tailscale_address(), mount)
+
+    def test_the_root_of_a_funnel_with_other_paths_still_counts(self):
+        funnel = FUNNEL_ON.replace("|-- / proxy http://127.0.0.1:8765",
+                                   "|-- /      proxy http://127.0.0.1:8765\n|-- /files path /srv/files")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
+
+    def test_a_public_port_to_another_service_and_a_tailnet_only_port_to_ozen_gives_no_address(self):
+        funnel = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n\n"
+                  "https://desktop.tail0example.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertIsNone(pairing.tailscale_address())
+
+    def test_the_address_is_the_public_port_that_reaches_ozen(self):
+        funnel = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n\n"
+                  "https://desktop.tail0example.ts.net:8443 (Funnel on)\n|-- / proxy http://127.0.0.1:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net:8443")
+
+    def test_a_tcp_funnel_that_ends_the_encryption_and_reaches_ozen_counts(self):
+        funnel = ("|-- tcp://desktop.tail0example.ts.net:443 (TLS terminated, Funnel on)\n"
+                  "|-- tcp://100.64.0.7:443\n|--> tcp://localhost:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
+        for passed_on in (funnel.replace("TLS terminated", "TLS over TCP"), funnel.replace("Funnel on", "tailnet only")):
+            with mock.patch("subprocess.run", answers(passed_on)):
+                self.assertIsNone(pairing.tailscale_address(), passed_on)
+
     def test_no_tailscale_anywhere_gives_no_address(self):
         def run(command, **_):
             raise FileNotFoundError(command[0])
@@ -197,6 +235,19 @@ class PairingPage(unittest.TestCase):
             with mock.patch("sys.argv", argv), mock.patch("sys.stdout", io.StringIO()):
                 runpy.run_path(pairing.__file__, run_name="__main__")
             self.assertTrue(os.path.exists(out))
+
+    def test_the_page_carries_the_funnel_to_the_servers_own_port(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = os.path.join(folder, "pairing-code")
+            with open(code, "w", encoding="utf-8") as f:
+                f.write("example-code-123\n")
+            out = os.path.join(folder, "pairing.html")
+            argv = ["pairing.py", "--port", "9000", "--code-file", code, "--out", out, "--no-open", "--cert-dir", folder]
+            printed = io.StringIO()
+            funnel = answers(FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000"))
+            with mock.patch("sys.argv", argv), mock.patch("sys.stdout", printed), mock.patch("subprocess.run", funnel):
+                pairing.main()
+            self.assertIn(urllib.parse.quote("wss://desktop.tail0example.ts.net", safe=""), printed.getvalue())
 
     def test_a_page_whose_permissions_cannot_be_changed_is_still_made(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch("os.chmod", side_effect=PermissionError("locked")):

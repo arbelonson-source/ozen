@@ -223,8 +223,9 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
   `wss://<computer>.<tailnet>.ts.net` in the phone. The
   `https://<computer>.<tailnet>.ts.net` that the funnel command prints works
   too; the app turns it into `wss://`. Or run `python pairing.py` again:
-  while a Funnel reaches port 8765 the QR code carries that address, and
-  otherwise the home Wi-Fi one. Only someone with the pairing code
+  while a Funnel reaches port 8765 at its root (or a server started with
+  `--port`, given to `pairing.py` the same way) the QR code carries that
+  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
   an hour.
 

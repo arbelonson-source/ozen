@@ -1,6 +1,7 @@
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -70,6 +71,30 @@ class Certificate(unittest.TestCase):
             self.assertTrue(lan_tls.belongs_to(cert, made))
             self.assertNotEqual(read(cert), old)
             self.assertIsNotNone(lan_tls.server_context(folder))
+
+    def test_two_starts_mending_a_damaged_key_together_agree_on_one_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert, key = lan_tls.ensure_certificate(folder)
+            open(key, "w").close()
+            real_remove = os.remove
+            pairing_page = {}
+
+            def mend_and_pin():
+                pairing_page["pin"] = lan_tls.certificate_pin(lan_tls.ensure_certificate(folder)[0])
+
+            def the_pairing_page_mends_it_meanwhile(path):
+                if path == key and "start" not in pairing_page:
+                    pairing_page["start"] = threading.Thread(target=mend_and_pin)
+                    pairing_page["start"].start()
+                    pairing_page["start"].join(timeout=1)
+                real_remove(path)
+
+            with self.assertLogs("ozen", "WARNING"), mock.patch("os.remove", the_pairing_page_mends_it_meanwhile):
+                lan_tls.ensure_certificate(folder)
+            pairing_page["start"].join()
+            self.assertEqual(pairing_page["pin"], lan_tls.certificate_pin(cert))
+            self.assertTrue(lan_tls.belongs_to(cert, lan_tls.read_key(key)))
+            self.assertEqual(sorted(os.listdir(folder)), ["lan-cert.pem", "lan-key.pem"])
 
     def test_a_damaged_certificate_is_made_again_for_the_key_that_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -30,7 +30,9 @@ PRIVATE_NETWORKS = ["10.0.0.0/8", "127.0.0.0/8", "192.168.0.0/16", "172.16.0.0/1
 
 
 SERVER_PORT = 8765
-FUNNEL_TO_OZEN = re.compile(rf"(127\.0\.0\.1|localhost):{SERVER_PORT}(?!\d)")
+FUNNEL_HEADER = re.compile(r"^(?:\|-- )?(https|tcp)://([^\s/:]+)(?::(\d+))? \(([^)]*)\)$")
+WEB_ROOT = re.compile(r"^\|-- / +proxy (?:http://)?(?:127\.0\.0\.1|localhost):(\d+)/?$")
+TCP_TARGET = re.compile(r"^\|--> tcp://(?:127\.0\.0\.1|localhost):(\d+)$")
 
 
 def ask(exe, *arguments):
@@ -38,26 +40,55 @@ def ask(exe, *arguments):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
 
 
-def funnel_reaches_ozen(exe):
+def funnel_blocks(status):
+    """Each address Tailscale serves, with what it says of it and the lines
+    under it: a marker or a target found anywhere in the status let a
+    public port to another program, a tailnet-only port to Ozen, or Ozen
+    on a path the QR code leaves out pass as a Funnel to Ozen."""
+    blocks = []
+    for line in status.splitlines():
+        line = line.strip()
+        header = FUNNEL_HEADER.match(line)
+        if header:
+            blocks.append((header.groups(), []))
+        elif blocks and line.startswith("|--"):
+            blocks[-1][1].append(line)
+    return blocks
+
+
+def funnel_address(status, name, port=SERVER_PORT):
+    """The public address that reaches the server's port: a web Funnel with
+    Ozen at its root, or a TCP Funnel that ends the encryption on the way
+    (one that passes it on reaches a port that doesn't speak it)."""
+    for (scheme, host, public_port, said), lines in funnel_blocks(status):
+        if host.lower() != name.lower():
+            continue
+        if scheme == "https":
+            reaches = said == "Funnel on" and any(int(m.group(1)) == port for m in map(WEB_ROOT.match, lines) if m)
+        else:
+            reaches = said == "TLS terminated, Funnel on" and any(
+                int(m.group(1)) == port for m in map(TCP_TARGET.match, lines) if m)
+        if reaches:
+            return f"wss://{host}" if public_port in (None, "443") else f"wss://{host}:{public_port}"
+    return None
+
+
+def tailscale_address(port=SERVER_PORT):
     """The Tailscale name answers only through a Funnel to the server's port,
     as the Windows setup checks: with Tailscale merely signed in, the QR code
     carried a name nothing answered on, and the phone couldn't connect even
     at home."""
-    try:
-        status = ask(exe, "funnel", "status")
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return "(Funnel on)" in status and bool(FUNNEL_TO_OZEN.search(status))
-
-
-def tailscale_address():
     for exe in TAILSCALE_PATHS:
         try:
             name = json.loads(ask(exe, "status", "--json"))["Self"]["DNSName"].rstrip(".")
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             continue
         if name:
-            return f"wss://{name}" if funnel_reaches_ozen(exe) else None
+            try:
+                status = ask(exe, "funnel", "status")
+            except (OSError, subprocess.SubprocessError):
+                return None
+            return funnel_address(status, name, port)
     return None
 
 
@@ -126,13 +157,14 @@ def main():
     p.add_argument("--lan", action="store_true", help="use this computer's address on the home network")
     p.add_argument("--cert-dir", default=DEFAULT_CERT_DIR, help="the server's --cert-dir, where lan-cert.pem is kept")
     p.add_argument("--tls-port", type=int, default=TLS_PORT, help="the server's --tls-port; 0 when it is off")
+    p.add_argument("--port", type=int, default=SERVER_PORT, help="the server's --port, which a Tailscale Funnel reaches")
     args = p.parse_args()
 
-    address = args.address or (lan_address() if args.lan else tailscale_address())
+    address = args.address or (lan_address() if args.lan else tailscale_address(args.port))
     if not address and not args.lan:
         address = lan_address()
         if address:
-            print(f"No Tailscale Funnel reaches port {SERVER_PORT} (tailscale funnel --bg {SERVER_PORT}); this QR code works on "
+            print(f"No Tailscale Funnel reaches port {args.port} (tailscale funnel --bg {args.port}); this QR code works on "
                   "the home Wi-Fi only.", file=sys.stderr)
     if not address:
         sys.exit("Couldn't work out this computer's address; pass --address wss://... or --address 192.168.1.20")

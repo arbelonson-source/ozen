@@ -217,7 +217,7 @@ public final class CaptionPipeline {
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
-    private var lastFinalHeard: (position: Int, text: String)?
+    private var lastFinalHeard: (position: Int, text: String, endedAt: Int)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
     private var replayDedupe: [String] = []
@@ -235,6 +235,7 @@ public final class CaptionPipeline {
     private struct ReplayFrom {
         let begin: Int
         let dedupe: [String]
+        let dedupeEndedAt: Int?
         let firstHeard: [UUID: Int]
     }
     private var pendingReplayFrom: ReplayFrom?
@@ -751,6 +752,11 @@ public final class CaptionPipeline {
         // its stream for the model instead of being lost.
         let earlySource = isCoveringForCloud ? try? audio.startCapture() : nil
         earlyCaptureRun = earlySource == nil ? nil : run
+        // Kept as it arrives, not once the model is ready: a model that
+        // then failed to load took what was said meanwhile with it, and the
+        // home computer that took over never heard it.
+        let earlyFan = earlySource.map { audioFanOut($0, run: run) }
+        if let earlyFan { fanOut = earlyFan }
         let loadsModelOnPhone = settings.engine == .whisperKit
         if loadsModelOnPhone {
             isPreparingEngine = true
@@ -782,7 +788,7 @@ public final class CaptionPipeline {
             preparationWaiters = [:]
             waiting.forEach { $0.resume() }
         }
-        guard runID == run else { return }
+        guard runID == run else { return abandon(earlyFan) }
         if case .unavailable(var why) = availability {
             // Refused because the only connection left is cellular: the
             // same wait for Wi-Fi as before a download, with its "download
@@ -794,7 +800,7 @@ public final class CaptionPipeline {
             // downloads switched on meanwhile, is no reason to wait.
             if why.kind == .modelDownloadFailed {
                 let megabytes = await engine.pendingDownloadMegabytes()
-                guard runID == run else { return }
+                guard runID == run else { return abandon(earlyFan) }
                 let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
                     why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes, modelWasRemoved: why.modelWasRemoved)
@@ -804,31 +810,21 @@ public final class CaptionPipeline {
             return
         }
         await engine.setVocabulary(primedVocabulary(userVocabulary: settings.vocabulary))
-        guard runID == run else { return }
+        guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
         currentEngine = engine
 
         phase = .startingAudio
-        let source: AsyncStream<[Float]>
-        if let earlySource {
-            source = earlySource
+        let fan: AudioFanOut
+        if let earlyFan {
+            fan = earlyFan
         } else {
             do {
-                source = try audio.startCapture()
+                fan = audioFanOut(try audio.startCapture(), run: run)
             } catch {
                 fail(.audioSessionFailed, detail: String(describing: error))
                 return
             }
-        }
-
-        let fan = AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.runID == run else { return }
-                self.stats.glitchedAudioChunks += 1
-            }
-        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
-            counter.increment()
-            recentAudio.append(chunk, writer: writer)
         }
         fanOut = fan
         unheardReplayFrom = nil
@@ -933,6 +929,24 @@ public final class CaptionPipeline {
                 self.checkAudioIsArriving(elapsedTicks: ticks)
             }
         }
+    }
+
+    private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
+        AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.runID == run else { return }
+                self.stats.glitchedAudioChunks += 1
+            }
+        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
+            counter.increment()
+            recentAudio.append(chunk, writer: writer)
+        }
+    }
+
+    /// A start overtaken while its model loaded stops keeping the audio
+    /// it began early; the capture itself is the newer start's.
+    private func abandon(_ earlyFan: AudioFanOut?) {
+        earlyFan?.cancel()
     }
 
     public func stop() {
@@ -2207,7 +2221,7 @@ public final class CaptionPipeline {
             let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
             utteranceFirstHeard[incoming.utteranceID] = incoming.isFinal ? nil : heardAt
             if incoming.isFinal, !cleaned.isEmpty {
-                lastFinalHeard = (heardAt, cleaned)
+                lastFinalHeard = (heardAt, cleaned, recentAudio.totalAppended)
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
@@ -2820,6 +2834,9 @@ public final class CaptionPipeline {
         }
         pendingReplay = tail
         let windowStart = tailEnd - tail.count
+        // A line that ended before the replay begins isn't in it: its words
+        // at the start of a new line are the new line's own.
+        if let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
         let slack = windowStart > begin ? Int(Self.replayMarginSeconds * rate) : 0
         let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
         pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
@@ -2832,7 +2849,7 @@ public final class CaptionPipeline {
             begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
             dedupe = Self.comparableWords(heard.text)
         }
-        return ReplayFrom(begin: begin, dedupe: dedupe, firstHeard: utteranceFirstHeard)
+        return ReplayFrom(begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, firstHeard: utteranceFirstHeard)
     }
 
     /// The lines the engine that failed never finished were kept, cut off,

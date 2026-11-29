@@ -17,6 +17,30 @@ KEY_FILE = "lan-key.pem"
 VALID_DAYS = 20 * 365
 log = logging.getLogger("ozen")
 
+try:
+    import fcntl
+
+    def hold(handle):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+    def let_go(handle):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+except ImportError:
+    import msvcrt
+
+    def hold(handle):
+        handle.seek(0)
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError:
+                continue
+
+    def let_go(handle):
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
 
 def write_private(path, text):
     with open(path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
@@ -70,7 +94,37 @@ def read_key(path):
         return serialization.load_pem_private_key(f.read(), password=None)
 
 
+@contextlib.contextmanager
+def one_at_a_time(folder):
+    """The server and the pairing page mend a damaged pair one after the
+    other: both read the damaged key, one published a new pair, and the
+    other then deleted that key and made its own, so the QR code carried a
+    pin the running server didn't serve. The lock is kept outside the
+    folder, which holds only the pair, and released with the process; a
+    lock that can't be made (no temporary folder) is done without, as
+    before."""
+    place = hashlib.sha256(os.path.normcase(os.path.realpath(folder)).encode("utf-8")).hexdigest()[:16]
+    try:
+        handle = open(os.path.join(tempfile.gettempdir(), f"ozen-lan-{place}.lock"), "a+b")
+    except OSError:
+        handle = None
+    try:
+        if handle:
+            hold(handle)
+        yield
+    finally:
+        if handle:
+            with contextlib.suppress(OSError):
+                let_go(handle)
+            handle.close()
+
+
 def ensure_certificate(folder):
+    with one_at_a_time(folder):
+        return make_or_mend(folder)
+
+
+def make_or_mend(folder):
     cert_path = os.path.join(folder, CERTIFICATE_FILE)
     key_path = os.path.join(folder, KEY_FILE)
     if os.path.exists(key_path):
