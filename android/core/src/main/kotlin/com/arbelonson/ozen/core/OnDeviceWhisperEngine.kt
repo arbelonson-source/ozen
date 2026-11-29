@@ -335,7 +335,9 @@ class OnDeviceWhisperEngine(
         val pipe = synchronized(lock) { passes } ?: throw NotPrepared()
         val specialTokenBegin = pipe.specialTokenBegin
 
-        val intake = AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt())
+        // Made where the model runs too: its buffer holds 30 s of audio,
+        // about 1.9 MB to clear at every start of captions.
+        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt()) }
         coroutineScope {
             // Taken in where the model runs, not on the collector's thread:
             // the app collects the captions on its main thread, and the voice

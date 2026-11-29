@@ -11,7 +11,9 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -21,6 +23,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -272,7 +275,7 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `a computer address is saved trimmed and restarts captions only while the home computer is the engine`() {
+    fun `a computer address is saved trimmed and restarts captions only while the home computer is the engine`() = runBlocking<Unit> {
         engineSettings.saveHomeComputerAddress("  ws://192.168.1.20:8765 ")
         assertEquals("ws://192.168.1.20:8765", saved().homeServerAddress)
         assertEquals(0, restarts)
@@ -285,7 +288,33 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `saving an address says whether it reached the disk, and an unchanged address counts as saved`() {
+    fun `saving an address with its own button writes the settings off the thread that pressed it`() {
+        val store = SettingsStore(settingsFile)
+        val writtenOn = ConcurrentHashMap.newKeySet<String>()
+        val holder = SettingsHolder(store) { saving ->
+            writtenOn += Thread.currentThread().name
+            store.saveTakingUp(saving)
+        }
+        val disk = Executors.newSingleThreadExecutor { Thread(it, "settings-disk") }.asCoroutineDispatcher()
+        val screen = Executors.newSingleThreadExecutor { Thread(it, "settings-screen") }.asCoroutineDispatcher()
+        val onScreen = EngineSettings(holder, keys, codes, checkHomeComputer = { HomeServerCheck.Connected(12) }, scope = scope, io = disk) { restarts += 1 }
+        val written = try {
+            runBlocking(screen) {
+                holder.change { it.engine = TranscriptionEngineKind.HomeServer }
+                onScreen.saveHomeComputerAddress("wss://pc.example.net")
+            }
+        } finally {
+            disk.close()
+            screen.close()
+        }
+        assertTrue(written)
+        assertEquals("wss://pc.example.net", saved().homeServerAddress)
+        assertEquals(1, restarts)
+        assertTrue(writtenOn.none { it.startsWith("settings-screen") }, "the settings were written on the screen's thread: $writtenOn")
+    }
+
+    @Test
+    fun `saving an address says whether it reached the disk, and an unchanged address counts as saved`() = runBlocking<Unit> {
         assertTrue(engineSettings.saveHomeComputerAddress("wss://pc.example.net"))
         assertTrue(engineSettings.saveHomeComputerAddress(" wss://pc.example.net "))
         assertTrue(settingsFile.delete())
@@ -301,7 +330,7 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `an address that reached the disk is reported saved even when another change fails to save before Settings looks`() {
+    fun `an address that reached the disk is reported saved even when another change fails to save before Settings looks`() = runBlocking<Unit> {
         breakTheDisk()
         settings.change {}
         settings.waitForWrites()
@@ -325,7 +354,7 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `an address whose own save failed counts as saved once the next change carries it to the disk before Settings looks`() {
+    fun `an address whose own save failed counts as saved once the next change carries it to the disk before Settings looks`() = runBlocking<Unit> {
         var onDisk: String? = null
         val other = CoroutineScope(Dispatchers.Unconfined).launch {
             settings.saveFailed.first { it }
@@ -355,7 +384,7 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `a typed address clears the certificate pin that came with a pairing, saving the same address again keeps it`() {
+    fun `a typed address clears the certificate pin that came with a pairing, saving the same address again keeps it`() = runBlocking<Unit> {
         val pin = "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk"
         settings.change {
             it.homeServerAddress = "wss://192.168.1.20:8766"
@@ -422,7 +451,7 @@ class EngineSettingsTest {
     }
 
     @Test
-    fun `test connection is offered once there is a code and an address that could connect, saved or typed`() {
+    fun `test connection is offered once there is a code and an address that could connect, saved or typed`() = runBlocking<Unit> {
         assertFalse(engineSettings.canTestConnection(addressDraft = "ws://192.168.1.20:8765", codeDraft = " ", codeSaved = false))
         assertTrue(engineSettings.canTestConnection(addressDraft = "ws://192.168.1.20:8765", codeDraft = "code-typed", codeSaved = false))
         assertTrue(engineSettings.canTestConnection(addressDraft = "ws://192.168.1.20:8765", codeDraft = "", codeSaved = true))

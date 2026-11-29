@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import com.arbelonson.ozen.core.LockScreenCaptionContent
+import com.arbelonson.ozen.core.LockScreenCaptionLine
 import com.arbelonson.ozen.core.LockScreenCaptions
 import com.arbelonson.ozen.core.LockScreenTextSize
 import com.arbelonson.ozen.core.LockScreenUpdateThrottle
@@ -134,7 +135,7 @@ class ListeningService : Service() {
         val display = current.display
         val textSize = LockScreenTextSize.of(display.fontSize)
         val status = screen.status.title.takeUnless { screen.captionsRunning }
-        return LockScreenCaptions.content(status, now = secondsNow(), textSize) { CaptionState.lockScreenLines(it, textSize, display.showSpeakerNames, current.languageCode) }
+        return LockScreenCaptions.content(status, now = secondsNow(), textSize) { lockScreenLines(it, textSize, display.showSpeakerNames, current.languageCode) }
             .copy(status = screen.status.title)
     }
 
@@ -199,7 +200,17 @@ class ListeningService : Service() {
         // screen, nobody sees them: only a new status is drawn, and the lines
         // aren't worked out at every word to find that out.
         val seen = public && !captions.listeningNoticeCovered.value
-        val looked = if (seen) content() else LockScreenCaptionContent(lines = emptyList(), status = screen.status.title)
+        val status = LockScreenCaptionContent(lines = emptyList(), status = screen.status.title)
+        // With the phone locked, new lines go at most once a second and only
+        // a new status goes at once, which the status alone tells: the post
+        // the wait ends with works out the newest lines, not every word.
+        if (seen && public == drawnPublic) {
+            throttle.linesWait(status, secondsNow())?.let { seconds ->
+                refreshAfter(seconds)
+                return
+            }
+        }
+        val looked = if (seen) content() else status
         val decision = if (public != drawnPublic) LockScreenUpdateThrottle.Decision.Send else throttle.decide(looked, secondsNow(), linesShown = seen)
         when (decision) {
             LockScreenUpdateThrottle.Decision.NothingNew -> Unit
@@ -208,13 +219,16 @@ class ListeningService : Service() {
                 manager.notify(NOTIFICATION_ID, notice(content, public))
                 drawn(content, public)
             }
-            is LockScreenUpdateThrottle.Decision.Wait -> if (flush == null) {
-                flush = scope.launch {
-                    delay((decision.seconds * 1_000).toLong())
-                    flush = null
-                    refresh()
-                }
-            }
+            is LockScreenUpdateThrottle.Decision.Wait -> refreshAfter(decision.seconds)
+        }
+    }
+
+    private fun refreshAfter(seconds: Double) {
+        if (flush != null) return
+        flush = scope.launch {
+            delay((seconds * 1_000).toLong())
+            flush = null
+            refresh()
         }
     }
 
@@ -251,6 +265,9 @@ class ListeningService : Service() {
         /** Its notification is up with the captions on the lock screen, for the diagnostics report. */
         @Volatile var showingOnLockScreen = false
             private set
+
+        /** The newest lines for the lock screen; a seam for tests, to count how often they are worked out. */
+        internal var lockScreenLines: (Int, LockScreenTextSize, Boolean, String) -> List<LockScreenCaptionLine> = CaptionState::lockScreenLines
 
         /** Whether this notification, and with it the lock screen's captions, can be seen; a seam for tests. */
         var shown: (Context) -> Boolean = { context ->

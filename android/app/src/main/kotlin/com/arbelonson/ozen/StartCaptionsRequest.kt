@@ -10,10 +10,14 @@ import androidx.core.graphics.drawable.IconCompat
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 object StartCaptionsRequest {
     const val ACTION = "com.arbelonson.ozen.action.START_CAPTIONS"
     const val SHORTCUT_ID = "start-captions"
+
+    internal var shortcutWork: Executor = Executors.newSingleThreadExecutor { Thread(it, "ozen-shortcut").apply { isDaemon = true } }
 
     fun launchIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -38,7 +42,8 @@ object StartCaptionsRequest {
             .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
             .setIntent(Intent(context, MainActivity::class.java).setAction(ACTION))
             .build()
-        ShortcutManagerCompat.setDynamicShortcuts(context, listOf(shortcut))
+        val app = context.applicationContext
+        shortcutWork.execute { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) } }
     }
 
     fun shouldStart(

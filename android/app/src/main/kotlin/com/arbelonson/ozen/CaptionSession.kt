@@ -1103,11 +1103,11 @@ class CaptionSession(
      * alerts, and a dark screen says nothing of it. Android has no word of
      * a call that ended without giving the microphone back.
      */
-    private fun checkCaptionsStillRunning() {
+    private fun checkCaptionsStillRunning(cause: StoppedCaptionsNotice.Cause? = stoppedCause()) {
         // Asked only when the answer counts: at every word it was a call into
         // the system on Android 8 to 10, for a refused restart that is rare.
         val microphone = restartRefused && appIsActive && microphoneGranted()
-        stoppedCaptions.update(stoppedCause(), ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphone), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
+        stoppedCaptions.update(cause, ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphone), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
     }
 
     private fun applyNoticeUpdate(update: StoppedCaptionsNotice.Update) {
@@ -1242,10 +1242,14 @@ class CaptionSession(
     }
 
     private fun publish() {
+        // Worked out once for the record and the notice: during an
+        // interruption it asks the system for the phone's audio mode, and
+        // this runs at every word.
+        val stopped = stoppedCause()
         // Kept through whatever comes back by itself (a retry, waiting for
         // Wi-Fi), ended by what the stopped-captions notice reports.
-        listeningRecord.phaseChanged(pipeline.phase, stopped = stoppedCause(), soundsOnly = pipeline.soundsOnlyShown)
-        checkCaptionsStillRunning()
+        listeningRecord.phaseChanged(pipeline.phase, stopped = stopped, soundsOnly = pipeline.soundsOnlyShown)
+        checkCaptionsStillRunning(stopped)
         NightStartCheck.latch.nightStart(NightStartCheck.isNightStart(pipeline.soundsOnlyShown, recordingHandover.pausedHere))
         val transcribing = pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings()
         askBuiltInLanguagesWhenWaiting()

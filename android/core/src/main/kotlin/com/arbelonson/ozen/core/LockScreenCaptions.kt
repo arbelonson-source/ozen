@@ -262,6 +262,19 @@ class LockScreenUpdateThrottle(var minimumInterval: Double = BACKGROUND_INTERVAL
         return if (elapsed >= minimumInterval) Decision.Send else Decision.Wait(minimumInterval - elapsed)
     }
 
+    /**
+     * How long new lines would have to wait, told from [status] alone so
+     * the lines need not be worked out to find out: null when they are to
+     * be looked at now (nothing sent yet, the interval over, the clock gone
+     * back, or a new status or language, which goes at once).
+     */
+    fun linesWait(status: LockScreenCaptionContent, now: Double): Double? {
+        val at = lastSentAt ?: return null
+        val last = lastSent ?: return null
+        if (now < at || onScreen(status, linesShown = false) != onScreen(last, linesShown = false)) return null
+        return (minimumInterval - (now - at)).takeIf { it > 0 }
+    }
+
     fun sent(content: LockScreenCaptionContent, at: Double, linesShown: Boolean = true) {
         lastSent = onScreen(content, linesShown)
         lastSentAt = at
