@@ -1332,7 +1332,9 @@ async def listen_encrypted(args, connection, servers):
         await servers.enter_async_context(
             websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22, ping_interval=10,
                              ping_timeout=20))
-    except (ImportError, OSError) as error:
+    except Exception as error:
+        # Whatever stops the encrypted port (a missing library, a port taken,
+        # certificate files that can't be read) must not stop the plain one.
         message = link_status.record(args.cert_dir, error, args.tls_port)
         log.error("%s The plain port still works.", message)
         return
