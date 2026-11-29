@@ -2222,7 +2222,7 @@ class OnDemand(unittest.TestCase):
             return LoadedGPU()
 
         models = self.models(load=slow_load)
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"}, [json.dumps({"type": "end"})])
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"}, [json.dumps({"type": "end"})])
 
         async def connect():
             await asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5)
@@ -2237,6 +2237,17 @@ class OnDemand(unittest.TestCase):
         self.assertEqual(json.loads(ws.sent[0])["model"], "turbo")
         self.assertEqual(loaded, [1])
         self.assertEqual(models.connections, 0)
+
+    def test_a_phone_that_only_checks_or_sends_a_report_leaves_the_card_alone(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+            self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION})
+            self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
+        self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
 
     def test_the_stand_in_offers_everything_a_session_reads_from_the_models(self):
         with open(S.__file__, encoding="utf-8") as f:
@@ -2640,7 +2651,7 @@ class HandshakeLeaks(unittest.TestCase):
             return LoadedGPU()
 
         models = S.OnDemandTranscriber(slow, "turbo", 5, 600, clock=lambda: clock[0])
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"},
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"},
                          [json.dumps({"type": "end"})])
 
         async def scenario():

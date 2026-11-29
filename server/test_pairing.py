@@ -257,6 +257,41 @@ class PairingPage(unittest.TestCase):
             self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
 
 
+class FunnelCheck(unittest.TestCase):
+    """The Windows setup asks pairing.py whether a Funnel reaches the
+    server, so it offers the away-from-home address only when the QR code
+    would carry one."""
+
+    def check(self, funnel, *extra):
+        with mock.patch("sys.argv", ["pairing.py", "--funnel-check", *extra]), \
+                mock.patch("subprocess.run", answers(funnel)), self.assertRaises(SystemExit) as done:
+            pairing.main()
+        return done.exception.code
+
+    def test_it_succeeds_only_when_the_qr_code_would_carry_the_funnel(self):
+        self.assertIn(self.check(FUNNEL_ON), (0, None))
+        loose = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n"
+                 "https://desktop.tail0example.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n")
+        for funnel in (loose, FUNNEL_ON.replace("|-- / proxy", "|-- /ozen proxy"), "No serve config\n"):
+            self.assertEqual(self.check(funnel), 1, funnel)
+
+    def test_it_asks_about_the_servers_own_port(self):
+        funnel = FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000")
+        self.assertEqual(self.check(funnel), 1)
+        self.assertIn(self.check(funnel, "--port", "9000"), (0, None))
+
+    def test_the_windows_setup_asks_pairing_py_about_the_port_it_funnels(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(pairing.__file__)), "setup-windows.ps1"),
+                  encoding="utf-8") as f:
+            setup = f.read()
+        body = re.search(r"function FunnelIsOn \{(.*?)\n\}", setup, re.S).group(1)
+        self.assertIn("'pairing.py') --funnel-check --port $ServerPort", body)
+        self.assertNotIn("funnel status", body)
+        self.assertIn("RunTailscale @('funnel', '--bg', \"$ServerPort\")", setup)
+        self.assertIn("$ServerPort = 8765", setup)
+        self.assertEqual(pairing.SERVER_PORT, 8765)
+
+
 class PairingLink(unittest.TestCase):
     def test_the_link_is_one_the_phones_pairing_rule_accepts_with_this_address_and_code(self):
         here = os.path.dirname(os.path.abspath(__file__))

@@ -103,6 +103,7 @@ if (-not (Test-Path $python)) {
 }
 
 $venvPython = Join-Path $Dir 'venv\Scripts\python.exe'
+$ServerPort = 8765
 if (-not (Test-Path $venvPython)) { & $python -m venv (Join-Path $Dir 'venv') }
 & $venvPython -m pip install --quiet --upgrade pip
 & $venvPython -m pip install --quiet -r (Join-Path $here 'requirements.txt') nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
@@ -141,7 +142,7 @@ $run = @(
 # On the home Wi-Fi the phone connects straight to this computer, which
 # Windows' firewall blocks unless it's let in (home networks only).
 if (-not (Get-NetFirewallRule -DisplayName 'Ozen server' -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName 'Ozen server' -Direction Inbound -Protocol TCP -LocalPort 8765 -Profile Private -Action Allow | Out-Null
+    New-NetFirewallRule -DisplayName 'Ozen server' -Direction Inbound -Protocol TCP -LocalPort $ServerPort -Profile Private -Action Allow | Out-Null
 }
 # The encrypted home link (lan_tls.py) listens on its own port.
 if (-not (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorAction SilentlyContinue)) {
@@ -235,9 +236,12 @@ function RunTailscale([string[]]$arguments) {
     if (-not $proc.HasExited) { $proc.Kill() }
 }
 
+# Only a Funnel the pairing page would put in the QR code counts: one
+# with Ozen at the root of its public address, not another program's
+# public port or a tailnet-only one that happens to reach Ozen.
 function FunnelIsOn {
-    $status = (& $tailscale funnel status 2>$null) -join "`n"
-    $status -match '\(Funnel on\)' -and $status -match '127\.0\.0\.1:8765'
+    & $venvPython (Join-Path $Dir 'pairing.py') --funnel-check --port $ServerPort | Out-Null
+    $LASTEXITCODE -eq 0
 }
 if (Test-Path $tailscale) { $awayReady = FunnelIsOn }
 if (-not $awayReady -and (Ask ("Should the phone also get captions from this computer away from home (at the doctor, on a visit)?`n`n" +
@@ -254,7 +258,7 @@ if (-not $awayReady -and (Ask ("Should the phone also get captions from this com
             Tell "Next, a browser window opens to sign in to Tailscale. Come back here when it says you are connected."
             RunTailscale @('up')
             Tell ("If the browser now asks to turn on 'Funnel' for this computer, allow it: that is what lets the phone reach it from outside.")
-            RunTailscale @('funnel', '--bg', '8765')
+            RunTailscale @('funnel', '--bg', "$ServerPort")
             $awayReady = FunnelIsOn
         }
     } catch {

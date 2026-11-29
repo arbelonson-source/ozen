@@ -131,7 +131,7 @@ a computer that also runs games or other models, `--unload-after 15` loads
 them only when a phone connects and frees the card after 15 minutes with no
 phone connected. The phone hears back at once, and the first words come a
 few seconds late while the models load. Testing the connection from the
-phone starts the loading too. If the card is too full to load them even in
+phone or sending it a report loads nothing. If the card is too full to load them even in
 `int8_float16`, that phone uses its own model for the session, and the next
 one tries again.
 
