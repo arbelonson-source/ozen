@@ -27,6 +27,7 @@ private suspend fun TestScope.waitingFor(
     retryWait: RetryWait,
     network: NetworkMonitoring? = null,
     watched: Boolean = false,
+    recovery: AutoRecoveryPolicy = oneQuickRetry(),
     onNote: (String) -> Unit = {},
 ): SleepWaiting {
     val unavailable = if (kind == homeKind) EngineUnavailability.Kind.HomeServerUnreachable else EngineUnavailability.Kind.TemporarilyUnavailable
@@ -36,7 +37,7 @@ private suspend fun TestScope.waitingFor(
     val captions = captionPipeline(
         audio = FakeAudioCapturer(),
         engineFactory = { settings -> if (settings.engine == kind) engine else phone },
-        recovery = oneQuickRetry(),
+        recovery = recovery,
         network = network,
         retryWait = retryWait,
     )
@@ -51,7 +52,7 @@ private suspend fun TestScope.waitingFor(
     if (kind == homeKind) settings.homeServerAddress = "10.0.0.5"
     captions.start(settings)
     val waitNote = if (kind == homeKind) "waiting for the home computer" else "waiting for the cloud"
-    assertTrue(eventually { notes.any { it.startsWith(waitNote) } }, "$notes")
+    assertTrue(eventually(1.minutes) { notes.any { it.startsWith(waitNote) } }, "$notes")
     return SleepWaiting(captions, engine)
 }
 
@@ -129,14 +130,27 @@ private suspend fun TestScope.askedAtOnceOnANewNetwork(kind: TranscriptionEngine
  * four minutes (the network dropping and coming back, a call ending): the
  * processor is still kept up for about the first ten minutes only. Each
  * new wait was given the ten minutes again, so a connection that kept
- * dropping kept the phone from sleeping all day.
+ * dropping kept the phone from sleeping all day. With [recovery]'s quick
+ * retries (1, 3, 8 and 20 s by default) before each new wait, those count
+ * toward the ten minutes too: they were kept up afresh after every
+ * restart, half a minute each time.
  */
-private suspend fun TestScope.keptUpOnceThroughRestarts(kind: TranscriptionEngineKind, startOver: suspend (CaptionPipeline, FakeNetworkMonitor) -> Unit) {
+private suspend fun TestScope.keptUpOnceThroughRestarts(
+    kind: TranscriptionEngineKind,
+    recovery: AutoRecoveryPolicy = oneQuickRetry(),
+    startOver: suspend (CaptionPipeline, FakeNetworkMonitor) -> Unit,
+) {
     val phone = SleepingPhone(this)
     val asked = mutableListOf<Pair<Long, Duration?>>()
     val network = FakeNetworkMonitor(NetworkConditions.wifi)
     val notes = ArrayList<String>()
-    val waiting = waitingFor(kind, RetryWait(sinceBoot = phone.sinceBoot) { asked += phone.sinceBoot() to it }, network, onNote = { notes += it })
+    val waiting = waitingFor(
+        kind,
+        RetryWait(sinceBoot = phone.sinceBoot) { asked += phone.sinceBoot() to it },
+        network,
+        recovery = recovery,
+        onNote = { notes += it },
+    )
     repeat(15) {
         delay(4.minutes)
         startOver(waiting.captions, network)
@@ -377,6 +391,24 @@ class CaptionPipelineSleepTest {
     @Test
     fun `calls ending while captions wait for the cloud do not keep the processor up for ten more minutes each time`() = runTest {
         keptUpOnceThroughRestarts(cloudKind) { captions, _ ->
+            captions.systemInterruptionChanged(true)
+            delay(1.seconds)
+            captions.systemInterruptionChanged(false)
+        }
+    }
+
+    @Test
+    fun `the network dropping and coming back while captions wait for the computer keeps the quick retries within the ten minutes too`() = runTest {
+        keptUpOnceThroughRestarts(homeKind, AutoRecoveryPolicy()) { _, network ->
+            network.change(NetworkConditions.offline)
+            delay(1.seconds)
+            network.change(NetworkConditions.wifi)
+        }
+    }
+
+    @Test
+    fun `calls ending while captions wait for the cloud keep the quick retries within the ten minutes too`() = runTest {
+        keptUpOnceThroughRestarts(cloudKind, AutoRecoveryPolicy()) { captions, _ ->
             captions.systemInterruptionChanged(true)
             delay(1.seconds)
             captions.systemInterruptionChanged(false)
