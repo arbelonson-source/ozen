@@ -90,6 +90,11 @@ public final class LiveCaptionViewModel {
     /// Siri request (or nothing at all) for the launch again, restarting
     /// captions paused by hand or ignoring "stop".
     @ObservationIgnored private var hasHandledLaunch = false
+    /// The lighter model offered because iOS ended the app last time while
+    /// it loaded the one in use, most likely for lack of memory. Captions
+    /// then wait for her choice instead of loading it again by themselves,
+    /// which would end the app again at every launch.
+    public private(set) var modelLoadCrashOffer: String?
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -1099,6 +1104,11 @@ public final class LiveCaptionViewModel {
     }
 
     public func launch(pending: AppAction?) async {
+        if let lighter = takeModelLoadCrash() {
+            modelLoadCrashOffer = lighter
+            if case .speak(let text) = pending { reportSpeak(speak(text)) }
+            return
+        }
         switch pending {
         case .stopCaptions:
             return
@@ -1171,7 +1181,23 @@ public final class LiveCaptionViewModel {
 
     // MARK: - Lifecycle
 
+    /// Read once per run, and only for a load of the model in use: a
+    /// recording transcribed with another model leaves its own note.
+    private func takeModelLoadCrash() -> String? {
+        let current = settings.whisperModelVariant
+        guard WhisperModelStore().loadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
+        let check = DeviceModelTable.check(measurement: settings.deviceModelCheck?.measurement)
+        return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
+    }
+
+    public func acceptModelLoadCrashOffer() async {
+        guard let lighter = modelLoadCrashOffer else { return }
+        await setWhisperModel(lighter)
+        await start()
+    }
+
     public func start() async {
+        modelLoadCrashOffer = nil
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }

@@ -10,7 +10,8 @@ public enum DeviceModelTable {
             deviceName: currentDeviceName,
             supported: WhisperKit.recommendedModels().supported,
             measurement: measurement,
-            checkedAt: now.timeIntervalSince1970
+            checkedAt: now.timeIntervalSince1970,
+            memoryBytes: Int64(clamping: ProcessInfo.processInfo.physicalMemory)
         )
     }
 }
