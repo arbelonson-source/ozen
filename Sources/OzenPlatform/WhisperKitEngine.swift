@@ -219,8 +219,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // and the next launch would load the same model again. The note
         // is only cleared once this run lived through the load and the
         // warm-up pass, so the next launch can tell (`ModelLoadCrash`).
+        // Only a load on screen counts: iOS also ends apps in the
+        // background to make room for others, and the phone locked during
+        // the load sets the note aside (`AppBackgroundState`). A load after
+        // a failed move to the processor with the phone locked must not
+        // hold back captions at the next launch.
         let loadingMarker = store.loadingMarker
-        var loadingNote = loadingMarker.begin(variant)
+        var loadingNote = beginLoadingNote(variant)
         defer { loadingMarker.settle(loadingNote) }
         do {
             let loaded: WhisperKit
@@ -251,7 +256,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     ))
                 }
                 progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
-                loadingNote = loadingMarker.begin(variant)
+                loadingNote = beginLoadingNote(variant)
                 loaded = try await load(folder: folder, placement: placement)
             }
             store.markComplete(variant: variant)
@@ -287,6 +292,14 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
+    }
+
+    private func beginLoadingNote(_ variant: String) -> ModelLoadingMarker.Note? {
+        let marker = store.loadingMarker
+        let note = marker.begin(variant, inBackground: backgroundState.isInBackground)
+        guard backgroundState.isInBackground else { return note }
+        marker.settle(note)
+        return nil
     }
 
     private func load(folder: URL, placement: InferencePlacement) async throws -> WhisperKit {

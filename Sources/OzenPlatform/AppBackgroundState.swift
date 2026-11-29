@@ -10,6 +10,7 @@ public final class AppBackgroundState: @unchecked Sendable {
     private var background = false
     private var returnedAt: Double?
     private var observers: [NSObjectProtocol] = []
+    private var enteringBackground: [@Sendable () -> Void] = []
 
     private init() {
         #if canImport(UIKit)
@@ -40,10 +41,19 @@ public final class AppBackgroundState: @unchecked Sendable {
         lock.withLock { returnedAt }
     }
 
+    public func whenEnteringBackground(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { enteringBackground.append(action) }
+    }
+
     private func set(_ value: Bool) {
-        lock.withLock {
+        let actions = lock.withLock {
+            let entering = value && !background
             background = value
             returnedAt = value ? nil : ProcessInfo.processInfo.systemUptime
+            return entering ? enteringBackground : []
+        }
+        for action in actions {
+            action()
         }
     }
 }

@@ -93,8 +93,14 @@ public final class LiveCaptionViewModel {
     /// The lighter model offered because iOS ended the app last time while
     /// it loaded the one in use, most likely for lack of memory. Captions
     /// then wait for her choice instead of loading it again by themselves,
-    /// which would end the app again at every launch.
-    public private(set) var modelLoadCrashOffer: String?
+    /// which would end the app again at every launch. Kept with the model
+    /// it was made for: with another one picked meanwhile, the card goes
+    /// away rather than "switching" back from the new pick.
+    private var modelLoadCrash: (running: String, lighter: String)?
+    public var modelLoadCrashOffer: String? {
+        guard let modelLoadCrash, modelLoadCrash.running == settings.whisperModelVariant else { return nil }
+        return modelLoadCrash.lighter
+    }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
@@ -267,6 +273,8 @@ public final class LiveCaptionViewModel {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
         let backgroundState = AppBackgroundState.shared
+        let loadingMarker = WhisperModelStore().loadingMarker
+        backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -329,7 +337,8 @@ public final class LiveCaptionViewModel {
             problemAudio: ProblemAudioStore(directory: support.appendingPathComponent("problem-audio", isDirectory: true)),
             listeningRecorder: ListeningRecords.makeRecorder(),
             awaySoundStore: UserDefaultsAwaySoundStore(),
-            previewDemand: previewDemand
+            previewDemand: previewDemand,
+            modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
     }
@@ -1108,8 +1117,12 @@ public final class LiveCaptionViewModel {
 
     public func launch(pending: AppAction?) async {
         if let lighter = takeModelLoadCrash() {
-            modelLoadCrashOffer = lighter
-            if case .speak(let text) = pending { reportSpeak(speak(text)) }
+            modelLoadCrash = (settings.whisperModelVariant, lighter)
+            switch pending {
+            case .speak(let text): reportSpeak(speak(text))
+            case .showBigText: isShowingBigText = true
+            case .startCaptions, .stopCaptions, nil: break
+            }
             return
         }
         switch pending {
@@ -1154,6 +1167,7 @@ public final class LiveCaptionViewModel {
         switch action {
         case .startCaptions:
             captionsHeldForRecording = false
+            modelLoadCrash = nil
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
             // phone's own sentence. A phone that has gone quiet without
@@ -1200,7 +1214,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func start() async {
-        modelLoadCrashOffer = nil
+        modelLoadCrash = nil
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }

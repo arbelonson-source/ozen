@@ -120,4 +120,30 @@ struct ModelLoadingMarkerTests {
         marker.settle(small)
         #expect(marker.takeAtLaunch(current: "base"))
     }
+
+    @Test("two loads of the same model at once: the one still going keeps its note when the other ends")
+    func overlappingLoads() {
+        let marker = newMarker()
+        let first = marker.begin("base")
+        marker.begin("base")
+        marker.settle(first)
+        #expect(marker.takeAtLaunch(current: "base"))
+    }
+
+    @Test("a load begun with the app in the background leaves no note: iOS ends background apps for reasons of its own")
+    func backgroundLoad() {
+        let marker = newMarker()
+        marker.begin("ozen-turbo-hebrew-a3-8bit", inBackground: true)
+        #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
+    }
+
+    @Test("going to the background sets aside a load already under way")
+    func lockedDuringLoad() {
+        let marker = newMarker()
+        marker.begin("ozen-turbo-hebrew-a3-8bit")
+        marker.setAside()
+        #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
+        marker.begin("base")
+        #expect(marker.takeAtLaunch(current: "base"))
+    }
 }

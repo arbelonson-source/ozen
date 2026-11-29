@@ -29,15 +29,13 @@ public struct ModelLoadingMarker: Sendable {
         self.folder = folder
     }
 
-    private func file(for variant: String) -> URL {
-        folder.appendingPathComponent(Self.prefix + variant)
-    }
-
     @discardableResult
     public func begin(_ variant: String, inBackground: Bool = false) -> Note? {
+        guard !inBackground else { return nil }
+        let file = folder.appendingPathComponent(Self.prefix + UUID().uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? Data(variant.utf8).write(to: file(for: variant), options: .atomic)
-        return Note(file: file(for: variant))
+        guard (try? Data(variant.utf8).write(to: file, options: .atomic)) != nil else { return nil }
+        return Note(file: file)
     }
 
     public func settle(_ note: Note?) {
@@ -45,14 +43,20 @@ public struct ModelLoadingMarker: Sendable {
         try? FileManager.default.removeItem(at: note.file)
     }
 
-    public func setAside() {}
+    public func setAside() {
+        for file in notes() {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
 
     public func takeAtLaunch(current: String) -> Bool {
-        let found = FileManager.default.fileExists(atPath: file(for: current).path)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names where name.hasPrefix(Self.prefix) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-        }
+        let found = notes().contains { (try? String(contentsOf: $0, encoding: .utf8)) == current }
+        setAside()
         return found
+    }
+
+    private func notes() -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { $0.hasPrefix(Self.prefix) }.map { folder.appendingPathComponent($0) }
     }
 }
