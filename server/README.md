@@ -104,6 +104,9 @@ on Windows): the fast model keeps writing the live words and the full one
 writes each finished line. On a 2080 Ti that cut mistakes by about 15% with a
 TV loud in the room or the speaker across it, for about 0.4 s more per
 finished line.
+If the full model fails on its own (the card runs short of memory for it),
+the fast model writes the finished lines until it works again, and the log
+says so once.
 
 A line in which a voice detector hears almost no voice (under 5% of it, and
 less than a fifth of a second in all) is skipped before the model sees it:
