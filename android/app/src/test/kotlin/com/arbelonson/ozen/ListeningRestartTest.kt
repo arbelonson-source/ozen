@@ -28,6 +28,17 @@ class ListeningRestartTest {
     }
 
     @Test
+    fun `a boot after the last alive time gives a notice`() {
+        assertEquals(at(1, 10), ListeningRestart.notice(raw(at(1, 10), 7), now = at(6, 0), bootedAt = at(5, 58))?.stoppedAt)
+    }
+
+    @Test
+    fun `listening alive after the phone last started was not ended by a restart, so a boot broadcast then says nothing`() {
+        assertNull(ListeningRestart.notice(raw(at(1, 10), 7), now = at(1, 12), bootedAt = at(0, 30)))
+        assertNull(ListeningRestart.notice(raw(at(1, 10), 7), now = at(6, 0), bootedAt = at(1, 5)))
+    }
+
+    @Test
     fun `no record gives nothing`() {
         assertNull(ListeningRestart.notice(null, now = at(6, 0)))
     }

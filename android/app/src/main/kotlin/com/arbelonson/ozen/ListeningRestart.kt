@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.tr
@@ -26,9 +27,10 @@ object ListeningRestart {
         }
     }
 
-    fun notice(raw: String?, now: Double): Notice? {
+    fun notice(raw: String?, now: Double, bootedAt: Double? = null): Notice? {
         val record = ListeningCut.parse(raw) ?: return null
         if (record.aliveAt > now + FUTURE_SLACK_SECONDS) return null
+        if (bootedAt != null && record.aliveAt > bootedAt + FUTURE_SLACK_SECONDS) return null
         return Notice(record.aliveAt)
     }
 
@@ -37,14 +39,18 @@ object ListeningRestart {
 
     fun resumesListening(sdk: Int): Boolean = sdk < Build.VERSION_CODES.R
 
+    fun bootedAt(now: Double): Double = now - SystemClock.elapsedRealtime() / 1_000.0
+
     fun tell(
         context: Context,
         store: ListeningRecordStore = PreferencesListeningStore(context),
         now: Double = System.currentTimeMillis() / 1_000.0,
         sdk: Int = Build.VERSION.SDK_INT,
+        action: String? = null,
         resume: (Context) -> Unit = ListeningService::resumeAfterRestart,
     ) {
-        val notice = notice(runCatching { store.read() }.getOrNull(), now) ?: return
+        val booted = if (action == Intent.ACTION_BOOT_COMPLETED) bootedAt(now) else null
+        val notice = notice(runCatching { store.read() }.getOrNull(), now, booted) ?: return
         if (resumesListening(sdk) && runCatching { resume(context) }.isSuccess) return
         val app = context.applicationContext as OzenApplication
         if (!app.settings.current.value.notifyWhenInBackground) return
@@ -60,7 +66,7 @@ class ListeningRestartReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread({
             try {
-                runCatching { ListeningRestart.tell(context) }
+                runCatching { ListeningRestart.tell(context, action = intent.action) }
             } finally {
                 pending.finish()
             }
