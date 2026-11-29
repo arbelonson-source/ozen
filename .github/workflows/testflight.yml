@@ -89,6 +89,7 @@ jobs:
             OZEN_WIDGET_PROFILE="Ozen Captions App Store" \
             CURRENT_PROJECT_VERSION="${{ steps.build.outputs.number }}" \
             2>&1 | tee xcodebuild-testflight.log | xcpretty
+          bash scripts/check-bundled-models.sh "$RUNNER_TEMP/Ozen.xcarchive/Products/Applications/Ozen.app"
       - name: Export and upload to TestFlight
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
