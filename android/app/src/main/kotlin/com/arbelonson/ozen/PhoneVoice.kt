@@ -374,10 +374,11 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     }
 
     // A piece of a longer reply, or a reply replaced by the next one, ends
-    // the speaking only once nothing more is waiting to be said.
+    // the speaking only once nothing more is waiting to be said. One no
+    // longer waited for (cut off by a stop, which says quiet by itself)
+    // says nothing: the speaking had already ended, or belongs to another.
     private fun ended(utteranceId: String) {
-        pending.remove(utteranceId)
-        if (pending.isEmpty()) quiet()
+        if (pending.remove(utteranceId) && pending.isEmpty()) quiet()
     }
 
     private fun quiet() {
