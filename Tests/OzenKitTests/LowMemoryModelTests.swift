@@ -52,6 +52,24 @@ struct LowMemoryModelTests {
         #expect(again.memoryBytes == Self.threeGB)
     }
 
+    @Test("a check saved on this phone before memory was kept gets the memory, so a 3 GB iPad stops being recommended the big model")
+    func oldCheckGetsMemory() throws {
+        let old = DeviceModelCheck(deviceName: "iPad11,3", supported: Self.everything, checkedAt: 5)
+        let filled = try #require(DeviceModelAdvisor.withMemory(old, onDevice: "iPad11,3", memoryBytes: Self.threeGB))
+        #expect(filled.memoryBytes == Self.threeGB)
+        #expect(filled.supported == old.supported)
+        #expect(filled.checkedAt == old.checkedAt)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .hebrew, on: filled) == "base")
+    }
+
+    @Test("a check from another phone, one that already has the memory, or none at all is left alone")
+    func otherChecksKeepTheirMemory() {
+        let old = DeviceModelCheck(deviceName: "iPad11,3", supported: Self.everything, checkedAt: 5)
+        #expect(DeviceModelAdvisor.withMemory(old, onDevice: "iPhone14,5", memoryBytes: Self.threeGB) == nil)
+        #expect(DeviceModelAdvisor.withMemory(Self.check(Self.everything, memory: Self.fourGB), onDevice: "test", memoryBytes: Self.threeGB) == nil)
+        #expect(DeviceModelAdvisor.withMemory(nil, onDevice: "test", memoryBytes: Self.threeGB) == nil)
+    }
+
     @Test("after iOS ended the app loading the Hebrew model on an iPhone XR, Base is offered")
     func lighterOnXR() {
         let check = Self.check(Self.base, memory: Self.threeGB)
@@ -134,6 +152,25 @@ struct ModelLoadingMarkerTests {
     func backgroundLoad() {
         let marker = newMarker()
         marker.begin("ozen-turbo-hebrew-a3-8bit", inBackground: true)
+        #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
+    }
+
+    @Test("an offer still unanswered when the app ended comes back at the next launch, and only for its model")
+    func heldOffer() {
+        let marker = newMarker()
+        marker.hold("ozen-turbo-hebrew-a3-8bit")
+        marker.setAside()
+        #expect(marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
+        marker.hold("ozen-turbo-hebrew-a3-8bit")
+        #expect(!marker.takeAtLaunch(current: "base"))
+        #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
+    }
+
+    @Test("an answered offer doesn't come back")
+    func releasedOffer() {
+        let marker = newMarker()
+        marker.hold("ozen-turbo-hebrew-a3-8bit")
+        marker.release()
         #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
     }
 

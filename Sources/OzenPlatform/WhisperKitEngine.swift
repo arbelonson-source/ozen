@@ -212,7 +212,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
 
         let firstTime = !store.hasLoadedBefore(variant: variant)
-        let placement = wantedPlacement()
+        var placement = wantedPlacement()
         var removedDamaged = false
         progress(EnginePreparationProgress(stage: .loadingModel, detail: modelVariant, isFirstTime: firstTime))
         // iOS ends an app that goes over its memory limit without a word,
@@ -232,32 +232,42 @@ public actor WhisperKitEngine: TranscriptionEngine {
             do {
                 loaded = try await load(folder: folder, placement: placement)
             } catch {
-                // Any folder that fails to load is checked against the
-                // published files once (a good result is remembered):
-                // damaged means removed and fetched again under the usual
-                // Wi-Fi rule. A folder no download ever vouched for is also
-                // asked for whatever is missing and tried once more.
-                guard let plan = LoadFailurePlan.after(loadFailureOf: store.state(of: variant), fetchedThisTime: fetchedThisTime) else { throw error }
-                if plan.checksFiles {
-                    removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
-                }
-                guard removedDamaged || plan.refetchesWhenIntact else { throw error }
-                loadingMarker.settle(loadingNote)
-                do {
-                    folder = try await downloadAndReport()
-                } catch let downloadError {
-                    if StorageSpaceGate.isOutOfSpace(downloadError) {
-                        return Self.outOfSpace(variant: variant, error: downloadError)
+                // A first load can take minutes, and Neural Engine work
+                // fails once the phone is locked on iOS 27: the processor
+                // gets the next try before the files are suspected.
+                if let moved = InferencePlacementPlan.retry(afterFailedLoadOn: placement, wantedNow: wantedPlacement()),
+                   let retried = try? await load(folder: folder, placement: moved) {
+                    placement = moved
+                    loaded = retried
+                } else {
+                    // Any folder that fails to load is checked against the
+                    // published files once (a good result is remembered):
+                    // damaged means removed and fetched again under the usual
+                    // Wi-Fi rule. A folder no download ever vouched for is also
+                    // asked for whatever is missing and tried once more.
+                    guard let plan = LoadFailurePlan.after(loadFailureOf: store.state(of: variant), fetchedThisTime: fetchedThisTime) else { throw error }
+                    if plan.checksFiles {
+                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
                     }
-                    return .unavailable(EngineUnavailability(
-                        kind: .modelDownloadFailed,
-                        detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                        modelWasRemoved: removedDamaged
-                    ))
+                    guard removedDamaged || plan.refetchesWhenIntact else { throw error }
+                    loadingMarker.settle(loadingNote)
+                    do {
+                        folder = try await downloadAndReport()
+                    } catch let downloadError {
+                        if StorageSpaceGate.isOutOfSpace(downloadError) {
+                            return Self.outOfSpace(variant: variant, error: downloadError)
+                        }
+                        return .unavailable(EngineUnavailability(
+                            kind: .modelDownloadFailed,
+                            detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
+                            modelWasRemoved: removedDamaged
+                        ))
+                    }
+                    progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
+                    loadingNote = beginLoadingNote(variant)
+                    placement = wantedPlacement()
+                    loaded = try await load(folder: folder, placement: placement)
                 }
-                progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
-                loadingNote = beginLoadingNote(variant)
-                loaded = try await load(folder: folder, placement: placement)
             }
             store.markComplete(variant: variant)
             store.markLoaded(variant: variant)

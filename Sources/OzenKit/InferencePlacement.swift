@@ -21,6 +21,10 @@ public struct InferencePlacementPlan: Sendable, Equatable {
         return "on the processor: \(cpu.summary), moves \(moves)"
     }
 
+    public static func retry(afterFailedLoadOn failed: InferencePlacement, wantedNow: InferencePlacement) -> InferencePlacement? {
+        failed == .neuralEngine && wantedNow == .cpuOnly ? .cpuOnly : nil
+    }
+
     public let restricted: Bool
     private var current: InferencePlacement?
     private var onScreenSince: Double?

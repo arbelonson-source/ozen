@@ -66,6 +66,12 @@ public enum DeviceModelAdvisor {
         return saved.measurement
     }
 
+    public static func withMemory(_ saved: DeviceModelCheck?, onDevice deviceName: String, memoryBytes: Int64) -> DeviceModelCheck? {
+        guard var check = saved, check.deviceName == deviceName, check.memoryBytes == nil else { return nil }
+        check.memoryBytes = memoryBytes
+        return check
+    }
+
     static func listName(for option: WhisperModelOption) -> String? {
         switch option.variant {
         case "medium": return nil

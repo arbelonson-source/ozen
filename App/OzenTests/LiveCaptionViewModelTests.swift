@@ -4447,21 +4447,79 @@ struct LiveCaptionViewModelLockScreenTests {
 struct LiveCaptionViewModelModelLoadCrashTests {
     private let heavy = "ozen-turbo-hebrew-a3-8bit"
 
-    private func makeViewModel() throws -> (LiveCaptionViewModel, ModelLoadingMarker) {
+    private func makeViewModel(check: DeviceModelCheck? = nil) throws -> (LiveCaptionViewModel, ModelLoadingMarker) {
+        let (store, marker) = try makeSaved(check: check)
+        return (launched(store, marker), marker)
+    }
+
+    private func makeSaved(check: DeviceModelCheck? = nil) throws -> (SettingsStore, ModelLoadingMarker) {
         let marker = ModelLoadingMarker(folder: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-loadcrash-\(UUID())", isDirectory: true))
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-loadcrash-\(UUID()).json"))
         var settings = AppSettings.default
         settings.engine = .whisperKit
         settings.whisperModelVariant = heavy
+        settings.deviceModelCheck = check
         try store.save(settings)
         marker.begin(heavy)
+        return (store, marker)
+    }
+
+    private func launched(_ store: SettingsStore, _ marker: ModelLoadingMarker) -> LiveCaptionViewModel {
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
             engineFactory: { settings in FakeEngine(kind: settings.engine) },
             embedder: FakeEmbedder()
         )
-        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, synthesizer: FakeSynthesizer(), modelLoadingMarker: marker)
-        return (viewModel, marker)
+        return LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, synthesizer: FakeSynthesizer(), modelLoadingMarker: marker)
+    }
+
+    @Test("iOS ending the app while the card waits brings the card back at the next launch, not another load of that model")
+    func endedWhileTheCardWaits() async throws {
+        let (store, marker) = try makeSaved()
+        let first = launched(store, marker)
+        await first.launch(pending: nil)
+        let offered = try #require(first.modelLoadCrashOffer)
+        marker.setAside()
+        let next = launched(store, marker)
+        await next.launch(pending: nil)
+        #expect(next.modelLoadCrashOffer == offered)
+        #expect(!next.phase.isListening)
+    }
+
+    @Test("a card answered with Try again doesn't come back at the next launch")
+    func answeredCardStaysAway() async throws {
+        let (store, marker) = try makeSaved()
+        let first = launched(store, marker)
+        await first.launch(pending: nil)
+        #expect(first.modelLoadCrashOffer != nil)
+        await first.start()
+        let next = launched(store, marker)
+        await next.launch(pending: nil)
+        #expect(next.modelLoadCrashOffer == nil)
+        #expect(next.phase.isListening)
+    }
+
+    @Test("a timing saved on another phone doesn't decide the lighter model offered on this one")
+    func timingFromAnotherPhone() async throws {
+        let mid = "large-v3-v20240930_626MB"
+        let slow = LivePassMeasurement(variant: mid, averageSeconds: InferenceCadence.baseSeconds * 3, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
+        let elsewhere = DeviceModelCheck(deviceName: "another phone", supported: DeviceModelTable.check(measurement: nil).supported, measurement: slow, checkedAt: 1)
+        let (viewModel, _) = try makeViewModel(check: elsewhere)
+        let language = viewModel.settings.spokenLanguage
+        let here = ModelLoadCrash.lighter(current: heavy, language: language, check: DeviceModelTable.check(measurement: nil))
+        #expect(here != ModelLoadCrash.lighter(current: heavy, language: language, check: DeviceModelTable.check(measurement: slow)))
+        await viewModel.launch(pending: nil)
+        #expect(viewModel.modelLoadCrashOffer == here)
+    }
+
+    @Test("a phone check saved before the memory was kept gets this phone's memory at launch")
+    func oldCheckGetsMemory() throws {
+        let old = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: ["openai_whisper-base"], checkedAt: 5)
+        let (store, marker) = try makeSaved(check: old)
+        let viewModel = launched(store, marker)
+        #expect(viewModel.settings.deviceModelCheck?.memoryBytes == DeviceModelTable.memoryBytes)
+        #expect(store.load().deviceModelCheck?.memoryBytes == DeviceModelTable.memoryBytes)
+        #expect(viewModel.settings.deviceModelCheck?.supported == ["openai_whisper-base"])
     }
 
     @Test("the card waits instead of loading the model again, and a \"write to me\" request still opens the pad")

@@ -22,6 +22,7 @@ public struct ModelLoadingMarker: Sendable {
     }
 
     static let prefix = ".ozen-loading-"
+    static let heldName = ".ozen-load-crash-offer"
 
     public let folder: URL
 
@@ -50,9 +51,20 @@ public struct ModelLoadingMarker: Sendable {
     }
 
     public func takeAtLaunch(current: String) -> Bool {
-        let found = notes().contains { (try? String(contentsOf: $0, encoding: .utf8)) == current }
+        let held = folder.appendingPathComponent(Self.heldName)
+        let found = (notes() + [held]).contains { (try? String(contentsOf: $0, encoding: .utf8)) == current }
         setAside()
+        try? FileManager.default.removeItem(at: held)
         return found
+    }
+
+    public func hold(_ variant: String) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data(variant.utf8).write(to: folder.appendingPathComponent(Self.heldName), options: .atomic)
+    }
+
+    public func release() {
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.heldName))
     }
 
     private func notes() -> [URL] {

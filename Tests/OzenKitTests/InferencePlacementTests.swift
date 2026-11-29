@@ -17,6 +17,13 @@ struct InferencePlacementTests {
         #expect(plan.wanted(inBackground: false, at: 2) == .neuralEngine)
     }
 
+    @Test func aNeuralEngineLoadThatFailedAfterThePhoneWasLockedIsTriedAgainOnTheProcessor() {
+        #expect(InferencePlacementPlan.retry(afterFailedLoadOn: .neuralEngine, wantedNow: .cpuOnly) == .cpuOnly)
+        #expect(InferencePlacementPlan.retry(afterFailedLoadOn: .neuralEngine, wantedNow: .neuralEngine) == nil)
+        #expect(InferencePlacementPlan.retry(afterFailedLoadOn: .cpuOnly, wantedNow: .cpuOnly) == nil)
+        #expect(InferencePlacementPlan.retry(afterFailedLoadOn: .cpuOnly, wantedNow: .neuralEngine) == nil)
+    }
+
     @Test func onIOS27TheAppOnScreenUsesTheNeuralEngine() {
         var plan = InferencePlacementPlan(osMajorVersion: 27)
         #expect(plan.wanted(inBackground: false, at: 0) == .neuralEngine)

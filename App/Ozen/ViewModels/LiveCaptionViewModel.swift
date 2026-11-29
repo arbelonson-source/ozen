@@ -95,8 +95,18 @@ public final class LiveCaptionViewModel {
     /// then wait for her choice instead of loading it again by themselves,
     /// which would end the app again at every launch. Kept with the model
     /// it was made for: with another one picked meanwhile, the card goes
-    /// away rather than "switching" back from the new pick.
-    private var modelLoadCrash: (running: String, lighter: String)?
+    /// away rather than "switching" back from the new pick. Held on disk
+    /// until it is answered: iOS may end the app while the card waits, and
+    /// the next launch would otherwise load that model again by itself.
+    private var modelLoadCrash: (running: String, lighter: String)? {
+        didSet {
+            if let modelLoadCrash {
+                modelLoadingMarker.hold(modelLoadCrash.running)
+            } else {
+                modelLoadingMarker.release()
+            }
+        }
+    }
     public var modelLoadCrashOffer: String? {
         guard let modelLoadCrash, settings.engine == .whisperKit,
               modelLoadCrash.running == settings.whisperModelVariant
@@ -400,6 +410,12 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
+        // A check saved before the memory was kept would otherwise go on
+        // recommending a model a 3 GB iPad can't hold until it is redone.
+        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
+            settings.deviceModelCheck = filled
+            persist()
+        }
         refreshPreviewDemand()
         refreshSavingTrouble()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
@@ -1205,7 +1221,7 @@ public final class LiveCaptionViewModel {
     private func takeModelLoadCrash() -> String? {
         let current = settings.whisperModelVariant
         guard modelLoadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
-        let check = DeviceModelTable.check(measurement: settings.deviceModelCheck?.measurement)
+        let check = DeviceModelTable.check(measurement: DeviceModelAdvisor.timingToKeep(from: settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName))
         return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
     }
 
