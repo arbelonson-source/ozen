@@ -35,6 +35,16 @@ struct LiveCaptionView: View {
     @State private var lastTouchAt = Date().timeIntervalSince1970
     @State private var controlBarHeight: CGFloat = 96
     @State private var barWidth: CGFloat = 0
+    /// Where the captions and the buttons sit while the phone is half
+    /// folded, so no line runs across the fold (see `FoldSplit`).
+    @State private var foldSplit: FoldSplit?
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var captionsPadding: EdgeInsets {
+        foldSplit?.captionsPadding(rightToLeft: layoutDirection == .rightToLeft) ?? EdgeInsets()
+    }
+    private var controlsPadding: EdgeInsets {
+        foldSplit?.controlsPadding(rightToLeft: layoutDirection == .rightToLeft) ?? EdgeInsets()
+    }
     /// How many lines there were when she scrolled up, so the way back down
     /// can say how many came since.
     @State private var lineCountWhenUnpinned = 0
@@ -169,7 +179,8 @@ struct LiveCaptionView: View {
     /// bar itself had slid away, leaving it floating with an empty stretch
     /// of screen under it instead of sitting near the handle.
     private var reservedBottomSpace: CGFloat {
-        controlsHidden ? 56 : controlBarHeight + 16
+        if foldSplit != nil { return 16 }
+        return controlsHidden ? 56 : controlBarHeight + 16
     }
 
     /// A conversation with more lines than fit on screen, pinned to the
@@ -222,6 +233,7 @@ struct LiveCaptionView: View {
                         .mask(topScrollFadeMask)
                 }
             }
+            .padding(captionsPadding)
 
             if pinchScale != 1 {
                 Text(tr("גודל טקסט %1", "Text size %1", args: ["\(Int(liveDisplay.fontSize))"]))
@@ -238,13 +250,16 @@ struct LiveCaptionView: View {
             if !isPinnedToBottom && !viewModel.segments.isEmpty {
                 jumpToLatestPill
                     .padding(.bottom, reservedBottomSpace)
+                    .padding(captionsPadding)
                     .transition(.banner(from: .bottom, reduceMotion: reduceMotion))
             }
 
             hidingControlBar
+                .padding(controlsPadding)
 
             if controlsHidden {
                 showControlsButton
+                    .padding(controlsPadding)
                     .transition(.opacity)
             }
         }
@@ -432,9 +447,10 @@ struct LiveCaptionView: View {
             || (awayMark != nil && viewModel.awayCatchUp.offersJump(in: viewModel.segments))
     }
 
-    /// Everything that reacts to what happens: Siri requests, alerts,
-    /// new lines, the phase and the app coming and going.
-    private var reactingScreen: some View {
+    /// The first half of what reacts to what happens: Siri requests,
+    /// alerts and new lines. Split from `reactingScreen` because Swift 6.4
+    /// (Xcode 27) gave up type-checking the two as one chain.
+    private var earlyReactingScreen: some View {
         screen
         .task(id: PendingAppAction.shared.serial) {
             // One hook for both the first appearance and every later Siri
@@ -552,6 +568,12 @@ struct LiveCaptionView: View {
         .onChange(of: viewModel.segments.isEmpty) { _, _ in
             announceNewLines()
         }
+    }
+
+    /// Everything that reacts to what happens: the first half above, then
+    /// the battery, the screen lock, the phase and the app coming and going.
+    private var reactingScreen: some View {
+        earlyReactingScreen
         // Also while captions fail and retry, or wait to come back with the
         // microphone on for sound alerts alone: a night of that runs the
         // battery down too (see `BatteryAdvisor.watches`).
@@ -568,15 +590,7 @@ struct LiveCaptionView: View {
             UIApplication.shared.isIdleTimerDisabled = keep
         }
         .modifier(ClosesSettings(trigger: viewModel.soundsOnlyStarts, isShowing: $showingSettings))
-        .task(id: viewModel.isListening) {
-            // Ticks whether or not captions run: the screen lock needs it
-            // while listening, and the install-expiry warning must still
-            // appear on a screen left paused or failed for a day.
-            while !Task.isCancelled {
-                awakeClock = Date().timeIntervalSince1970
-                try? await Task.sleep(for: .seconds(30))
-            }
-        }
+        .task(id: viewModel.isListening) { await tickAwakeClock() }
         // Only a warning arriving: plugging in, closing the banner or
         // stopping captions took it away with the same buzz, read as
         // something new gone wrong.
@@ -619,11 +633,22 @@ struct LiveCaptionView: View {
         }
     }
 
+    /// Ticks whether or not captions run: the screen lock needs it while
+    /// listening, and the install-expiry warning must still appear on a
+    /// screen left paused or failed for a day.
+    private func tickAwakeClock() async {
+        while !Task.isCancelled {
+            awakeClock = Date().timeIntervalSince1970
+            try? await Task.sleep(for: .seconds(30))
+        }
+    }
+
     /// The screen, told the phone's body text size as it changes. Its own
     /// property: one more step on `reactingScreen` was more than the
     /// compiler could type-check in time.
     private var followingScreen: some View {
         reactingScreen
+            .modifier(FoldSplitReader(split: $foldSplit))
             .onChange(of: phoneBodySize, initial: true) { _, size in
                 viewModel.phoneBodySize = size
             }
