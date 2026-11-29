@@ -9,8 +9,13 @@ import OzenKit
 /// threads. The only state is the last scheduling error, behind a lock.
 nonisolated final class AlertNotifier: Sendable {
     static let shared = AlertNotifier()
+    private let center: any NotificationRequests
     private let lastPostError = LockedErrorText()
     private let lockScreenTest = LockedLockScreenTest()
+
+    init(center: any NotificationRequests = SystemNotificationRequests()) {
+        self.center = center
+    }
 
     /// Why the most recent notification couldn't be scheduled, or nil when
     /// it was. Shown in diagnostics: a doorbell alert that never reached
@@ -44,8 +49,8 @@ nonisolated final class AlertNotifier: Sendable {
     /// A quiet update changes a notice that is still in Notification Center;
     /// one the person cleared is not brought back.
     private func reviseIfDelivered(_ content: AlertNotificationContent) {
-        UNUserNotificationCenter.current().getDeliveredNotifications { [self] delivered in
-            guard delivered.contains(where: { $0.request.identifier == content.identifier }) else { return }
+        center.deliveredNotifications { [self] delivered in
+            guard delivered.contains(where: { $0.identifier == content.identifier }) else { return }
             add(UNNotificationRequest(identifier: content.identifier, content: Self.body(for: content), trigger: nil))
         }
     }
@@ -78,11 +83,11 @@ nonisolated final class AlertNotifier: Sendable {
     }
 
     func cancelScheduled(identifier: String) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+        center.removePending(identifiers: [identifier])
     }
 
     private func add(_ request: UNNotificationRequest) {
-        UNUserNotificationCenter.current().add(request) { [lastPostError] error in
+        center.add(request) { [lastPostError] error in
             lastPostError.set(error.map { String(describing: $0) })
         }
     }
@@ -106,18 +111,46 @@ nonisolated final class AlertNotifier: Sendable {
     /// Takes a notification that no longer holds off the lock screen and
     /// out of Notification Center.
     func withdraw(identifier: String) {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+        center.removeDelivered(identifiers: [identifier])
     }
 
     /// Takes every sound and word alert still in Notification Center away,
     /// including ones an earlier run of the app posted.
     func withdrawDeliveredAlerts() {
         let startedAt = Date()
-        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
-            let identifiers = AlertNotificationContent.identifiersToWithdraw(
-                delivered.map { (identifier: $0.request.identifier, date: $0.date) }, startedAt: startedAt)
+        center.deliveredNotifications { [center] delivered in
+            let identifiers = AlertNotificationContent.identifiersToWithdraw(delivered, startedAt: startedAt)
             guard !identifiers.isEmpty else { return }
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+            center.removeDelivered(identifiers: identifiers)
+        }
+    }
+}
+
+/// What `AlertNotifier` asks of the notification center, so the tests can
+/// stand in a service that is slow to answer.
+nonisolated protocol NotificationRequests: Sendable {
+    func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void)
+    func removePending(identifiers: [String])
+    func removeDelivered(identifiers: [String])
+    func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void)
+}
+
+nonisolated struct SystemNotificationRequests: NotificationRequests {
+    func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void) {
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: completion)
+    }
+
+    func removePending(identifiers: [String]) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    func removeDelivered(identifiers: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+            completion(delivered.map { (identifier: $0.request.identifier, date: $0.date) })
         }
     }
 }
