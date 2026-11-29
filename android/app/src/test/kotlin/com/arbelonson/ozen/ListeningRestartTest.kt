@@ -75,6 +75,15 @@ class ListeningRestartTest {
     }
 
     @Test
+    fun `only from Android 15 can a boot broadcast come without a restart, so only there is the start time asked`() {
+        val boot = "android.intent.action.BOOT_COMPLETED"
+        for (sdk in 26..34) assertFalse(ListeningRestart.asksWhenThePhoneStarted(boot, sdk), "$sdk")
+        for (sdk in 35..36) assertTrue(ListeningRestart.asksWhenThePhoneStarted(boot, sdk), "$sdk")
+        assertFalse(ListeningRestart.asksWhenThePhoneStarted("android.intent.action.MY_PACKAGE_REPLACED", 36))
+        assertFalse(ListeningRestart.asksWhenThePhoneStarted(null, 36))
+    }
+
+    @Test
     fun `the title says the sound alerts are off`() {
         assertEquals("Sound alerts are off", Localization.withLanguage(UILanguage.English) { ListeningRestart.Notice(at(1, 10)).title() })
     }

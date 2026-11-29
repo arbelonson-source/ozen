@@ -39,6 +39,9 @@ object ListeningRestart {
 
     fun resumesListening(sdk: Int): Boolean = sdk < Build.VERSION_CODES.R
 
+    fun asksWhenThePhoneStarted(action: String?, sdk: Int): Boolean =
+        action == Intent.ACTION_BOOT_COMPLETED && sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+
     fun bootedAt(now: Double): Double = now - SystemClock.elapsedRealtime() / 1_000.0
 
     fun tell(
@@ -49,7 +52,7 @@ object ListeningRestart {
         action: String? = null,
         resume: (Context) -> Unit = ListeningService::resumeAfterRestart,
     ) {
-        val booted = if (action == Intent.ACTION_BOOT_COMPLETED) bootedAt(now) else null
+        val booted = if (asksWhenThePhoneStarted(action, sdk)) bootedAt(now) else null
         val notice = notice(runCatching { store.read() }.getOrNull(), now, booted) ?: return
         if (resumesListening(sdk) && runCatching { resume(context) }.isSuccess) return
         val app = context.applicationContext as OzenApplication

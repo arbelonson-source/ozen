@@ -396,6 +396,37 @@ class Restart(unittest.TestCase):
         self.assertEqual(finished, ["שלום לכולם"] * 5)
         self.assertEqual(sum("live model" in line for line in logged.output), 1, logged.output)
 
+    def test_what_the_failed_finished_line_pass_held_is_let_go_before_the_live_model_runs(self):
+        # On a nearly full card the failed pass's frames keep its encoder
+        # output there, and the live model then fails for want of room.
+        class EncoderOutput:
+            pass
+
+        held, alive_at_retry = [], []
+
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                output = EncoderOutput()
+                held.append(weakref.ref(output))
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        live = t.model.transcribe
+
+        def watching(audio, **kw):
+            alive_at_retry.append(held[-1]() is not None)
+            return live(audio, **kw)
+
+        t.model.transcribe = watching
+
+        async def line():
+            t.lock = asyncio.Lock()
+            await t.transcribe(np.full(1600, 0.1, dtype=np.float32), "he", None, True)
+
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(line())
+        self.assertEqual(alive_at_retry, [False])
+
     def test_a_finished_line_model_that_works_again_finishes_the_next_line_itself(self):
         class FullOnce:
             passes = 0

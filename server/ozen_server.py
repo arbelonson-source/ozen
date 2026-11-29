@@ -59,6 +59,7 @@ import os
 import re
 import signal
 import time
+import traceback
 import unicodedata
 
 try:
@@ -374,6 +375,10 @@ class Transcriber:
                     log.warning("a finished-line pass failed (%s); finishing lines with the live model until "
                                 "it works again", error)
                 ran = False
+                # The failed pass's frames hold its encoder output on the
+                # card, and the live model needs that room.
+                traceback.clear_frames(error.__traceback__)
+            if ran != final:
                 try:
                     result = await self._pass(audio, language, prompt, False, hotwords, gate, beam)
                 except PassTooSlow:
