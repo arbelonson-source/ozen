@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum BannerIconLayout {
     static func iconAbove(at size: DynamicTypeSize) -> Bool {
@@ -9,5 +10,35 @@ enum BannerIconLayout {
         iconAbove(at: size)
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
+    }
+
+    static func titleFont(_ title: String, room: CGFloat, at size: DynamicTypeSize) -> Font {
+        let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size)))
+        let widest = words(of: title).map { ($0 as NSString).size(withAttributes: [.font: base]).width }.max() ?? 0
+        guard room > 0, widest > room * 0.97 else { return .headline }
+        return .system(size: base.pointSize * room * 0.97 / widest, weight: .semibold)
+    }
+
+    static func words(of title: String) -> [String] {
+        let spaced = title.split(whereSeparator: \.isWhitespace).map(String.init)
+        return spaced.count > 1 || title.unicodeScalars.contains(where: { $0.value < 0x2E80 }) ? spaced : title.map(String.init)
+    }
+}
+
+struct BannerTitle: View {
+    let text: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var room: CGFloat = 0
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(BannerIconLayout.titleFont(text, room: room, at: dynamicTypeSize))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in room = width }
     }
 }

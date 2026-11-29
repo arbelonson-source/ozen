@@ -203,6 +203,22 @@ struct LiveCaptionView: View {
         .ignoresSafeArea(edges: .top)
     }
 
+    /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
+    /// Sized against the bar as it shows, not hidden, so the strip holds
+    /// still while the bar slides in and out.
+    private func bannerStripHeight(screen: CGFloat) -> CGFloat {
+        let bar = foldSplit != nil ? 16 : controlBarHeight + 16
+        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
+    }
+
+    private func bannerStripMask(cutOff: Bool) -> some View {
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
+                .frame(height: cutOff ? 28 : 0)
+        }
+    }
+
     /// The screen itself: captions, banners and the control bar.
     private var screen: some View {
         ZStack(alignment: .bottom) {
@@ -214,7 +230,15 @@ struct LiveCaptionView: View {
             // A ScrollView takes all the room it is offered, so the strip is
             // sized to the banners it holds: ViewThatFits left an empty
             // strip half the screen tall over the captions.
+            // The strip also leaves the captions room for two lines above
+            // the control bar: capped at 55% of the screen alone, at the
+            // largest text on an iPhone SE it and the bar covered every
+            // line (run 46272079225). A strip shorter than its banners
+            // shows its scroll bar and fades at the bottom, so the rest
+            // of the warning reads as there to scroll to.
             GeometryReader { space in
+                let strip = bannerStripHeight(screen: space.size.height)
+                let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
                 VStack(spacing: 0) {
                     ScrollView {
                         topBanners
@@ -227,10 +251,18 @@ struct LiveCaptionView: View {
                             }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: min(bannerHeight, space.size.height * 0.55))
+                    .scrollIndicators(cutOff ? .visible : .automatic)
+                    .scrollIndicatorsFlash(trigger: cutOff)
+                    .mask(bannerStripMask(cutOff: cutOff))
+                    .frame(height: strip)
+                    // The fade keeps the top line clear of the clock; under
+                    // a banner the captions start below it, and the fade
+                    // only hid the one line there was room for.
                     transcript
                         .simultaneousGesture(pinchToResize)
-                        .mask(topScrollFadeMask)
+                        .mask {
+                            if strip > 0 { Color.black } else { topScrollFadeMask }
+                        }
                 }
             }
             .padding(captionsPadding)
@@ -778,10 +810,14 @@ struct LiveCaptionView: View {
             }
     }
 
+    private var transcriptLineSpacing: CGFloat {
+        max(12, liveDisplay.fontSize * 0.6)
+    }
+
     private var transcriptScroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: max(12, liveDisplay.fontSize * 0.6)) {
+                LazyVStack(alignment: .leading, spacing: transcriptLineSpacing) {
                     if viewModel.segments.isEmpty {
                         emptyState
                     } else {
@@ -811,8 +847,11 @@ struct LiveCaptionView: View {
                     // stop yanking the view away from them.
                     // Room for the buttons above it, so following the
                     // newest line keeps that line clear of them.
+                    // Less the lines' spacing, which comes before this
+                    // and again before the sentinel: at the largest text the
+                    // two spent 77 points above the bar.
                     Color.clear
-                        .frame(height: reservedBottomSpace)
+                        .frame(height: max(0, reservedBottomSpace - 2 * transcriptLineSpacing))
                     Color.clear
                         .frame(height: 1)
                         .id("bottom-sentinel")
@@ -1591,6 +1630,7 @@ struct LiveCaptionView: View {
         // VoiceOver reaches the pause button first, then the others in
         // their order on screen.
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("controlBar")
         .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in barWidth = width }
         // At the accessibility text sizes the buttons' padding grew past
         // their fixed width until the bar was wider than the phone, and

@@ -25,9 +25,7 @@ struct AwayAlertsBlockedBanner: View {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AwayAlertsNotice.title)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
+                    BannerTitle(AwayAlertsNotice.title)
                     Text(AwayAlertsNotice.detail)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)

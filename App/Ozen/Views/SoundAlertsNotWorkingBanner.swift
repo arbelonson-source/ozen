@@ -19,9 +19,7 @@ struct SoundAlertsNotWorkingBanner: View {
             Image(systemName: "bell.slash.fill")
                 .font(.system(size: iconSize, weight: .semibold))
             VStack(alignment: .leading, spacing: 2) {
-                Text(StoppedCaptionsNotice.soundAlertsNotWorkingTitle)
-                    .font(.headline)
-                    .fixedSize(horizontal: false, vertical: true)
+                BannerTitle(StoppedCaptionsNotice.soundAlertsNotWorkingTitle)
                 Text(StoppedCaptionsNotice.soundAlertsNotWorkingDetail)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
