@@ -59,6 +59,9 @@ enum ScreenshotFixtures {
         /// and a lighter one fits, so the caption screen offers it.
         case modelFit
         case modelFitEnglish
+        /// Ozen in Arabic, the other right-to-left language, whose words
+        /// and digits differ from Hebrew's.
+        case arabic
     }
 
     @MainActor
@@ -143,6 +146,8 @@ enum ScreenshotFixtures {
             viewModel.display.theme = .light
         case .english:
             viewModel.setAppLanguage(.english)
+        case .arabic:
+            viewModel.setAppLanguage(.arabic)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:

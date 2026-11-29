@@ -943,6 +943,27 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    /// Arabic at the largest accessibility text size: the caption screen,
+    /// then Settings to its end. Every other right-to-left picture here is
+    /// Hebrew, and Arabic's words run longer.
+    func testArabicAccessibilityText() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "arabic", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "arabic: the transcript never appeared")
+        capture(app, name: "arabic-accessibility-text-captions")
+
+        let settingsButton = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "arabic: the settings button never appeared")
+        settingsButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "arabic: settings never appeared")
+        capture(app, name: "arabic-accessibility-text-settings-page1")
+        for index in 2...30 {
+            app.swipeUp()
+            capture(app, name: "arabic-accessibility-text-settings-page\(index)")
+        }
+    }
+
     /// Ozen in English throughout, page by page: the gallery's fixture
     /// (English words over an English conversation, names and alert
     /// words), so any Hebrew left on these pages is the app's own. Asked
