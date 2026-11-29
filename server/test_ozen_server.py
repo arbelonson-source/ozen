@@ -2691,6 +2691,13 @@ class SlowFirstLoad(unittest.TestCase):
         self.assertGreaterEqual(types_sent[:first_text].count("ready"), 3, types_sent)
         self.assertNotIn("ready", types_sent[first_text:], types_sent)
 
+    def test_a_load_longer_than_the_computer_can_hold_speech_for_stops_saying_ready(self):
+        # The computer holds 120 s of speech and drops the oldest after that,
+        # so a phone must be left to give up before then.
+        with mock.patch.object(S, "PHONE_GIVES_UP_AFTER", S.Session.max_backlog - 0.35):
+            types_sent = self.run_loading("captions", [1.5, json.dumps({"type": "end"})], load_seconds=1.2)
+        self.assertIn(types_sent.count("ready"), range(2, 6), types_sent)
+
     def test_a_report_still_gets_report_saved_as_its_first_answer_after_ready(self):
         types_sent = self.run_loading("report", [0.3, json.dumps({"type": "report", "text": "the diagnostics"}),
                                                  0.3, json.dumps({"type": "end"})])
@@ -2850,6 +2857,16 @@ class SessionAfterHello(unittest.TestCase):
         errors = [json.loads(text) for text in ws.sent if json.loads(text)["type"] == "error"]
         self.assertEqual([e["code"] for e in errors], ["transcription_failed"])
         self.assertEqual(ws.closed, (1011, "transcription failed"))
+
+    def test_a_report_that_was_written_is_saved_even_when_an_old_one_cannot_be_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for n in range(50):
+                with open(os.path.join(folder, f"20200101-0000{n:02d}.txt"), "w") as f:
+                    f.write("old")
+            with mock.patch.object(S, "REPORTS_DIR", folder), \
+                    mock.patch.object(S.os, "remove", side_effect=PermissionError("held open")):
+                name = S.save_report("the diagnostics", "app")
+            self.assertTrue(os.path.exists(os.path.join(folder, name)))
 
     def test_a_report_the_disk_has_no_room_for_is_answered_leaves_no_empty_file_and_captions_go_on(self):
         class FullDisk:

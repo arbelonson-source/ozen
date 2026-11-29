@@ -175,6 +175,7 @@ LOAD_RETRY_SECONDS = 60
 SMALLER_COMPUTE_TYPE = "int8_float16"
 IDLE_CHECK_SECONDS = 30
 # A phone gives up on a computer that answers nothing for 35 s of speech.
+PHONE_GIVES_UP_AFTER = 35.0
 STILL_LOADING_EVERY = 10.0
 # How long the general model stays on the card after the last phone that
 # needed it, when --unload-after doesn't say: most phones speak Hebrew.
@@ -1021,9 +1022,13 @@ def save_report(text, client):
         with contextlib.suppress(OSError):
             os.remove(path)
         raise
-    reports = sorted((n for n in os.listdir(REPORTS_DIR) if n.endswith(".txt")), key=report_order)
-    for old in reports[:-50]:
-        os.remove(os.path.join(REPORTS_DIR, old))
+    # The new report is saved by now: an old one that can't be removed (held
+    # open on Windows, say) is no reason to tell the phone it wasn't.
+    with contextlib.suppress(OSError):
+        reports = sorted((n for n in os.listdir(REPORTS_DIR) if n.endswith(".txt")), key=report_order)
+        for old in reports[:-50]:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(REPORTS_DIR, old))
     return name
 
 
@@ -1086,15 +1091,18 @@ async def close_failed(ws, code):
     await ws.close(code=1011, reason="transcription failed")
 
 
-async def say_still_loading(ws, models):
+async def say_still_loading(ws, models, longest):
     """A first start or download of the models can outlast the 35 s of
     speech a phone waits for an answer, and then the phone gave up on the
     computer. Both phones take any frame they read as a sign of life and
     ignore a second "ready", so one goes out now and then until the models
-    are in memory."""
+    are in memory. Only for `longest` seconds: a computer that has kept a
+    phone waiting longer than it can hold speech drops the oldest, so the
+    phone is left to give up and caption by itself."""
+    until = time.monotonic() + longest
     while True:
         await asyncio.sleep(STILL_LOADING_EVERY)
-        if not models.still_loading:
+        if not models.still_loading or time.monotonic() > until:
             return
         await ws.send(json.dumps({"type": "ready", "model": models.name, "version": PROTOCOL_VERSION}))
 
@@ -1184,7 +1192,8 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())
         if on_demand and purpose == "captions":
-            waiting = asyncio.create_task(say_still_loading(ws, transcriber))
+            waiting = asyncio.create_task(say_still_loading(ws, transcriber,
+                                                            session.max_backlog - PHONE_GIVES_UP_AFTER))
             waiting.add_done_callback(lambda task: task.cancelled() or task.exception())
 
         # A pass that fails (a CUDA error, say) must end the connection: an
