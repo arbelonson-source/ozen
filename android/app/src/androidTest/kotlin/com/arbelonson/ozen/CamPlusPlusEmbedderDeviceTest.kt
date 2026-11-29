@@ -80,6 +80,20 @@ class CamPlusPlusEmbedderDeviceTest {
     }
 
     @Test
+    fun aReleasedModelGivesItsNativeMemoryBackAndLoadsAgainWhenNextNeeded() {
+        val sound = clip(clips.first())
+        val before = nativeHeapInUse()
+        val first = embedder.embed(sound, 16_000.0)
+        assertNotNull(first)
+        val loaded = nativeHeapInUse() - before
+        embedder.releaseModel()
+        val kept = nativeHeapInUse() - before
+        assertTrue("the loaded model took only $loaded native bytes", loaded > 10_000_000)
+        assertTrue("$kept of the model's $loaded native bytes were kept after it was released", kept < loaded / 4)
+        assertArrayEquals(first, embedder.embed(sound, 16_000.0), 0f)
+    }
+
+    @Test
     fun theModelReadInPlaceGivesTheSamePrintsAsACopyOfIt() {
         val inPlace = CamPlusPlusEmbedder(instrumentation.targetContext, readModel = ModelAssets::mapped)
         val copy = CamPlusPlusEmbedder(instrumentation.targetContext, readModel = ModelAssets::copied)
