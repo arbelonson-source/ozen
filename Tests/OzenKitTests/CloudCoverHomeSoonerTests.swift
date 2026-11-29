@@ -280,4 +280,41 @@ struct CloudCoverHomeSoonerTests {
         #expect(askedNew.whileListening == 1)
         #expect(asked.whileListening == 1)
     }
+
+    private func homeHearsTheSpeechBeforeTheCloudWasLost(seconds: Double, saidAfterALine: Bool) async -> (heard: Int, total: Int) {
+        let cloud = FakeEngine(kind: .cloud)
+        let phone = FakeEngine(kind: .whisperKit, availability: loadFailure())
+        let home = homeAnswering()
+        let (captions, audio) = pipeline(cloud: cloud, phone: phone, home: home)
+        await captions.start(settings: settings())
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+        if saidAfterALine {
+            audio.push([Float](repeating: 0, count: 1_600))
+            cloud.emit(TranscriptToken(utteranceID: UUID(), text: "hello there", isFinal: true, timestamp: 1_000))
+            #expect(await eventually { captions.segments.count == 1 })
+        }
+        let received = captions.stats.audioSecondsReceived
+        for _ in 0..<Int(seconds * 10) { audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.2 : -0.2 }) }
+        #expect(await eventually { captions.stats.audioSecondsReceived >= received + seconds - 0.01 })
+        cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        audio.push([Float](repeating: 0.5, count: 1_600))
+        #expect(await eventually { home.samplesSeen.contains(0.5) })
+        let heard = home.samplesSeen
+        let live = heard.firstIndex(of: 0.5) ?? 0
+        return (heard[..<live].filter { abs($0) == 0.2 }.count, live)
+    }
+
+    @Test("speech said before the cloud was lost reaches the home computer when the phone model fails to load")
+    func speechBeforeTheLossReachesTheHomeComputer() async {
+        let replay = await homeHearsTheSpeechBeforeTheCloudWasLost(seconds: 5, saidAfterALine: true)
+        #expect(replay.heard == 80_000, "speech before the cloud was lost the home computer heard")
+    }
+
+    @Test("the home computer still hears at most the replay window of the speech before the cloud was lost")
+    func speechBeforeTheLossIsCapped() async {
+        let replay = await homeHearsTheSpeechBeforeTheCloudWasLost(seconds: 40, saidAfterALine: false)
+        #expect(replay.total == 320_000)
+        #expect(replay.heard == 320_000)
+    }
 }

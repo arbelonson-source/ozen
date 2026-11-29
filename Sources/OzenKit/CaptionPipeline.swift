@@ -226,6 +226,19 @@ public final class CaptionPipeline {
     private var pendingReplayedLines: Set<UUID> = []
     private var replayedLines: Set<UUID> = []
     private var utteranceFirstHeard: [UUID: Int] = [:]
+    /// Where a replay begins in `recentAudio`, the last line's words it
+    /// leaves out, and when each open line was first heard. A start that
+    /// ends before its engine hears the replay (a phone model that fails to
+    /// load) leaves its own in `unheardReplayFrom`: the next cover replays
+    /// from there, not from the failed start's beginning, which left out
+    /// what was said before the cloud was lost.
+    private struct ReplayFrom {
+        let begin: Int
+        let dedupe: [String]
+        let firstHeard: [UUID: Int]
+    }
+    private var pendingReplayFrom: ReplayFrom?
+    private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
     static let replayMaxSeconds = 20.0
@@ -608,6 +621,8 @@ public final class CaptionPipeline {
         lastFinalHeard = nil
         utteranceFirstHeard = [:]
         let replay = pendingReplay
+        unheardReplayFrom = pendingReplayFrom
+        pendingReplayFrom = nil
         replayDedupe = pendingReplayDedupe
         replayUtterance = nil
         replayGraceCrossedMidUtterance = false
@@ -816,6 +831,7 @@ public final class CaptionPipeline {
             recentAudio.append(chunk, writer: writer)
         }
         fanOut = fan
+        unheardReplayFrom = nil
         let engineAudio: AsyncStream<[Float]>
         var crossing: ReplayReader?
         if replay.isEmpty {
@@ -925,6 +941,8 @@ public final class CaptionPipeline {
         pendingReplay = []
         pendingReplayDedupe = []
         pendingReplayedLines = []
+        pendingReplayFrom = nil
+        unheardReplayFrom = nil
         replayedLines = []
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -2768,7 +2786,7 @@ public final class CaptionPipeline {
         homeComputerTriedAfterPhoneModel = true
         cancelScheduledRetry()
         logEvent(.note("the phone's model didn't load, the home computer took over"))
-        prepareReplay()
+        prepareReplay(from: unheardReplayFrom ?? replayFromNow())
         nextStartCoversCloud = true
         await start(settings: home)
     }
@@ -2778,16 +2796,14 @@ public final class CaptionPipeline {
     /// model hears it first, then the live audio. Only the speech after the
     /// last line that engine finished, a little before it so a half-heard word is
     /// whole, and never more than `replayMaxSeconds`.
-    private func prepareReplay() {
+    private func prepareReplay(from: ReplayFrom? = nil) {
+        let from = from ?? replayFromNow()
         pendingReplay = []
-        pendingReplayDedupe = []
         pendingReplayedLines = []
+        pendingReplayFrom = from
+        pendingReplayDedupe = from.dedupe
         let rate = Self.sampleRate
-        var begin = sessionAudioStart
-        if let heard = lastFinalHeard {
-            begin = max(begin, heard.position - Int(Self.replayMarginSeconds * rate))
-            pendingReplayDedupe = Self.comparableWords(heard.text)
-        }
+        let begin = from.begin
         let (tail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
         var detector = EnergyVoiceDetector()
         var heardSpeech = false
@@ -2805,8 +2821,18 @@ public final class CaptionPipeline {
         pendingReplay = tail
         let windowStart = tailEnd - tail.count
         let slack = windowStart > begin ? Int(Self.replayMarginSeconds * rate) : 0
-        let inside = Set(utteranceFirstHeard.filter { $0.value >= windowStart + slack }.keys)
+        let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
         pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
+    }
+
+    private func replayFromNow() -> ReplayFrom {
+        var begin = sessionAudioStart
+        var dedupe: [String] = []
+        if let heard = lastFinalHeard {
+            begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
+            dedupe = Self.comparableWords(heard.text)
+        }
+        return ReplayFrom(begin: begin, dedupe: dedupe, firstHeard: utteranceFirstHeard)
     }
 
     /// The lines the engine that failed never finished were kept, cut off,
