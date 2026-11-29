@@ -98,17 +98,20 @@ struct AlertNotifierTests {
     }
 
     @Test("a notice posted after old alerts started being taken away is not taken with them")
-    func aLaterPostStaysBehindTheSweep() async {
-        let alert = BackgroundAlertPolicy.testNotification
-        let service = SlowNotificationService(delivered: [(identifier: "sound-doorbell", date: Date().addingTimeInterval(-60))])
+    func aLaterPostStaysBehindTheSweep() async throws {
+        var policy = BackgroundAlertPolicy()
+        let bell = try #require(SoundEventCatalog.event(for: "door_bell"))
+        let ring = try #require(policy.notification(
+            for: SoundAlert(event: bell, confidence: 0.9, timestamp: 0), appIsActive: false, now: 43_200))
+        let service = SlowNotificationService(delivered: [(identifier: ring.identifier, date: Date().addingTimeInterval(-60))])
         let notifier = AlertNotifier(center: service)
 
         notifier.withdrawDeliveredAlerts()
-        notifier.post(alert)
+        notifier.post(ring)
         service.answer()
 
         #expect(await waitFor { service.log.count == 3 })
-        #expect(service.log == ["delivered", "removeDelivered sound-doorbell", "add \(alert.identifier)"])
+        #expect(service.log == ["delivered", "removeDelivered \(ring.identifier)", "add \(ring.identifier)"])
     }
 }
 
