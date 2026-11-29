@@ -33,7 +33,8 @@ private final class SlowNotificationService: NotificationRequests, @unchecked Se
 
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void) {
         record("delivered")
-        completion(delivered)
+        // The real service answers later, on a thread of its own.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { [delivered] in completion(delivered) }
     }
 }
 
@@ -80,6 +81,34 @@ struct AlertNotifierTests {
         #expect(elapsed < .seconds(1))
         #expect(await waitFor { service.log.count == 2 })
         #expect(service.log == ["delivered", "removeDelivered sound-doorbell"])
+    }
+
+    @Test("a quiet update asked for before a removal cannot bring the removed notice back")
+    func aQuietUpdateStaysAheadOfALaterRemoval() async {
+        let update = BackgroundAlertPolicy.testNotification.quietly()
+        let service = SlowNotificationService(delivered: [(identifier: update.identifier, date: Date())])
+        let notifier = AlertNotifier(center: service)
+
+        notifier.post(update)
+        notifier.withdraw(identifier: update.identifier)
+        service.answer()
+
+        #expect(await waitFor { service.log.count == 3 })
+        #expect(service.log == ["delivered", "add \(update.identifier)", "removeDelivered \(update.identifier)"])
+    }
+
+    @Test("a notice posted after old alerts started being taken away is not taken with them")
+    func aLaterPostStaysBehindTheSweep() async {
+        let alert = BackgroundAlertPolicy.testNotification
+        let service = SlowNotificationService(delivered: [(identifier: "sound-doorbell", date: Date().addingTimeInterval(-60))])
+        let notifier = AlertNotifier(center: service)
+
+        notifier.withdrawDeliveredAlerts()
+        notifier.post(alert)
+        service.answer()
+
+        #expect(await waitFor { service.log.count == 3 })
+        #expect(service.log == ["delivered", "removeDelivered sound-doorbell", "add \(alert.identifier)"])
     }
 }
 
