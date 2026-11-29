@@ -95,6 +95,7 @@ public final class LiveCaptionViewModel {
     /// then wait for her choice instead of loading it again by themselves,
     /// which would end the app again at every launch.
     public private(set) var modelLoadCrashOffer: String?
+    @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -355,8 +356,10 @@ public final class LiveCaptionViewModel {
         problemAudio: ProblemAudioStore? = nil,
         listeningRecorder: ListeningRecorder? = nil,
         awaySoundStore: (any AwaySoundRecordStore)? = nil,
-        previewDemand: PreviewDemandBox = PreviewDemandBox()
+        previewDemand: PreviewDemandBox = PreviewDemandBox(),
+        modelLoadingMarker: ModelLoadingMarker = WhisperModelStore().loadingMarker
     ) {
+        self.modelLoadingMarker = modelLoadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
@@ -1185,7 +1188,7 @@ public final class LiveCaptionViewModel {
     /// recording transcribed with another model leaves its own note.
     private func takeModelLoadCrash() -> String? {
         let current = settings.whisperModelVariant
-        guard WhisperModelStore().loadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
+        guard modelLoadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
         let check = DeviceModelTable.check(measurement: settings.deviceModelCheck?.measurement)
         return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
     }

@@ -17,6 +17,10 @@ public enum ModelLoadCrash {
 }
 
 public struct ModelLoadingMarker: Sendable {
+    public struct Note: Sendable, Equatable {
+        let file: URL
+    }
+
     static let prefix = ".ozen-loading-"
 
     public let folder: URL
@@ -29,14 +33,19 @@ public struct ModelLoadingMarker: Sendable {
         folder.appendingPathComponent(Self.prefix + variant)
     }
 
-    public func begin(_ variant: String) {
+    @discardableResult
+    public func begin(_ variant: String, inBackground: Bool = false) -> Note? {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? Data(variant.utf8).write(to: file(for: variant), options: .atomic)
+        return Note(file: file(for: variant))
     }
 
-    public func settle(_ variant: String) {
-        try? FileManager.default.removeItem(at: file(for: variant))
+    public func settle(_ note: Note?) {
+        guard let note else { return }
+        try? FileManager.default.removeItem(at: note.file)
     }
+
+    public func setAside() {}
 
     public func takeAtLaunch(current: String) -> Bool {
         let found = FileManager.default.fileExists(atPath: file(for: current).path)

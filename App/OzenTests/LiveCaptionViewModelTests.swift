@@ -4441,3 +4441,56 @@ struct LiveCaptionViewModelLockScreenTests {
         #expect(lockScreen.ends == 0)
     }
 }
+
+@Suite("LiveCaptionViewModel after iOS ended the app during a model load")
+@MainActor
+struct LiveCaptionViewModelModelLoadCrashTests {
+    private let heavy = "ozen-turbo-hebrew-a3-8bit"
+
+    private func makeViewModel() throws -> (LiveCaptionViewModel, ModelLoadingMarker) {
+        let marker = ModelLoadingMarker(folder: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-loadcrash-\(UUID())", isDirectory: true))
+        let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-loadcrash-\(UUID()).json"))
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        settings.whisperModelVariant = heavy
+        try store.save(settings)
+        marker.begin(heavy)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in FakeEngine(kind: settings.engine) },
+            embedder: FakeEmbedder()
+        )
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, synthesizer: FakeSynthesizer(), modelLoadingMarker: marker)
+        return (viewModel, marker)
+    }
+
+    @Test("the card waits instead of loading the model again, and a \"write to me\" request still opens the pad")
+    func bigTextWhileTheCardWaits() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.launch(pending: .showBigText)
+        #expect(viewModel.modelLoadCrashOffer != nil)
+        #expect(viewModel.isShowingBigText)
+        #expect(!viewModel.phase.isListening)
+    }
+
+    @Test("a model picked before the card is answered puts the card away, and Switch can't undo the pick")
+    func modelChangedBeforeTheCardIsAnswered() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.launch(pending: nil)
+        let offered = try #require(viewModel.modelLoadCrashOffer)
+        let picked = offered == "tiny" ? "base" : "tiny"
+        await viewModel.setWhisperModel(picked)
+        #expect(viewModel.modelLoadCrashOffer == nil)
+        await viewModel.acceptModelLoadCrashOffer()
+        #expect(viewModel.settings.whisperModelVariant == picked)
+    }
+
+    @Test("captions started by Siri or a Shortcut put the card away")
+    func startedFromOutside() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.launch(pending: nil)
+        #expect(viewModel.modelLoadCrashOffer != nil)
+        await viewModel.perform(.startCaptions)
+        #expect(viewModel.modelLoadCrashOffer == nil)
+    }
+}

@@ -104,8 +104,8 @@ struct ModelLoadingMarkerTests {
     @Test("a load that finished, or failed without ending the app, leaves nothing")
     func settled() {
         let marker = newMarker()
-        marker.begin("base")
-        marker.settle("base")
+        let note = marker.begin("base")
+        marker.settle(note)
         #expect(!marker.takeAtLaunch(current: "base"))
         #expect(!newMarker().takeAtLaunch(current: "base"))
     }
@@ -115,9 +115,9 @@ struct ModelLoadingMarkerTests {
         let marker = newMarker()
         marker.begin("small")
         #expect(!marker.takeAtLaunch(current: "base"))
-        marker.begin("small")
+        let small = marker.begin("small")
         marker.begin("base")
-        marker.settle("small")
+        marker.settle(small)
         #expect(marker.takeAtLaunch(current: "base"))
     }
 }
