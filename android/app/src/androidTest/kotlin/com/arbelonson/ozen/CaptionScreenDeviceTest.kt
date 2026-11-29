@@ -1895,6 +1895,47 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun aSaveThatWorkedThenOneThatFailedBeforeTheScreenLookedBringTheTappedAwaySavingTroubleBannerBack() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val settingsFile = File(app.filesDir, "ozen-settings.json")
+        app.settings.change { it.display = it.display.copy() }
+        app.settings.waitForWrites()
+        val settingsBefore = settingsFile.readBytes()
+        val title = "Saving on the phone failed"
+        val banner = { compose.onAllNodesWithText(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val breakSettings = {
+            settingsFile.delete()
+            settingsFile.mkdir()
+            File(settingsFile, "in the way").writeText("")
+        }
+        val fixSettings = {
+            settingsFile.deleteRecursively()
+            settingsFile.writeBytes(settingsBefore)
+        }
+        val save = {
+            app.settings.change { it.display = it.display.copy() }
+            app.settings.waitForWrites()
+        }
+        try {
+            breakSettings()
+            save()
+            compose.waitUntil(5_000) { banner() }
+            compose.onNode(hasContentDescription("Close") and hasClickAction() and hasAnyAncestor(hasText(title, substring = true))).performClick()
+            compose.waitUntil(5_000) { !banner() }
+            compose.runOnUiThread {
+                fixSettings()
+                assertTrue("the save meant to work failed", save())
+                breakSettings()
+                assertFalse("the save meant to fail worked", save())
+            }
+            compose.waitUntil(5_000) { banner() }
+        } finally {
+            if (settingsFile.isDirectory) fixSettings()
+            save()
+        }
+    }
+
+    @Test
     fun aSaveThatFailsShowsTheSavingTroubleBannerUntilTappedAwayAndAgainOnlyAfterSavingWorked() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val settingsFile = File(app.filesDir, "ozen-settings.json")

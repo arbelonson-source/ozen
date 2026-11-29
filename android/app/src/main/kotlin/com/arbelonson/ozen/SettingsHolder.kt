@@ -24,6 +24,7 @@ class SettingsHolder(
     val current: StateFlow<AppSettings> = state.asStateFlow()
     val saveFailed = MutableStateFlow(false)
     val settingsUnreadable = MutableStateFlow(store.isUnreadable)
+    val savesThatWorked = MutableStateFlow(0)
     private val takenUpFrom = MutableSharedFlow<AppSettings>(extraBufferCapacity = 8)
     val takenUp: SharedFlow<AppSettings> = takenUpFrom.asSharedFlow()
     private val oneChangeAtATime = Any()
@@ -82,6 +83,7 @@ class SettingsHolder(
             }
             settingsUnreadable.value = store.isUnreadable
             saveFailed.value = held == null
+            if (held != null) savesThatWorked.value += 1
             lastSaved = held != null
             lastSaved
         }
