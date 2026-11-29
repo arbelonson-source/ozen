@@ -3003,6 +3003,15 @@ class EncryptedLinkCannotOpen(unittest.TestCase):
             with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
                 self.assertIn("Phones paired to it can't connect", f.read())
 
+    def test_certificate_files_that_cannot_be_read_leave_the_plain_port_working(self):
+        with tempfile.TemporaryDirectory() as folder:
+            damaged = mock.Mock(side_effect=ValueError("Unable to load PEM file"))
+            with self.assertLogs(S.log, "ERROR") as logged:
+                self.listen(folder, context=damaged)
+            self.assertIn("The plain port still works", logged.output[0])
+            with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
+                self.assertIn("Unable to load PEM file", f.read())
+
     def test_an_encrypted_link_that_opens_clears_an_old_problem(self):
         with tempfile.TemporaryDirectory() as folder:
             problem = os.path.join(folder, "encrypted-link-problem.txt")

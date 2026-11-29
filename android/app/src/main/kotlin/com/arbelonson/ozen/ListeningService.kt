@@ -62,7 +62,8 @@ class ListeningService : Service() {
             finish()
             return START_NOT_STICKY
         }
-        if (intent == null && !captions.resumeAfterRestart()) {
+        val restart = intent == null || intent.action == ACTION_RESUME
+        if (restart && !captions.resumeAfterRestart()) {
             finish()
             return START_NOT_STICKY
         }
@@ -86,7 +87,7 @@ class ListeningService : Service() {
         }
         if (sharing) takePhoneSound(intent)
         drawn(content, public)
-        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = intent == null)
+        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
         watcher.start()
         return START_STICKY
     }
@@ -244,12 +245,23 @@ class ListeningService : Service() {
         internal const val ACTION_PAUSE = "com.arbelonson.ozen.PAUSE"
         internal const val ACTION_PHONE_SOUND = "com.arbelonson.ozen.PHONE_SOUND"
         internal const val ACTION_SOUNDS_ONLY = "com.arbelonson.ozen.SOUNDS_ONLY"
+        internal const val ACTION_RESUME = "com.arbelonson.ozen.RESUME"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_CONSENT = "consent"
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         private const val REFRESH_MILLISECONDS = 30_000L
 
         fun start(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java))
+
+        /**
+         * Listening left on when the phone restarted or Ozen was updated,
+         * taken up again as when Android restarts the service itself. Only
+         * before Android 11: from it a service started from the boot gets a
+         * silent microphone.
+         */
+        fun resumeAfterRestart(context: Context) {
+            context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_RESUME))
+        }
 
         /** Captions off for the night: the service stays up for the microphone, listening for sounds alone. */
         fun startSoundsOnly(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_SOUNDS_ONLY))

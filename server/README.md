@@ -204,7 +204,9 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
 - **Encrypted at home:** the pairing code for a home address also carries
   the fingerprint of a certificate this computer makes for itself (kept in
   `lan-cert.pem` and `lan-key.pem` next to the pairing code; never delete
-  them, or every phone has to be paired again). The phone then connects to
+  them, or every phone has to be paired again; if one of them is damaged, for
+  example by a power cut just after they were made, Ozen makes a new pair, says
+  so in its log, and the phones ask for the QR code again). The phone then connects to
   port 8766 over TLS and accepts only that certificate, so the sound, the
   code and the names list can't be read on the Wi-Fi. On Linux with a
   firewall, let port 8766 in the same way as 8765 (`--tls-port 0` turns the
@@ -220,7 +222,10 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
   WSL's port shows up on Windows' own localhost), then enter
   `wss://<computer>.<tailnet>.ts.net` in the phone. The
   `https://<computer>.<tailnet>.ts.net` that the funnel command prints works
-  too; the app turns it into `wss://`. Only someone with the pairing code
+  too; the app turns it into `wss://`. Or run `python pairing.py` again:
+  while a Funnel reaches port 8765 at its root (or a server started with
+  `--port`, given to `pairing.py` the same way) the QR code carries that
+  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
   an hour.
 

@@ -413,7 +413,7 @@ class CaptionPipeline(
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String)
+    private class HeardLine(val position: Long, val text: String, val endedAt: Long)
 
     /**
      * Where a replay begins in [recentAudio], the last line's words it
@@ -423,7 +423,7 @@ class CaptionPipeline(
      * the next cover replays from there, not from the failed start's
      * beginning, which left out what was said before the cloud was lost.
      */
-    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val firstHeard: Map<UUID, Long>)
+    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val dedupeEndedAt: Long?, val firstHeard: Map<UUID, Long>)
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
@@ -2524,7 +2524,7 @@ class CaptionPipeline(
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
             if (incoming.isFinal) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned)
+            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A sentence cleared from the screen mid-way keeps arriving with all
@@ -2988,6 +2988,10 @@ class CaptionPipeline(
         // microphone that stays silent from restarting for ever.
         val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
         if (!stalled && !silent) return
+        // Before Android 10 a call turns the recording to zeros without a
+        // word: asked, the capture reports it as the call, and captions come
+        // back when it ends instead of after retries of up to five minutes.
+        if (silent && audio.silenceIsCall()) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         val reason = if (stalled) "no audio from the microphone for ${audioWatchdog.stallSeconds.toInt()} s"
@@ -4441,7 +4445,7 @@ class CaptionPipeline(
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
             dedupe = comparableWords(heard.text)
         }
-        return ReplayFrom(begin, dedupe, HashMap(utteranceFirstHeard))
+        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard))
     }
 
     /**
@@ -4468,6 +4472,9 @@ class CaptionPipeline(
         }
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if (windowStart > begin && from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
         val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
         val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
