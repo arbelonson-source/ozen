@@ -2834,9 +2834,9 @@ public final class CaptionPipeline {
         }
         pendingReplay = tail
         let windowStart = tailEnd - tail.count
-        // A line that ended before the replay begins isn't in it: its words
-        // at the start of a new line are the new line's own.
-        if let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if windowStart > begin, let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
         let slack = windowStart > begin ? Int(Self.replayMarginSeconds * rate) : 0
         let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
         pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))

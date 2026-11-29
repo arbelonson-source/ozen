@@ -4447,9 +4447,9 @@ class CaptionPipeline(
         }
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
-        // A line that ended before the replay begins isn't in it: its words
-        // at the start of a new line are the new line's own.
-        if (from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if (windowStart > begin && from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
         val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
         val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
