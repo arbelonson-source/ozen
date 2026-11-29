@@ -15,13 +15,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
@@ -30,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.yield
 
 class EngineSettingsTest {
     private val folder = Files.createTempDirectory("ozen-engine-settings").toFile()
@@ -311,6 +315,27 @@ class EngineSettingsTest {
         assertEquals("wss://pc.example.net", saved().homeServerAddress)
         assertEquals(1, restarts)
         assertTrue(writtenOn.none { it.startsWith("settings-screen") }, "the settings were written on the screen's thread: $writtenOn")
+    }
+
+    @Test
+    fun `two presses of Save keep the later address, however the disk's threads take them`() {
+        val held = ArrayDeque<Runnable>()
+        val lastFirst = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                held.addLast(block)
+            }
+        }
+        val onDisk = EngineSettings(settings, keys, codes, checkHomeComputer = { HomeServerCheck.Connected(12) }, scope = scope, io = lastFirst) { restarts += 1 }
+        runBlocking {
+            val saves = listOf("wss://first.example.net", "wss://later.example.net").map { address ->
+                launch(start = CoroutineStart.UNDISPATCHED) { onDisk.saveHomeComputerAddress(address) }
+            }
+            while (saves.any { !it.isCompleted }) {
+                held.removeLastOrNull()?.run()
+                yield()
+            }
+        }
+        assertEquals("wss://later.example.net", saved().homeServerAddress)
     }
 
     @Test

@@ -88,6 +88,7 @@ class EngineSettings(
     val pairingCodeHeld = MutableStateFlow(false)
 
     private val credentialWork = Mutex()
+    private val addressSaves = Mutex()
 
     private val keyCheckState = MutableStateFlow<CloudKeyCheck?>(null)
 
@@ -170,9 +171,10 @@ class EngineSettings(
     /**
      * Whether the address reached the disk. An unchanged address counts as saved unless the last write failed, then it is written again.
      * Off the main thread: it waits for the disk, as do the writes still on their way.
+     * One at a time, in the order asked, so a second press can't be overtaken by the first.
      */
     suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
-        val stored = withContext(io) { storeHomeComputerAddress(draft) }
+        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft) } }
         if (stored.changed && homeComputerIsTheEngine) restart()
         stored.written
     }
