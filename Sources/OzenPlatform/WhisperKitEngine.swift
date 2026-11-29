@@ -398,7 +398,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private var lowPowerFitTally = PassTally()
 
     public func diagnosticsSummary() async -> String? {
-        let locked = placementMoves > 0 ? " | on the processor: \(cpuTally.summary), moves \(placementMoves)" : ""
+        let locked = InferencePlacementPlan.processorSummary(cpuTally, moves: placementMoves, loaded: loadedPlacement).map { " | \($0)" } ?? ""
         return "\(modelVariant): \(tally.summary)\(locked)"
     }
 

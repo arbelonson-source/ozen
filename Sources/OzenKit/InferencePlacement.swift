@@ -16,6 +16,11 @@ public struct InferencePlacementPlan: Sendable, Equatable {
         placement == .neuralEngine
     }
 
+    public static func processorSummary(_ cpu: PassTally, moves: Int, loaded: InferencePlacement) -> String? {
+        guard moves > 0 || cpu.livePasses > 0 || cpu.finalPasses > 0 || loaded == .cpuOnly else { return nil }
+        return "on the processor: \(cpu.summary), moves \(moves)"
+    }
+
     public let restricted: Bool
     private var current: InferencePlacement?
     private var onScreenSince: Double?

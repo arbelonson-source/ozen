@@ -78,4 +78,13 @@ struct InferencePlacementTests {
         #expect(plan.wanted(inBackground: false, at: 11, onScreenSince: 10) == .cpuOnly)
         #expect(plan.wanted(inBackground: false, at: 10 + InferencePlacementPlan.foregroundSettleSeconds, onScreenSince: 10) == .neuralEngine)
     }
+
+    @Test func diagnosticsShowProcessorPassesOfAModelLoadedWithThePhoneLocked() {
+        var cpu = PassTally()
+        #expect(InferencePlacementPlan.processorSummary(cpu, moves: 0, loaded: .neuralEngine) == nil)
+        #expect(InferencePlacementPlan.processorSummary(cpu, moves: 0, loaded: .cpuOnly) == "on the processor: \(cpu.summary), moves 0")
+        cpu.recordLivePass(seconds: 3)
+        #expect(InferencePlacementPlan.processorSummary(cpu, moves: 0, loaded: .neuralEngine) == "on the processor: \(cpu.summary), moves 0")
+        #expect(InferencePlacementPlan.processorSummary(PassTally(), moves: 2, loaded: .neuralEngine) == "on the processor: \(PassTally().summary), moves 2")
+    }
 }
