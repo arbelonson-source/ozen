@@ -1,0 +1,68 @@
+import Foundation
+import Testing
+@testable import OzenKit
+
+@Suite("InferencePlacement")
+struct InferencePlacementTests {
+    @Test func iOS27IsTheFirstThatKeepsABackgroundAppOffTheNeuralEngine() {
+        #expect(!InferencePlacementPlan.restrictsBackgroundNeuralEngine(osMajorVersion: 26))
+        #expect(InferencePlacementPlan.restrictsBackgroundNeuralEngine(osMajorVersion: 27))
+        #expect(InferencePlacementPlan.restrictsBackgroundNeuralEngine(osMajorVersion: 28))
+    }
+
+    @Test func beforeIOS27TheModelStaysOnTheNeuralEngineWithThePhoneLocked() {
+        var plan = InferencePlacementPlan(osMajorVersion: 26)
+        #expect(plan.wanted(inBackground: false, at: 0) == .neuralEngine)
+        #expect(plan.wanted(inBackground: true, at: 1) == .neuralEngine)
+        #expect(plan.wanted(inBackground: false, at: 2) == .neuralEngine)
+    }
+
+    @Test func onIOS27TheAppOnScreenUsesTheNeuralEngine() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        #expect(plan.wanted(inBackground: false, at: 0) == .neuralEngine)
+    }
+
+    @Test func onIOS27LockingThePhoneMovesTheModelToTheProcessorAtOnce() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: false, at: 0)
+        #expect(plan.wanted(inBackground: true, at: 0.1) == .cpuOnly)
+    }
+
+    @Test func startingWithThePhoneAlreadyLockedLoadsOnTheProcessor() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        #expect(plan.wanted(inBackground: true, at: 0) == .cpuOnly)
+    }
+
+    @Test func aGlanceAtTheAppDoesNotLoadTheModelTwice() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: true, at: 0)
+        #expect(plan.wanted(inBackground: false, at: 10) == .cpuOnly)
+        #expect(plan.wanted(inBackground: false, at: 12) == .cpuOnly)
+        #expect(plan.wanted(inBackground: true, at: 13) == .cpuOnly)
+    }
+
+    @Test func stayingOnScreenBringsTheNeuralEngineBack() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: true, at: 0)
+        _ = plan.wanted(inBackground: false, at: 10)
+        let back = 10 + InferencePlacementPlan.foregroundSettleSeconds
+        #expect(plan.wanted(inBackground: false, at: back - 0.1) == .cpuOnly)
+        #expect(plan.wanted(inBackground: false, at: back) == .neuralEngine)
+        #expect(plan.wanted(inBackground: false, at: back + 60) == .neuralEngine)
+    }
+
+    @Test func theSettleStartsAgainAfterEveryLock() {
+        var plan = InferencePlacementPlan(osMajorVersion: 27)
+        _ = plan.wanted(inBackground: true, at: 0)
+        _ = plan.wanted(inBackground: false, at: 1)
+        _ = plan.wanted(inBackground: true, at: 3)
+        _ = plan.wanted(inBackground: false, at: 4)
+        #expect(plan.wanted(inBackground: false, at: 1 + InferencePlacementPlan.foregroundSettleSeconds) == .cpuOnly)
+        #expect(plan.wanted(inBackground: false, at: 4 + InferencePlacementPlan.foregroundSettleSeconds) == .neuralEngine)
+    }
+
+    @Test func onlyNeuralEnginePassesSayHowFastThePhoneIs() {
+        #expect(InferencePlacementPlan.countsTowardModelFit(.neuralEngine))
+        #expect(!InferencePlacementPlan.countsTowardModelFit(.cpuOnly))
+    }
+}

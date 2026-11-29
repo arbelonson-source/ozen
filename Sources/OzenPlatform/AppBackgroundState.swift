@@ -1,0 +1,41 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public final class AppBackgroundState: @unchecked Sendable {
+    public static let shared = AppBackgroundState()
+
+    private let lock = NSLock()
+    private var background = false
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        #if canImport(UIKit)
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.set(true)
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.set(false)
+            },
+        ]
+        if Thread.isMainThread {
+            background = MainActor.assumeIsolated { UIApplication.shared.applicationState == .background }
+        } else {
+            Task { @MainActor [weak self] in
+                self?.set(UIApplication.shared.applicationState == .background)
+            }
+        }
+        #endif
+    }
+
+    public var isInBackground: Bool {
+        lock.withLock { background }
+    }
+
+    private func set(_ value: Bool) {
+        lock.withLock { background = value }
+    }
+}

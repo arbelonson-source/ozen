@@ -1,0 +1,44 @@
+import Foundation
+
+public enum InferencePlacement: String, Sendable, Equatable {
+    case neuralEngine
+    case cpuOnly
+}
+
+public struct InferencePlacementPlan: Sendable, Equatable {
+    public static let foregroundSettleSeconds: Double = 5
+
+    public static func restrictsBackgroundNeuralEngine(osMajorVersion: Int) -> Bool {
+        osMajorVersion >= 27
+    }
+
+    public static func countsTowardModelFit(_ placement: InferencePlacement) -> Bool {
+        placement == .neuralEngine
+    }
+
+    public let restricted: Bool
+    private var current: InferencePlacement?
+    private var onScreenSince: Double?
+
+    public init(osMajorVersion: Int) {
+        restricted = Self.restrictsBackgroundNeuralEngine(osMajorVersion: osMajorVersion)
+    }
+
+    public mutating func wanted(inBackground: Bool, at now: Double) -> InferencePlacement {
+        let placement = choose(inBackground: inBackground, at: now)
+        current = placement
+        return placement
+    }
+
+    private mutating func choose(inBackground: Bool, at now: Double) -> InferencePlacement {
+        guard restricted else { return .neuralEngine }
+        if inBackground {
+            onScreenSince = nil
+            return .cpuOnly
+        }
+        guard current == .cpuOnly else { return .neuralEngine }
+        let since = onScreenSince ?? now
+        onScreenSince = since
+        return now - since >= Self.foregroundSettleSeconds ? .neuralEngine : .cpuOnly
+    }
+}

@@ -29,7 +29,28 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private let filter: WhisperResultFilter
     private let store: WhisperModelStore
     private let previewDemand: PreviewDemandBox?
+    private let backgroundState: AppBackgroundState
     private var pipe: WhisperKit?
+    /// Where the loaded model runs, and what decides it.
+    ///
+    /// From iOS 27 an app in the background may use the Neural Engine only
+    /// with the `com.apple.developer.background-tasks.continued-processing.inference`
+    /// entitlement (iOS 27 release notes, Core AI, 179282606); Apple's
+    /// workaround in the beta notes was to keep models on the CPU. Ozen
+    /// doesn't take the entitlement: it is for paid developer accounts, and
+    /// people re-sign the published IPA with free Apple IDs, which can't
+    /// sign it. The GPU is no way out either: a background app gets it only
+    /// in a continued-processing task, with an entitlement of its own.
+    ///
+    /// So with the phone locked on iOS 27 the model runs on the processor:
+    /// slower, but captions and alert words keep coming. Locking moves it
+    /// at once, as Neural Engine work would fail from then on; coming back
+    /// moves it only after the app has stayed on screen a while
+    /// (`InferencePlacementPlan.foregroundSettleSeconds`), since every move
+    /// loads the model again and a glance at the phone shouldn't cost two.
+    private var loadedPlacement: InferencePlacement = .neuralEngine
+    private var placementPlan = InferencePlacementPlan(osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+    private var placementMoves = 0
     private var vocabulary: [String] = []
     private var cellularDownloadAllowed = true
     /// Token ids for the current vocabulary prompt, recomputed only when
@@ -97,12 +118,14 @@ public actor WhisperKitEngine: TranscriptionEngine {
         modelVariant: String = WhisperModelCatalog.defaultVariant,
         filter: WhisperResultFilter = WhisperResultFilter(),
         store: WhisperModelStore = WhisperModelStore(),
-        previewDemand: PreviewDemandBox? = nil
+        previewDemand: PreviewDemandBox? = nil,
+        backgroundState: AppBackgroundState = .shared
     ) {
         self.modelVariant = modelVariant
         self.filter = filter
         self.store = store
         self.previewDemand = previewDemand
+        self.backgroundState = backgroundState
     }
 
     // MARK: - TranscriptionEngine
@@ -189,12 +212,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
 
         let firstTime = !store.hasLoadedBefore(variant: variant)
+        let placement = wantedPlacement()
         var removedDamaged = false
         progress(EnginePreparationProgress(stage: .loadingModel, detail: modelVariant, isFirstTime: firstTime))
         do {
             let loaded: WhisperKit
             do {
-                loaded = try await load(folder: folder)
+                loaded = try await load(folder: folder, placement: placement)
             } catch {
                 // Any folder that fails to load is checked against the
                 // published files once (a good result is remembered):
@@ -219,21 +243,25 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     ))
                 }
                 progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
-                loaded = try await load(folder: folder)
+                loaded = try await load(folder: folder, placement: placement)
             }
             store.markComplete(variant: variant)
             store.markLoaded(variant: variant)
 
             // One throwaway pass over a second of silence: CoreML pays its
             // first-run specialization cost here rather than on the first
-            // real sentence somebody says.
-            progress(EnginePreparationProgress(stage: .warmingUp, detail: modelVariant, isFirstTime: firstTime))
-            let warmup: [TranscriptionResult]? = try? await loaded.transcribe(
-                audioArray: [Float](repeating: 0, count: Int(sampleRate)),
-                decodeOptions: liveOptions(languageCode: languageCode)
-            )
-            _ = warmup
+            // real sentence somebody says. On the processor there is no
+            // such cost, and a pass there takes seconds.
+            if placement == .neuralEngine {
+                progress(EnginePreparationProgress(stage: .warmingUp, detail: modelVariant, isFirstTime: firstTime))
+                let warmup: [TranscriptionResult]? = try? await loaded.transcribe(
+                    audioArray: [Float](repeating: 0, count: Int(sampleRate)),
+                    decodeOptions: liveOptions(languageCode: languageCode)
+                )
+                _ = warmup
+            }
 
+            loadedPlacement = placement
             pipe = loaded
             return .available
         } catch {
@@ -252,25 +280,60 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
     }
 
-    private func load(folder: URL) async throws -> WhisperKit {
+    private func load(folder: URL, placement: InferencePlacement) async throws -> WhisperKit {
         let config = WhisperKitConfig(
             modelFolder: folder.path,
             tokenizerFolder: store.tokenizerBase,
-            // Captions keep running with the phone locked or in a pocket
-            // (that's when the doorbell notification matters), and iOS
-            // doesn't let a background app submit GPU work. WhisperKit
-            // puts the mel spectrogram on the GPU by default; it's a small
-            // calculation, so it runs on the CPU and nothing in a pass
-            // needs the GPU. The encoder and decoder stay on the Neural
-            // Engine.
-            computeOptions: ModelComputeOptions(melCompute: .cpuOnly),
+            computeOptions: Self.computeOptions(for: placement),
             verbose: false,
             logLevel: .none,
-            prewarm: true,
+            prewarm: placement == .neuralEngine,
             load: true,
             download: false
         )
         return try await WhisperKit(config)
+    }
+
+    /// Captions keep running with the phone locked or in a pocket (that's
+    /// when the doorbell notification matters), and iOS doesn't let a
+    /// background app submit GPU work. WhisperKit puts the mel spectrogram
+    /// on the GPU by default; it's a small calculation, so it runs on the
+    /// CPU and nothing in a pass needs the GPU. The encoder and decoder go
+    /// on the Neural Engine, except where iOS keeps a background app off
+    /// it (`InferencePlacementPlan`).
+    private static func computeOptions(for placement: InferencePlacement) -> ModelComputeOptions {
+        switch placement {
+        case .neuralEngine:
+            ModelComputeOptions(melCompute: .cpuOnly)
+        case .cpuOnly:
+            ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuOnly, textDecoderCompute: .cpuOnly)
+        }
+    }
+
+    private func wantedPlacement() -> InferencePlacement {
+        placementPlan.wanted(inBackground: backgroundState.isInBackground, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Loads the model again where it should run now, before a pass. The
+    /// old copy goes first: Neural Engine memory counts against the app
+    /// from iOS 27, and two copies of a large model could get it ended in
+    /// the background. A load that fails leaves no model, so the stream
+    /// ends and the pipeline's recovery prepares a fresh one.
+    private func settlePlacement(of pipe: WhisperKit) async throws -> WhisperKit {
+        let wanted = wantedPlacement()
+        guard wanted != loadedPlacement else { return pipe }
+        await pipe.unloadModels()
+        pipe.modelCompute = Self.computeOptions(for: wanted)
+        do {
+            if wanted == .neuralEngine { try await pipe.prewarmModels() }
+            try await pipe.loadModels()
+        } catch {
+            self.pipe = nil
+            throw error
+        }
+        loadedPlacement = wanted
+        placementMoves += 1
+        return pipe
     }
 
     public nonisolated func stream(
@@ -304,11 +367,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
     /// that call is suspended. The next stream now waits, at most one pass.
     /// How the passes have gone since the engine was made, for the journal.
     private var tally = PassTally()
+    private var cpuTally = PassTally()
     private var fitTally = PassTally()
     private var lowPowerFitTally = PassTally()
 
     public func diagnosticsSummary() async -> String? {
-        "\(modelVariant): \(tally.summary)"
+        let locked = placementMoves > 0 ? " | on the processor: \(cpuTally.summary), moves \(placementMoves)" : ""
+        return "\(modelVariant): \(tally.summary)\(locked)"
     }
 
     public func livePassMeasurement() async -> LivePassMeasurement? {
@@ -353,7 +418,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         audio: AsyncStream<[Float]>,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async throws {
-        guard let pipe else { throw EngineError.notPrepared }
+        guard var pipe else { throw EngineError.notPrepared }
 
         let pauseSamples = Int(pauseSeconds * sampleRate)
         // Locked rather than actor-isolated, so the audio loop never waits
@@ -421,6 +486,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 continue
             }
 
+            pipe = try await settlePlacement(of: pipe)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -542,6 +608,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let passStarted = ContinuousClock.now
             let heatAtStart = Self.currentHeat()
             let lowPowerAtStart = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let placementAtStart = loadedPlacement
             var retried = false
             let results: [TranscriptionResult]
             do {
@@ -552,9 +619,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 // One pass failing (the Neural Engine busy, memory tight for
                 // a moment) used to end the stream: the pipeline restarted
                 // the engine and the sentence being spoken was lost with the
-                // buffer. The same window gets one more try first.
+                // buffer. The same window gets one more try first, moved off
+                // the Neural Engine if the phone was locked during the pass.
                 retried = true
                 try await Task.sleep(for: .milliseconds(250))
+                pipe = try await settlePlacement(of: pipe)
                 results = try await pipe.transcribe(audioArray: heard, decodeOptions: options)
             }
             if !isFinal {
@@ -563,15 +632,22 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 let elapsed = ContinuousClock.now - passStarted
                 let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
                 lastLivePassSeconds = seconds
-                tally.recordLivePass(seconds: seconds)
-                switch ModelFitWatch.tally(
-                    heatAtStart: heatAtStart, lowPowerAtStart: lowPowerAtStart,
-                    heatAtEnd: Self.currentHeat(), lowPowerAtEnd: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                    retried: retried, onPhoneModel: true
-                ) {
-                case .normal: fitTally.recordLivePass(seconds: seconds)
-                case .lowPower: lowPowerFitTally.recordLivePass(seconds: seconds)
-                case nil: break
+                // A pass that waited for the model to move says nothing
+                // about the phone's speed, and one on the processor (phone
+                // locked) is slower than the phone with the app open.
+                if loadedPlacement == placementAtStart, !InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
+                    cpuTally.recordLivePass(seconds: seconds)
+                } else if loadedPlacement == placementAtStart {
+                    tally.recordLivePass(seconds: seconds)
+                    switch ModelFitWatch.tally(
+                        heatAtStart: heatAtStart, lowPowerAtStart: lowPowerAtStart,
+                        heatAtEnd: Self.currentHeat(), lowPowerAtEnd: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                        retried: retried, onPhoneModel: true
+                    ) {
+                    case .normal: fitTally.recordLivePass(seconds: seconds)
+                    case .lowPower: lowPowerFitTally.recordLivePass(seconds: seconds)
+                    case nil: break
+                    }
                 }
             }
             // Only on the pass that stays: a line still being written

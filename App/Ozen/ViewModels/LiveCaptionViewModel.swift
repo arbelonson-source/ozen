@@ -258,6 +258,9 @@ public final class LiveCaptionViewModel {
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
     public convenience init(settingsStore: SettingsStore) {
+        // Made here, on the main thread, so it reads whether the app
+        // started in the background (see InferencePlacementPlan).
+        let backgroundState = AppBackgroundState.shared
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -267,7 +270,7 @@ public final class LiveCaptionViewModel {
             engineFactory: { settings in
                 switch settings.engine {
                 case .whisperKit:
-                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant, previewDemand: previewDemand)
+                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant, previewDemand: previewDemand, backgroundState: backgroundState)
                 case .appleSpeech:
                     return AppleSpeechEngine(allowServerFallback: settings.allowServerFallbackForAppleSpeech)
                 case .cloud:
