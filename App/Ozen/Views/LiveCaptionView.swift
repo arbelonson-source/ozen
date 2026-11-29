@@ -847,11 +847,13 @@ struct LiveCaptionView: View {
                     // stop yanking the view away from them.
                     // Room for the buttons above it, so following the
                     // newest line keeps that line clear of them.
-                    // Less the lines' spacing, which comes before this
-                    // and again before the sentinel: at the largest text the
-                    // two spent 77 points above the bar.
+                    // Less one of the two line gaps, before this and before
+                    // the sentinel: at the largest text the two spent 77
+                    // points above the bar. Without either, the newest line
+                    // ended under the bar, which sits above the screen's
+                    // bottom edge.
                     Color.clear
-                        .frame(height: max(0, reservedBottomSpace - 2 * transcriptLineSpacing))
+                        .frame(height: max(0, reservedBottomSpace - transcriptLineSpacing))
                     Color.clear
                         .frame(height: 1)
                         .id("bottom-sentinel")

@@ -170,7 +170,13 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
         let window = app.windows.firstMatch.frame
-        XCTAssertLessThanOrEqual(banner.frame.maxY, captions.frame.minY + 1, "banner: the banner covers the captions (banner \(banner.frame), captions \(captions.frame))")
+        // The banners sit in a strip of their own that scrolls when they
+        // are taller than it: the strip, not a banner cut off inside it,
+        // must end where the captions begin.
+        let strip = app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH %@", "Saving on the phone failed")).firstMatch
+        XCTAssertTrue(strip.exists, "banner: the banner is not in its strip")
+        XCTAssertLessThan(banner.frame.minY, captions.frame.minY, "banner: the banner starts below the top of the captions (banner \(banner.frame), captions \(captions.frame))")
+        XCTAssertLessThanOrEqual(strip.frame.maxY, captions.frame.minY + 1, "banner: the banner covers the captions (strip \(strip.frame), banner \(banner.frame), captions \(captions.frame))")
         XCTAssertGreaterThan(captions.frame.height, window.height * 0.3, "banner: the banner left the captions too little room (\(captions.frame))")
     }
 
@@ -388,10 +394,10 @@ final class OzenScreenshotUITests: XCTestCase {
         // captions following on an iPhone SE and the Duo (runs
         // 46261694507, 46254711127).
         let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
-        for _ in 0..<4 where !jump.exists {
+        for drag in 0..<4 where !jump.exists {
             let from = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
             from.press(forDuration: 0.05, thenDragTo: captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .fast, thenHoldForDuration: 0)
-            _ = jump.waitForExistence(timeout: 2)
+            if !jump.waitForExistence(timeout: 2) { capture(app.screenshot(), name: "debug-reading-back-still-following-\(drag)") }
         }
         XCTAssertTrue(jump.exists, "scrolling up never stopped the captions following the newest line")
         // The swipe's glide comes to rest.
@@ -504,7 +510,7 @@ final class OzenScreenshotUITests: XCTestCase {
         // was still sliding back in missed it too (the iPad in Hebrew).
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "\(prefix): the reply button never appeared")
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, prefix)
+        tapBarButtonWhenReachable(app, typeToSpeakButton, prefix)
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10), "\(prefix): the reply screen never appeared")
         app.textFields.firstMatch.typeText(reply)
         // A fresh simulator's keyboard covers its lower half with a
@@ -1151,13 +1157,9 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "pairing: the settings button never appeared")
-        // The control bar hides itself after a while; bring it back first.
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !settingsButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        settingsButton.tap()
+        // The control bar hides itself after a while: a tap on a bar sliding
+        // away failed to scroll it into view (iPhone SE, run 46284114185).
+        tapBarButtonWhenReachable(app, settingsButton, "pairing")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "pairing: settings never appeared")
 
         let link = try XCTUnwrap(URL(string: "ozen://pair?address=wss://desktop.tail0example.ts.net&code=example-code-123"))
@@ -1265,7 +1267,7 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "say stop: the button to open it never appeared")
         // The control bar hides itself after a while: a tap on a bar sliding
         // away failed to scroll it into view (iPhone SE, run 46261694507).
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, "say stop")
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "say stop")
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10), "say stop: the screen never appeared")
 
         let stop = app.buttons["stopSpeakingButton"]
@@ -1297,7 +1299,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "restore: the type to speak button never appeared")
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, "restore")
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "restore")
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "restore: the field never appeared")
         field.tap()
@@ -1333,7 +1335,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "restore room: the type to speak button never appeared")
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, "restore room")
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "restore room")
         let composerScreen = app.descendants(matching: .any)["typeToSpeakScreen"]
         XCTAssertTrue(composerScreen.waitForExistence(timeout: 10), "restore room: the type to speak screen never appeared")
         capture(app, name: "big-text-restore-room-composer")
@@ -1522,12 +1524,9 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "unstar: the settings button never appeared")
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !settingsButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        settingsButton.tap()
+        // Asked while the bar slid away, "is it hittable" itself failed the
+        // test ("Activation point invalid", iPhone SE, run 46284114185).
+        tapBarButtonWhenReachable(app, settingsButton, "unstar")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "unstar: settings never appeared")
         let historyRow = scrollDownUntilVisible(app, identifier: "historyRow")
         XCTAssertTrue(historyRow.exists, "unstar: the history row never appeared")
@@ -1761,7 +1760,7 @@ final class OzenScreenshotUITests: XCTestCase {
         from.press(forDuration: 0, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    private func tapTypeToSpeakWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
         let windowBottom = app.windows.firstMatch.frame.maxY
         var reachable = false
@@ -1785,7 +1784,7 @@ final class OzenScreenshotUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
         }
         guard reachable else {
-            XCTFail("\(prefix): the type to speak button never became hittable on screen")
+            XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
             return
         }
         button.tap()
@@ -1844,7 +1843,7 @@ final class OzenScreenshotUITests: XCTestCase {
             : NSPredicate(format: "label == %@ OR identifier == %@ OR identifier == 'BackButton' OR label == 'Back'", name, name)
         let control = app.navigationBars.descendants(matching: .any).matching(named).firstMatch
         if !control.waitForExistence(timeout: 3) {
-            print("no \(name) control; navigation bars: \(app.navigationBars.debugDescription)")
+            print("no \(name) control on the screen: \(app.debugDescription)")
         }
         return control
     }
@@ -1880,7 +1879,11 @@ final class OzenScreenshotUITests: XCTestCase {
         // The seeded conversation says "to take" (lakachat) twice.
         let search = app.searchFields.firstMatch
         if !search.waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 10), "search result: history has no search field")
+        if !search.waitForExistence(timeout: 10) {
+            capture(app, name: "debug-search-no-field")
+            print("search result: no search field on the screen: \(app.debugDescription)")
+        }
+        XCTAssertTrue(search.exists, "search result: history has no search field")
         search.tap()
         search.typeText("לקחת\n")
         let result = app.descendants(matching: .any)["conversationRow"].firstMatch
