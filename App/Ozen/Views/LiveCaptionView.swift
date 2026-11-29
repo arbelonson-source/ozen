@@ -243,6 +243,7 @@ struct LiveCaptionView: View {
                     .ozenGlass(in: Capsule())
                     .foregroundStyle(theme.chrome)
                     .frame(maxHeight: .infinity, alignment: .center)
+                    .padding(captionsPadding)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
