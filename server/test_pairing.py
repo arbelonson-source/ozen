@@ -32,14 +32,25 @@ class Done:
         self.stdout = stdout
 
 
+STATUS = json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}})
+FUNNEL_ON = ("# Funnel on:\n#     - https://desktop.tail0example.ts.net\n\n"
+             "https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:8765\n")
+
+
+def answers(funnel):
+    def run(command, **options):
+        if not (options.get("capture_output") and options.get("text")):
+            return Done(None)
+        return Done(funnel if command[1:] == ["funnel", "status"] else STATUS)
+    return run
+
+
 class TailscaleAddress(unittest.TestCase):
     def test_a_fresh_install_is_found_by_its_full_path(self):
         def run(command, **options):
             if command[0] == "tailscale":
                 raise FileNotFoundError("not on PATH yet")
-            if not (options.get("capture_output") and options.get("text")):
-                return Done(None)
-            return Done(json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}}))
+            return answers(FUNNEL_ON)(command, **options)
 
         with mock.patch("subprocess.run", run):
             self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
@@ -50,7 +61,8 @@ class TailscaleAddress(unittest.TestCase):
             fake = os.path.join(folder, "tailscale")
             with open(fake, "w", encoding="utf-8") as f:
                 answer = json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}})
-                f.write(f"#!/bin/sh\n[ \"$*\" = \"status --json\" ] && echo '{answer}'\n")
+                f.write(f"#!/bin/sh\n[ \"$*\" = \"status --json\" ] && echo '{answer}'\n"
+                        f"[ \"$*\" = \"funnel status\" ] && printf '{FUNNEL_ON}'\n")
             os.chmod(fake, 0o755)
             with mock.patch.dict("os.environ", {"PATH": folder}):
                 self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
@@ -63,6 +75,17 @@ class TailscaleAddress(unittest.TestCase):
                 self.assertEqual(pairing.TAILSCALE_PATHS[1], os.path.join("D:\\Apps", "Tailscale", "tailscale.exe"))
         finally:
             importlib.reload(pairing)
+
+    def test_tailscale_without_a_funnel_to_ozen_gives_no_address(self):
+        for funnel in ("No serve config\n", "", FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:3000"),
+                       FUNNEL_ON.replace("(Funnel on)", "(tailnet only)"),
+                       FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:87650")):
+            with mock.patch("subprocess.run", answers(funnel)):
+                self.assertIsNone(pairing.tailscale_address(), funnel)
+
+    def test_a_funnel_to_ozen_by_name_counts_too(self):
+        with mock.patch("subprocess.run", answers(FUNNEL_ON.replace("127.0.0.1", "localhost"))):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
 
     def test_no_tailscale_anywhere_gives_no_address(self):
         def run(command, **_):
