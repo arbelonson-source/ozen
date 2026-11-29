@@ -263,3 +263,51 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         }
     }
 }
+
+/// The search form of each line of the conversation a store saved last, so
+/// its next rebuild of History's search text works out only the lines that
+/// are new or changed.
+///
+/// Every two minutes of captions, and when one ended, the whole conversation
+/// went through `normalizedForSearch` again: over a second at 20,000 lines on
+/// a laptop, growing with the talk, and any save or History read waiting its
+/// turn on the writer's queue waited for it too. A form is used again only
+/// for the same text stored the same way (two spellings of "é" are equal
+/// strings but are worked out apart); the form of a line of the conversation
+/// held is kept until the next save of it, and only the forms that save used
+/// are kept after it.
+final class TranscriptSearchLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var conversation: UUID?
+    private var forms: [String: (said: String, form: String)] = [:]
+
+    /// Lets go of the lines of a deleted conversation (of whichever is held,
+    /// without an id), so its words don't stay in memory.
+    func forget(_ id: UUID? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard id == nil || conversation == id else { return }
+        conversation = nil
+        forms = [:]
+    }
+
+    func searchableText(of record: TranscriptSessionRecord) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let known = conversation == record.id ? forms : [:]
+        var next: [String: (said: String, form: String)] = [:]
+        next.reserveCapacity(known.count + 1)
+        let text = TranscriptHistoryStore.searchableText(of: record) { said in
+            if let kept = next[said] ?? known[said], kept.said.utf8.elementsEqual(said.utf8) {
+                next[said] = kept
+                return kept.form
+            }
+            let form = TranscriptHistoryStore.normalizedForSearch(said)
+            if next[said] == nil { next[said] = (said, form) }
+            return form
+        }
+        conversation = record.id
+        forms = next
+        return text
+    }
+}
