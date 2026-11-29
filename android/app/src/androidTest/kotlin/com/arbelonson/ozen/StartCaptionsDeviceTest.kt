@@ -16,6 +16,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.tr
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -146,12 +148,15 @@ class StartCaptionsDeviceTest {
     // open of the app on its main thread.
     @Test
     fun theStartCaptionsShortcutIsHandedToTheSystemOffTheMainThread() {
-        ShortcutManagerCompat.removeAllDynamicShortcuts(context)
         val held = CopyOnWriteArrayList<Runnable>()
         val work = StartCaptionsRequest.shortcutWork
         StartCaptionsRequest.shortcutWork = Executor { held += it }
         val published = { ShortcutManagerCompat.getDynamicShortcuts(context).any { it.id == StartCaptionsRequest.SHORTCUT_ID } }
         try {
+            val earlier = CountDownLatch(1)
+            work.execute { earlier.countDown() }
+            assertTrue("an earlier hand-off never finished", earlier.await(10, TimeUnit.SECONDS))
+            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
             InstrumentationRegistry.getInstrumentation().runOnMainSync { StartCaptionsRequest.publishShortcut(context) }
             assertFalse("the shortcut was handed to the system on the main thread", published())
             held.forEach { it.run() }
