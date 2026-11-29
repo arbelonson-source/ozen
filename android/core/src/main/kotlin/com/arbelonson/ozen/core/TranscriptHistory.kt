@@ -658,6 +658,7 @@ class TranscriptHistoryStore(
 
     internal val conversationReads = AtomicInteger()
     internal val cacheRefreshes = AtomicInteger()
+    internal val linesEncoded = AtomicInteger()
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
@@ -707,6 +708,10 @@ class TranscriptHistoryStore(
      * synchronously for this save to land. Reading the history back without
      * them is unaffected - a missing or stale cache is already rebuilt from
      * the record the next time anything asks for it (see [listSummaries]).
+     *
+     * Only the lines that are new or changed since this store's last save of
+     * the same conversation are encoded again (see [EncodedLines]); the file
+     * is written whole, as before.
      */
     fun save(
         record: TranscriptSessionRecord,
@@ -718,7 +723,7 @@ class TranscriptHistoryStore(
         val file = fileFor(record.id)
         val toSave = keepingSavedDetails(record)
         forget(record.id)
-        PrivateFileWrites.write(file, toSave.toJson().toByteArray(Charsets.UTF_8))
+        PrivateFileWrites.write(file, encodedLines.encode(toSave))
         remember(toSave, file)
         if (!updateSearchCaches) return true
         if (throttleCaches && !cacheRefreshDue(record.id)) return true
@@ -731,6 +736,14 @@ class TranscriptHistoryStore(
         writeSearchText(searchableText(toSave), file, written)
         return true
     }
+
+    /**
+     * The encoded lines of the conversation this store saved last, so its
+     * next autosave encodes only the lines that are new or changed and puts
+     * the rest in as they were. The file is the same, byte for byte, as
+     * encoding the whole conversation (see [EncodedLines]).
+     */
+    private val encodedLines = EncodedLines(linesEncoded)
 
     /**
      * [record] as [save] writes it: without a title it takes the one the
@@ -787,6 +800,74 @@ class TranscriptHistoryStore(
             Files.readAllBytes(file.toPath())
         } catch (_: NoSuchFileException) {
             null
+        }
+    }
+
+    /**
+     * Every twenty seconds the autosave encoded the whole conversation again:
+     * after three hours about a megabyte of text, built from tens of megabytes
+     * of short-lived objects, a third of a second to a second on a slow phone,
+     * and growing with the talk, though only the last line or two had changed.
+     * Each line's encoding is kept with the line it was made from and used
+     * again only for a line equal to it in every field, its numbers compared
+     * bit for bit (0.0 and -0.0 are equal numbers but are written apart); any
+     * other line is encoded afresh. The lines are put into the conversation's
+     * own encoding where its empty list of lines is, so the file is the same
+     * as before. Only touched under the folder's lock, inside [save].
+     */
+    private class EncodedLines(private val encodes: AtomicInteger) {
+        private var conversation: UUID? = null
+        private var lines = HashMap<UUID, Pair<SavedSegment, ByteArray>>()
+
+        fun encode(record: TranscriptSessionRecord): ByteArray {
+            val shell = record.copy(segments = emptyList()).toJson().toByteArray(Charsets.UTF_8)
+            val at = indexOf(shell, EMPTY_LINES, 0)
+            if (record.segments.isEmpty() || at < 0 || indexOf(shell, EMPTY_LINES, at + 1) >= 0) {
+                conversation = null
+                lines = HashMap()
+                encodes.addAndGet(record.segments.size)
+                return record.toJson().toByteArray(Charsets.UTF_8)
+            }
+            val known = if (conversation == record.id) lines else HashMap()
+            val next = HashMap<UUID, Pair<SavedSegment, ByteArray>>(record.segments.size * 2)
+            val parts = ArrayList<ByteArray>(record.segments.size)
+            var size = shell.size + record.segments.size
+            for (line in record.segments) {
+                val kept = known[line.id]?.takeIf { sameEncoding(it.first, line) }
+                val bytes = kept?.second ?: line.toJson().toByteArray(Charsets.UTF_8).also { encodes.incrementAndGet() }
+                next[line.id] = line to bytes
+                parts += bytes
+                size += bytes.size
+            }
+            conversation = record.id
+            lines = next
+            val split = at + EMPTY_LINES.size - 1
+            val out = ByteArray(size - 1)
+            System.arraycopy(shell, 0, out, 0, split)
+            var position = split
+            for ((index, part) in parts.withIndex()) {
+                if (index > 0) out[position++] = ','.code.toByte()
+                System.arraycopy(part, 0, out, position, part.size)
+                position += part.size
+            }
+            System.arraycopy(shell, split, out, position, shell.size - split)
+            return out
+        }
+
+        private fun sameEncoding(a: SavedSegment, b: SavedSegment): Boolean =
+            a == b && a.startTimestamp.toRawBits() == b.startTimestamp.toRawBits() &&
+                a.confidence?.toRawBits() == b.confidence?.toRawBits()
+
+        private fun indexOf(data: ByteArray, part: ByteArray, from: Int): Int {
+            outer@ for (start in from..data.size - part.size) {
+                for (offset in part.indices) if (data[start + offset] != part[offset]) continue@outer
+                return start
+            }
+            return -1
+        }
+
+        private companion object {
+            val EMPTY_LINES = "\"segments\":[]".toByteArray(Charsets.UTF_8)
         }
     }
 
