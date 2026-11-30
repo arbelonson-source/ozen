@@ -39,19 +39,11 @@ private actor UnopenedSocket: HomeServerSocket {
     }
 }
 
-@Suite("A live cloud connection that stays open but stops answering is closed, so the phone's model can take over")
-struct CloudStreamStallTests {
-    private let frames = SonioxSpeechTests.frames
-
+@Suite("A live cloud connection whose opening never finishes is closed, so the phone's model can take over")
+struct CloudStreamOpeningTests {
     private func speech(_ microphone: AsyncStream<[Float]>.Continuation, seconds: Double) {
         for _ in 0..<Int(seconds * 10) {
             microphone.yield((0..<1_600).map { $0 % 2 == 0 ? 0.2 : -0.2 })
-        }
-    }
-
-    private func silence(_ microphone: AsyncStream<[Float]>.Continuation, seconds: Double) {
-        for _ in 0..<Int(seconds * 10) {
-            microphone.yield([Float](repeating: 0, count: 1_600))
         }
     }
 
@@ -74,49 +66,6 @@ struct CloudStreamStallTests {
             heard.error = error
         }
         return heard
-    }
-
-    @Test("speech going out with no reply for the stall time, while pings are still answered, ends the stream as a service that did not answer in time, the line on screen marked cut", .timeLimit(.minutes(1)))
-    func speechWithNoReply() async {
-        let socket = StreamSocket(onConfig: [frames[0]])
-        let soniox = SonioxEngine(connector: StreamDialer(socket), pingSeconds: 0.05, pongSeconds: 5, stallSeconds: 1, apiKey: { "sx-test" })
-        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
-        let listening = Task { await listen(soniox, audio) }
-        let giveUp = deadline { await socket.drop() }
-        speech(microphone, seconds: 3)
-        let heard = await listening.value
-        giveUp.cancel()
-        #expect(heard.error as? CloudSpeechError == .timedOut)
-        #expect(heard.tokens.map(\.text) == ["מה", CaptionStabilizer.markingCutOff("מה")])
-        #expect(await socket.isClosed)
-        microphone.finish()
-    }
-
-    @Test("a quiet room with no reply keeps the connection open, and replies coming while someone talks keep it open too", .timeLimit(.minutes(1)))
-    func quietOrAnswered() async {
-        let quietSocket = StreamSocket(afterEnd: [frames.last!])
-        let quiet = SonioxEngine(connector: StreamDialer(quietSocket), stallSeconds: 1, apiKey: { "sx-test" })
-        let (quietAudio, quietMicrophone) = AsyncStream<[Float]>.makeStream()
-        let quietListening = Task { await listen(quiet, quietAudio) }
-        silence(quietMicrophone, seconds: 3)
-        quietMicrophone.finish()
-        #expect(await quietListening.value.error == nil)
-
-        let socket = StreamSocket(afterEnd: [frames.last!])
-        let soniox = SonioxEngine(connector: StreamDialer(socket), stallSeconds: 1, apiKey: { "sx-test" })
-        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
-        let listening = Task { await listen(soniox, audio) }
-        let giveUp = deadline { microphone.finish() }
-        for _ in 0..<6 {
-            speech(microphone, seconds: 0.6)
-            #expect(await waitUntil { await socket.sentChunks > 0 })
-            await socket.deliver(frames[0])
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        microphone.finish()
-        let heard = await listening.value
-        giveUp.cancel()
-        #expect(heard.error == nil)
     }
 
     @Test("an opening that never finishes, the settings never taken, ends the stream as no internet within the opening time", .timeLimit(.minutes(1)))

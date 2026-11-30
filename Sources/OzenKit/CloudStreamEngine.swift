@@ -11,11 +11,8 @@ public typealias SonioxEngine = CloudStreamEngine<SonioxSpeech>
 /// reason, which only a person can fix. A connection that drops, or stops
 /// answering pings, ends it as no internet, which `CloudCover` answers by
 /// carrying on with the phone's own model. So does a connection that
-/// never finishes opening, and one that answers its pings but has sent
-/// nothing back for `stallSeconds` of speech: a service stuck that way
-/// left the screen empty for as long as she talked, and was paid for all
-/// of it. Either way the line on screen is marked cut, as the other
-/// engines mark theirs.
+/// never finishes opening within `handshakeSeconds`. Either way the line
+/// on screen is marked cut, as the other engines mark theirs.
 public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine {
     public nonisolated let kind: TranscriptionEngineKind = .cloud
     public nonisolated let provider = Service.provider
@@ -27,7 +24,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private let pingSeconds: Double
     private let pongSeconds: Double
     private let approvalSeconds: Double
-    private let stallSeconds: Double
     private let handshakeSeconds: Double
     private var vocabulary: [String] = []
     /// The key the last check approved, trusted for `approvalSeconds`
@@ -38,10 +34,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private var endSent = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
-    private var stalled = false
     private var startHeard = false
-    private var speechSinceReply = 0
-    private var speechDetector = EnergyVoiceDetector.forWhisperLines()
 
     public init(
         http: any CloudHTTP = URLSessionCloudHTTP(),
@@ -49,7 +42,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         pingSeconds: Double = 5,
         pongSeconds: Double = 8,
         approvalSeconds: Double = CloudSpeechEngine.defaultApprovalSeconds,
-        stallSeconds: Double = 30,
         handshakeSeconds: Double = 10,
         apiKey: @escaping @Sendable () -> String?
     ) {
@@ -58,7 +50,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         self.pingSeconds = pingSeconds
         self.pongSeconds = pongSeconds
         self.approvalSeconds = approvalSeconds
-        self.stallSeconds = stallSeconds
         self.handshakeSeconds = handshakeSeconds
         self.apiKey = apiKey
     }
@@ -137,10 +128,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         endSent = false
         pongLost = false
         pingSentAt = nil
-        stalled = false
         startHeard = !Service.waitsForStart
-        speechSinceReply = 0
-        speechDetector = EnergyVoiceDetector.forWhisperLines()
         let settings = Service.config(languageCode: languageCode, vocabulary: vocabulary)
         if !settings.isEmpty {
             // A network that takes the connection and then sends nothing
@@ -179,10 +167,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 for piece in pieces.add(chunk) {
                     try? await socket.send(data: HomeServer.pcm16(piece))
                     chunks += 1
-                }
-                if self.noteSent(chunk) {
-                    await socket.close()
-                    return
                 }
             }
             // A stream that was stopped never ended its audio, and its
@@ -247,7 +231,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 await socket.close()
                 // Stopping captions leaves the lines as they are.
                 if Task.isCancelled { throw CancellationError() }
-                if endSent && !pongLost && !stalled {
+                if endSent && !pongLost {
                     lines.finish(at: Date().timeIntervalSince1970).forEach { continuation.yield($0) }
                     return
                 }
@@ -257,11 +241,9 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 // Asked again for real next time: the pipeline checks
                 // whether the cloud is back.
                 approvedKey = nil
-                if stalled { throw CloudSpeechError.timedOut }
                 throw failure(after: error)
             }
             guard let reply = Service.reply(from: frame, languageCode: languageCode) else { continue }
-            speechSinceReply = 0
             if approvedKey == key { approvedAt = .now }
             let now = Date().timeIntervalSince1970
             switch reply {
@@ -300,17 +282,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
 
     private func markEndSent() {
         endSent = true
-    }
-
-    /// A live service answers within a second or two of words, so this
-    /// much speech sent with no reply at all means it is stuck: true here
-    /// closes the connection. Only speech counts, not the time between: a
-    /// service may say nothing at all through a quiet room.
-    private func noteSent(_ chunk: [Float]) -> Bool {
-        if speechDetector.isSpeech(chunk) { speechSinceReply += chunk.count }
-        guard Double(speechSinceReply) >= stallSeconds * Double(CloudSpeechEngine.sampleRate) else { return false }
-        stalled = true
-        return true
     }
 
     /// A connection that died without closing (Wi-Fi gone under a router

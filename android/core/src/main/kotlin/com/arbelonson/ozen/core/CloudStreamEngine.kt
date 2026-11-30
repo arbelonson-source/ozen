@@ -32,9 +32,8 @@ fun SonioxEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
-    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(SonioxSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(SonioxSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
 
 fun SpeechmaticsEngine(
     http: CloudHTTP = UrlConnectionCloudHTTP(),
@@ -44,9 +43,8 @@ fun SpeechmaticsEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
-    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(SpeechmaticsSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(SpeechmaticsSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
 
 fun AssemblyAIEngine(
     http: CloudHTTP = UrlConnectionCloudHTTP(),
@@ -56,9 +54,8 @@ fun AssemblyAIEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
-    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(AssemblyAISpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(AssemblyAISpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
 
 /**
  * Live captions from a service that streams (see `CloudStreamService`)
@@ -69,12 +66,8 @@ fun AssemblyAIEngine(
  * A key the service turns down, or no credit, ends the stream with that
  * reason, which only a person can fix. A connection that drops, or stops
  * answering pings, ends it as no internet, which `CloudCover` answers by
- * carrying on with the phone's own model. So does a connection that
- * never finishes opening, and one that answers its pings but has sent
- * nothing back for `stallSeconds` of speech: a service stuck that way
- * left the screen empty for as long as she talked, and was paid for all
- * of it. Either way the line on screen is marked cut, as the other
- * engines mark theirs.
+ * carrying on with the phone's own model. Either way the line on screen
+ * is marked cut, as the other engines mark theirs.
  *
  * The Swift engine is generic over the service; here the service is an
  * object passed in, and [SonioxEngine], [SpeechmaticsEngine] and
@@ -90,7 +83,6 @@ class CloudStreamEngine(
     private val approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val handshakeSeconds: Double = DEFAULT_HANDSHAKE_SECONDS,
-    private val stallSeconds: Double = DEFAULT_STALL_SECONDS,
     private val apiKey: () -> String?,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.Cloud
@@ -99,7 +91,6 @@ class CloudStreamEngine(
 
     companion object {
         const val DEFAULT_HANDSHAKE_SECONDS = 10.0
-        const val DEFAULT_STALL_SECONDS = 30.0
     }
 
     private val lock = Any()
@@ -115,9 +106,6 @@ class CloudStreamEngine(
     private var endSent = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
-    private var stalled = false
-    private var speechSinceReply = 0
-    private var speechDetector = EnergyVoiceDetector.forWhisperLines()
 
     /**
      * The service takes the names list with the settings that open the
@@ -181,9 +169,6 @@ class CloudStreamEngine(
             endSent = false
             pongLost = false
             pingSentAt = null
-            stalled = false
-            speechSinceReply = 0
-            speechDetector = EnergyVoiceDetector.forWhisperLines()
         }
         val settings = service.config(languageCode, currentVocabulary())
         if (settings.isNotEmpty()) {
@@ -221,10 +206,6 @@ class CloudStreamEngine(
                 for (piece in pieces.add(chunk)) {
                     sendIgnoringFailure { socket.send(HomeServer.pcm16(piece)) }
                     chunks += 1
-                }
-                if (noteSent(chunk)) {
-                    withContext(NonCancellable) { socket.close() }
-                    throw CancellationException("stalled")
                 }
             }
             // A stream that was stopped never ended its audio, and its
@@ -302,7 +283,7 @@ class CloudStreamEngine(
                 withContext(NonCancellable) { socket.close() }
                 // Stopping captions leaves the lines as they are.
                 if (stopping.get()) throw CancellationException("cancelled")
-                val ended = synchronized(lock) { endSent && !pongLost && !stalled }
+                val ended = synchronized(lock) { endSent && !pongLost }
                 if (ended) {
                     lines.finish(nowSeconds()).forEach { tokens.trySend(it) }
                     return
@@ -311,14 +292,10 @@ class CloudStreamEngine(
                 // Asked again for real next time: the pipeline checks
                 // whether the cloud is back.
                 forgetApproval()
-                if (synchronized(lock) { stalled }) throw CloudSpeechError.TimedOut
                 throw failure(error)
             }
             val reply = service.reply(frame, languageCode) ?: continue
-            synchronized(lock) {
-                speechSinceReply = 0
-                if (approvedKey == key) approvedAt = timeSource.markNow()
-            }
+            synchronized(lock) { if (approvedKey == key) approvedAt = timeSource.markNow() }
             val now = nowSeconds()
             when (reply) {
                 CloudStreamReply.Started -> started.complete(Unit)
@@ -361,19 +338,6 @@ class CloudStreamEngine(
 
     private fun markEndSent() {
         synchronized(lock) { endSent = true }
-    }
-
-    /**
-     * A live service answers within a second or two of words, so this
-     * much speech sent with no reply at all means it is stuck: true here
-     * closes the connection. Only speech counts, not the time between: a
-     * service may say nothing at all through a quiet room.
-     */
-    private fun noteSent(chunk: FloatArray): Boolean = synchronized(lock) {
-        if (speechDetector.isSpeech(chunk)) speechSinceReply += chunk.size
-        if (speechSinceReply < stallSeconds * CloudSpeechEngine.SAMPLE_RATE) return@synchronized false
-        stalled = true
-        true
     }
 
     /**
