@@ -104,6 +104,9 @@ on Windows): the fast model keeps writing the live words and the full one
 writes each finished line. On a 2080 Ti that cut mistakes by about 15% with a
 TV loud in the room or the speaker across it, for about 0.4 s more per
 finished line.
+If the full model fails on its own (the card runs short of memory for it),
+the fast model writes the finished lines until it works again, and the log
+says so once.
 
 A line in which a voice detector hears almost no voice (under 5% of it, and
 less than a fifth of a second in all) is skipped before the model sees it:
@@ -128,7 +131,7 @@ a computer that also runs games or other models, `--unload-after 15` loads
 them only when a phone connects and frees the card after 15 minutes with no
 phone connected. The phone hears back at once, and the first words come a
 few seconds late while the models load. Testing the connection from the
-phone starts the loading too. If the card is too full to load them even in
+phone or sending it a report loads nothing. If the card is too full to load them even in
 `int8_float16`, that phone uses its own model for the session, and the next
 one tries again.
 

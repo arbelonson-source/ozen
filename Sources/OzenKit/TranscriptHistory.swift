@@ -589,6 +589,7 @@ public struct TranscriptHistoryStore: Sendable {
     private let now: @Sendable () -> Date
     private let memory: TranscriptAutosaveMemory
     private let encodedLines = TranscriptEncodedLines()
+    private let searchLines = TranscriptSearchLines()
     private let lock: NSRecursiveLock
 
     /// Test-only: runs between an edit's read of a conversation file and its
@@ -686,8 +687,9 @@ public struct TranscriptHistoryStore: Sendable {
     /// caches at most every `cacheRefreshInterval`; History rebuilds a stale
     /// one from the conversation when it is opened meanwhile. Only the lines
     /// that are new or changed since this store's last save of the same
-    /// conversation are encoded again (see `TranscriptEncodedLines`); the
-    /// file is written whole, as before.
+    /// conversation are encoded again (see `TranscriptEncodedLines`), or
+    /// worked out again for the search text (see `TranscriptSearchLines`);
+    /// both files are written whole, as before.
     @discardableResult
     public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false) throws -> Bool {
         guard !record.segments.isEmpty else { return false }
@@ -708,7 +710,7 @@ public struct TranscriptHistoryStore: Sendable {
         // saved; the list just rebuilds the summary next time.
         let written = Self.modificationDate(of: url)
         writeSummary(TranscriptSessionSummary(summarizing: record), forRecordFile: url, recordModifiedAt: written)
-        writeSearchText(Self.searchableText(of: record), forRecordFile: url, recordModifiedAt: written)
+        writeSearchText(searchLines.searchableText(of: record), forRecordFile: url, recordModifiedAt: written)
         return true
     }
 
@@ -906,7 +908,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// `saidMark` on a line of its own, then the same lines as they were
     /// said, for a result's preview. The mark is punctuation, which the
     /// searchable form never holds.
-    static func searchableText(of record: TranscriptSessionRecord) -> String {
+    static func searchableText(of record: TranscriptSessionRecord, normalizing normalized: (String) -> String = normalizedForSearch) -> String {
         var said: [String] = record.title.map { [$0] } ?? []
         for segment in record.segments {
             said.append(segment.text)
@@ -916,7 +918,7 @@ public struct TranscriptHistoryStore: Sendable {
                 said.append(name)
             }
         }
-        return said.map(normalizedForSearch).joined(separator: "\n") + "\n" + saidMark + "\n"
+        return said.map(normalized).joined(separator: "\n") + "\n" + saidMark + "\n"
             + said.map { $0.replacingOccurrences(of: "\n", with: " ") }.joined(separator: "\n")
     }
 
@@ -974,7 +976,11 @@ public struct TranscriptHistoryStore: Sendable {
     /// A mark between two digits is dropped instead, so an amount, a phone
     /// number or a time saved as "2,500", "050-1234567" or "10:30" is
     /// found by "2500", "0501234567" or "1030" too, not split in two.
-    private static func normalizedForSearch(_ text: String) -> String {
+    /// Counts `normalizedForSearch` while a test looks; nil otherwise.
+    @TaskLocal static var normalizations: SplitCount?
+
+    static func normalizedForSearch(_ text: String) -> String {
+        normalizations?.add()
         let separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replacingOccurrences(of: "\n", with: " ")))
         let withoutNiqqud = foldingArabicSpelling(strippingNiqqud(separated))
         let withoutPunctuation = withoutNiqqud.unicodeScalars.map { scalar -> Unicode.Scalar in
@@ -1329,6 +1335,7 @@ public struct TranscriptHistoryStore: Sendable {
         let url = fileURL(for: id)
         memory.forget(url)
         encodedLines.forget(id)
+        searchLines.forget(id)
         try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
         try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
         for older in olderSearchTextURLs(forRecordFile: url) {
@@ -1343,6 +1350,7 @@ public struct TranscriptHistoryStore: Sendable {
         defer { lock.unlock() }
         memory.forgetAll()
         encodedLines.forget()
+        searchLines.forget()
         for url in recordFiles() {
             try FileManager.default.removeItem(at: url)
         }

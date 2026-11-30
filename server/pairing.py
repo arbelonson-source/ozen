@@ -158,7 +158,11 @@ def main():
     p.add_argument("--cert-dir", default=DEFAULT_CERT_DIR, help="the server's --cert-dir, where lan-cert.pem is kept")
     p.add_argument("--tls-port", type=int, default=TLS_PORT, help="the server's --tls-port; 0 when it is off")
     p.add_argument("--port", type=int, default=SERVER_PORT, help="the server's --port, which a Tailscale Funnel reaches")
+    p.add_argument("--funnel-check", action="store_true",
+                   help="only say, by the exit code, whether a Tailscale Funnel reaches --port (0 when one does)")
     args = p.parse_args()
+    if args.funnel_check:
+        sys.exit(0 if tailscale_address(args.port) else 1)
 
     address = args.address or (lan_address() if args.lan else tailscale_address(args.port))
     if not address and not args.lan:
