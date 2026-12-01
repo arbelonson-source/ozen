@@ -19,9 +19,11 @@ import kotlin.math.sin
  * beeps three times once, a reversing truck or an alarm clock beeps evenly.
  *
  * The timing is held close to the standard signal (beeps and gaps of half a
- * second, rounds four seconds apart, each within about 10%), and every other
- * clear tone counts: three beeps followed by a long tone, a short blip or a
- * low chime are not three beeps and a pause.
+ * second, rounds four seconds apart, each within about 10%; an echo lengthens
+ * a beep and shortens the gap after it, so beeps up to 0.72 s and gaps of
+ * 0.3 to 0.65 s are kept), and every other clear tone counts: three beeps
+ * followed by a long tone, a short blip or a low chime (down to 300 Hz) are
+ * not three beeps and a pause.
  *
  * Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
  * the sound and starts the count again. It answers true once it has heard
@@ -36,17 +38,19 @@ class SmokeAlarmPattern {
     private val imaginary = DoubleArray(FRAME)
     private val power = DoubleArray(FRAME / 2 + 1)
     private val context = DoubleArray(CONTEXT_LAST - CONTEXT_FIRST + 1)
+    private val lowContext = DoubleArray(CONTEXT_FIRST - LOW_FIRST + 1)
     private val pending = FloatArray(FRAME)
     private var filled = 0
     private var frame = 0L
     private val levels = DoubleArray(LEVEL_FRAMES)
-    private val beepRun = Run(MAXIMUM_BEEP_FRAMES)
-    private val toneRun = Run(0)
+    private val beepRun = Run(MAXIMUM_BEEP_FRAMES, OTHER_SOUND_SECONDS)
+    private val toneRun = Run(0, OTHER_SOUND_SECONDS)
+    private val lowRun = Run(0, LOW_SOUND_SECONDS)
     private val sounds = ArrayList<Sound>()
 
-    private class Sound(val start: Double, val bin: Int, val beep: Boolean)
+    private class Sound(val start: Double, val end: Double, val bin: Int, val beep: Boolean)
 
-    private class Run(capacity: Int) {
+    private class Run(capacity: Int, val shortest: Double) {
         var start = -1L
         var last = -1L
         val bins = IntArray(capacity)
@@ -89,6 +93,7 @@ class SmokeAlarmPattern {
         levels.fill(Double.NEGATIVE_INFINITY)
         beepRun.clear()
         toneRun.clear()
+        lowRun.clear()
         sounds.clear()
     }
 
@@ -108,9 +113,14 @@ class SmokeAlarmPattern {
         for (bin in BAND_FIRST..BAND_LAST) if (power[bin] > power[bandBin]) bandBin = bin
         var wideBin = CONTEXT_FIRST
         for (bin in CONTEXT_FIRST..CONTEXT_LAST) if (power[bin] > power[wideBin]) wideBin = bin
+        var lowBin = LOW_FIRST
+        for (bin in LOW_FIRST..CONTEXT_FIRST) if (power[bin] > power[lowBin]) lowBin = bin
         power.copyInto(context, 0, CONTEXT_FIRST, CONTEXT_LAST + 1)
         context.sort()
         val floor = context[context.size / 2]
+        power.copyInto(lowContext, 0, LOW_FIRST, CONTEXT_FIRST + 1)
+        lowContext.sort()
+        val lowFloor = lowContext[lowContext.size / 2]
         val now = frame
         val level = 10 * log10(power[bandBin])
         val loudest = levels.max()
@@ -119,16 +129,18 @@ class SmokeAlarmPattern {
         // echo stays a clear tone in the gaps, but far quieter. Another tone
         // must be about as loud as the beeps to break their pattern, so talk or
         // music under the alarm does not.
-        val beep = isTone(bandBin, floor) && level > loudest - LEVEL_DROP_DB
-        val tone = !beep && isTone(wideBin, floor) && 10 * log10(power[wideBin]) > loudest - OTHER_TONE_DROP_DB
+        val beep = isTone(bandBin, floor, PROMINENCE_DB) && level > loudest - LEVEL_DROP_DB
+        val tone = !beep && isTone(wideBin, floor, PROMINENCE_DB) && 10 * log10(power[wideBin]) > loudest - OTHER_TONE_DROP_DB
+        val low = !beep && isTone(lowBin, lowFloor, LOW_PROMINENCE_DB) && 10 * log10(power[lowBin]) > loudest - OTHER_TONE_DROP_DB
         frame++
         track(beepRun, beep, now, bandBin, true)
         track(toneRun, tone, now, wideBin, false)
+        track(lowRun, low, now, lowBin, false)
         return heardTwoRounds(now * SECONDS_PER_HOP)
     }
 
-    private fun isTone(bin: Int, floor: Double) =
-        10 * log10(power[bin] / floor) > PROMINENCE_DB && power[bin] >= power[bin - 1] && power[bin] >= power[bin + 1]
+    private fun isTone(bin: Int, floor: Double, prominence: Double) =
+        10 * log10(power[bin] / floor) > prominence && power[bin] >= power[bin - 1] && power[bin] >= power[bin + 1]
 
     private fun track(run: Run, on: Boolean, now: Long, bin: Int, beeps: Boolean) {
         if (on) {
@@ -144,8 +156,8 @@ class SmokeAlarmPattern {
         val start = run.start * SECONDS_PER_HOP
         val steady = beeps && frames <= run.bins.size && steadyPitch(run)
         val beep = steady && seconds in BEEP_SECONDS
-        if (beep || seconds >= OTHER_SOUND_SECONDS) {
-            val sound = Sound(start, if (beep) median(run) else 0, beep)
+        if (beep || seconds >= run.shortest) {
+            val sound = Sound(start, start + seconds, if (beep) median(run) else 0, beep)
             var at = sounds.size
             while (at > 0 && sounds[at - 1].start > start) at--
             sounds.add(at, sound)
@@ -170,6 +182,7 @@ class SmokeAlarmPattern {
             val c = sounds[k + 2]
             if (!a.beep || !b.beep || !c.beep) continue
             if (b.start - a.start !in SPACING_SECONDS || c.start - b.start !in SPACING_SECONDS) continue
+            if (b.start - a.end !in GAP_SECONDS || c.start - b.end !in GAP_SECONDS) continue
             if (!samePitch(a.bin, b.bin, c.bin)) continue
             val after = if (k + 3 < sounds.size) sounds[k + 3].start else soundingSince(now)
             if (after - c.start < PAUSE_SECONDS) continue
@@ -188,6 +201,7 @@ class SmokeAlarmPattern {
         var since = now
         if (beepRun.start >= 0) since = minOf(since, beepRun.start * SECONDS_PER_HOP)
         if (toneRun.start >= 0) since = minOf(since, toneRun.start * SECONDS_PER_HOP)
+        if (lowRun.start >= 0) since = minOf(since, lowRun.start * SECONDS_PER_HOP)
         return since
     }
 
@@ -222,19 +236,23 @@ class SmokeAlarmPattern {
         private const val SECONDS_PER_HOP = HOP.toDouble() / RATE
         private const val BAND_FIRST = 2_000 * FRAME / RATE
         private const val BAND_LAST = 4_500 * FRAME / RATE
+        private const val LOW_FIRST = 300 * FRAME / RATE
         private const val CONTEXT_FIRST = 1_000 * FRAME / RATE
         private const val CONTEXT_LAST = 7_000 * FRAME / RATE
         private const val PROMINENCE_DB = 20.0
+        private const val LOW_PROMINENCE_DB = 30.0
         private const val LEVEL_DROP_DB = 10.0
         private const val OTHER_TONE_DROP_DB = 3.0
         private const val LEVEL_FRAMES = 250
         private const val BRIDGED_FRAMES = 5
         private const val TINY = 1e-12
-        private val BEEP_SECONDS = 0.38..0.8
+        private val BEEP_SECONDS = 0.38..0.72
         private const val MAXIMUM_BEEP_FRAMES = 64
         private const val OTHER_SOUND_SECONDS = 0.1
+        private const val LOW_SOUND_SECONDS = 0.25
         private const val STEADY_PITCH = 1.1
         private val SPACING_SECONDS = 0.85..1.15
+        private val GAP_SECONDS = 0.3..0.65
         private const val SAME_PITCH = 1.06
         private const val PAUSE_SECONDS = 1.6
         private val CYCLE_SECONDS = 3.5..4.6
