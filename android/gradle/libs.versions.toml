@@ -9,7 +9,7 @@ testRunner = "1.7.0"
 kotlin = "2.4.21"
 serialization = "1.12.0"
 zxing = "3.5.4"
-litert = "1.4.2"
+litert = "2.4.1"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
