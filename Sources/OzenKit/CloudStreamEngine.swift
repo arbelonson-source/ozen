@@ -10,8 +10,9 @@ public typealias SonioxEngine = CloudStreamEngine<SonioxSpeech>
 /// A key the service turns down, or no credit, ends the stream with that
 /// reason, which only a person can fix. A connection that drops, or stops
 /// answering pings, ends it as no internet, which `CloudCover` answers by
-/// carrying on with the phone's own model. Either way the line on screen
-/// is marked cut, as the other engines mark theirs.
+/// carrying on with the phone's own model. So does a connection that
+/// never finishes opening within `handshakeSeconds`. Either way the line
+/// on screen is marked cut, as the other engines mark theirs.
 public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine {
     public nonisolated let kind: TranscriptionEngineKind = .cloud
     public nonisolated let provider = Service.provider
@@ -23,6 +24,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private let pingSeconds: Double
     private let pongSeconds: Double
     private let approvalSeconds: Double
+    private let handshakeSeconds: Double
     private var vocabulary: [String] = []
     /// The key the last check approved, trusted for `approvalSeconds`
     /// after the check or the last reply, as `CloudSpeechEngine` trusts
@@ -32,6 +34,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private var endSent = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
+    private var startHeard = false
 
     public init(
         http: any CloudHTTP = URLSessionCloudHTTP(),
@@ -39,6 +42,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         pingSeconds: Double = 5,
         pongSeconds: Double = 8,
         approvalSeconds: Double = CloudSpeechEngine.defaultApprovalSeconds,
+        handshakeSeconds: Double = 10,
         apiKey: @escaping @Sendable () -> String?
     ) {
         self.http = http
@@ -46,6 +50,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         self.pingSeconds = pingSeconds
         self.pongSeconds = pongSeconds
         self.approvalSeconds = approvalSeconds
+        self.handshakeSeconds = handshakeSeconds
         self.apiKey = apiKey
     }
 
@@ -123,17 +128,32 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         endSent = false
         pongLost = false
         pingSentAt = nil
+        startHeard = !Service.waitsForStart
         let settings = Service.config(languageCode: languageCode, vocabulary: vocabulary)
         if !settings.isEmpty {
+            // A network that takes the connection and then sends nothing
+            // back held the settings until the system gave up a minute
+            // later, with nothing on screen to say why.
+            let opening = Task {
+                try await Task.sleep(for: .seconds(self.handshakeSeconds))
+                await socket.close()
+            }
             do {
                 try await socket.send(text: settings)
+                opening.cancel()
             } catch {
+                opening.cancel()
                 await socket.close()
                 throw failure(after: error)
             }
         }
         let (started, start) = AsyncStream<Void>.makeStream()
         if !Service.waitsForStart { start.finish() }
+        let startWatch = Task {
+            guard Service.waitsForStart else { return }
+            try await Task.sleep(for: .seconds(self.handshakeSeconds))
+            if !self.startHeard { await socket.close() }
+        }
         let sender = Task {
             for await _ in started { break }
             if Task.isCancelled { return }
@@ -184,6 +204,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         defer {
             sender.cancel()
             heartbeat.cancel()
+            startWatch.cancel()
         }
         // A socket's receive doesn't notice cancellation: stopping
         // captions closes the connection, which ends it.
@@ -227,6 +248,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
             let now = Date().timeIntervalSince1970
             switch reply {
             case .started:
+                startHeard = true
                 start.finish()
             case .failure(let error):
                 if let cut = lines.cutOff(at: now) {

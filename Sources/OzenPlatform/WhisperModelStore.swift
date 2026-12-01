@@ -26,6 +26,10 @@ public struct WhisperModelStore: Sendable {
         }
     }
 
+    /// Where a load under way is noted, so a launch after iOS ended the
+    /// app in the middle of one can tell (see `ModelLoadingMarker`).
+    public var loadingMarker: ModelLoadingMarker { ModelLoadingMarker(folder: downloadBase) }
+
     /// Mirrors swift-transformers' HubApi layout, which `WhisperKit.download`
     /// uses underneath: `<base>/models/<repo>/<folder>`.
     public var modelsRoot: URL {

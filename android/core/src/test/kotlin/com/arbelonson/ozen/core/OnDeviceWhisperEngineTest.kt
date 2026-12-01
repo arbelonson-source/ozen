@@ -848,6 +848,40 @@ class OnDeviceWhisperEngineTest {
         assertTrue(scoredOn.none { it in made }, "the voice check ran on the captions' thread: ${scoredOn.map { it.name }}")
     }
 
+    // The audio a stream takes in is kept in a buffer of 30 s, about
+    // 1.9 MB, and it was made on the thread that collects the captions,
+    // the app's main thread, at every start of captions. The voice check
+    // is got ready for the stream there too. A stream too short for any
+    // pass costs that thread next to nothing now.
+    @Test
+    fun a_stream_gets_its_audio_buffer_and_voice_check_ready_off_the_thread_that_collects_the_captions() {
+        assertTrue(threadMemory.isThreadAllocatedMemorySupported && threadMemory.isThreadAllocatedMemoryEnabled)
+        val made = ConcurrentHashMap.newKeySet<Thread>()
+        val collector = Executors.newSingleThreadExecutor { Thread(it, "captions-collector").also(made::add) }.asCoroutineDispatcher()
+        val readiedOn = ConcurrentHashMap.newKeySet<Thread>()
+        val engine = OnDeviceWhisperEngine(
+            "fake-model",
+            FakeLoader(FakeWhisperPasses { System.currentTimeMillis() }),
+            voiceScorerFactory = {
+                readiedOn += Thread.currentThread()
+                null
+            },
+        )
+        val start = try {
+            runBlocking(collector) {
+                assertEquals(EngineAvailability.Available, engine.prepare("he") {})
+                engine.stream("he", flow { emit(chunk(0f)) }).toList()
+                bytesHere { engine.stream("he", flow { emit(chunk(0f)) }).toList() }
+            }
+        } finally {
+            collector.close()
+        }
+        assertTrue(readiedOn.isNotEmpty(), "the voice check was never got ready")
+        assertTrue(readiedOn.none { it in made }, "the voice check was got ready on the captions' thread")
+        val buffer = 30L * RATE * Float.SIZE_BYTES
+        assertTrue(start < buffer / 8, "starting a stream allocated $start bytes on the captions' thread; the 30 s buffer is $buffer")
+    }
+
     // Every pass copies the line's audio and brings it up to a common
     // level: on a long line megabytes and tens of milliseconds, every
     // 0.6 s or so, on the thread that also draws the screen. What a stream

@@ -262,10 +262,12 @@ class CaptionPipeline(
     /**
      * With no backup on the phone, captions stop when the home computer
      * can't be reached, and once the quick retries run out it is asked
-     * this often. Shorter than the switch-back minute: here nothing is
-     * being captioned meanwhile, and a computer that woke up just after a
-     * check left her without captions for most of a minute more (44 s in
-     * a drill with the real server). A check is one connection attempt.
+     * this often at first. Shorter than the switch-back minute: here
+     * nothing is being captioned meanwhile, and a computer that woke up
+     * just after a check left her without captions for most of a minute
+     * more (44 s in a drill with the real server). A check is one
+     * connection attempt. After two minutes the checks come further apart
+     * (see [WaitingPace]).
      */
     var homeServerWaitSeconds: Double = 15.0
 
@@ -274,9 +276,26 @@ class CaptionPipeline(
      * chosen, no model on the phone to take over and the quick retries used
      * up, the cloud is asked this often and captions start once it answers.
      * Calmer than the home computer's 15 s: the cloud is asked over the
-     * internet, and an outage there rarely ends within seconds.
+     * internet, and an outage there rarely ends within seconds. After two
+     * minutes the checks come further apart (see [WaitingPace]).
      */
     var cloudWaitSeconds: Double = 30.0
+
+    /**
+     * Someone is looking at the captions: the caption screen in front with
+     * the screen on, as the app reports it. Captions waiting for the
+     * computer or the cloud then keep asking at their first, quick pace
+     * (see [nextCheckWait]): with the waits slowed down regardless, a
+     * computer back from an update was found minutes late while the person
+     * watched the screen. Coming back in sight asks at once.
+     */
+    @Volatile
+    var watched: Boolean = false
+        set(value) {
+            val back = value && !field
+            field = value
+            if (back) retryWait.nudge()
+        }
 
     private val cloudProblemsForAPerson = setOf(
         EngineUnavailability.Kind.CloudKeyNeeded,
@@ -394,7 +413,19 @@ class CaptionPipeline(
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String)
+    private class HeardLine(val position: Long, val text: String, val endedAt: Long)
+
+    /**
+     * Where a replay begins in [recentAudio], the last line's words it
+     * leaves out, and when each open line was first heard. A start that
+     * ends before its engine hears the replay (a phone model refused for
+     * memory or that fails to load) leaves its own in [unheardReplayFrom]:
+     * the next cover replays from there, not from the failed start's
+     * beginning, which left out what was said before the cloud was lost.
+     */
+    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val dedupeEndedAt: Long?, val firstHeard: Map<UUID, Long>)
+    private var pendingReplayFrom: ReplayFrom? = null
+    private var unheardReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
     private var cloudRecheck: Job? = null
 
@@ -791,6 +822,8 @@ class CaptionPipeline(
         lastFinalHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
+        unheardReplayFrom = pendingReplayFrom
+        pendingReplayFrom = null
         replayDedupe = pendingReplayDedupe
         replayUtterance = null
         replayGraceCrossedMidUtterance = false
@@ -1007,6 +1040,7 @@ class CaptionPipeline(
         // run before it returns; the dead fan-out must not start listening.
         if (runID != run) return abandon(fan)
         fanOut = fan
+        unheardReplayFrom = null
         var crossing: ReplayCrossing? = null
         val engineAudio: Flow<FloatArray>
         if (replay.isEmpty()) {
@@ -1041,6 +1075,7 @@ class CaptionPipeline(
         phase = PipelinePhase.Listening
         logEvent(PipelineEvent.Kind.Listening)
         listeningSince = now()
+        outageWaited = 0.0
         audioWatchdog.reset()
 
         embeddingTask = scope.launch {
@@ -1134,6 +1169,8 @@ class CaptionPipeline(
         pendingReplay = FloatArray(0)
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
+        pendingReplayFrom = null
+        unheardReplayFrom = null
         replayedLines = emptySet()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -1146,6 +1183,7 @@ class CaptionPipeline(
         restartAfterRecording = null
         retryAfterTranscription = null
         recovery.reset()
+        outageWaited = 0.0
         listeningSince = null
         soundsOnlyStoppedByItself = false
         meanwhileRestartAttempts = 0
@@ -1155,6 +1193,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         phase = PipelinePhase.Idle
+        releaseVoiceModel()
     }
 
     /** Nothing to stop: captions are off and no sounds are listened for alone. */
@@ -1195,7 +1234,10 @@ class CaptionPipeline(
 
     /** Gives the loaded speech model back while captions are not running, so a recording can be transcribed with its own copy. */
     fun releaseModels() {
-        if (!phase.isListening && !phase.isTransitioning) dropEngines()
+        if (!phase.isListening && !phase.isTransitioning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
     }
 
     /** Gives the loaded speech model back for a recording, and holds automatic retries until [endRecordingTranscription]. */
@@ -1244,11 +1286,31 @@ class CaptionPipeline(
     fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false) {
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
-        when {
-            current == PipelinePhase.Idle -> dropEngines()
-            current == PipelinePhase.Paused && !pausedForSpeech -> dropEngines()
-            current is PipelinePhase.Failed && scheduledRetry == null -> dropEngines()
-            else -> Unit
+        val notRunning = when {
+            current == PipelinePhase.Idle -> true
+            current == PipelinePhase.Paused && !pausedForSpeech -> true
+            current is PipelinePhase.Failed && scheduledRetry == null -> true
+            else -> false
+        }
+        if (notRunning) {
+            dropEngines()
+            releaseVoiceModel()
+        }
+    }
+
+    /**
+     * The speaker voice model (about 40 MB once TensorFlow Lite has made
+     * it ready) is let go once captions are not running: it was loaded on
+     * the first voice heard and kept for as long as the app ran, after
+     * captions stopped too. The next voice heard loads it again, off the
+     * main thread. Let go on the embedder's own thread, which waits out
+     * a voice print being made rather than holding the main thread.
+     */
+    fun releaseVoiceModel() {
+        val embedder = this.embedder
+        scope.launch {
+            if (phase.isListening || phase.isTransitioning) return@launch
+            withContext(embedderContext) { embedder.releaseModel() }
         }
     }
 
@@ -1431,6 +1493,7 @@ class CaptionPipeline(
     suspend fun retryAfterTap(settings: AppSettings? = null) {
         if (phase !is PipelinePhase.Failed) return
         recovery.reset()
+        outageWaited = 0.0
         retry(settings)
     }
 
@@ -2055,12 +2118,12 @@ class CaptionPipeline(
      * the first time the speaker model is needed, and its first load can
      * take seconds: the screen stays responsive meanwhile.
      */
-    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray): FloatArray? {
+    suspend fun embeddingInBackground(forEnrollmentSamples: FloatArray, keepModel: Boolean = false): FloatArray? {
         val windows = speechWindows(forEnrollmentSamples)
         val embedder = this.embedder
         return withContext(embedderContext) {
             averagePrint(windows, embedder, SAMPLE_RATE)
-        }
+        }.also { if (!keepModel) releaseVoiceModel() }
     }
 
     /**
@@ -2461,7 +2524,7 @@ class CaptionPipeline(
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
             if (incoming.isFinal) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned)
+            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A sentence cleared from the screen mid-way keeps arriving with all
@@ -2925,6 +2988,10 @@ class CaptionPipeline(
         // microphone that stays silent from restarting for ever.
         val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
         if (!stalled && !silent) return
+        // Before Android 10 a call turns the recording to zeros without a
+        // word: asked, the capture reports it as the call, and captions come
+        // back when it ends instead of after retries of up to five minutes.
+        if (silent && audio.silenceIsCall()) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         val reason = if (stalled) "no audio from the microphone for ${audioWatchdog.stallSeconds.toInt()} s"
@@ -3129,15 +3196,17 @@ class CaptionPipeline(
     }
 
     /**
-     * A phone model that is installed but fails to load while it covers
-     * the cloud: the home computer is tried once as the next cover, with
-     * the same conditions as when no model is installed. Once per cover,
-     * so a computer that then fails does not send captions back and forth.
+     * A phone model that is installed but fails to load, or that the phone
+     * has too little memory for, while it covers the cloud: the home
+     * computer is tried once as the next cover, with the same conditions
+     * as when no model is installed. Once per cover, so a computer that
+     * then fails does not send captions back and forth.
      */
     private suspend fun homeComputerAfterPhoneModelFailed(failure: PipelineFailure) {
         if (!isCoveringForCloud || homeComputerTriedAfterPhoneModel) return
         val loadFailure = (phase as? PipelinePhase.Failed)?.reason ?: return
-        if (loadFailure.engineUnavailability?.kind != EngineUnavailability.Kind.ModelLoadFailed) return
+        val kind = loadFailure.engineUnavailability?.kind
+        if (kind != EngineUnavailability.Kind.ModelLoadFailed && kind != EngineUnavailability.Kind.NotEnoughMemory) return
         val onPhone = settingsInUse ?: return
         if (onPhone.engine != TranscriptionEngineKind.WhisperKit) return
         if (homeComputerCover(onPhone, failure, coveredSettings) == null) return
@@ -3150,7 +3219,7 @@ class CaptionPipeline(
         homeComputerTriedAfterPhoneModel = true
         cancelScheduledRetry()
         logEvent(PipelineEvent.Kind.Note("the phone's model didn't load, the home computer took over"))
-        prepareReplay()
+        prepareReplay(unheardReplayFrom ?: replayFromNow())
         nextStartCoversCloud = true
         start(home)
     }
@@ -3578,7 +3647,10 @@ class CaptionPipeline(
      * home computer that stopped when the internet went: the timer gives
      * up after about half a minute, and a router takes longer to restart.
      * Not during a phone call, which holds the microphone: the call's end
-     * starts a fresh set of attempts instead.
+     * starts a fresh set of attempts instead. Captions waiting for the
+     * computer or the cloud ask at once on any other connection that comes
+     * (from mobile data to Wi-Fi, say): their checks come minutes apart
+     * after a while, and the phone may be asleep between them.
      */
     private fun networkConditionsChanged(conditions: NetworkConditions) {
         val allowCellular = allowsCellularDownload
@@ -3597,7 +3669,10 @@ class CaptionPipeline(
                 !(previous?.isConnected ?: false) && conditions.isConnected
             else -> false
         }
-        if (!returned) return
+        if (!returned) {
+            if (conditions.isConnected) retryWait.nudge()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
     }
@@ -3710,6 +3785,9 @@ class CaptionPipeline(
 
         val token = UUID.randomUUID()
         retryToken = token
+        val keepUp = keepsUpForQuickRetry(failure, delaySeconds)
+        // The captions back in sight retry at once, as the longer waits do.
+        val nudgedAtSchedule = retryWait.nudged
         logEvent(PipelineEvent.Kind.RetryScheduled(recovery.attempts, delaySeconds))
         retryTask = scope.launch {
             // Counted on a clock that goes on while the phone sleeps, with
@@ -3718,9 +3796,11 @@ class CaptionPipeline(
             // screen off a retry due in seconds came minutes late. It stays
             // up until the retry has started the engine too: let go when
             // the wait ended, the processor could sleep halfway through
-            // the connection or model load the retry begins.
+            // the connection or model load the retry begins. Once the
+            // outage has used up its time kept up, only the retry is
+            // (see `keepsUpForQuickRetry`).
             retryWait.whileDue {
-                retryWait.wait(delaySeconds.seconds)
+                retryWait.wait(delaySeconds.seconds, keepUp = keepUp, nudgedSince = nudgedAtSchedule)
                 if (!isActive || retryToken != token || phase !is PipelinePhase.Failed) return@launch
                 // Detach from this task before retrying: `retry` cancels any
                 // scheduled retry, and cancelling the task it's running on
@@ -3732,6 +3812,27 @@ class CaptionPipeline(
             }
         }
         listenForSoundsMeanwhile(failure)
+    }
+
+    /**
+     * Whether the processor stays up through the wait before a quick retry
+     * of [failure]. The quick retries (1, 3, 8 and 20 s) come again after
+     * every network return and every call's end, each time with the
+     * processor kept up: a connection dropping every few minutes kept the
+     * phone up half a minute each time, all through an outage whose ten
+     * minutes kept up were already spent. Their waits now count toward
+     * that time ([outageWaited], see [nextCheckWait]), and once it is
+     * spent the phone may sleep through them; the retry itself still runs
+     * kept up as soon as the phone is awake. A retry after a new
+     * connection still asks at once ([networkConditionsChanged]), and
+     * while someone watches the captions the screen keeps the phone up
+     * anyway. Only these quick retries count: a model download's are
+     * minutes apart for the download's own sake.
+     */
+    private fun keepsUpForQuickRetry(failure: PipelineFailure, delaySeconds: Double): Boolean {
+        if (watched || AutoRecoveryPolicy.schedule(failure) != AutoRecoveryPolicy.Schedule.Glitch) return true
+        outageWaited += delaySeconds
+        return outageWaited <= WaitingPace.KEPT_UP_SECONDS
     }
 
     /**
@@ -3796,6 +3897,7 @@ class CaptionPipeline(
         saveFitMeasurements()
         tearDownSession()
         if (!loading) dropEngines()
+        releaseVoiceModel()
         soundsOnlyChosen = true
         soundsOnlyStoppedByItself = false
         soundsOnlyAttempts = 0
@@ -4081,10 +4183,11 @@ class CaptionPipeline(
      * computer left captions stopped once the quick retries ran out, even
      * after it woke up: only a tap, or the phone's own network dropping
      * and coming back, started them again. Asks the computer every
-     * [homeServerWaitSeconds] and starts captions once it answers. A
-     * refused code needs a person, so it isn't asked again, and neither is
-     * a plain ws:// address out on the internet, which the phone itself
-     * refuses before asking, nor no saved address at all.
+     * [homeServerWaitSeconds], less often after a while (see
+     * [nextCheckWait]), and starts captions once it answers. A refused
+     * code needs a person, so it isn't asked again, and neither is a plain
+     * ws:// address out on the internet, which the phone itself refuses
+     * before asking, nor no saved address at all.
      */
     private fun waitForHomeServer(failure: PipelineFailure): Boolean {
         if (failure.engineUnavailability?.kind != EngineUnavailability.Kind.HomeServerUnreachable ||
@@ -4096,6 +4199,9 @@ class CaptionPipeline(
             return false
         }
         homeServerRecheck?.cancel()
+        // Read before the wait is launched: a network joined in between
+        // asks at once, rather than a whole quick step later.
+        val nudgedAtFailure = retryWait.nudged
         // Once, not per check: a diagnostics report went from the last
         // quick retry straight to "answers again" a minute later, and a
         // computer that never answered left no sign the phone was waiting.
@@ -4104,9 +4210,14 @@ class CaptionPipeline(
             // The processor stays up from the first wait until captions
             // start or the wait ends, not only through the waits: each
             // check is a connection attempt, which sleeps just as badly.
+            // Only for the first ten minutes or so of waits, though (see
+            // `nextCheckWait`).
             retryWait.whileDue {
+                val pace = WaitingPace(homeServerWaitSeconds, alreadyWaited = outageWaited)
+                var seen = nudgedAtFailure
                 while (isActive) {
-                    retryWait.wait(homeServerWaitSeconds.seconds)
+                    nextCheckWait(pace, seen, "the home computer")
+                    seen = retryWait.nudged
                     val current = phase
                     if (!isActive || current !is PipelinePhase.Failed || current.reason != failure) return@launch
                     // Read again on every pass: a backup model picked, a name
@@ -4145,7 +4256,8 @@ class CaptionPipeline(
      * place (a failed cover with nothing on the phone to take over): a
      * cloud that stayed unreachable through every quick retry, on a phone
      * with no model installed, left captions stopped until a tap. Asks the
-     * cloud every [cloudWaitSeconds] and starts captions once it answers.
+     * cloud every [cloudWaitSeconds], less often after a while (see
+     * [nextCheckWait]), and starts captions once it answers.
      * Only for a passing problem: a key, credit or permission problem needs
      * a person, and `PhasePresentation` already points them to Settings.
      */
@@ -4156,11 +4268,15 @@ class CaptionPipeline(
             return false
         }
         homeServerRecheck?.cancel()
+        val nudgedAtFailure = retryWait.nudged
         logEvent(PipelineEvent.Kind.Note("waiting for the cloud, asking it every ${formatG(cloudWaitSeconds)} s"))
         homeServerRecheck = scope.launch {
             retryWait.whileDue {
+                val pace = WaitingPace(cloudWaitSeconds, alreadyWaited = outageWaited)
+                var seen = nudgedAtFailure
                 while (isActive) {
-                    retryWait.wait(cloudWaitSeconds.seconds)
+                    nextCheckWait(pace, seen, "the cloud")
+                    seen = retryWait.nudged
                     val current = phase
                     if (!isActive || current !is PipelinePhase.Failed || current.reason != failure) return@launch
                     val chosen = settingsInUse
@@ -4188,6 +4304,45 @@ class CaptionPipeline(
             }
         }
         return true
+    }
+
+    /**
+     * The wait before the next check of [waitForHomeServer] or
+     * [waitForCloud]. Asked every 15 s (or 30 s) for as long as it took,
+     * with the processor kept up all the while, a computer left off at
+     * home or a cloud that stayed down kept the phone from sleeping all
+     * day. While someone watches the captions ([watched]) that pace stays:
+     * the screen keeps the phone up anyway. Out of sight the checks keep
+     * their first pace for two minutes, then come further apart, up to
+     * five minutes; the processor is kept up only for the waits out of
+     * sight that end within the first ten minutes of them. After that a check
+     * comes due on a clock that goes on while the phone sleeps, and runs
+     * as soon as the phone is awake again for anything (the screen turned
+     * on, sound alerts listening, another app): no alarm wakes it just for
+     * this. A new connection ([nudge][RetryWait.nudge] from
+     * [networkConditionsChanged]) or the captions coming back in sight cut
+     * the wait short, so joining home Wi-Fi or opening the app asks at
+     * once, and the pace starts over from the first, quick one; the ten
+     * minutes kept up are not given again, or a connection that keeps
+     * changing would keep the phone up all day once more. Nor are they
+     * given again when the wait itself starts over while captions stay
+     * stopped (the network dropping and coming back, a call ending): what
+     * was spent is kept in [outageWaited], with the quick retries before
+     * each new wait (see [keepsUpForQuickRetry]).
+     * Captions coming back end the wait; the next one starts afresh, as
+     * does a stop or a Retry tap.
+     */
+    /** The waits [nextCheckWait] and [keepsUpForQuickRetry] have counted since captions last ran; see there. */
+    private var outageWaited = 0.0
+
+    private suspend fun nextCheckWait(pace: WaitingPace, seen: Long, asked: String) {
+        val step = pace.next(watched)
+        outageWaited = pace.waited
+        if (step.letsGo) logEvent(PipelineEvent.Kind.Note("still no answer from $asked, the phone may sleep between checks now"))
+        if (retryWait.wait(step.seconds.seconds, keepUp = step.keptUp, nudgedSince = seen)) {
+            pace.startOver()
+            logEvent(PipelineEvent.Kind.Note("a new connection or the captions back in sight, asking $asked again now"))
+        }
     }
 
     /**
@@ -4283,6 +4438,16 @@ class CaptionPipeline(
         fun toFloatArray(): FloatArray = data.copyOf(size)
     }
 
+    private fun replayFromNow(): ReplayFrom {
+        var begin = sessionAudioStart
+        var dedupe = emptyList<String>()
+        lastFinalHeard?.let { heard ->
+            begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
+            dedupe = comparableWords(heard.text)
+        }
+        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard))
+    }
+
     /**
      * What was said while the home computer or the cloud was already gone,
      * but before the phone gave up on it, never got a caption: the phone's
@@ -4290,15 +4455,12 @@ class CaptionPipeline(
      * speech after the last line that engine finished, from a little before it so
      * a half-heard word is whole, and never more than [REPLAY_MAX_SECONDS].
      */
-    private fun prepareReplay() {
+    private fun prepareReplay(from: ReplayFrom = replayFromNow()) {
         pendingReplay = FloatArray(0)
-        pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
-        var begin = sessionAudioStart
-        lastFinalHeard?.let { heard ->
-            begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
-            pendingReplayDedupe = comparableWords(heard.text)
-        }
+        pendingReplayFrom = from
+        val begin = from.begin
+        pendingReplayDedupe = from.dedupe
         val tailEnd = recentAudio.totalAppended
         val tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val detector = EnergyVoiceDetector()
@@ -4310,8 +4472,11 @@ class CaptionPipeline(
         }
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if (windowStart > begin && from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
         val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
-        val inside = utteranceFirstHeard.filterValues { it >= windowStart + slack }.keys
+        val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
     }
 

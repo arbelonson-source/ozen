@@ -203,6 +203,14 @@ jobs:
           APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
           plutil -lint "$APP/PrivacyInfo.xcprivacy"
           test "$(plutil -extract NSPrivacyAccessedAPITypes xml1 -o - "$APP/PrivacyInfo.xcprivacy" | grep -c NSPrivacyAccessedAPICategory)" -eq 4
+      - name: The app carries its two voice models compiled
+        # Declared with `.copy`, Xcode 27.1 put the raw .mlpackage in the
+        # app: no speaker labels and no voice check on a phone. `.process`
+        # has Xcode compile them; this stops any build that loses that.
+        run: |
+          set -euo pipefail
+          APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
+          bash scripts/check-bundled-models.sh "$APP"
       - name: Show why it failed
         # xcpretty prints nothing useful when a test fails in a way it
         # doesn't recognise, or the test host crashes: the run just ends

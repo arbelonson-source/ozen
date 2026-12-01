@@ -7,7 +7,9 @@ is downloaded (Settings → Home computer → "Download a backup to the
 phone"), captions carry on from the phone by themselves when this server
 can't be reached. Without it they wait, and start again within about 15
 seconds of the server answering; the phone's sound alerts keep listening
-meanwhile.
+meanwhile. With Ozen out of sight or the screen off, an Android phone asks
+less often after two minutes, up to every five minutes, and asks at once
+when it joins a network or Ozen is back on screen.
 
 Measured on an RTX 2080 Ti: the first words of a line appear about a quarter
 of a second behind the speaker, and the finished line is on the phone about
@@ -102,6 +104,9 @@ on Windows): the fast model keeps writing the live words and the full one
 writes each finished line. On a 2080 Ti that cut mistakes by about 15% with a
 TV loud in the room or the speaker across it, for about 0.4 s more per
 finished line.
+If the full model fails on its own (the card runs short of memory for it),
+the fast model writes the finished lines until it works again, and the log
+says so once.
 
 A line in which a voice detector hears almost no voice (under 5% of it, and
 less than a fifth of a second in all) is skipped before the model sees it:
@@ -126,7 +131,7 @@ a computer that also runs games or other models, `--unload-after 15` loads
 them only when a phone connects and frees the card after 15 minutes with no
 phone connected. The phone hears back at once, and the first words come a
 few seconds late while the models load. Testing the connection from the
-phone starts the loading too. If the card is too full to load them even in
+phone or sending it a report loads nothing. If the card is too full to load them even in
 `int8_float16`, that phone uses its own model for the session, and the next
 one tries again.
 
@@ -202,7 +207,9 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
 - **Encrypted at home:** the pairing code for a home address also carries
   the fingerprint of a certificate this computer makes for itself (kept in
   `lan-cert.pem` and `lan-key.pem` next to the pairing code; never delete
-  them, or every phone has to be paired again). The phone then connects to
+  them, or every phone has to be paired again; if one of them is damaged, for
+  example by a power cut just after they were made, Ozen makes a new pair, says
+  so in its log, and the phones ask for the QR code again). The phone then connects to
   port 8766 over TLS and accepts only that certificate, so the sound, the
   code and the names list can't be read on the Wi-Fi. On Linux with a
   firewall, let port 8766 in the same way as 8765 (`--tls-port 0` turns the
@@ -218,7 +225,10 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
   WSL's port shows up on Windows' own localhost), then enter
   `wss://<computer>.<tailnet>.ts.net` in the phone. The
   `https://<computer>.<tailnet>.ts.net` that the funnel command prints works
-  too; the app turns it into `wss://`. Only someone with the pairing code
+  too; the app turns it into `wss://`. Or run `python pairing.py` again:
+  while a Funnel reaches port 8765 at its root (or a server started with
+  `--port`, given to `pairing.py` the same way) the QR code carries that
+  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
   an hour.
 

@@ -28,6 +28,17 @@ class ListeningRestartTest {
     }
 
     @Test
+    fun `a boot after the last alive time gives a notice`() {
+        assertEquals(at(1, 10), ListeningRestart.notice(raw(at(1, 10), 7), now = at(6, 0), bootedAt = at(5, 58))?.stoppedAt)
+    }
+
+    @Test
+    fun `listening alive after the phone last started was not ended by a restart, so a boot broadcast then says nothing`() {
+        assertNull(ListeningRestart.notice(raw(at(1, 10), 7), now = at(1, 12), bootedAt = at(0, 30)))
+        assertNull(ListeningRestart.notice(raw(at(1, 10), 7), now = at(6, 0), bootedAt = at(1, 5)))
+    }
+
+    @Test
     fun `no record gives nothing`() {
         assertNull(ListeningRestart.notice(null, now = at(6, 0)))
     }
@@ -55,6 +66,21 @@ class ListeningRestartTest {
         assertTrue(ListeningRestart.isRestartAction("android.intent.action.MY_PACKAGE_REPLACED"))
         assertFalse(ListeningRestart.isRestartAction("android.intent.action.LOCKED_BOOT_COMPLETED"))
         assertFalse(ListeningRestart.isRestartAction(null))
+    }
+
+    @Test
+    fun `listening is taken up again only before Android 11, whose boot gives a silent microphone`() {
+        for (sdk in 26..29) assertTrue(ListeningRestart.resumesListening(sdk), "$sdk")
+        for (sdk in 30..36) assertFalse(ListeningRestart.resumesListening(sdk), "$sdk")
+    }
+
+    @Test
+    fun `only from Android 15 can a boot broadcast come without a restart, so only there is the start time asked`() {
+        val boot = "android.intent.action.BOOT_COMPLETED"
+        for (sdk in 26..34) assertFalse(ListeningRestart.asksWhenThePhoneStarted(boot, sdk), "$sdk")
+        for (sdk in 35..36) assertTrue(ListeningRestart.asksWhenThePhoneStarted(boot, sdk), "$sdk")
+        assertFalse(ListeningRestart.asksWhenThePhoneStarted("android.intent.action.MY_PACKAGE_REPLACED", 36))
+        assertFalse(ListeningRestart.asksWhenThePhoneStarted(null, 36))
     }
 
     @Test

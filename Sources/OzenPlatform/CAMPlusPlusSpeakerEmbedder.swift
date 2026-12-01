@@ -45,10 +45,11 @@ public final class CAMPlusPlusSpeakerEmbedder: SpeakerEmbedding, @unchecked Send
     /// model that is there but won't load gives no voice prints, and so no
     /// speaker labels, until a later try loads it (see `ModelLoadRetry`).
     ///
-    /// Looks for `.mlmodelc` first: Xcode 26's SPM integration compiled the
-    /// `.mlpackage` named in `Package.swift` to it. Xcode 27 leaves the
-    /// `.mlpackage` as it is, so that is found too and compiled the first
-    /// time the model loads (see `BundledModel`).
+    /// Looks for `.mlmodelc`: `Package.swift` declares the `.mlpackage` with
+    /// `.process`, so Xcode compiles it at build time. With `.copy`, Xcode 26
+    /// still compiled it, but Xcode 27.1 put the raw package in the app
+    /// (found on CI, 2026-11-29); `scripts/check-bundled-models.sh` fails
+    /// the build if that ever comes back.
     public init?(journal: SessionJournal? = nil, uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         guard let modelURL = BundledModel.locate("CAMPlusPlus") else {
             return nil
@@ -72,7 +73,7 @@ public final class CAMPlusPlusSpeakerEmbedder: SpeakerEmbedding, @unchecked Send
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuOnly
         do {
-            let model = try MLModel(contentsOf: BundledModel.compiled(modelURL), configuration: configuration)
+            let model = try MLModel(contentsOf: modelURL, configuration: configuration)
             loadedModel = model
             if retry.failureCount > 0 {
                 journal?.append("speaker voice model loaded again after \(retry.failureCount) failed tries", at: Date().timeIntervalSince1970)

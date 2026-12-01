@@ -15,8 +15,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.tr
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -126,12 +131,38 @@ class StartCaptionsDeviceTest {
     fun theAppIconHasAStartCaptionsShortcutThatCarriesTheStartAction() {
         ShortcutManagerCompat.removeAllDynamicShortcuts(context)
         ActivityScenario.launch(MainActivity::class.java).use {
-            val shortcut = ShortcutManagerCompat.getDynamicShortcuts(context).firstOrNull { it.id == "start-captions" }
+            // The shortcut is handed to the system off the main thread, which launching the app does not wait for.
+            val found = { ShortcutManagerCompat.getDynamicShortcuts(context).firstOrNull { it.id == "start-captions" } }
+            val until = System.currentTimeMillis() + 5_000
+            while (found() == null && System.currentTimeMillis() < until) Thread.sleep(50)
+            val shortcut = found()
             assertNotNull("no start-captions shortcut", shortcut)
             assertEquals(tr("התחלת כתוביות", "Start captions"), shortcut!!.shortLabel.toString())
             assertEquals(tr("התחלת כתוביות", "Start captions"), shortcut.longLabel.toString())
             assertEquals(StartCaptionsRequest.ACTION, shortcut.intent.action)
             assertEquals(MainActivity::class.java.name, shortcut.intent.component?.className)
+        }
+    }
+
+    // Handing the shortcut to the system is a call into it, made at every
+    // open of the app on its main thread.
+    @Test
+    fun theStartCaptionsShortcutIsHandedToTheSystemOffTheMainThread() {
+        val held = CopyOnWriteArrayList<Runnable>()
+        val work = StartCaptionsRequest.shortcutWork
+        StartCaptionsRequest.shortcutWork = Executor { held += it }
+        val published = { ShortcutManagerCompat.getDynamicShortcuts(context).any { it.id == StartCaptionsRequest.SHORTCUT_ID } }
+        try {
+            val earlier = CountDownLatch(1)
+            work.execute { earlier.countDown() }
+            assertTrue("an earlier hand-off never finished", earlier.await(10, TimeUnit.SECONDS))
+            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { StartCaptionsRequest.publishShortcut(context) }
+            assertFalse("the shortcut was handed to the system on the main thread", published())
+            held.forEach { it.run() }
+            assertTrue("the shortcut never reached the system", published())
+        } finally {
+            StartCaptionsRequest.shortcutWork = work
         }
     }
 

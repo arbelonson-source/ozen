@@ -480,7 +480,10 @@ Open a section for the details.
   once it has been downloaded as a backup (Settings → Home computer →
   "Download a backup to the phone"; without it captions wait for the PC,
   start again within about 15 seconds of it answering, and the status line
-  offers the backup; sound alerts keep listening meanwhile).
+  offers the backup; sound alerts keep listening meanwhile; with Ozen out
+  of sight or the screen off, an Android phone asks less often after two
+  minutes, up to every five minutes, and asks at once when it joins a
+  network or Ozen is back on screen).
   See [Home computer requirements](#home-computer-requirements) and
   `server/README.md`.
 - **Optional cloud captions** for when the phone's models are too slow or
@@ -719,12 +722,16 @@ The full app (anything touching WhisperKit/Speech/AVFoundation/SwiftUI)
 only builds on iOS — `AVAudioSession` in particular doesn't exist on macOS
 at all, so this half is built and tested by CI
 (`.github/workflows/ci.yml`) against the iOS Simulator on GitHub's free
-macOS runners, not a plain macOS build. To build it yourself on a Mac:
+macOS runners, not a plain macOS build. CI and every release build use
+Xcode 27.1. An older Xcode can still build the app, but without the iPhone
+Duo layout: an opened iPhone Duo then shows Ozen as a window in the middle
+of the screen. To build it yourself on a Mac with Xcode 27.1:
 
 ```bash
 brew install xcodegen
 xcodegen generate
-xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=iPhone 16" test
+xcrun simctl list devices available   # pick an iPhone simulator's name
+xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=<that name>" test
 ```
 
 The Android app needs Java 21 and the Android SDK, plus the NDK for

@@ -270,6 +270,51 @@ class ServiceRestartDeviceTest {
         }
     }
 
+    // Each word worked out why captions stopped twice, once for the
+    // listening record and once for the stopped-captions notice, and during
+    // an interruption each time asked the system for the phone's audio mode.
+    @Test
+    fun aWordDuringAnInterruptionWorksOutWhyCaptionsStoppedOnce() {
+        PreferencesMarkerStore(app).clear()
+        app.captions.checkLoadMarker()
+        val work = File(context.cacheDir, "stopped-cause-test").apply { deleteRecursively(); mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        var modeAsked = 0
+        audio.audioMode = {
+            modeAsked += 1
+            AudioManager.MODE_NORMAL
+        }
+        var session: CaptionSession? = null
+        instrumentation.runOnMainSync {
+            session = CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio,
+                historyFolder = File(work, "history"),
+            )
+        }
+        val captions = session!!
+        try {
+            instrumentation.runOnMainSync {
+                captions.appIsActive = true
+                audio.onInterruption?.invoke(true)
+            }
+            instrumentation.runOnMainSync {
+                modeAsked = 0
+                repeat(100) { captions.pipeline.onCaptionsChanged?.invoke() }
+            }
+            assertEquals("the audio mode asked for 100 words during an interruption", 100, modeAsked)
+        } finally {
+            instrumentation.runOnMainSync {
+                audio.onInterruption?.invoke(false)
+                captions.appIsActive = false
+                captions.close()
+            }
+        }
+    }
+
     @Test
     fun aRefusalThatArrivesWhileTheAppIsOnScreenWithTheMicrophoneAllowedIsToldAtOnce() {
         withMicrophoneOffSession(granted = true) { captions ->

@@ -1,5 +1,7 @@
 package com.arbelonson.ozen.core
 
+import java.util.UUID
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -77,6 +79,20 @@ class CloudCoverHomeSoonerTest {
         assertEquals(1, phone.prepareCount)
         assertTrue(eventually { on(captions, TranscriptionEngineKind.Cloud) })
         assertFalse(captions.isCoveringForCloud)
+    }
+
+    @Test
+    fun `an installed phone model this phone has too little memory for hands over to the home computer, as one that fails to load does`() = runTest {
+        val cloud = FakeEngine(kind = TranscriptionEngineKind.Cloud)
+        val tooBig = EngineAvailability.unavailable(EngineUnavailability.Kind.NotEnoughMemory, "the phone has too little memory for the model")
+        val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit, availability = tooBig)
+        val captions = pipelineOf(cloud, phone, homeAnswering())
+        captions.start(settings())
+        assertTrue(eventually { on(captions, TranscriptionEngineKind.Cloud) })
+        cloud.endStream(throwing = lost())
+        assertTrue(eventually { on(captions, homeKind) })
+        assertTrue(captions.isCoveringForCloud)
+        assertEquals(1, phone.prepareCount)
     }
 
     @Test
@@ -300,5 +316,40 @@ class CloudCoverHomeSoonerTest {
         rig.talk(15) { askedNew.whileListening >= 1 }
         assertEquals(1, askedNew.whileListening)
         assertEquals(1, asked.whileListening)
+    }
+
+    private suspend fun TestScope.speechBeforeTheCloudWasLostReachesTheHomeComputer(phoneRefusal: EngineAvailability) {
+        val cloud = FakeEngine(kind = TranscriptionEngineKind.Cloud)
+        val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit, availability = phoneRefusal)
+        val home = homeAnswering()
+        val audio = FakeAudioCapturer()
+        val captions = pipelineOf(cloud, phone, home, audio = audio)
+        captions.start(settings())
+        assertTrue(eventually { on(captions, TranscriptionEngineKind.Cloud) })
+        audio.push(FloatArray(1_600))
+        cloud.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = "hello there", isFinal = true, timestamp = virtualNow()))
+        assertTrue(eventually { captions.segments.size == 1 })
+        val received = captions.stats.audioSecondsReceived
+        repeat(50) { audio.push(FloatArray(1_600) { i -> if (i % 2 == 0) 0.2f else -0.2f }) }
+        assertTrue(eventually { captions.stats.audioSecondsReceived >= received + 4.99 })
+        cloud.endStream(throwing = lost())
+        assertTrue(eventually { on(captions, homeKind) })
+        audio.push(FloatArray(1_600) { 0.5f })
+        assertTrue(eventually { home.samplesSeen.any { it == 0.5f } })
+        val heard = home.samplesSeen
+        val live = heard.indexOfFirst { it == 0.5f }
+        assertEquals(80_000, heard.take(live).count { abs(it) == 0.2f }, "speech before the cloud was lost the home computer heard")
+    }
+
+    @Test
+    fun `speech said before the cloud was lost reaches the home computer when the phone has too little memory for its model`() = runTest {
+        speechBeforeTheCloudWasLostReachesTheHomeComputer(
+            EngineAvailability.unavailable(EngineUnavailability.Kind.NotEnoughMemory, "the phone has too little memory for the model"),
+        )
+    }
+
+    @Test
+    fun `speech said before the cloud was lost reaches the home computer when the phone model fails to load`() = runTest {
+        speechBeforeTheCloudWasLostReachesTheHomeComputer(loadFailure())
     }
 }

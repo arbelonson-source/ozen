@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.EnginePreparationProgress
@@ -206,8 +207,10 @@ class FileTranscriber(
         if (source == null) return null
         val installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
         val downloaded = FileModelChoice.downloaded(language, installed)
-        val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, totalMemory())
-        return FileTranscription.Ready(name, language, model, downloaded, FileModelChoice.toDownload(language), duration, captions.captionsActive())
+        val memory = totalMemory()
+        val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, memory)
+        val toDownload = FileModelChoice.toDownload(language, settings.current.value.gflopsOn(Build.MODEL.orEmpty()), memory)
+        return FileTranscription.Ready(name, language, model, downloaded, toDownload, duration, captions.captionsActive())
     }
 
     private fun totalMemory(): Long? =
@@ -241,6 +244,7 @@ class FileTranscriber(
         val loader = ModelFileLoader(
             file, context.applicationInfo.nativeLibraryDir, PhoneSpeedMeter.engineThreads(),
             download = downloader, network = { captions.networkNow() }, freeBytes = { captions.freeSpace() }, makeRoom = { captions.makeRoom(it) }, variant = model.variant,
+            leastMemoryBytes = model.leastRamBytes, totalMemory = { totalMemory() },
         )
         val loaded = try {
             loader.load(ready.language.languageCode, current.allowCellularModelDownload) { progress -> showPreparing(model, progress) }
