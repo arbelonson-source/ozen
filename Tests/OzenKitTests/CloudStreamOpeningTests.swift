@@ -106,7 +106,7 @@ struct CloudStreamOpeningTests {
 
     @Test("a slow send of the settings followed by silence is given up on after one opening time, not one for the send and another for the wait", .timeLimit(.minutes(1)))
     func slowSendThenSilence() async {
-        let socket = ScriptedSocket(sendDelay: .milliseconds(1_400), endsReceiveOnClose: true)
+        let socket = ScriptedSocket(sendDelay: .milliseconds(1_800), endsReceiveOnClose: true)
         let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 2, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
@@ -114,7 +114,7 @@ struct CloudStreamOpeningTests {
         let giveUp = deadline { await socket.close() }
         let heard = await listen(engine, audio)
         giveUp.cancel()
-        #expect(ContinuousClock.now - began < .milliseconds(2_700))
+        #expect(ContinuousClock.now - began < .milliseconds(3_000))
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await socket.isClosed)
         #expect(await socket.sentChunks == 0)
