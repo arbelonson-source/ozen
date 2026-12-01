@@ -102,6 +102,8 @@ enum ScreenshotFixtures {
         // set before it is seeded for its lines to come out in English.
         if variant == .galleryDark || variant == .galleryLight || variant == .modelFitEnglish || variant == .awaySound {
             viewModel.setAppLanguage(.english)
+        } else if variant == .arabic {
+            viewModel.setAppLanguage(.arabic)
         }
         // History is kept on disk between launches, and each launch saves
         // this conversation again: the gallery's history showed the same

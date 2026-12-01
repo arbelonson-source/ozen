@@ -1584,8 +1584,16 @@ struct LiveCaptionView: View {
             || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked
     }
 
+    /// Once as the bar starts to move, and again when it has stopped: the
+    /// first scroll ran against the sizes of the screen still changing, and
+    /// on the iPhone Duo at the largest text it left an empty stretch
+    /// between the warning and the bar, no line on the screen (run
+    /// 46317911936).
     private func scrollToLatestAfterLayout() {
         DispatchQueue.main.async { scrollToLatestIfPinned() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            if !userIsScrolling { scrollToLatestIfPinned() }
+        }
     }
 
     private func scrollToLatestIfPinned() {
