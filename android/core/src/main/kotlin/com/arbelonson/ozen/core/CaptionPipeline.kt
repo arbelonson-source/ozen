@@ -4581,8 +4581,8 @@ class CaptionPipeline(
         const val FALLBACK_AFTER_FAILURES = 2
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
         private const val SAMPLE_RATE = 16_000.0
-        private const val REPLAY_MARGIN_SECONDS = 2.0
-        private const val REPLAY_MAX_SECONDS = 20.0
+        internal const val REPLAY_MARGIN_SECONDS = 2.0
+        internal const val REPLAY_MAX_SECONDS = 20.0
         private const val REPLAY_WORDS_GRACE_SECONDS = 8.0
         private const val MAX_KEYWORD_HITS = 50
         private const val MAX_SOUND_ALERTS = 30

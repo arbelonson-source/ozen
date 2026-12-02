@@ -95,6 +95,7 @@ internal class StreamSocket(
     private val afterEnd: List<String> = emptyList(),
     answersPings: Boolean = true,
     private val holdsAudio: Boolean = false,
+    private val confirmsAudio: Int = 0,
     refusing: Int? = null,
     private val endsAudio: (String) -> Boolean = { it == SonioxSpeech.END },
 ) : HomeServerSocket {
@@ -189,10 +190,12 @@ internal class StreamSocket(
             }
         }
         hold?.let { held -> withContext(NonCancellable) { held.await() } }
-        synchronized(lock) {
+        val sent = synchronized(lock) {
             sentByteCount += data.size
             sentChunkByteList.add(data.size)
+            sentChunkByteList.size
         }
+        if (sent <= confirmsAudio) deliver("""{"message":"AudioAdded","seq_no":$sent}""")
     }
 
     override suspend fun receive(): String {
