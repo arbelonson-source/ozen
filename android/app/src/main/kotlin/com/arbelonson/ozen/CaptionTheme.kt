@@ -40,7 +40,7 @@ data class CaptionTheme(
                 background = Color.Black,
                 text = NUMBER_YELLOW,
                 pendingText = NUMBER_YELLOW.copy(alpha = 0.78f),
-                numberText = Color.White,
+                numberText = HIGH_CONTRAST_NUMBER_BLUE,
                 chrome = NUMBER_YELLOW,
                 isLight = false,
             )
