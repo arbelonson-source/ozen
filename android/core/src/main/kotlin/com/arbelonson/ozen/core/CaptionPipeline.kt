@@ -2971,7 +2971,9 @@ class CaptionPipeline(
         val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(start)
         if (lineSplits.size > MAX_SPLIT_ROUTES) {
             // Only routes whose later line is settled can no longer be written to.
-            val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isSettled != false }.keys
+            // A line missing after a screen clear is still written to by its
+            // engine sentence: that route stays until the final.
+            val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isSettled == true }.keys
             over.forEach { lineSplitOwners.remove(lineSplits.remove(it)?.target) }
         }
         lineSplits[engineID] = LineSplit(tailID, spoken)
@@ -5045,11 +5047,19 @@ class CaptionPipeline(
                 }
                 previous = row
             }
+            // A cut that leaves words for the second person wins a tie; one that
+            // takes every revised word needs strictly fewer edits.
             var cut = minOf(spoken.size, comparable.size)
             var cost = previous[cut]
-            for (candidate in maxOf(0, spoken.size - 2)..minOf(comparable.size, spoken.size + 2)) {
+            val low = minOf(maxOf(0, spoken.size - 2), comparable.size)
+            for (candidate in low..minOf(comparable.size, spoken.size + 2)) {
                 val candidateCost = previous[candidate]
-                if (candidateCost < cost || (candidateCost == cost && kotlin.math.abs(candidate - spoken.size) < kotlin.math.abs(cut - spoken.size))) {
+                val leaves = candidate < comparable.size
+                val cutLeaves = cut < comparable.size
+                val nearer = kotlin.math.abs(candidate - spoken.size) < kotlin.math.abs(cut - spoken.size)
+                val better = candidateCost < cost ||
+                    (candidateCost == cost && ((leaves && !cutLeaves) || (leaves == cutLeaves && nearer)))
+                if (better) {
                     cost = candidateCost
                     cut = candidate
                 }

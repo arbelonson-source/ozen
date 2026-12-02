@@ -507,6 +507,8 @@ class CaptionPipelineSpeakerSplitTest {
         assertEquals("go yes", CaptionPipeline.wordsAfterUnmatched("Cannot go yes", listOf("can", "not")))
         assertEquals("five", CaptionPipeline.wordsAfterUnmatched("uno dos tres four five", listOf("one", "two", "three", "four")))
         assertEquals("yes yes", CaptionPipeline.wordsAfterUnmatched("y1 x3 x4 yes yes", listOf("x1", "x2", "x3", "x4")))
+        assertEquals("water", CaptionPipeline.wordsAfterUnmatched("we go get get water", listOf("we", "should", "go", "and", "get", "food")))
+        assertEquals(null, CaptionPipeline.wordsAfterUnmatched("yes", listOf("a", "b", "c", "d", "e")))
     }
 
     @Test
@@ -519,5 +521,36 @@ class CaptionPipelineSpeakerSplitTest {
         assertTrue(guessed.isCommitted && !guessed.isSettled)
 
         assertNotNull(stabilizer.split(id, "are you coming tonight", UUID.randomUUID(), "yes"))
+    }
+
+    @Test
+    fun `more than sixty four routes after a clear do not drop the route of a line still being written`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val first = UUID.randomUUID()
+
+        engine.say(first, "I was going to tell you that")
+        audio.window(voiceA)
+        engine.say(first, "I was going to tell you that the")
+        audio.window(voiceA)
+        engine.say(first, "I was going to tell you that the wait stop")
+        audio.window(voiceB)
+        engine.say(first, "I was going to tell you that the wait stop that is")
+        audio.window(voiceB)
+        pipeline.clearTranscript()
+        repeat(70) { n ->
+            val other = UUID.randomUUID()
+            engine.say(other, "number $n is here")
+            audio.window(if (n % 2 == 0) voiceA else voiceB)
+            engine.say(other, "number $n is here and then")
+            audio.window(if (n % 2 == 0) voiceB else voiceA)
+            engine.say(other, "number $n is here and then more")
+            audio.window(if (n % 2 == 0) voiceB else voiceA)
+        }
+        engine.say(first, "I was going to tell you that the wait stop that is wrong", final = true)
+
+        val shown = pipeline.segments.joinToString(" ") { it.text }
+        assertTrue("going" !in shown && "stop" !in shown, shown)
+        assertEquals(1, Regex("wrong").findAll(shown).count(), shown)
     }
 }
