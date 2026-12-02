@@ -2292,7 +2292,7 @@ public final class CaptionPipeline {
             let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
             if lineVoices[line]?.confirmed != nil {
                 handle(token: TranscriptToken(
-                    utteranceID: incoming.utteranceID, text: incoming.text, isFinal: false, timestamp: incoming.timestamp,
+                    utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
                     speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                     voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample

@@ -51,3 +51,6 @@ Problem: one line (one engine utterance) can hold two people ("how are you / fin
 - After a split made by a retry on a new engine text, the keyword scan reads the two lines the split made (the cut line and its successor), not the line as it was before the split.
 - A different known voice that starts a new suspect run (B once, then C) restarts the boundary: `suspectStart` and `suspectPrefix` are taken from the first window of C's run. A run that continues the same voice, or the voice opened by two agreeing windows, keeps the earlier boundary.
 - Keyword alerts follow the words through every split: the hits already recorded for moved words are re-attributed to the successor line (word index relative to its start) and the successor's duplicate filter is primed with them, so a second split cannot alert again. This is not reachable through the pipeline's own boundaries in a test, kept as a safeguard.
+
+## Review fixes (round 6)
+- The provisional (non-final) update fed before a final is routed carries the replay-trimmed text, not the engine's original text. The outer call has already removed replayed words and cleared the replay filter, so an untrimmed copy would bring the replayed words back and could cut the line after them. Port: use the same trimmed text the final itself uses.
