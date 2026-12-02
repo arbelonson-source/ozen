@@ -331,4 +331,13 @@ struct CaptionPipelineLongRunTests {
         #expect(CaptionLayout.displayText("קחי 2 ליטר מים", languageCode: "he").contains("2" + nb + "ליטר"))
         #expect(CaptionLayout.displayText("קחי 5 מיליליטרים", languageCode: "he").contains("5 מיליליטרים"))
     }
+
+    @Test("a short transcript is drawn whole, a long one lazily")
+    func shortTranscriptsAreDrawnWhole() {
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 0))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 4))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit))
+        #expect(!CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit + 1))
+        #expect(CaptionLayout.wholeTranscriptLineLimit < CaptionLayout.onScreenLineLimit)
+    }
 }
