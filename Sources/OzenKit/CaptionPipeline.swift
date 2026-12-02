@@ -2397,7 +2397,13 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
         if stats.hasOpenLine { staleCommitNap?.cancel() }
         if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
-        scanForKeywords(in: withHandFixes(segment))
+        if let successor = splitSuccessors[token.utteranceID], let kept = stabilizer.segment(id: token.utteranceID),
+           kept.isCommitted, let rest = stabilizer.segment(id: successor) {
+            scanForKeywords(in: withHandFixes(kept))
+            scanForKeywords(in: withHandFixes(rest))
+        } else {
+            scanForKeywords(in: withHandFixes(segment))
+        }
     }
 
     private func consumeEmbeddings(_ audioStream: AsyncStream<[Float]>, run: UUID) async {
@@ -2581,6 +2587,10 @@ public final class CaptionPipeline {
         if voice.suspectCluster == c {
             voice.suspectWindows += 1
         } else {
+            if voice.suspectCluster != nil, !openedByPair {
+                voice.suspectStart = wordsBefore
+                voice.suspectPrefix = prefixBefore
+            }
             voice.suspectCluster = c
             voice.suspectWindows = 1
             voice.suspectKnown = !opened
@@ -2668,7 +2678,14 @@ public final class CaptionPipeline {
         let matches = keywordReader.matches(inLiveText: rest.text, with: keywordMatcher)
         guard !matches.isEmpty else { return }
         keywordHitSegmentIDs.insert(newID)
-        let alreadyAlerted = keywordHits.filter { $0.segmentID == line && $0.match.wordIndex >= cut }.map(\.match)
+        var alreadyAlerted: [KeywordMatch] = []
+        keywordHits = keywordHits.map { hit in
+            guard hit.segmentID == line, hit.match.wordIndex >= cut else { return hit }
+            var moved = hit.match
+            moved.wordIndex -= cut
+            alreadyAlerted.append(moved)
+            return KeywordHit(id: hit.id, segmentID: newID, match: moved, timestamp: hit.timestamp)
+        }
         keywordDeduplicator.newMatches(utteranceID: newID, matches: alreadyAlerted)
     }
 

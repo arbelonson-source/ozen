@@ -6084,4 +6084,44 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await eventually { pipeline.segments[safe: 1]?.text == "take medicine now" })
         #expect(pipeline.keywordHits.count == 1)
     }
+
+    @Test("a keyword that arrives with the words that complete a waiting split is read on the lines after the split", .timeLimit(.minutes(1)))
+    func keywordScanAfterRetriedSplit() async {
+        var settings = AppSettings.default
+        settings.languageCode = "en"
+        settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
+        let (pipeline, engine, audio) = await start(settings: settings)
+        let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
+        try? await Task.sleep(for: .milliseconds(300))
+        engine.emit(token(id, "how are you take medicine now"))
+        #expect(await eventually { pipeline.segments.count == 2 })
+        #expect(await eventually { pipeline.keywordHits.count == 1 })
+        #expect(pipeline.keywordHits.first?.segmentID == pipeline.segments[safe: 1]?.id)
+        #expect(!pipeline.keywordHitSegmentIDs.contains(pipeline.segments[0].id))
+        #expect(pipeline.keywordHitSegmentIDs.contains(pipeline.segments[1].id))
+    }
+
+    @Test("a different known voice starting a new run moves the cut to its own start", .timeLimit(.minutes(1)))
+    func newRunMovesTheBoundary() async {
+        let (pipeline, engine, audio) = await start()
+        _ = await knownSecondPerson(pipeline, engine, audio)
+        let third = await startLine(pipeline, engine, audio, text: "ok", voice: [Float](repeating: 0.25, count: 24_000))
+        engine.emit(token(third, "ok", final: true))
+        #expect(await eventually { pipeline.segments[safe: 2]?.isCommitted == true })
+        let id = await startLine(pipeline, engine, audio, text: "this is a sentence", voice: voiceA)
+        engine.emit(token(id, "this is a sentence that goes on"))
+        audio.push(voiceB)
+        try? await Task.sleep(for: .milliseconds(300))
+        engine.emit(token(id, "this is a sentence that goes on and on"))
+        audio.push([Float](repeating: 0.25, count: 24_000))
+        try? await Task.sleep(for: .milliseconds(300))
+        engine.emit(token(id, "this is a sentence that goes on and on now yes"))
+        audio.push([Float](repeating: 0.25, count: 24_000))
+        #expect(await eventually { pipeline.segments.count == 5 })
+        #expect(pipeline.segments[safe: 3]?.text == "this is a sentence that goes on")
+        #expect(pipeline.segments[safe: 4]?.text == "and on now yes")
+    }
 }
