@@ -87,6 +87,16 @@ class ListeningCutTest {
     }
 
     @Test
+    fun `a cut older than a day says nothing, as after moving to a new phone`() {
+        val record = ListeningCut.Record(startedAt = at(0, 30), aliveAt = at(1, 10), version = VERSION)
+        assertNotNull(ListeningCut.notice(record, now = at(1, 10) + 86_400))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 86_401))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 5 * 86_400))
+        val older = ListeningCut.Record(startedAt = at(0, 30), aliveAt = at(1, 10), version = VERSION - 1)
+        assertNull(ListeningCut.notice(older, now = at(1, 10) + 5 * 86_400, version = VERSION))
+    }
+
+    @Test
     fun `the record is written every two minutes and a cut needs a gap of two and a half times that`() {
         assertEquals(120_000L, ListeningRecorder.KEEP_ALIVE_MILLISECONDS)
         assertEquals(300.0, ListeningCut.LEAST_GAP_SECONDS, 0.0)
