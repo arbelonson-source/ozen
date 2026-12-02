@@ -2377,7 +2377,12 @@ class CaptionScreenDeviceTest {
         compose.mainClock.autoAdvance = false
         try {
             compose.onNodeWithText("Close").performSemanticsAction(SemanticsActions.OnClick)
-            compose.mainClock.advanceTimeBy(100)
+            // Settings saves what was typed on a background thread in real time before it closes, which the paused test clock does not wait for.
+            var waits = 0
+            do {
+                compose.mainClock.advanceTimeBy(100)
+                if (compose.onAllNodesWithText("History").fetchSemanticsNodes().isEmpty()) Thread.sleep(50)
+            } while (compose.onAllNodesWithText("History").fetchSemanticsNodes().isEmpty() && ++waits < 200)
             compose.onNodeWithText("History").assertExists()
             repeat(12) {
                 compose.mainClock.advanceTimeBy(100)

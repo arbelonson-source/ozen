@@ -109,6 +109,14 @@ class ScreenTourDeviceTest {
         Setup("he-small-max", AppLanguage.Hebrew, DisplayPreferences.Theme.Light, 2f, screen = "720x1280:320"),
         Setup("en-sideways", AppLanguage.English, DisplayPreferences.Theme.Dark, 1f, sideways = true),
         Setup("he-tablet", AppLanguage.Hebrew, DisplayPreferences.Theme.Light, 1f, screen = "1600x2560:320"),
+        Setup("he-small-largest", AppLanguage.Hebrew, DisplayPreferences.Theme.Dark, 2f, screen = "720x1280:360"),
+        Setup("ar-small-largest", AppLanguage.Arabic, DisplayPreferences.Theme.Dark, 2f, screen = "720x1280:360"),
+        Setup("de-small-largest", AppLanguage.German, DisplayPreferences.Theme.Light, 2f, screen = "720x1280:360"),
+        Setup("ru-small-largest", AppLanguage.Russian, DisplayPreferences.Theme.Light, 2f, screen = "720x1280:360"),
+        Setup("ar-sideways-largest", AppLanguage.Arabic, DisplayPreferences.Theme.Dark, 2f, screen = "720x1280:360", sideways = true),
+        Setup("de-sideways-largest", AppLanguage.German, DisplayPreferences.Theme.Dark, 2f, screen = "720x1280:360", sideways = true),
+        Setup("he-split-largest", AppLanguage.Hebrew, DisplayPreferences.Theme.Dark, 2f, screen = "720x640:360"),
+        Setup("ar-split-largest", AppLanguage.Arabic, DisplayPreferences.Theme.Dark, 2f, screen = "720x640:360"),
     )
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -201,6 +209,11 @@ class ScreenTourDeviceTest {
         step("captions-lines") {
             showLines()
             shot("captions-lines")
+        }
+        step("captions-one-banner") {
+            compose.runOnUiThread { CaptionState.battery(BatteryWarning.Low(19)) }
+            shot("captions-one-banner")
+            compose.runOnUiThread { CaptionState.battery(null) }
         }
         step("captions-banners") {
             compose.runOnUiThread {

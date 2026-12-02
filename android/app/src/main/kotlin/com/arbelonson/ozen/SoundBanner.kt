@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -164,22 +166,47 @@ internal fun NoticeBanner(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (tone == NoticeTone.Emergency) Box(Modifier.width(4.dp).fillMaxHeight().background(colors.error))
-        Row(
-            Modifier.weight(1f).padding(start = OzenSpacing.Page - if (tone == NoticeTone.Emergency) 4.dp else 0.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content)
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = content)
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = content)
+        val start = OzenSpacing.Page - if (tone == NoticeTone.Emergency) 4.dp else 0.dp
+        val badge = @Composable { IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content) }
+        val words = @Composable { modifier: Modifier ->
+            Column(modifier) {
+                WholeWordsText(title, MaterialTheme.typography.titleMedium, content)
+                WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
         }
-        Box(Modifier.padding(end = 4.dp).size(OzenSpacing.MinTouch).align(Alignment.Top), contentAlignment = Alignment.Center) {
-            CompositionLocalProvider(LocalContentColor provides content) { trailing() }
+        val end = @Composable { modifier: Modifier ->
+            Box(modifier.padding(end = 4.dp).size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalContentColor provides content) { trailing() }
+            }
+        }
+        // At the largest text the icon and the close button grew beside the
+        // title and left it so little room that a word as short as "Rauchmelder"
+        // broke in two. There they sit on a row of their own above the words,
+        // which get the banner's whole width, as on the iPhone.
+        if (LocalDensity.current.fontScale > LARGE_TEXT_FONT_SCALE) {
+            Column(Modifier.weight(1f).padding(start = start, top = 8.dp, bottom = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    badge()
+                    Spacer(Modifier.weight(1f))
+                    end(Modifier)
+                }
+                words(Modifier.padding(top = 4.dp, end = OzenSpacing.Page))
+            }
+        } else {
+            Row(
+                Modifier.weight(1f).padding(start = start, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                badge()
+                words(Modifier.weight(1f))
+            }
+            end(Modifier.align(Alignment.Top))
         }
     }
 }
+
+private const val LARGE_TEXT_FONT_SCALE = 1.3f
 
 /** A 48 dp close button for the end of a banner, named for TalkBack by [label]. */
 @Composable

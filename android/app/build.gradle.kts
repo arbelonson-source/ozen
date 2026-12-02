@@ -103,6 +103,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
     implementation(libs.litert)
+    constraints {
+        implementation(libs.androidx.fragment) {
+            because("LiteRT 2 reaches fragment 1.1.0 through Play services, and lint refuses activity results below 1.3.0")
+        }
+    }
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
