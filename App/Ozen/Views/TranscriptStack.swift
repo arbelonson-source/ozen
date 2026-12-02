@@ -3,9 +3,15 @@ import SwiftUI
 struct TranscriptStack<Content: View>: View {
     static var eagerLineLimit: Int { 40 }
 
-    let lazy: Bool
-    let spacing: CGFloat
-    @ViewBuilder let content: Content
+    private let lazy: Bool
+    private let spacing: CGFloat
+    private let content: Content
+
+    init(lazy: Bool, spacing: CGFloat, @ViewBuilder content: () -> Content) {
+        self.lazy = lazy
+        self.spacing = spacing
+        self.content = content()
+    }
 
     var body: some View {
         if lazy {
