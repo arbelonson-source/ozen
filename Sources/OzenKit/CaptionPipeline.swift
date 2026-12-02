@@ -447,6 +447,7 @@ public final class CaptionPipeline {
     /// remainder goes to the line `target`.
     private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
     private var splitRouteOwner: [UUID: UUID] = [:]
+    private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
     static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
@@ -2189,7 +2190,9 @@ public final class CaptionPipeline {
     /// back whole: a repeat is better than a loss. With `dropsUnmatched`
     /// (the rest of a line split between two speakers, whose first words are
     /// already on the first person's line) a rewrite drops as many words
-    /// from the start as were said instead, so nothing shows twice. Also returns how many of
+    /// from the start as were said instead, so nothing shows twice. The cut
+    /// may move up to two words either way where the words line up better
+    /// (an old word the engine dropped). Also returns how many of
     /// the cleared words `text` accounted for.
     private static func words(of text: String, after cleared: [String], dropsUnmatched: Bool = false) -> (rest: String?, clearedWordsUsed: Int) {
         let words = text.split(whereSeparator: \.isWhitespace)
@@ -2222,7 +2225,25 @@ public final class CaptionPipeline {
         }
         guard let best else {
             if dropsUnmatched {
-                return (words.count > cleared.count ? words[cleared.count...].joined(separator: " ") : nil, cleared.count)
+                let spokenJoined = cleared.joined().lowercased()
+                var joined = ""
+                for (index, word) in comparable.enumerated() {
+                    joined += word.lowercased()
+                    if joined == spokenJoined {
+                        return (index + 1 < words.count ? words[(index + 1)...].joined(separator: " ") : nil, cleared.count)
+                    }
+                    if joined.count > spokenJoined.count { break }
+                }
+                var cut = min(cleared.count, comparable.count)
+                var cost = edits[cleared.count][cut]
+                for candidate in max(0, cleared.count - 2)...min(comparable.count, cleared.count + 2) {
+                    let candidateCost = edits[cleared.count][candidate]
+                    if candidateCost < cost || (candidateCost == cost && abs(candidate - cleared.count) < abs(cut - cleared.count)) {
+                        cost = candidateCost
+                        cut = candidate
+                    }
+                }
+                return (cut < words.count ? words[cut...].joined(separator: " ") : nil, cleared.count)
             }
             return (words.joined(separator: " "), cleared.count)
         }
@@ -2257,7 +2278,18 @@ public final class CaptionPipeline {
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
         var incoming = incoming
-        if incoming.isFinal { splitOnEndOfLine(engineID: incoming.utteranceID) }
+        if incoming.isFinal {
+            let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
+            if lineVoices[line]?.confirmed != nil {
+                handle(token: TranscriptToken(
+                    utteranceID: incoming.utteranceID, text: incoming.text, isFinal: false, timestamp: incoming.timestamp,
+                    speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                    startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                    voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+                ))
+            }
+            splitOnEndOfLine(engineID: incoming.utteranceID)
+        }
         if let route = splitRoutes[incoming.utteranceID] {
             if incoming.isFinal {
                 splitRoutes[incoming.utteranceID] = nil
@@ -2418,9 +2450,8 @@ public final class CaptionPipeline {
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
-            let clusterCountBefore = clusterer.clusters.count
             let clusterID = clusterer.assign(embedding: embedding)
-            let opened = clusterer.clusters.count > clusterCountBefore
+            let opened = clusterer.lastWindowOpened
             if opened {
                 stats.speakerClustersOpened += 1
             }
@@ -2444,21 +2475,22 @@ public final class CaptionPipeline {
                 }
                 continue
             }
+            if splitSuccessors[currentUtteranceID] != nil { continue }
             hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
                  line: currentUtteranceID, wordsBefore: wordsBefore)
         }
     }
 
-    /// The engine is ending the line: one window of another voice already
-    /// known, that no window of the first person has answered since, is a
-    /// short reply, too short for two windows. Splits on it now, before the
-    /// final reaches the line. A voice never heard before still needs two.
     private func retryConfirmedSplit(line: UUID) {
         guard var voice = lineVoices[line], let confirmed = voice.confirmed, let embedding = voice.suspectEmbedding,
               !correctedUtterances.contains(line) else { return }
         _ = trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice)
     }
 
+    /// The engine is ending the line: one window of another voice already
+    /// known, that no window of the first person has answered since, is a
+    /// short reply, too short for two windows. Splits on it now, before the
+    /// final reaches the line. A voice never heard before still needs two.
     private func splitOnEndOfLine(engineID: UUID) {
         let line = splitRoutes[engineID]?.target ?? engineID
         if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
@@ -2504,6 +2536,10 @@ public final class CaptionPipeline {
         guard let speaker = voice.speaker, speaker != c else {
             if doubtful {
                 if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+                if voice.confirmed == nil {
+                    voice.suspectCluster = nil
+                    voice.suspectWindows = 0
+                }
             } else {
                 voice.suspectStart = nil
                 voice.suspectCluster = nil
@@ -2517,6 +2553,12 @@ public final class CaptionPipeline {
             return
         }
         if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+        if doubtful, voice.confirmed == nil {
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            return
+        }
         voice.suspectEmbedding = embedding
         if voice.suspectCluster == c {
             voice.suspectWindows += 1
@@ -2576,6 +2618,8 @@ public final class CaptionPipeline {
         splitRoutes[engineID] = (newID, spoken)
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID
+        if splitSuccessors.count > 32 { splitSuccessors = [:] }
+        splitSuccessors[line] = newID
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(startWords).joined(separator: " ") }
         let previously = segments.last { $0.id == line }
         upsert(kept)
@@ -4038,6 +4082,7 @@ public final class CaptionPipeline {
         currentEngine = nil
         recentSpeechCluster = nil
         splitRoutes = [:]
+        splitSuccessors = [:]
         splitRouteOwner = [:]
         streamTask?.cancel()
         streamTask = nil

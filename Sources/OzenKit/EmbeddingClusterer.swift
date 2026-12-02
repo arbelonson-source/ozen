@@ -54,6 +54,7 @@ public struct EmbeddingClusterer: Sendable {
     /// windows in a row agreed, not because one window matched nobody at
     /// all (a cough or a door can do that alone).
     public private(set) var lastWindowOpenedByPair = false
+    public private(set) var lastWindowOpened = false
     private var nextID = 0
     /// Numbers currently shown as "Speaker N" somewhere on screen (active or
     /// retired, since a retired cluster's past lines keep their label). A
@@ -89,6 +90,7 @@ public struct EmbeddingClusterer: Sendable {
     public mutating func assign(embedding: [Float]) -> Int {
         lastWindowDoubtful = false
         lastWindowOpenedByPair = false
+        lastWindowOpened = false
         let id = match(embedding: Self.direction(of: embedding))
         windowsHeard += 1
         lastHeard[id] = windowsHeard
@@ -319,6 +321,7 @@ public struct EmbeddingClusterer: Sendable {
     private mutating func openCluster(with embedding: [Float], name: String?, sampleCount: Int = 1) -> Int {
         let id = nextID
         nextID += 1
+        lastWindowOpened = true
         var cluster = SpeakerCluster(id: id, centroid: embedding, sampleCount: sampleCount, name: name)
         if name == nil {
             cluster.number = assignNumber()

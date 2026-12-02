@@ -347,6 +347,7 @@ public struct CaptionStabilizer: Sendable {
         segments[index].isProvisionalCommit = false
         openIndices.remove(index)
         liveAgreements[id] = nil
+        provisionalCommits.remove(id)
         let tail = TranscriptSegment(
             id: newID,
             text: rest,
