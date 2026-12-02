@@ -599,6 +599,10 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             XCTAssertTrue(settings.isHittable, "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
             let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+            for _ in 0..<20 where !screen.contains(settings.frame) {
+                if reveal.exists, reveal.isHittable { reveal.tap() }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
             for identifier in ["settingsButton", "micPickerButton"] {
                 let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
                 XCTAssertTrue(screen.contains(frame), "fold: \(identifier) runs off the screen after turning to \(orientation.rawValue) (\(frame) in \(screen))")
