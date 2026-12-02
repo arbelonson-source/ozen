@@ -433,6 +433,8 @@ public final class CaptionPipeline {
         var windows: [Int: Int] = [:]
         var speaker: Int?
         var boundaryWords = 0
+        var boundaryText: [String] = []
+        var suspectPrefix: [String] = []
         var suspectStart: Int?
         var suspectCluster: Int?
         var suspectWindows = 0
@@ -2427,10 +2429,12 @@ public final class CaptionPipeline {
             let window = buffer
             let openLine = stabilizer.segments.last(where: { !$0.isSettled })
             let wordsBefore = openLine.map { lineVoices[$0.id]?.boundaryWords ?? 0 } ?? 0
+            let prefixBefore = openLine.map { lineVoices[$0.id]?.boundaryText ?? [] } ?? []
             let wordsNow = openLine.map { Self.wordCount(of: incomingText[$0.id] ?? $0.text) } ?? 0
             if let openLine {
                 if lineVoices.count > 64 { lineVoices = lineVoices.filter { $0.key == openLine.id } }
                 lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
+                lineVoices[openLine.id]?.boundaryText = Self.comparableWords(incomingText[openLine.id] ?? openLine.text)
             }
             let speechFraction = Double(speechSamples) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
@@ -2476,7 +2480,7 @@ public final class CaptionPipeline {
                 // the person asking.
                 if let openedLine = lineOpenedAfter(lastBefore) {
                     hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
-                         line: openedLine.id, wordsBefore: 0)
+                         line: openedLine.id, wordsBefore: 0, prefixBefore: [])
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
@@ -2485,7 +2489,7 @@ public final class CaptionPipeline {
             }
             if splitSuccessors[currentUtteranceID] != nil { continue }
             hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
-                 line: currentUtteranceID, wordsBefore: wordsBefore)
+                 line: currentUtteranceID, wordsBefore: wordsBefore, prefixBefore: prefixBefore)
         }
     }
 
@@ -2533,7 +2537,7 @@ public final class CaptionPipeline {
     /// a second person began talking inside the line: the words said before
     /// that voice's first window stay with the first person, and the rest
     /// goes to a new line for the second (`splitLine`).
-    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int) {
+    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
         var voice = lineVoices[line] ?? LineVoice()
         voice.windows[c, default: 0] += 1
         if correctedUtterances.contains(line) {
@@ -2543,7 +2547,10 @@ public final class CaptionPipeline {
         }
         guard let speaker = voice.speaker, speaker != c else {
             if doubtful {
-                if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+                if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
                 if voice.confirmed == nil {
                     voice.suspectCluster = nil
                     voice.suspectWindows = 0
@@ -2560,7 +2567,10 @@ public final class CaptionPipeline {
             give(embedding, clusterID: c, toLine: line)
             return
         }
-        if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+        if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
         if doubtful, voice.confirmed == nil {
             voice.suspectCluster = nil
             voice.suspectWindows = 0
@@ -2612,36 +2622,54 @@ public final class CaptionPipeline {
         guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
         let engineText = incomingText[line]
         let engineWords = (engineText ?? before.text).split(whereSeparator: \.isWhitespace).map(String.init)
-        guard engineWords.count > startWords else { return false }
-        var shownCut = startWords
+        var cut = startWords
+        if voice.suspectPrefix.count == startWords, startWords > 0 {
+            let rest = Self.words(of: engineWords.joined(separator: " "), after: voice.suspectPrefix, dropsUnmatched: true).rest
+            cut = engineWords.count - (rest.map { Self.wordCount(of: $0) } ?? 0)
+        }
+        guard cut > 0, engineWords.count > cut else { return false }
+        var shownCut = cut
         if engineText != nil, let fixes = activeSettings?.wordFixes, !fixes.isEmpty {
-            shownCut = Self.wordCount(of: WordFixes.apply(fixes, to: engineWords.prefix(startWords).joined(separator: " ")))
+            shownCut = Self.wordCount(of: WordFixes.apply(fixes, to: engineWords.prefix(cut).joined(separator: " ")))
         }
         guard Self.wordCount(of: before.text) > shownCut else { return false }
         let newID = UUID()
         let sent = Self.comparableWords(engineWords.joined(separator: " "))
         guard let (kept, rest) = stabilizer.split(id: line, afterWords: shownCut, newID: newID) else { return false }
-        let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(startWords)
+        let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
         splitRoutes[engineID] = (newID, spoken)
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID
         if splitSuccessors.count > 32 { splitSuccessors = [:] }
         splitSuccessors[line] = newID
-        incomingText[newID] = engineText.map { _ in engineWords.dropFirst(startWords).joined(separator: " ") }
+        incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
         let previously = segments.last { $0.id == line }
         upsert(kept)
         noteFinished(kept, previously: previously)
         upsert(rest, isNew: true)
         stats.hasOpenLine = stabilizer.hasOpenLine
+        moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
         lineVoices[line] = nil
         var next = LineVoice()
         next.windows[cluster] = max(1, voice.suspectWindows)
         next.speaker = cluster
-        next.boundaryWords = engineWords.count - startWords
+        next.boundaryWords = engineWords.count - cut
+        next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
         lineVoices[newID] = next
         give(embedding, clusterID: cluster, toLine: newID)
         return true
+    }
+
+    private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {
+        if keywordReader.matches(in: kept.text, with: keywordMatcher).isEmpty {
+            keywordHitSegmentIDs.remove(line)
+        }
+        let matches = keywordReader.matches(inLiveText: rest.text, with: keywordMatcher)
+        guard !matches.isEmpty else { return }
+        keywordHitSegmentIDs.insert(newID)
+        let alreadyAlerted = keywordHits.filter { $0.segmentID == line && $0.match.wordIndex >= cut }.map(\.match)
+        keywordDeduplicator.newMatches(utteranceID: newID, matches: alreadyAlerted)
     }
 
     /// The earliest line after `lastBefore` with no speaker yet. Looks from

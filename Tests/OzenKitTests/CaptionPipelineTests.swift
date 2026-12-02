@@ -6050,4 +6050,38 @@ struct CaptionPipelineSpeakerSplitTests {
         try? await Task.sleep(for: .milliseconds(300))
         #expect(pipeline.segments.count == 1)
     }
+
+    @Test("a revision before the cut moves the cut with it", .timeLimit(.minutes(1)))
+    func revisionBeforeTheCut() async {
+        let (pipeline, engine, audio) = await start()
+        let id = await startLine(pipeline, engine, audio, text: "can not", voice: voiceA)
+        engine.emit(token(id, "cannot go"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
+        try? await Task.sleep(for: .milliseconds(300))
+        engine.emit(token(id, "cannot go tomorrow"))
+        #expect(await eventually { pipeline.segments[safe: 1]?.text == "go tomorrow" })
+        #expect(pipeline.segments.map(\.text) == ["cannot", "go tomorrow"])
+    }
+
+    @Test("a keyword on the second person's part moves its highlight and does not alert again", .timeLimit(.minutes(1)))
+    func keywordFollowsTheSplit() async {
+        var settings = AppSettings.default
+        settings.languageCode = "en"
+        settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
+        let (pipeline, engine, audio) = await start(settings: settings)
+        let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
+        engine.emit(token(id, "how are you take medicine"))
+        #expect(await eventually { pipeline.keywordHits.count == 1 })
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 2 })
+        #expect(pipeline.segments.map(\.text) == ["how are you", "take medicine"])
+        #expect(!pipeline.keywordHitSegmentIDs.contains(pipeline.segments[0].id))
+        #expect(pipeline.keywordHitSegmentIDs.contains(pipeline.segments[1].id))
+        engine.emit(token(id, "how are you take medicine now"))
+        #expect(await eventually { pipeline.segments[safe: 1]?.text == "take medicine now" })
+        #expect(pipeline.keywordHits.count == 1)
+    }
 }
