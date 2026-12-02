@@ -161,9 +161,13 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     private fun assertNoWordBreaksIn(language: AppLanguage, texts: List<String>) {
+        val unmeasured = ArrayList<String>()
         val broken = texts.flatMap { text ->
-            compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().flatMap(::wordsBrokenIn)
+            val nodes = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()
+            if (nodes.none { it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }) unmeasured += text
+            nodes.flatMap(::wordsBrokenIn)
         }
+        assertTrue("$language: no text layout to measure for $unmeasured", unmeasured.isEmpty())
         assertTrue("$language: words broken in two at the largest text: $broken", broken.isEmpty())
     }
 
