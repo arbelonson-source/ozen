@@ -19,6 +19,9 @@ object CaptionLayout {
     /** Sentences are gathered until a paragraph would pass this length. */
     const val PARAGRAPH_CHARACTERS = 90
 
+    /** The widest column of text on a tablet, in dp; the iPhone app uses the same number of points. */
+    const val TABLET_MAX_WIDTH = 800
+
     fun readableText(text: String, paragraphCharacters: Int = PARAGRAPH_CHARACTERS): String {
         // Counted before it is split: the line still being said is shaped
         // again at every word, and a short one stays as it is however many
