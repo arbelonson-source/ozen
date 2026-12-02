@@ -126,14 +126,14 @@ class LargestTextDeviceTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Remember the dentist, line 10", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Remember the dentist, line 10", substring = true).performClick()
             val first = hasContentDescription("Remember the dentist, line 10", substring = true)
-            compose.waitUntil(5_000) { compose.onAllNodes(first).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodes(first).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
             compose.onNode(first).assertWhollyOnScreen()
             val whole = compose.onAllNodes(hasContentDescription("Filler line number", substring = true) or hasContentDescription("Remember the dentist", substring = true))
                 .fetchSemanticsNodes().count { it.boundsInRoot.height > 0f && it.size.height - it.boundsInRoot.height < 1f }
             assertTrue("only $whole whole lines are on screen", whole >= 3)
             compose.onNodeWithText("Next match (1 of 2)").performScrollTo().performClick()
             val next = hasContentDescription("Remember the dentist, line 30", substring = true)
-            compose.waitUntil(5_000) { compose.onAllNodes(next).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodes(next).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
             compose.onNode(next).assertWhollyOnScreen()
         } finally {
             store.delete(record.id)

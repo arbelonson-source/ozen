@@ -80,7 +80,7 @@ jobs:
       # bounds a home computer gets (numpy, qrcode for pairing, cryptography
       # for the home-network certificate, websockets for the encrypted-port
       # test).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Home server tests
