@@ -15,6 +15,7 @@ struct TranscriptStack<Content: View>: View {
     var body: some View {
         if CaptionLayout.drawsEveryLineAtOnce(lineCount: lineCount) {
             VStack(alignment: .leading, spacing: spacing) { content }
+                .accessibilityElement(children: .contain)
         } else {
             LazyVStack(alignment: .leading, spacing: spacing) { content }
         }
