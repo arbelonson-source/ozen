@@ -584,7 +584,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "english"]
         app.launch()
-        let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 10), "fold: the first line never appeared")
         let settings = app.descendants(matching: .any)["settingsButton"]
         let reveal = app.descendants(matching: .any)["showControlsButton"]
