@@ -2686,8 +2686,18 @@ class CaptionPipeline(
         upsert(segment)
         statsData.hasOpenLine = stabilizer.hasOpenLine
         if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
-        scanForKeywords(withHandFixes(segment))
         if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
+        // A retry can have cut the line just now: the two lines it made are
+        // read, not the line as it was before, so the hit lands on the right one.
+        val successor = splitSuccessors[token.utteranceID]
+        val kept = if (successor != null) stabilizer.line(token.utteranceID) else null
+        val rest = if (successor != null) stabilizer.line(successor) else null
+        if (kept != null && kept.isCommitted && rest != null) {
+            scanForKeywords(withHandFixes(kept))
+            scanForKeywords(withHandFixes(rest))
+        } else {
+            scanForKeywords(withHandFixes(segment))
+        }
     }
 
     private class StopLoop : RuntimeException(null, null, false, false)
@@ -2886,6 +2896,12 @@ class CaptionPipeline(
         if (voice.suspectCluster == cluster) {
             voice.suspectWindows += 1
         } else {
+            // Another voice starting its own run (B, then C) takes the boundary
+            // from its first window; two agreeing windows keep the earlier one.
+            if (voice.suspectCluster != null && !openedByPair) {
+                voice.suspectStart = wordsBefore
+                voice.suspectPrefix = prefixBefore
+            }
             voice.suspectCluster = cluster
             voice.suspectWindows = 1
             voice.suspectKnown = !opened
@@ -3013,7 +3029,17 @@ class CaptionPipeline(
         upsert(tail)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.
-        keywordDeduplicator.newMatches(tailID, keywordMatcher.matchesInLiveText(tail.text))
+        val alreadyAlerted = ArrayList<KeywordMatch>()
+        keywordHits = keywordHits.map { hit ->
+            if (hit.segmentID != line || hit.match.wordIndex < cut) {
+                hit
+            } else {
+                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - cut)
+                alreadyAlerted.add(moved)
+                hit.copy(segmentID = tailID, match = moved)
+            }
+        }
+        keywordDeduplicator.newMatches(tailID, alreadyAlerted)
         scanForKeywords(withHandFixes(head))
         scanForKeywords(withHandFixes(tail))
         lineVoices.remove(line)

@@ -594,4 +594,63 @@ class CaptionPipelineSpeakerSplitTest {
         assertEquals(1, hits.size)
         assertEquals(setOf(lines[1].id), pipeline.keywordHitSegmentIDs)
     }
+
+    @Test
+    fun `a keyword said in words that arrive after the change is cut lands on the second line`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(audio = audio, engineFactory = { engine }, now = { 1_000.0 })
+        val hits = ArrayList<KeywordHit>()
+        pipeline.onKeywordHits = { fresh, _ -> hits.addAll(fresh) }
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "take medicine")) })
+        val id = UUID.randomUUID()
+
+        engine.say(id, "how are you")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "how are you take medicine now")
+        engine.say(id, "how are you take medicine now")
+
+        val lines = pipeline.segments
+        assertEquals(listOf("how are you", "take medicine now"), lines.map { it.text })
+        assertEquals(setOf(lines[1].id), pipeline.keywordHits.map { it.segmentID }.toSet())
+        assertEquals(setOf(lines[1].id), pipeline.keywordHitSegmentIDs)
+        assertEquals(1, hits.size)
+    }
+
+    @Test
+    fun `a third voice starting its own run takes the cut from its own first window`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            now = { 1_000.0 },
+            embedder = object : SpeakerEmbedding {
+                override val recommendedSimilarityThreshold = 0.75f
+                override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? = when {
+                    samples[0] > 0.4f -> floatArrayOf(1f, 0f, 0f)
+                    samples[0] < -0.4f -> floatArrayOf(0f, 1f, 0f)
+                    else -> floatArrayOf(0f, 0f, 1f)
+                }
+            },
+        )
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "one two")
+        audio.window(0.5f)
+        engine.say(id, "one two three four")
+        audio.window(-0.5f)
+        engine.say(id, "one two three four five six")
+        audio.push(FloatArray(24_000) { 0.5f }.also { it[0] = 0.2f })
+        delay(200.milliseconds)
+        engine.say(id, "one two three four five six seven")
+        audio.push(FloatArray(24_000) { 0.5f }.also { it[0] = 0.2f })
+        delay(200.milliseconds)
+        engine.say(id, "one two three four five six seven", final = true)
+
+        assertEquals(listOf("one two three four", "five six seven"), pipeline.segments.map { it.text })
+    }
 }
