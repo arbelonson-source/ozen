@@ -24,6 +24,7 @@ struct LiveCaptionView: View {
     @State private var namingSegment: TranscriptSegment?
     @State private var fixingWordFromSegment: TranscriptSegment?
     @State private var isPinnedToBottom = true
+    @State private var transcriptViewportHeight: CGFloat = 0
     /// Whether her finger is on the captions, or they're still coasting
     /// from a flick, and when that last ended. Only scrolling she does
     /// stops the captions following the newest line.
@@ -873,6 +874,16 @@ struct LiveCaptionView: View {
                         .id("bottom-sentinel")
                         .onAppear { withAnimation { isPinnedToBottom = true } }
                         .onDisappear { unpinIfReadingBack() }
+                        // A short transcript is built whole, so the sentinel
+                        // never leaves and onDisappear never comes; before
+                        // iOS 18 nothing else says she scrolled up.
+                        .onEndEdgeInViewport(height: transcriptViewportHeight) { distance, movedUp in
+                            if movedUp, distance > 40 {
+                                unpinIfReadingBack()
+                            } else if distance <= 2, !isPinnedToBottom {
+                                withAnimation { isPinnedToBottom = true }
+                            }
+                        }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
@@ -890,6 +901,14 @@ struct LiveCaptionView: View {
                 .accessibilityIdentifier("transcriptScroll")
             }
             .scrollIndicators(.hidden)
+            .coordinateSpace(name: transcriptViewportSpace)
+            .background(
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { transcriptViewportHeight = geometry.size.height }
+                        .onChange(of: geometry.size.height) { _, height in transcriptViewportHeight = height }
+                }
+            )
             // The sentinel alone stopped telling: on iOS 26 and 27 the
             // lazy list kept it alive past the screen's edge, its
             // onDisappear never came, and each new line pulled a person
@@ -1091,8 +1110,9 @@ struct LiveCaptionView: View {
         .padding(.top, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("מכאן, מה שנאמר כשהאפליקציה לא הייתה על המסך: %1", "From here, what was said while the app wasn’t on the screen: %1", args: ["\(ConversationStats.linesText(lineCount))"]))
-        // On screen, it has been seen: no need to offer the jump.
-        .onAppear { viewModel.acknowledgeAwayLines() }
+        // Seen only once it is inside the view: the list builds it
+        // before it is, and the jump must stay until she reaches it.
+        .onShownInViewport(height: transcriptViewportHeight) { viewModel.acknowledgeAwayLines() }
     }
 
     /// Back at the newest line after a while away, a way up to where the

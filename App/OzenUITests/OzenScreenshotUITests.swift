@@ -1903,7 +1903,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let lastRow = app.links.matching(NSPredicate(format: "label CONTAINS 'WhisperKit'")).firstMatch
         var index = 2
         while index <= 30 || (!(lastRow.exists && lastRow.isHittable) && index <= 45) {
-            app.swipeUp()
+            swipeUpAlongTheEdge(app)
             capture(app, name: "\(pictures)-page\(index)")
             index += 1
         }

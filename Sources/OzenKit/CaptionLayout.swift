@@ -263,6 +263,20 @@ extension CaptionLayout {
         lineCount <= wholeTranscriptLineLimit
     }
 
+    /// Whether the view moved up between two observations. Any step counts,
+    /// however small: slow scrolling arrives as many tiny steps, and
+    /// dropping each one below a tolerance lost the whole scroll.
+    public static func movedUp(oldVisibleBottom: Double, newVisibleBottom: Double) -> Bool {
+        newVisibleBottom < oldVisibleBottom
+    }
+
+    /// Whether any part of something at `top`...`bottom`, in the scroll
+    /// view's own coordinates, is inside the view. Before the view is
+    /// measured nothing is.
+    public static func isOnScreen(top: Double, bottom: Double, viewportHeight: Double) -> Bool {
+        viewportHeight > 0 && bottom > 0 && top < viewportHeight
+    }
+
     /// Where the lines drawn on the caption screen start.
     public static func firstOnScreenIndex(lineCount: Int) -> Int {
         max(0, lineCount - onScreenLineLimit)
