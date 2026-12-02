@@ -6124,4 +6124,37 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 3]?.text == "this is a sentence that goes on")
         #expect(pipeline.segments[safe: 4]?.text == "and on now yes")
     }
+
+    @Test("the first part of a split line keeps the speaker the screen shows, not an older one", .timeLimit(.minutes(1)))
+    func keptPartKeepsTheShownSpeaker() async {
+        let (pipeline, engine, audio) = await start()
+        let (a, _) = await knownSecondPerson(pipeline, engine, audio)
+        let id = UUID()
+        engine.emit(TranscriptToken(utteranceID: id, text: "how are you", isFinal: false, timestamp: 1_000, speakerClusterID: 7))
+        #expect(await eventually { pipeline.segments.count == 3 })
+        audio.push(voiceA)
+        #expect(await eventually { pipeline.segments[safe: 2]?.speakerClusterID == a })
+        engine.emit(token(id, "how are you fine thanks"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 4 })
+        #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
+        #expect(pipeline.segments[safe: 3]?.speakerClusterID != a)
+    }
+
+    @Test("a window of a third voice while a change waits for words does not replace the voice stored for the new line", .timeLimit(.minutes(1)))
+    func thirdVoiceDuringAWait() async {
+        let (pipeline, engine, audio) = await start()
+        _ = await knownSecondPerson(pipeline, engine, audio)
+        let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
+        audio.push(voiceB)
+        audio.push(voiceB)
+        audio.push([Float](repeating: 0.25, count: 24_000))
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 9 })
+        try? await Task.sleep(for: .milliseconds(300))
+        engine.emit(token(id, "how are you fine thanks"))
+        #expect(await eventually { pipeline.segments.count == 4 })
+        let heard = pipeline.nameSpeaker(of: pipeline.segments[3], name: "Dana", onlyThisLine: true)
+        #expect(heard == [0, 1, 0])
+    }
 }

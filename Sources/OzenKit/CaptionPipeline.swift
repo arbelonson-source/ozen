@@ -2573,6 +2573,10 @@ public final class CaptionPipeline {
             give(embedding, clusterID: c, toLine: line)
             return
         }
+        if let confirmed = voice.confirmed, c != confirmed.cluster {
+            lineVoices[line] = voice
+            return
+        }
         if voice.suspectStart == nil {
                     voice.suspectStart = wordsBefore
                     voice.suspectPrefix = prefixBefore
@@ -2645,7 +2649,9 @@ public final class CaptionPipeline {
         guard Self.wordCount(of: before.text) > shownCut else { return false }
         let newID = UUID()
         let sent = Self.comparableWords(engineWords.joined(separator: " "))
-        guard let (kept, rest) = stabilizer.split(id: line, afterWords: shownCut, newID: newID) else { return false }
+        guard let cutLine = stabilizer.split(id: line, afterWords: shownCut, newID: newID) else { return false }
+        var kept = cutLine.kept
+        let rest = cutLine.rest
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
         splitRoutes[engineID] = (newID, spoken)
@@ -2655,6 +2661,7 @@ public final class CaptionPipeline {
         splitSuccessors[line] = newID
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
         let previously = segments.last { $0.id == line }
+        if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
         upsert(kept)
         noteFinished(kept, previously: previously)
         upsert(rest, isNew: true)

@@ -54,3 +54,7 @@ Problem: one line (one engine utterance) can hold two people ("how are you / fin
 
 ## Review fixes (round 6)
 - The provisional (non-final) update fed before a final is routed carries the replay-trimmed text, not the engine's original text. The outer call has already removed replayed words and cleared the replay filter, so an untrimmed copy would bring the replayed words back and could cut the line after them. Port: use the same trimmed text the final itself uses.
+
+## Review fixes (round 7)
+- The voice stored for the new line is always one heard for the confirmed cluster: once a change is confirmed (waiting for the engine's words), a window of any other cluster is only counted, it does not touch the suspect run, the stored embedding or the cut. Otherwise a third voice's embedding was stored under the confirmed speaker and could become that speaker's profile when the line is named.
+- The first part of a split keeps the speaker shown on screen (the voice analysis changes the shown speaker without touching the stabilizer's copy), not the stabilizer's older value. Not reproduced as a wrong label with the usual token paths on the iPhone (the test passes on the old code too); kept as a guard.
