@@ -34,7 +34,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private var endSent = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
-    private var startHeard = false
 
     public init(
         http: any CloudHTTP = URLSessionCloudHTTP(),
@@ -128,32 +127,32 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         endSent = false
         pongLost = false
         pingSentAt = nil
-        startHeard = !Service.waitsForStart
         let settings = Service.config(languageCode: languageCode, vocabulary: vocabulary)
+        // One time for the whole opening, the settings going out and the
+        // service's reply that it has started together: a network that
+        // takes the connection and then sends nothing back held the
+        // settings until the system gave up a minute later, with nothing
+        // on screen to say why. The state is this run's own, so a frame
+        // from an earlier stream's connection cannot end the watch.
+        let opening = RunOpening(settingsPending: !settings.isEmpty, startPending: Service.waitsForStart)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(handshakeSeconds))
+        let openingWatch = Task {
+            guard !opening.isOpen else { return }
+            try await Task.sleep(until: deadline, clock: .continuous)
+            if !opening.isOpen { await socket.close() }
+        }
+        defer { openingWatch.cancel() }
         if !settings.isEmpty {
-            // A network that takes the connection and then sends nothing
-            // back held the settings until the system gave up a minute
-            // later, with nothing on screen to say why.
-            let opening = Task {
-                try await Task.sleep(for: .seconds(self.handshakeSeconds))
-                await socket.close()
-            }
             do {
                 try await socket.send(text: settings)
-                opening.cancel()
+                opening.noteSettingsTaken()
             } catch {
-                opening.cancel()
                 await socket.close()
                 throw failure(after: error)
             }
         }
         let (started, start) = AsyncStream<Void>.makeStream()
         if !Service.waitsForStart { start.finish() }
-        let startWatch = Task {
-            guard Service.waitsForStart else { return }
-            try await Task.sleep(for: .seconds(self.handshakeSeconds))
-            if !self.startHeard { await socket.close() }
-        }
         let sender = Task {
             for await _ in started { break }
             if Task.isCancelled { return }
@@ -204,12 +203,11 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         defer {
             sender.cancel()
             heartbeat.cancel()
-            startWatch.cancel()
         }
         // A socket's receive doesn't notice cancellation: stopping
         // captions closes the connection, which ends it.
         try await withTaskCancellationHandler {
-            try await receive(from: socket, key: key, languageCode: languageCode, start: start, continuation: continuation)
+            try await receive(from: socket, key: key, languageCode: languageCode, opening: opening, start: start, continuation: continuation)
         } onCancel: {
             Task { await socket.close() }
         }
@@ -219,6 +217,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         from socket: any HomeServerSocket,
         key: String,
         languageCode: String,
+        opening: RunOpening,
         start: AsyncStream<Void>.Continuation,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async throws {
@@ -243,12 +242,18 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 approvedKey = nil
                 throw failure(after: error)
             }
+            // A connection of a stream that was stopped can still hand over
+            // a frame it had already received.
+            if Task.isCancelled {
+                await socket.close()
+                throw CancellationError()
+            }
             guard let reply = Service.reply(from: frame, languageCode: languageCode) else { continue }
             if approvedKey == key { approvedAt = .now }
             let now = Date().timeIntervalSince1970
             switch reply {
             case .started:
-                startHeard = true
+                opening.noteStarted()
                 start.finish()
             case .failure(let error):
                 if let cut = lines.cutOff(at: now) {
@@ -306,4 +311,23 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private func notePong() {
         pingSentAt = nil
     }
+}
+
+/// How far one run's opening has got, kept apart from the engine's other
+/// state so that nothing from an earlier run can change it.
+private final class RunOpening: @unchecked Sendable {
+    private let lock = NSLock()
+    private var settingsPending: Bool
+    private var startPending: Bool
+
+    init(settingsPending: Bool, startPending: Bool) {
+        self.settingsPending = settingsPending
+        self.startPending = startPending
+    }
+
+    var isOpen: Bool { lock.withLock { !settingsPending && !startPending } }
+
+    func noteSettingsTaken() { lock.withLock { settingsPending = false } }
+
+    func noteStarted() { lock.withLock { startPending = false } }
 }
