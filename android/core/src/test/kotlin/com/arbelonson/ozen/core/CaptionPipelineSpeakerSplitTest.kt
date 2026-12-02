@@ -653,4 +653,39 @@ class CaptionPipelineSpeakerSplitTest {
 
         assertEquals(listOf("one two three four", "five six seven"), pipeline.segments.map { it.text })
     }
+
+    @Test
+    fun `a third voice heard while a change waits for words does not become the new line's voice`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            now = { 1_000.0 },
+            embedder = object : SpeakerEmbedding {
+                override val recommendedSimilarityThreshold = 0.75f
+                override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? = when {
+                    samples[0] > 0.4f -> floatArrayOf(1f, 0f, 0f)
+                    samples[0] < -0.4f -> floatArrayOf(0f, 1f, 0f)
+                    else -> floatArrayOf(0f, 0f, 1f)
+                }
+            },
+        )
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(0.5f)
+        audio.window(-0.5f)
+        audio.window(-0.5f)
+        audio.push(FloatArray(24_000) { 0.5f }.also { it[0] = 0.2f })
+        delay(200.milliseconds)
+        engine.say(id, "are you coming tonight yes I will")
+        engine.say(id, "are you coming tonight yes I will")
+
+        val lines = pipeline.segments
+        assertEquals(listOf("are you coming tonight", "yes I will"), lines.map { it.text })
+        val voice = pipeline.nameSpeaker(lines[1], "Bob", onlyThisLine = true)
+        assertEquals(listOf(0f, 1f, 0f), voice?.toList())
+    }
 }

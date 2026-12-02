@@ -2884,6 +2884,11 @@ class CaptionPipeline(
             giveVoice(embedding, cluster, line)
             return
         }
+        // Once a change is confirmed and waiting for the engine's words, a window
+        // of any other voice is only counted: the voice kept for the new line
+        // must be one heard for the confirmed person.
+        val waitingFor = voice.confirmedCluster
+        if (waitingFor != null && cluster != waitingFor) return
         if (voice.suspectStart == null) {
             voice.suspectStart = wordsBefore
             voice.suspectPrefix = prefixBefore
@@ -3025,8 +3030,12 @@ class CaptionPipeline(
         if (splitSuccessors.size > 32) splitSuccessors.clear()
         splitSuccessors[line] = tailID
         if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
-        upsert(head)
-        noteFinished(head, shown)
+        // The first part keeps the speaker shown on screen, which the voice
+        // analysis changes without touching the stabilizer's copy.
+        val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
+        val keptHead = if (shownSpeaker != null) head.copy(speakerClusterID = shownSpeaker) else head
+        upsert(keptHead)
+        noteFinished(keptHead, shown)
         upsert(tail)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.
