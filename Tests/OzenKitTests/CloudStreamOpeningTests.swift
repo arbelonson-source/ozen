@@ -131,6 +131,23 @@ struct CloudStreamOpeningTests {
         microphone.finish()
     }
 
+    @Test("an opening timer that fails for another reason than being stopped still closes the connection, as the opening time ending does", .timeLimit(.minutes(1)))
+    func timerFailsThenSilence() async {
+        let socket = ScriptedSocket(sendDelay: .zero, endsReceiveOnClose: true)
+        let broken: SpeechmaticsEngine.OpeningTimer = { _ in { throw StreamGone() } }
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 4, openingTimer: broken, apiKey: { "sm-test" })
+        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
+        speech(microphone, seconds: 1)
+        let began = ContinuousClock.now
+        let giveUp = deadline { await socket.close() }
+        let heard = await listen(engine, audio)
+        giveUp.cancel()
+        #expect(ContinuousClock.now - began < .seconds(10))
+        #expect(heard.error as? CloudSpeechError == .offline)
+        #expect(await socket.isClosed)
+        microphone.finish()
+    }
+
     @Test("a start heard before the opening time ends still releases the audio, and the connection is left open past that time", .timeLimit(.minutes(1)))
     func startHeardInTime() async {
         let socket = ScriptedSocket(sendDelay: .milliseconds(300), endsReceiveOnClose: true)

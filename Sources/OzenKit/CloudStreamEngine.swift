@@ -151,7 +151,9 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         let untilDeadline = openingTimer(handshakeSeconds)
         let openingWatch = Task {
             guard !opening.isOpen else { return }
-            try await untilDeadline()
+            do { try await untilDeadline() } catch {
+                if Task.isCancelled { return }
+            }
             if !opening.isOpen { await socket.close() }
         }
         defer { openingWatch.cancel() }
