@@ -323,7 +323,7 @@ public struct CaptionStabilizer: Sendable {
     @discardableResult
     public mutating func split(id: UUID, afterWords wordCount: Int, newID: UUID) -> (kept: TranscriptSegment, rest: TranscriptSegment)? {
         guard wordCount > 0, let index = indexByID[id], index == segments.count - 1,
-              !segments[index].isCommitted else { return nil }
+              !segments[index].isSettled else { return nil }
         let text = segments[index].text
         var seen = 0
         var inWord = false
