@@ -69,3 +69,33 @@ struct FoldSplitTests {
         #expect(FoldSplit.make(width: 800, height: 700, division: division(x: 500, width: 40, height: 700)) == nil)
     }
 }
+
+@Suite("FoldSplit while folding")
+struct FoldSplitFoldingTests {
+    @Test("folding and unfolding in turn gives the same split each time, and none while the screen is whole")
+    func foldingInTurn() {
+        let fold = FoldRect(x: 0, y: 560, width: 744, height: 20)
+        let first = FoldSplit.make(width: 744, height: 1133, division: fold)
+        #expect(first != nil)
+        for _ in 0..<3 {
+            #expect(FoldSplit.make(width: 744, height: 1133, division: nil) == nil)
+            #expect(FoldSplit.make(width: 375, height: 812, division: nil) == nil)
+            #expect(FoldSplit.make(width: 744, height: 1133, division: fold) == first)
+        }
+    }
+
+    @Test("the 5.4 inch outer screen is never cut into pieces too small to read or use")
+    func outerScreen() {
+        for y in stride(from: 0.0, through: 812, by: 20) {
+            let fold = FoldRect(x: 0, y: y, width: 375, height: 10)
+            if let split = FoldSplit.make(width: 375, height: 812, division: fold) {
+                #expect(split.captions.height >= FoldSplit.minimumCaptionsExtent)
+                #expect(split.controls.height >= FoldSplit.minimumControlsHeight)
+            }
+        }
+        for x in stride(from: 0.0, through: 375, by: 15) {
+            let fold = FoldRect(x: x, y: 0, width: 10, height: 812)
+            #expect(FoldSplit.make(width: 375, height: 812, division: fold) == nil)
+        }
+    }
+}
