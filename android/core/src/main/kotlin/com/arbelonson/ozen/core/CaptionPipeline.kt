@@ -661,24 +661,34 @@ class CaptionPipeline(
     private class RecentSpeechCluster(val id: Int, val at: Double)
 
     /**
-     * What the voice windows said about the line being written: how many
-     * were heard, how many words the line had when the last one ended, and
-     * a different voice waiting for a second window to agree before the
-     * line is split (and the word it began at).
+     * What the voice windows have said about the line being written: the
+     * windows heard per voice, the words on the line when the previous
+     * window ended, and a run of windows that were not the line's voice
+     * (or doubtful), with the word it began at.
      */
-    private class LineVoice(val line: UUID, var windows: Int = 0, var wordsHeard: Int = 0) {
-        var lastWindowStart = 0
-        var pending: Int? = null
-        var pendingCount = 0
-        var pendingFromWord = 0
+    private class LineVoice(val line: UUID) {
+        val windows = HashMap<Int, Int>()
+        var speaker: Int? = null
+        var boundaryWords = 0
+        var suspectStart: Int? = null
+        var suspectCluster: Int? = null
+        var suspectWindows = 0
+        var confirmedCluster: Int? = null
+        var confirmedStart = 0
     }
 
-    private var lineVoice: LineVoice? = null
+    private val lineVoices = HashMap<UUID, LineVoice>()
 
-    /** A line ended after its first [headWords] words: the engine's later words for it go to [tail]. */
-    private class LineSplit(val headWords: Int, val tail: UUID)
+    /**
+     * After a line was split, the engine keeps sending the whole sentence
+     * under its own id: the words already said ([spoken], as comparable
+     * words) are cut off each time and the rest goes to the line [target].
+     * Keyed by the engine's id; a second split extends the same route.
+     */
+    private class LineSplit(val target: UUID, val spoken: List<String>)
 
     private val lineSplits = HashMap<UUID, LineSplit>()
+    private val lineSplitOwners = HashMap<UUID, UUID>()
 
     /**
      * The speaker of the most recent window that held speech while no line
@@ -2370,8 +2380,7 @@ class CaptionPipeline(
         utteranceEmbeddings = HashMap()
         utteranceEmbeddingOrder = ArrayDeque()
         correctedUtterances = HashSet()
-        lineVoice = null
-        lineSplits.clear()
+        lineVoices.clear()
     }
 
     /** A saved speaker was renamed; lines already on screen follow. */
@@ -2536,7 +2545,8 @@ class CaptionPipeline(
         replayDedupe = emptyList()
     }
 
-    private fun handleTokenInner(incoming: TranscriptToken) {
+    private fun handleTokenInner(arrived: TranscriptToken) {
+        var incoming = arrived
         statsData.tokensReceived += 1
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
@@ -2549,6 +2559,26 @@ class CaptionPipeline(
             if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
+        // A line a second speaker split keeps arriving from the engine as
+        // one sentence: what was already said stays on the lines it was
+        // cut into, and the rest goes to the line that took over.
+        val route = lineSplits[incoming.utteranceID]
+        if (route != null) {
+            if (incoming.isFinal) {
+                lineSplits.remove(incoming.utteranceID)
+                lineSplitOwners.remove(route.target)
+            }
+            val rest = (wordsAfterOrNull(cleaned, route.spoken)?.first
+                ?: wordList(cleaned).drop(route.spoken.size).joinToString(" ").ifEmpty { null })
+            if (rest == null) {
+                statsData.lastTokenAt = now()
+                if (incoming.isFinal) commitWithoutNewWords(route.target)
+                return
+            }
+            incoming = incoming.copy(utteranceID = route.target, text = rest, startsNewSpeakerTurn = false)
+            cleaned = rest
+            if (incoming.isFinal) incomingText.remove(route.target) else incomingText[route.target] = rest
+        }
         // A sentence cleared from the screen mid-way keeps arriving with all
         // of its words so far. Dropping it whole lost everything said after
         // the tap, on screen and in History; only the words that are the
@@ -2582,9 +2612,10 @@ class CaptionPipeline(
             }
             cleaned = rest
         }
+        if (incoming.isFinal) partialWindowFor = incoming.utteranceID
         val heardText = cleaned
         cleaned = WordFixes.apply(fixes, cleaned)
-        var token = if (cleaned == incoming.text) {
+        val token = if (cleaned == incoming.text) {
             incoming
         } else {
             TranscriptToken(
@@ -2600,15 +2631,6 @@ class CaptionPipeline(
             )
         }
         statsData.lastTokenAt = now()
-        while (true) {
-            val split = lineSplits[token.utteranceID] ?: break
-            val rest = wordsFrom(token.text, split.headWords)
-            if (rest.isEmpty()) {
-                if (token.isFinal) commitWithoutNewWords(split.tail)
-                return
-            }
-            token = token.copy(utteranceID = split.tail, text = rest)
-        }
         // A brand-new utterance with nothing to show yet isn't worth an
         // (empty) row on screen; wait for text before creating it.
         // Searched from the end, where the line being written is: a phone
@@ -2652,6 +2674,14 @@ class CaptionPipeline(
 
     private class StopLoop : RuntimeException(null, null, false, false)
 
+    /**
+     * The line the engine just ended, to be named from the audio still
+     * waiting for its window when no window of its own was heard: a short
+     * reply ("yes, sure") can be over before a whole window of it exists.
+     */
+    @Volatile
+    private var partialWindowFor: UUID? = null
+
     private suspend fun consumeEmbeddings(audioStream: Flow<FloatArray>, run: UUID) {
         var buffer = FloatList()
         var speechSamples = 0
@@ -2676,8 +2706,31 @@ class CaptionPipeline(
                     speechSamples += chunk.size
                     statsData.speechChunks += 1
                 }
-                if (buffer.size < windowSamples) return@collect
+                var endedLine: UUID? = null
+                if (buffer.size < windowSamples) {
+                    val ended = partialWindowFor
+                    if (ended != null && utteranceEmbeddings.containsKey(ended)) partialWindowFor = null
+                    if (ended == null || buffer.size < MINIMUM_PARTIAL_WINDOW_SAMPLES ||
+                        speechSamples < MINIMUM_PARTIAL_SPEECH_SAMPLES ||
+                        speechSamples.toDouble() / buffer.size.toDouble() < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING ||
+                        partialWindowFor == null
+                    ) {
+                        return@collect
+                    }
+                    endedLine = ended
+                }
+                partialWindowFor = null
                 val window = buffer.toFloatArray()
+                // The words on the line when this window ended, and when the
+                // one before it did: where a second voice began is read from them.
+                val openLine = if (endedLine == null) stabilizer.lastOpenLine else null
+                var wordsBefore = 0
+                if (openLine != null) {
+                    if (lineVoices.size > 64) lineVoices.keys.retainAll(setOf(openLine.id))
+                    val lineVoice = lineVoices.getOrPut(openLine.id) { LineVoice(openLine.id) }
+                    wordsBefore = lineVoice.boundaryWords
+                    lineVoice.boundaryWords = wordList(openLine.text).size
+                }
                 val speechFraction = speechSamples.toDouble() / window.size.toDouble()
                 buffer = FloatList()
                 speechSamples = 0
@@ -2691,8 +2744,7 @@ class CaptionPipeline(
                 // the first embedding loads the model and can take many seconds,
                 // and asking afterwards gave the voice to whichever line had
                 // started meanwhile, leaving the speaker's own line unnamed.
-                val heardDuring = stabilizer.lastOpenLine?.id
-                val wordsHeard = heardDuring?.let { stabilizer.line(it)?.text }?.let { wordList(it).size } ?: 0
+                val heardDuring = openLine?.id
                 // With no line open, the newest line that exists now: lines after
                 // it began after this audio was heard.
                 val lastBefore = stabilizer.lastLine?.id
@@ -2707,11 +2759,16 @@ class CaptionPipeline(
                 val clusterID = clusterer.assign(computed)
                 val agreedByClusterer = clusterer.clusters.size > clusterCountBefore &&
                     (clusterer.clusters.firstOrNull { it.id == clusterID }?.sampleCount ?: 0) >= 2
+                val doubtful = clusterer.lastWindowDoubtful
                 if (clusterer.clusters.size > clusterCountBefore) {
                     statsData.speakerClustersOpened += 1
                 }
                 speakerClusters = clusterer.clusters
 
+                if (endedLine != null) {
+                    giveVoice(computed, clusterID, endedLine)
+                    return@collect
+                }
                 if (heardDuring == null) {
                     // Heard before any line was open. A line that opened while
                     // the embedding ran, and has no speaker yet, takes this
@@ -2730,7 +2787,7 @@ class CaptionPipeline(
                     }
                     return@collect
                 }
-                hearOnOpenLine(computed, clusterID, heardDuring, wordsHeard, agreedByClusterer)
+                hearOnOpenLine(computed, clusterID, heardDuring, wordsBefore, agreedByClusterer, doubtful)
             }
         } catch (_: StopLoop) {
             return
@@ -2766,63 +2823,113 @@ class CaptionPipeline(
     private fun wordsFrom(text: String, from: Int): String = wordList(text).drop(from).joinToString(" ")
 
     /**
-     * A window heard while [line] was being written. The first windows name
-     * the line. A different voice must be heard in two windows in a row
-     * before it counts, so one bad window cannot rename or cut a line; then
-     * the words said before that voice began stay with the first person and
-     * the rest becomes a line of its own. Nothing the first person said is
-     * ever renamed by what came after it.
+     * A window heard while [line] was being written. A line's speaker is the
+     * voice heard over most of it, not the last one. Another voice (or a
+     * doubtful window) starts a run; heard in two windows in a row, or
+     * opened as a new speaker by the voice model, the person is confirmed:
+     * the words said before the run began stay with the first person and
+     * the rest becomes a line of its own. One stray window changes nothing.
      */
-    private fun hearOnOpenLine(embedding: FloatArray, clusterID: Int, line: UUID, wordsHeard: Int, agreedByClusterer: Boolean) {
-        val voice = lineVoice?.takeIf { it.line == line } ?: LineVoice(line).also { lineVoice = it }
-        val boundary = voice.wordsHeard
-        val previousStart = voice.lastWindowStart
-        voice.lastWindowStart = boundary
-        voice.wordsHeard = wordsHeard
-        val established = utteranceClusterAssignments[line]
-        val heardBefore = voice.windows
-        voice.windows += 1
-        if (established == null || heardBefore == 0 || established == clusterID || line in correctedUtterances ||
-            settingsInUse?.engine == TranscriptionEngineKind.Cloud || clearedUtterances[line] != null
-        ) {
-            voice.pending = null
-            voice.pendingCount = 0
-            giveVoice(embedding, clusterID, line)
+    private fun hearOnOpenLine(
+        embedding: FloatArray,
+        cluster: Int,
+        line: UUID,
+        wordsBefore: Int,
+        agreedByClusterer: Boolean,
+        doubtful: Boolean,
+    ) {
+        val voice = lineVoices.getOrPut(line) { LineVoice(line) }
+        voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
+        if (line in correctedUtterances) {
+            giveVoice(embedding, cluster, line)
             return
         }
-        if (agreedByClusterer) {
-            // The voice model already needed two windows to open this speaker.
-            voice.pending = clusterID
-            voice.pendingCount = 2
-            voice.pendingFromWord = previousStart
-        } else if (voice.pending == clusterID) {
-            voice.pendingCount += 1
+        val speaker = voice.speaker
+        if (speaker == null || speaker == cluster) {
+            if (doubtful) {
+                if (voice.suspectStart == null) voice.suspectStart = wordsBefore
+            } else {
+                voice.suspectStart = null
+                voice.suspectCluster = null
+                voice.suspectWindows = 0
+                voice.confirmedCluster = null
+            }
+            if (voice.speaker == null) voice.speaker = cluster
+            giveVoice(embedding, cluster, line)
+            return
+        }
+        if (voice.suspectStart == null) voice.suspectStart = wordsBefore
+        if (voice.suspectCluster == cluster) {
+            voice.suspectWindows += 1
         } else {
-            voice.pending = clusterID
-            voice.pendingCount = 1
-            voice.pendingFromWord = boundary
+            voice.suspectCluster = cluster
+            voice.suspectWindows = 1
         }
-        if (voice.pendingCount < 2) return
-        val shown = stabilizer.line(line) ?: return
+        if (agreedByClusterer || voice.suspectWindows >= WINDOWS_TO_CONFIRM_SPEAKER_CHANGE) {
+            voice.confirmedCluster = cluster
+            voice.confirmedStart = voice.suspectStart ?: wordsBefore
+        }
+        val confirmed = voice.confirmedCluster
+        if (confirmed != null && trySplit(line, voice.confirmedStart, confirmed, embedding, voice)) return
+        if ((voice.windows[cluster] ?: 0) > (voice.windows[speaker] ?: 0)) {
+            voice.speaker = cluster
+            giveVoice(embedding, cluster, line)
+        }
+    }
+
+    /**
+     * Moves the words from [start] on to a new line of voice [cluster].
+     * With nothing said before that point the whole line is that voice's.
+     * False when the line can't be split yet: the engine has not written
+     * words past [start], the engine is the cloud (which finishes a sentence
+     * as one line per speaker itself), or the screen was cleared mid-line.
+     */
+    private fun trySplit(line: UUID, start: Int, cluster: Int, embedding: FloatArray, voice: LineVoice): Boolean {
+        if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) return false
+        if (start == 0) {
+            voice.speaker = cluster
+            voice.confirmedCluster = null
+            voice.suspectStart = null
+            voice.suspectCluster = null
+            voice.suspectWindows = 0
+            giveVoice(embedding, cluster, line)
+            return true
+        }
+        val engineID = lineSplitOwners[line] ?: line
+        if (clearedUtterances[engineID] != null) return false
+        val shown = stabilizer.line(line) ?: return false
         val words = wordList(shown.text)
-        val from = voice.pendingFromWord
-        if (from < 1) {
-            voice.pending = null
-            voice.pendingCount = 0
-            giveVoice(embedding, clusterID, line)
-            return
-        }
-        if (words.size <= from) return
+        if (words.size <= start) return false
         val tailID = UUID.randomUUID()
-        val (head, tail) = stabilizer.split(line, words.take(from).joinToString(" "), tailID, words.drop(from).joinToString(" ")) ?: return
-        lineSplits[line] = LineSplit(from, tailID)
-        if (lineSplits.size > 32) lineSplits.keys.retainAll(setOf(line))
+        val sent = comparableWords(incomingText[line] ?: shown.text)
+        val (head, tail) = stabilizer.split(line, words.take(start).joinToString(" "), tailID, words.drop(start).joinToString(" ")) ?: return false
+        val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(start)
+        if (lineSplits.size > MAX_SPLIT_ROUTES) {
+            // Only routes whose later line is over can no longer be written to.
+            val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isCommitted != false }.keys
+            over.forEach { lineSplitOwners.remove(lineSplits.remove(it)?.target) }
+        }
+        lineSplits[engineID] = LineSplit(tailID, spoken)
+        lineSplitOwners.remove(line)
+        lineSplitOwners[tailID] = engineID
+        incomingText[line]?.let { incomingText[tailID] = tail.text }
         upsert(head)
         noteFinished(head, shown)
         upsert(tail)
-        giveVoice(embedding, clusterID, tailID)
-        lineVoice = LineVoice(tailID, windows = voice.pendingCount, wordsHeard = words.size - from)
+        // The line said a saved word before it was cut: both halves follow
+        // what they say now, and the second does not ring for it again.
+        keywordDeduplicator.newMatches(tailID, keywordMatcher.matchesInLiveText(tail.text))
+        scanForKeywords(withHandFixes(head))
+        scanForKeywords(withHandFixes(tail))
+        lineVoices.remove(line)
+        lineVoices[tailID] = LineVoice(tailID).also {
+            it.windows[cluster] = maxOf(1, voice.suspectWindows)
+            it.speaker = cluster
+            it.boundaryWords = wordList(tail.text).size
+        }
+        giveVoice(embedding, cluster, tailID)
         statsData.hasOpenLine = stabilizer.hasOpenLine
+        return true
     }
 
     private fun giveVoice(embedding: FloatArray, clusterID: Int, line: UUID) {
@@ -4482,6 +4589,9 @@ class CaptionPipeline(
         statsData.soundDetectionRunning = false
         currentEngine = null
         recentSpeechCluster = null
+        lineSplits.clear()
+        lineSplitOwners.clear()
+        partialWindowFor = null
         streamTask?.cancel()
         streamTask = null
         embeddingTask?.cancel()
@@ -4678,6 +4788,8 @@ class CaptionPipeline(
         /** Watchdog failures of her pick in a row before the phone's own microphone takes over. */
         const val FALLBACK_AFTER_FAILURES = 2
         private val WHITESPACE = Regex("\\s+")
+        private const val WINDOWS_TO_CONFIRM_SPEAKER_CHANGE = 2
+        private const val MAX_SPLIT_ROUTES = 16
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
         private const val SAMPLE_RATE = 16_000.0
         private const val REPLAY_MARGIN_SECONDS = 2.0
@@ -4686,6 +4798,8 @@ class CaptionPipeline(
         private const val MAX_KEYWORD_HITS = 50
         private const val MAX_SOUND_ALERTS = 30
         private const val MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING = 0.4
+        private const val MINIMUM_PARTIAL_WINDOW_SAMPLES = 8_000
+        private const val MINIMUM_PARTIAL_SPEECH_SAMPLES = 6_400
         private const val RECENT_SPEECH_CLUSTER_SECONDS = 4.0
         private const val UTTERANCE_EMBEDDING_LIMIT = 64
 
@@ -4829,6 +4943,15 @@ class CaptionPipeline(
          * the cleared words [text] accounted for.
          */
         internal fun wordsAfter(text: String, cleared: List<String>): Pair<String?, Int> {
+            val matched = wordsAfterOrNull(text, cleared)
+            if (matched != null) return matched
+            val words = splitWords(text)
+            if (words.isEmpty()) return Pair(null, 0)
+            return Pair(words.joinToString(" "), cleared.size)
+        }
+
+        /** [wordsAfter], or null when [text] does not start like [cleared] closely enough to tell. */
+        internal fun wordsAfterOrNull(text: String, cleared: List<String>): Pair<String?, Int>? {
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
             val comparable = words.map { trimmingPunctuation(it) }
@@ -4867,7 +4990,7 @@ class CaptionPipeline(
             for (clearedWords in 0..cleared.size) {
                 consider(clearedWords, comparable.size)
             }
-            if (bestEdits < 0) return Pair(words.joinToString(" "), cleared.size)
+            if (bestEdits < 0) return null
             if (bestCut >= words.size) return Pair(null, bestClearedWords)
             return Pair(words.subList(bestCut, words.size).joinToString(" "), bestClearedWords)
         }

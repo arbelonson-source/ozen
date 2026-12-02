@@ -76,6 +76,15 @@ class EmbeddingClusterer(
 
     /** A doubtful window waiting for the next one to agree with it. */
     private var doubtful: FloatArray? = null
+
+    /**
+     * Whether the last [assign] counted its window with the nearest voice
+     * only as a doubtful guess (no voice matched it well, and it was not
+     * clearly a new one). The pipeline uses it to start looking for a
+     * change of speaker at that window.
+     */
+    var lastWindowDoubtful = false
+        private set
     private var nextID = 0
 
     /**
@@ -106,6 +115,7 @@ class EmbeddingClusterer(
      * enough. Returns the cluster id.
      */
     fun assign(embedding: FloatArray): Int {
+        lastWindowDoubtful = false
         val id = match(direction(embedding))
         windowsHeard += 1
         lastHeard[id] = windowsHeard
@@ -165,6 +175,7 @@ class EmbeddingClusterer(
         // Otherwise it is most likely the nearest voice on a bad window. It
         // is left out of that voice's average so it can't drag it away.
         doubtful = embedding
+        lastWindowDoubtful = true
         return clusterList[bestIndex].id
     }
 
