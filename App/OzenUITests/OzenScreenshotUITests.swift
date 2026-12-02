@@ -587,6 +587,17 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
                 if settings.isHittable { break }
             }
+            // Hittable while still sliding up: the buttons then ran 4
+            // points past the screen's bottom edge (iPhone, run
+            // 46760245312). Measured once the bar rests.
+            var barFrame = settings.frame
+            for _ in 0..<20 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
+                let now = settings.frame
+                if now == barFrame, now.maxY <= app.windows.firstMatch.frame.maxY + 1 { break }
+                barFrame = now
+            }
             // The app's own screenshot, turned, kept a portrait-shaped slice
             // of the screen (run 37720563770); the device's has all of it.
             capture(XCUIScreen.main.screenshot(), name: "\(size.name)-controls-visible")
@@ -712,6 +723,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
         capture(app, name: "\(prefix)-captions-between-warning-and-bar")
         guard let newest = rows.max(by: { $0.maxY < $1.maxY }) else {
+            print("NO-CAPTION-LINE \(prefix): \(app.debugDescription)")
             XCTFail("\(prefix): no caption line on the screen")
             return
         }
@@ -1078,7 +1090,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "english: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "english", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "english: settings never appeared")
         capture(app, name: "english-settings-page1")
         openSettingsRow(app, rowIdentifier: "keywordAlertsRow", screenIdentifier: "keywordAlertsScreen", captureName: "english-keyword-alerts", back: "Settings")
