@@ -575,6 +575,43 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    /// A foldable phone changes the screen's shape in the middle of a
+    /// session, and the simulator cannot fold one mid-run: turning the
+    /// phone is the nearest change of shape it can drive. The lines, the
+    /// buttons and Settings must all still be there and on the screen
+    /// after each change, as on the 5.4-inch outer screen.
+    func testCaptionScreenKeepsItsLinesWhenTheScreenChangesShape() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english"]
+        app.launch()
+        let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10), "fold: the first line never appeared")
+        let settings = app.descendants(matching: .any)["settingsButton"]
+        let reveal = app.descendants(matching: .any)["showControlsButton"]
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(line.exists, "fold: the first line was lost turning to \(orientation.rawValue)")
+            for _ in 0..<20 {
+                if settings.isHittable { break }
+                if reveal.exists, reveal.isHittable { reveal.tap() }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            XCTAssertTrue(settings.isHittable, "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
+            let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+            for identifier in ["settingsButton", "micPickerButton"] {
+                let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
+                XCTAssertTrue(screen.contains(frame), "fold: \(identifier) runs off the screen after turning to \(orientation.rawValue) (\(frame) in \(screen))")
+            }
+        }
+        settings.tap()
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "fold: Settings never opened")
+        let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+        XCTAssertTrue(sheet.frame.minX >= screen.minX && sheet.frame.maxX <= screen.maxX, "fold: Settings run off the side (\(sheet.frame) in \(screen))")
+        capture(app, name: "fold-settings")
+    }
+
     /// The caption screen's own control bar at the largest system text
     /// size: every other screen was checked this way, not the one she
     /// spends her time on.
