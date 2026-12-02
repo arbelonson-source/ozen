@@ -149,9 +149,7 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     private fun wordsBrokenIn(node: SemanticsNode): List<String> {
-        val layouts = ArrayList<TextLayoutResult>()
-        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-        val layout = layouts.firstOrNull() ?: return emptyList()
+        val layout = layoutOf(node) ?: return emptyList()
         val text = layout.layoutInput.text.text
         return (0 until layout.lineCount - 1).mapNotNull { line ->
             val end = layout.getLineEnd(line)
@@ -164,7 +162,7 @@ class LargestTextCaptionScreenDeviceTest {
         val unmeasured = ArrayList<String>()
         val broken = texts.flatMap { text ->
             val nodes = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()
-            if (nodes.none { it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }) unmeasured += text
+            if (nodes.none { layoutOf(it) != null }) unmeasured += text
             nodes.flatMap(::wordsBrokenIn)
         }
         assertTrue("$language: no text layout to measure for $unmeasured", unmeasured.isEmpty())
