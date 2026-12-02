@@ -4,6 +4,11 @@ import Testing
 
 @Suite("CaptionLayout")
 struct CaptionLayoutTests {
+    @Test("a tablet column is 800 points wide, the same as on Android")
+    func tabletWidth() {
+        #expect(CaptionLayout.tabletMaxWidth == 800)
+    }
+
     @Test("a short line is left exactly as it is")
     func shortLine() {
         #expect(CaptionLayout.readableText("מה שלומך? טוב.") == "מה שלומך? טוב.")

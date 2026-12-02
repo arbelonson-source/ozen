@@ -841,7 +841,7 @@ struct LiveCaptionView: View {
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation { isPinnedToBottom = false }
                 }
-                .frame(maxWidth: horizontalSizeClass == .regular ? 800 : .infinity)
+                .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("transcriptScroll")
             }
