@@ -912,6 +912,7 @@ struct LiveCaptionView: View {
                 }
                 userIsScrolling = scrolling
             }
+            .onChange(of: bannerHeight) { _, _ in scrollToLatestAfterLayout() }
             .onAppear { scrollProxy = proxy }
         }
     }
