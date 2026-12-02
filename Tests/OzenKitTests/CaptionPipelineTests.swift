@@ -5556,3 +5556,116 @@ struct CaptionPipelineHomeLossTests {
         #expect(pipeline.phase == .idle)
     }
 }
+
+@Suite("CaptionPipeline splits a line when another person starts talking in it")
+@MainActor
+struct CaptionPipelineSpeakerSplitTests {
+    private let voiceA = [Float](repeating: 0.5, count: 24_000)
+    private let voiceB = [Float](repeating: -0.5, count: 24_000)
+
+    private func start() async -> (CaptionPipeline, FakeEngine, FakeAudioCapturer) {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        await pipeline.start(settings: .default)
+        return (pipeline, engine, audio)
+    }
+
+    @Test("an answer right after the question, with no pause, becomes its own line for the other person", .timeLimit(.minutes(1)))
+    func answerWithoutPause() async {
+        let (pipeline, engine, audio) = await start()
+        let id = UUID()
+        engine.emit(token(id, "how are you today"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push(voiceA)
+        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        let first = pipeline.segments[0].speakerClusterID
+
+        engine.emit(token(id, "how are you today I am fine thanks"))
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 2 && pipeline.segments[1].speakerClusterID != nil })
+        #expect(pipeline.segments.map(\.text) == ["how are you today", "I am fine thanks"])
+        #expect(pipeline.segments[0].speakerClusterID == first)
+        #expect(pipeline.segments[1].speakerClusterID != first)
+        #expect(pipeline.segments[0].isCommitted)
+        #expect(!pipeline.segments[1].isCommitted)
+
+        engine.emit(token(id, "How are you today? I am fine, thanks for asking.", final: true))
+        #expect(await eventually { pipeline.segments[1].isCommitted })
+        #expect(pipeline.segments.count == 2)
+        #expect(pipeline.segments[1].text == "I am fine, thanks for asking.")
+        #expect(pipeline.segments[1].speakerClusterID != first)
+    }
+
+    @Test("someone cutting in mid-sentence takes the words said after, once two windows agree", .timeLimit(.minutes(1)))
+    func cutOffMidSentence() async {
+        let (pipeline, engine, audio) = await start()
+        let hello = UUID()
+        engine.emit(token(hello, "hello"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push(voiceA)
+        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        let a = pipeline.segments[0].speakerClusterID
+        engine.emit(token(hello, "hello", final: true))
+        #expect(await eventually { pipeline.segments[0].isCommitted })
+        let reply = UUID()
+        engine.emit(token(reply, "hi"))
+        #expect(await eventually { pipeline.segments.count == 2 })
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments[1].speakerClusterID != nil })
+        let b = pipeline.segments[1].speakerClusterID
+        engine.emit(token(reply, "hi", final: true))
+        #expect(await eventually { pipeline.segments[1].isCommitted })
+        #expect(a != b)
+
+        let long = UUID()
+        engine.emit(token(long, "I was going to say"))
+        #expect(await eventually { pipeline.segments.count == 3 })
+        audio.push(voiceA)
+        #expect(await eventually { pipeline.segments[2].speakerClusterID == a })
+
+        engine.emit(token(long, "I was going to say that you never listen"))
+        audio.push(voiceB)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(pipeline.segments.count == 3)
+        #expect(pipeline.segments[2].speakerClusterID == a)
+
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 4 })
+        #expect(pipeline.segments[2].text == "I was going to say")
+        #expect(pipeline.segments[3].text == "that you never listen")
+        #expect(pipeline.segments[2].speakerClusterID == a)
+        #expect(await eventually { pipeline.segments[3].speakerClusterID == b })
+    }
+
+    @Test("one stray window of another voice neither splits a line nor renames it", .timeLimit(.minutes(1)))
+    func strayWindowChangesNothing() async {
+        let (pipeline, engine, audio) = await start()
+        let hello = UUID()
+        engine.emit(token(hello, "hello"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push(voiceA)
+        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        let a = pipeline.segments[0].speakerClusterID
+        engine.emit(token(hello, "hello", final: true))
+        #expect(await eventually { pipeline.segments[0].isCommitted })
+        let reply = UUID()
+        engine.emit(token(reply, "hi"))
+        #expect(await eventually { pipeline.segments.count == 2 })
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments[1].speakerClusterID != nil })
+        engine.emit(token(reply, "hi", final: true))
+        #expect(await eventually { pipeline.segments[1].isCommitted })
+
+        let long = UUID()
+        engine.emit(token(long, "this is a long sentence that one person says"))
+        #expect(await eventually { pipeline.segments.count == 3 })
+        for window in [voiceA, voiceA, voiceB, voiceA, voiceA] {
+            audio.push(window)
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 9 })
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(pipeline.segments.count == 3)
+        #expect(pipeline.segments[2].speakerClusterID == a)
+    }
+}

@@ -427,6 +427,26 @@ public final class CaptionPipeline {
     private var utteranceEmbeddings: [UUID: [Float]] = [:]
     private var utteranceEmbeddingOrder: [UUID] = []
     private static let utteranceEmbeddingLimit = 64
+    /// What the voice analysis has heard over each line being written, to
+    /// tell a second person starting inside it (`hear`).
+    private struct LineVoice {
+        var windows: [Int: Int] = [:]
+        var speaker: Int?
+        var boundaryWords = 0
+        var suspectStart: Int?
+        var suspectCluster: Int?
+        var suspectWindows = 0
+        var confirmed: (cluster: Int, startWords: Int)?
+    }
+    private var lineVoices: [UUID: LineVoice] = [:]
+    /// Where the rest of a line goes once a second speaker split it: every
+    /// later update the engine sends for `engineID` carries the whole
+    /// sentence, so the words already said (`spoken`) are cut off and the
+    /// remainder goes to the line `target`.
+    private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
+    private var splitRouteOwner: [UUID: UUID] = [:]
+    /// Windows in a row of another known voice before a line is split.
+    static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
     private var chunksArrived: Int { chunksArrivedCounter.value }
@@ -1983,6 +2003,7 @@ public final class CaptionPipeline {
         utteranceEmbeddings = [:]
         utteranceEmbeddingOrder = []
         correctedUtterances = []
+        lineVoices = [:]
     }
 
     #if DEBUG
@@ -2225,6 +2246,25 @@ public final class CaptionPipeline {
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
+        var incoming = incoming
+        if let route = splitRoutes[incoming.utteranceID] {
+            if incoming.isFinal {
+                splitRoutes[incoming.utteranceID] = nil
+                splitRouteOwner[route.target] = nil
+            }
+            guard let rest = Self.words(of: cleaned, after: route.spoken).rest else {
+                if incoming.isFinal { commitWithoutNewWords(route.target) }
+                return
+            }
+            incoming = TranscriptToken(
+                utteranceID: route.target, text: rest, isFinal: incoming.isFinal, timestamp: incoming.timestamp,
+                speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+            )
+            cleaned = rest
+            incomingText[route.target] = incoming.isFinal ? nil : rest
+        }
         // A sentence cleared from the screen mid-way keeps arriving with all
         // of its words so far. Dropping it whole lost everything said after
         // the tap, on screen and in History; only the words that are the
@@ -2330,6 +2370,13 @@ public final class CaptionPipeline {
             }
             guard buffer.count >= windowSamples else { continue }
             let window = buffer
+            let openLine = stabilizer.segments.last(where: { !$0.isCommitted })
+            let wordsBefore = openLine.map { lineVoices[$0.id]?.boundaryWords ?? 0 } ?? 0
+            let wordsNow = openLine.map { Self.wordCount(of: $0.text) } ?? 0
+            if let openLine {
+                if lineVoices.count > 64 { lineVoices = lineVoices.filter { $0.key == openLine.id } }
+                lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
+            }
             let speechFraction = Double(speechSamples) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
             speechSamples = 0
@@ -2344,7 +2391,7 @@ public final class CaptionPipeline {
             // the first embedding loads the model and can take many seconds,
             // and asking afterwards gave the voice to whichever line had
             // started meanwhile, leaving the speaker's own line unnamed.
-            let heardDuring = stabilizer.segments.last(where: { !$0.isCommitted })?.id
+            let heardDuring = openLine?.id
             // With no line open, the newest line that exists now: lines after
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
@@ -2357,7 +2404,8 @@ public final class CaptionPipeline {
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
             let clusterCountBefore = clusterer.clusters.count
             let clusterID = clusterer.assign(embedding: embedding)
-            if clusterer.clusters.count > clusterCountBefore {
+            let opened = clusterer.clusters.count > clusterCountBefore
+            if opened {
                 stats.speakerClustersOpened += 1
             }
             speakerClusters = clusterer.clusters
@@ -2371,16 +2419,120 @@ public final class CaptionPipeline {
                 // claimed is that line's speaker, not the next one's;
                 // passing it on named a short reply by someone else after
                 // the person asking.
-                if let opened = lineOpenedAfter(lastBefore) {
-                    give(embedding, clusterID: clusterID, toLine: opened.id)
+                if let openedLine = lineOpenedAfter(lastBefore) {
+                    hear(embedding, clusterID: clusterID, opened: opened, doubtful: clusterer.lastWindowDoubtful,
+                         line: openedLine.id, wordsBefore: 0)
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
                 }
                 continue
             }
-            give(embedding, clusterID: clusterID, toLine: currentUtteranceID)
+            hear(embedding, clusterID: clusterID, opened: opened, doubtful: clusterer.lastWindowDoubtful,
+                 line: currentUtteranceID, wordsBefore: wordsBefore)
         }
+    }
+
+    private static func wordCount(of text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    /// One window's voice over the line being written. A line's speaker is
+    /// the voice heard over most of it, not the last one: a window of
+    /// another voice only changes it once that voice has been heard for
+    /// longer. When another voice is heard in
+    /// `windowsToConfirmSpeakerChange` windows in a row (or the voice
+    /// analysis opens a new speaker for it, which already took two windows),
+    /// a second person began talking inside the line: the words said before
+    /// that voice's first window stay with the first person, and the rest
+    /// goes to a new line for the second (`splitLine`).
+    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, doubtful: Bool, line: UUID, wordsBefore: Int) {
+        var voice = lineVoices[line] ?? LineVoice()
+        voice.windows[c, default: 0] += 1
+        if correctedUtterances.contains(line) {
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        guard let speaker = voice.speaker, speaker != c else {
+            if doubtful {
+                if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+            } else {
+                voice.suspectStart = nil
+                voice.suspectCluster = nil
+                voice.suspectWindows = 0
+                voice.confirmed = nil
+            }
+            voice.speaker = voice.speaker ?? c
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        if voice.suspectStart == nil { voice.suspectStart = wordsBefore }
+        if voice.suspectCluster == c {
+            voice.suspectWindows += 1
+        } else {
+            voice.suspectCluster = c
+            voice.suspectWindows = 1
+        }
+        if opened || voice.suspectWindows >= Self.windowsToConfirmSpeakerChange {
+            voice.confirmed = (c, voice.suspectStart ?? wordsBefore)
+        }
+        if let confirmed = voice.confirmed,
+           trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice) {
+            return
+        }
+        lineVoices[line] = voice
+        if voice.windows[c, default: 0] > voice.windows[speaker, default: 0] {
+            voice.speaker = c
+            lineVoices[line]?.speaker = c
+            give(embedding, clusterID: c, toLine: line)
+        }
+    }
+
+    /// Moves the words from `startWords` on to a new line of voice
+    /// `cluster`. With nothing said before that point the whole line is
+    /// that voice's. False when the line can't be split yet: the engine has
+    /// not written words past `startWords`, the engine is the cloud (which
+    /// finishes a sentence as one line per speaker itself), or the line is
+    /// not the newest.
+    private func trySplit(line: UUID, at startWords: Int, toCluster cluster: Int, embedding: [Float], voice: inout LineVoice) -> Bool {
+        guard activeSettings?.engine != .cloud else { return false }
+        if startWords == 0 {
+            voice.speaker = cluster
+            voice.confirmed = nil
+            voice.suspectStart = nil
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            give(embedding, clusterID: cluster, toLine: line)
+            return true
+        }
+        let engineID = splitRouteOwner[line] ?? line
+        guard clearedUtterances[engineID] == nil,
+              let before = stabilizer.segment(id: line), Self.wordCount(of: before.text) > startWords else { return false }
+        let newID = UUID()
+        let sent = Self.comparableWords(incomingText[line] ?? before.text)
+        guard let (kept, rest) = stabilizer.split(id: line, afterWords: startWords, newID: newID) else { return false }
+        let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(startWords)
+        if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
+        splitRoutes[engineID] = (newID, spoken)
+        splitRouteOwner[line] = nil
+        splitRouteOwner[newID] = engineID
+        incomingText[newID] = incomingText[line].map { _ in rest.text }
+        let previously = segments.last { $0.id == line }
+        upsert(kept)
+        noteFinished(kept, previously: previously)
+        upsert(rest, isNew: true)
+        stats.hasOpenLine = stabilizer.hasOpenLine
+        lineVoices[line] = nil
+        var next = LineVoice()
+        next.windows[cluster] = max(1, voice.suspectWindows)
+        next.speaker = cluster
+        next.boundaryWords = Self.wordCount(of: rest.text)
+        lineVoices[newID] = next
+        give(embedding, clusterID: cluster, toLine: newID)
+        return true
     }
 
     /// The earliest line after `lastBefore` with no speaker yet. Looks from
@@ -3828,6 +3980,8 @@ public final class CaptionPipeline {
         stats.soundDetectionRunning = false
         currentEngine = nil
         recentSpeechCluster = nil
+        splitRoutes = [:]
+        splitRouteOwner = [:]
         streamTask?.cancel()
         streamTask = nil
         replayTask?.cancel()

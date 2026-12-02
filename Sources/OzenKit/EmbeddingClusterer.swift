@@ -45,6 +45,11 @@ public struct EmbeddingClusterer: Sendable {
     public var namedSpeakerMargin: Float = 0.25
     /// A doubtful window waiting for the next one to agree with it.
     private var doubtful: [Float]?
+    /// Whether the last `assign` counted its window with the nearest voice
+    /// only as a doubtful guess (no voice matched it well, and it was not
+    /// clearly a new one). The pipeline uses it to start looking for a
+    /// change of speaker at that window.
+    public private(set) var lastWindowDoubtful = false
     private var nextID = 0
     /// Numbers currently shown as "Speaker N" somewhere on screen (active or
     /// retired, since a retired cluster's past lines keep their label). A
@@ -78,6 +83,7 @@ public struct EmbeddingClusterer: Sendable {
     /// enough. Returns the cluster id.
     @discardableResult
     public mutating func assign(embedding: [Float]) -> Int {
+        lastWindowDoubtful = false
         let id = match(embedding: Self.direction(of: embedding))
         windowsHeard += 1
         lastHeard[id] = windowsHeard
@@ -138,6 +144,7 @@ public struct EmbeddingClusterer: Sendable {
         // Otherwise it is most likely the nearest voice on a bad window. It
         // is left out of that voice's average so it can't drag it away.
         doubtful = embedding
+        lastWindowDoubtful = true
         return clusters[bestIndex].id
     }
 
