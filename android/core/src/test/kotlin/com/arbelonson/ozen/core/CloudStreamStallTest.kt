@@ -42,8 +42,19 @@ class CloudStreamStallTest {
         assertEquals(CloudSpeechError.TimedOut, heard.error)
         assertEquals(listOf(shown, CaptionStabilizer.markingCutOff(shown)), heard.tokens.map { it.text })
         assertTrue(socket.isClosed)
-        assertTrue(socket.sentChunks <= 13, "${socket.sentChunks} pieces sent")
+        assertTrue(socket.sentChunks in 4..13, "${socket.sentChunks} pieces sent")
         microphone.finish()
+    }
+
+    @Test
+    fun `a healthy Speechmatics stream whose confirmations are still queued when the stall time of audio has gone out is not ended`() = runTest(timeout = 1.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = Int.MAX_VALUE, endsAudio = endsSpeechmatics)
+        val microphone = AudioFeed()
+        microphone.add(speech(15.0))
+        microphone.finish()
+        val heard = listen(speechmatics(StreamDialer(socket)), microphone.flow)
+        assertNull(heard.error)
+        assertEquals(150, socket.sentChunks)
     }
 
     @Test

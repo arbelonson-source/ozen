@@ -2,6 +2,7 @@ package com.arbelonson.ozen.core
 
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -106,6 +107,8 @@ class CloudStreamEngine(
          * is all replayed, with room left for the handover itself.
          */
         const val DEFAULT_STALL_SECONDS = 12.0
+        private const val CONFIRMATION_WAITS = 10
+        private val CONFIRMATION_WAIT = 100.milliseconds
     }
 
     private val lock = Any()
@@ -396,17 +399,38 @@ class CloudStreamEngine(
      * not. A service that confirms nothing says nothing through music
      * or a quiet room alike, so its silence is never taken for a stall.
      */
-    private fun maySend(samples: Int, current: Int): Boolean = synchronized(lock) {
-        if (current != stream) return@synchronized false
-        if (!service.confirmsAudio) return@synchronized true
-        if (unconfirmedSamples >= stallSeconds * CloudSpeechEngine.SAMPLE_RATE) {
-            stalled = true
-            return@synchronized false
+    private suspend fun maySend(samples: Int, current: Int): Boolean {
+        var waits = 0
+        while (true) {
+            val verdict = synchronized(lock) {
+                when {
+                    current != stream -> Verdict.Stop
+                    !service.confirmsAudio -> Verdict.Send
+                    unconfirmedSamples < stallSeconds * CloudSpeechEngine.SAMPLE_RATE -> {
+                        unconfirmed.addLast(samples)
+                        unconfirmedSamples += samples
+                        Verdict.Send
+                    }
+                    waits >= CONFIRMATION_WAITS -> {
+                        stalled = true
+                        Verdict.Stop
+                    }
+                    else -> Verdict.Wait
+                }
+            }
+            when (verdict) {
+                Verdict.Send -> return true
+                Verdict.Stop -> return false
+                Verdict.Wait -> {
+                    // Confirmations may already be in the connection, not yet read: the reader gets this long to catch up before the silence counts.
+                    waits += 1
+                    delay(CONFIRMATION_WAIT)
+                }
+            }
         }
-        unconfirmed.addLast(samples)
-        unconfirmedSamples += samples
-        true
     }
+
+    private enum class Verdict { Send, Stop, Wait }
 
     private fun confirm(taken: Int, current: Int) = synchronized(lock) {
         if (current != stream) return@synchronized
