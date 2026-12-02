@@ -828,7 +828,7 @@ struct LiveCaptionView: View {
     private var transcriptScroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TranscriptStack(lineCount: viewModel.segments.count, spacing: transcriptLineSpacing) {
+                LazyVStack(alignment: .leading, spacing: transcriptLineSpacing) {
                     if viewModel.segments.isEmpty {
                         emptyState
                     } else {
