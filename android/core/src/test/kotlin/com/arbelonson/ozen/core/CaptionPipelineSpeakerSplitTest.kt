@@ -372,4 +372,41 @@ class CaptionPipelineSpeakerSplitTest {
         assertTrue("wait" !in shown && "stop" !in shown, shown)
         assertEquals(1, Regex("wrong").findAll(shown).count(), shown)
     }
+
+    @Test
+    fun `the first voice returning before the engine's words came does not cancel the change`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        audio.window(voiceA)
+        engine.say(id, "are you coming tonight yes I will")
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes I will", final = true)
+
+        val lines = pipeline.segments
+        assertEquals(listOf("are you coming tonight", "yes I will"), lines.map { it.text })
+        assertEquals(pipeline.speakerClusters.minOf { it.id }, lines[0].speakerClusterID)
+        assertNotEquals(lines[0].speakerClusterID, lines[1].speakerClusterID)
+    }
+
+    @Test
+    fun `a revision that matches only the words already said leaves the second line alone`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        engine.say(id, "are you coming tonight yes I will")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "are you still coming tonight", final = true)
+
+        assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+    }
 }

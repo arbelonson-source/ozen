@@ -2571,8 +2571,12 @@ class CaptionPipeline(
                 lineSplits.remove(incoming.utteranceID)
                 lineSplitOwners.remove(route.target)
             }
-            val rest = (wordsAfterOrNull(cleaned, route.spoken)?.first
-                ?: wordList(cleaned).drop(route.spoken.size).joinToString(" ").ifEmpty { null })
+            val aligned = wordsAfterOrNull(cleaned, route.spoken)
+            val rest = if (aligned != null) {
+                aligned.first
+            } else {
+                wordList(cleaned).drop(route.spoken.size).joinToString(" ").ifEmpty { null }
+            }
             if (rest == null) {
                 statsData.lastTokenAt = now()
                 if (incoming.isFinal) commitWithoutNewWords(route.target)
@@ -2856,9 +2860,17 @@ class CaptionPipeline(
             giveVoice(embedding, cluster, line)
             return
         }
-        if (head != null && cluster == head) {
-            voice.headSpeaker = null
-            voice.confirmedCluster = null
+        if (head != null && cluster == head && speaker != null) {
+            // The first voice is back before the engine wrote the words after
+            // the change: the confirmed change waits, unless the first voice
+            // has now been heard over more of the line.
+            if ((voice.windows[cluster] ?: 0) > (voice.windows[speaker] ?: 0)) {
+                voice.speaker = cluster
+                voice.headSpeaker = null
+                voice.confirmedCluster = null
+                giveVoice(embedding, cluster, line)
+            }
+            return
         }
         if (speaker == null || speaker == cluster) {
             if (doubtful) {
