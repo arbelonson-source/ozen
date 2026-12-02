@@ -675,6 +675,9 @@ class CaptionPipeline(
         var suspectWindows = 0
         var confirmedCluster: Int? = null
         var confirmedStart = 0
+
+        /** The voice the line had before the majority moved it past a change that could not be cut yet. */
+        var headSpeaker: Int? = null
     }
 
     private val lineVoices = HashMap<UUID, LineVoice>()
@@ -2845,6 +2848,18 @@ class CaptionPipeline(
             return
         }
         val speaker = voice.speaker
+        val head = voice.headSpeaker
+        if (head != null && speaker == cluster && voice.confirmedCluster == cluster) {
+            // A change was confirmed but the engine had not written the
+            // words yet, and the majority moved the line meanwhile.
+            if (trySplit(line, voice.confirmedStart, cluster, embedding, voice)) return
+            giveVoice(embedding, cluster, line)
+            return
+        }
+        if (head != null && cluster == head) {
+            voice.headSpeaker = null
+            voice.confirmedCluster = null
+        }
         if (speaker == null || speaker == cluster) {
             if (doubtful) {
                 if (voice.suspectStart == null) voice.suspectStart = wordsBefore
@@ -2872,6 +2887,7 @@ class CaptionPipeline(
         val confirmed = voice.confirmedCluster
         if (confirmed != null && trySplit(line, voice.confirmedStart, confirmed, embedding, voice)) return
         if ((voice.windows[cluster] ?: 0) > (voice.windows[speaker] ?: 0)) {
+            if (confirmed != null && voice.headSpeaker == null) voice.headSpeaker = speaker
             voice.speaker = cluster
             giveVoice(embedding, cluster, line)
         }
@@ -2896,25 +2912,39 @@ class CaptionPipeline(
             return true
         }
         val engineID = lineSplitOwners[line] ?: line
-        if (clearedUtterances[engineID] != null) return false
+        if (clearedUtterances[engineID] != null || clearedUtterances[line] != null) return false
         val shown = stabilizer.line(line) ?: return false
         val words = wordList(shown.text)
         if (words.size <= start) return false
         val tailID = UUID.randomUUID()
-        val sent = comparableWords(incomingText[line] ?: shown.text)
+        // The line shows the engine's words after the saved fixes, which can
+        // add or remove words: the cut is counted in the engine's own words.
+        val raw = wordList(incomingText[line] ?: shown.text)
+        val fixes = settingsInUse?.wordFixes.orEmpty()
+        val engineStart = if (fixes.isEmpty() || incomingText[line] == null) {
+            start
+        } else {
+            (1..raw.size).firstOrNull { wordList(WordFixes.apply(fixes, raw.take(it).joinToString(" "))).size >= start } ?: raw.size
+        }
+        val sent = comparableWords(raw.joinToString(" "))
         val (head, tail) = stabilizer.split(line, words.take(start).joinToString(" "), tailID, words.drop(start).joinToString(" ")) ?: return false
-        val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(start)
+        val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(engineStart)
         if (lineSplits.size > MAX_SPLIT_ROUTES) {
             // Only routes whose later line is over can no longer be written to.
-            val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isCommitted != false }.keys
+            val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isSettled != false }.keys
             over.forEach { lineSplitOwners.remove(lineSplits.remove(it)?.target) }
         }
         lineSplits[engineID] = LineSplit(tailID, spoken)
         lineSplitOwners.remove(line)
         lineSplitOwners[tailID] = engineID
-        incomingText[line]?.let { incomingText[tailID] = tail.text }
+        incomingText[line]?.let { incomingText[tailID] = raw.drop(engineStart).joinToString(" ") }
         upsert(head)
         noteFinished(head, shown)
+        voice.headSpeaker?.let { first ->
+            utteranceClusterAssignments[line] = first
+            val index = segments.indexOfLast { it.id == line }
+            if (index >= 0 && segments[index].speakerClusterID != first) setSegment(index, segments[index].copy(speakerClusterID = first))
+        }
         upsert(tail)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.

@@ -309,4 +309,67 @@ class CaptionPipelineSpeakerSplitTest {
         assertEquals(1, texts.count { it.contains("I was going to tell you") })
         assertEquals(1, texts.count { it.endsWith("wrong") })
     }
+
+    @Test
+    fun `a confirmed change waits for the engine's words and still splits when they come`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes I will")
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes I will", final = true)
+
+        val lines = pipeline.segments
+        assertEquals(listOf("are you coming tonight", "yes I will"), lines.map { it.text })
+        assertNotEquals(lines[0].speakerClusterID, lines[1].speakerClusterID)
+        assertEquals(pipeline.speakerClusters.minOf { it.id }, lines[0].speakerClusterID)
+    }
+
+    @Test
+    fun `a fix that adds a word to the first line does not eat a word of the second`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { wordFixes = listOf(WordFix("cannot", "can not")) })
+        val id = UUID.randomUUID()
+
+        engine.say(id, "cannot go")
+        audio.window(voiceA)
+        engine.say(id, "cannot go yes sure")
+        audio.window(voiceB)
+        engine.say(id, "cannot go yes sure please")
+        audio.window(voiceB)
+        engine.say(id, "cannot go yes sure please", final = true)
+
+        assertEquals(listOf("can not go", "yes sure please"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a cleared second line is not split again with its cleared words`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "I was going to tell you that")
+        audio.window(voiceA)
+        engine.say(id, "I was going to tell you that the")
+        audio.window(voiceA)
+        engine.say(id, "I was going to tell you that the wait stop")
+        audio.window(voiceB)
+        engine.say(id, "I was going to tell you that the wait stop that is")
+        audio.window(voiceB)
+        pipeline.clearTranscript()
+        engine.say(id, "I was going to tell you that the wait stop that is wrong and then some more")
+        audio.window(voiceA)
+        engine.say(id, "I was going to tell you that the wait stop that is wrong and then some more words")
+        audio.window(voiceA)
+        engine.say(id, "I was going to tell you that the wait stop that is wrong and then some more words here", final = true)
+
+        val shown = pipeline.segments.joinToString(" ") { it.text }
+        assertTrue("wait" !in shown && "stop" !in shown, shown)
+        assertEquals(1, Regex("wrong").findAll(shown).count(), shown)
+    }
 }
