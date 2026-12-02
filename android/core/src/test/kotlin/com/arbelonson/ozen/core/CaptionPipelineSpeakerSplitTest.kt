@@ -553,4 +553,45 @@ class CaptionPipelineSpeakerSplitTest {
         assertTrue("going" !in shown && "stop" !in shown, shown)
         assertEquals(1, Regex("wrong").findAll(shown).count(), shown)
     }
+
+    @Test
+    fun `the cut follows the words the first person said when the engine rewrote them`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "I can not")
+        audio.window(voiceA)
+        engine.say(id, "I cannot go")
+        audio.window(voiceB)
+        engine.say(id, "I cannot go tomorrow")
+        audio.window(voiceB)
+        engine.say(id, "I cannot go tomorrow", final = true)
+
+        assertEquals(listOf("I cannot", "go tomorrow"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a keyword said in the second half moves its highlight and alerts once`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(audio = audio, engineFactory = { engine }, now = { 1_000.0 })
+        val hits = ArrayList<KeywordHit>()
+        pipeline.onKeywordHits = { fresh, _ -> hits.addAll(fresh) }
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "take medicine")) })
+        val id = UUID.randomUUID()
+
+        engine.say(id, "how are you")
+        audio.window(voiceA)
+        engine.say(id, "how are you take medicine now")
+        engine.say(id, "how are you take medicine now")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "how are you take medicine now", final = true)
+
+        val lines = pipeline.segments
+        assertEquals(listOf("how are you", "take medicine now"), lines.map { it.text })
+        assertEquals(1, hits.size)
+        assertEquals(setOf(lines[1].id), pipeline.keywordHitSegmentIDs)
+    }
 }

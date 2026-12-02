@@ -675,6 +675,10 @@ class CaptionPipeline(
         var suspectWindows = 0
         var suspectEmbedding: FloatArray? = null
         var suspectKnown = false
+
+        /** The line's engine words (comparable) when the previous window ended, and those said before the suspect run. */
+        var boundaryText: List<String> = emptyList()
+        var suspectPrefix: List<String> = emptyList()
         var confirmedCluster: Int? = null
         var confirmedStart = 0
     }
@@ -2725,10 +2729,13 @@ class CaptionPipeline(
                 // one before it did: where a second voice began is read from them.
                 val openLine = stabilizer.lastUnsettledLine
                 var wordsBefore = 0
+                var prefixBefore: List<String> = emptyList()
                 if (openLine != null) {
                     if (lineVoices.size > 64) lineVoices.keys.retainAll(setOf(openLine.id))
                     val lineVoice = lineVoices.getOrPut(openLine.id) { LineVoice(openLine.id) }
                     wordsBefore = lineVoice.boundaryWords
+                    prefixBefore = lineVoice.boundaryText
+                    lineVoice.boundaryText = comparableWords(incomingText[openLine.id] ?: openLine.text)
                     lineVoice.boundaryWords = wordList(incomingText[openLine.id] ?: openLine.text).size
                 }
                 val speechFraction = speechSamples.toDouble() / window.size.toDouble()
@@ -2775,7 +2782,7 @@ class CaptionPipeline(
                     // the person asking.
                     val openedLine = lineOpenedAfter(lastBefore)
                     if (openedLine != null) {
-                        hearOnOpenLine(computed, clusterID, openedLine.id, 0, opened, openedByPair, doubtful)
+                        hearOnOpenLine(computed, clusterID, openedLine.id, 0, emptyList(), opened, openedByPair, doubtful)
                         recentSpeechCluster = null
                     } else {
                         recentSpeechCluster = RecentSpeechCluster(clusterID, now())
@@ -2784,7 +2791,7 @@ class CaptionPipeline(
                 }
                 // Embedded off the main thread: the line may have been split meanwhile.
                 if (heardDuring in splitSuccessors) return@collect
-                hearOnOpenLine(computed, clusterID, heardDuring, wordsBefore, opened, openedByPair, doubtful)
+                hearOnOpenLine(computed, clusterID, heardDuring, wordsBefore, prefixBefore, opened, openedByPair, doubtful)
             }
         } catch (_: StopLoop) {
             return
@@ -2833,6 +2840,7 @@ class CaptionPipeline(
         cluster: Int,
         line: UUID,
         wordsBefore: Int,
+        prefixBefore: List<String>,
         opened: Boolean,
         openedByPair: Boolean,
         doubtful: Boolean,
@@ -2846,7 +2854,10 @@ class CaptionPipeline(
         val speaker = voice.speaker
         if (speaker == null || speaker == cluster) {
             if (doubtful) {
-                if (voice.suspectStart == null) voice.suspectStart = wordsBefore
+                if (voice.suspectStart == null) {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
                 if (voice.confirmedCluster == null) {
                     voice.suspectCluster = null
                     voice.suspectWindows = 0
@@ -2862,7 +2873,10 @@ class CaptionPipeline(
             giveVoice(embedding, cluster, line)
             return
         }
-        if (voice.suspectStart == null) voice.suspectStart = wordsBefore
+        if (voice.suspectStart == null) {
+            voice.suspectStart = wordsBefore
+            voice.suspectPrefix = prefixBefore
+        }
         if (doubtful && voice.confirmedCluster == null) {
             voice.suspectCluster = null
             voice.suspectWindows = 0
@@ -2950,13 +2964,25 @@ class CaptionPipeline(
         val engineText = incomingText[line]
         val engineWords = wordList(engineText ?: shown.text)
         if (engineWords.size <= start) return false
+        // The cut follows the words the first person had said, lined up with
+        // the line's words now (a revised "can not" / "cannot" moves the
+        // count), not the count heard then.
+        var cut = start
+        val prefix = voice.suspectPrefix
+        if (prefix.isNotEmpty()) {
+            val current = engineWords.joinToString(" ")
+            val aligned = wordsAfterOrNull(current, prefix)
+            val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)
+            cut = if (rest != null) engineWords.size - wordList(rest).size else start
+            if (cut <= 0 || cut >= engineWords.size) cut = start
+        }
         // The line shows the engine's words after the saved fixes, which can
         // add or remove words: the cut is counted in the engine's words.
         val fixes = settingsInUse?.wordFixes.orEmpty()
         val shownCut = if (engineText != null && fixes.isNotEmpty()) {
-            wordList(WordFixes.apply(fixes, engineWords.take(start).joinToString(" "))).size
+            wordList(WordFixes.apply(fixes, engineWords.take(cut).joinToString(" "))).size
         } else {
-            start
+            cut
         }
         val shownWords = wordList(shown.text)
         if (shownWords.size <= shownCut) return false
@@ -2968,7 +2994,7 @@ class CaptionPipeline(
             tailID,
             shownWords.drop(shownCut).joinToString(" "),
         ) ?: return false
-        val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(start)
+        val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(cut)
         if (lineSplits.size > MAX_SPLIT_ROUTES) {
             // Only routes whose later line is settled can no longer be written to.
             // A line missing after a screen clear is still written to by its
@@ -2981,7 +3007,7 @@ class CaptionPipeline(
         lineSplitOwners[tailID] = engineID
         if (splitSuccessors.size > 32) splitSuccessors.clear()
         splitSuccessors[line] = tailID
-        if (engineText != null) incomingText[tailID] = engineWords.drop(start).joinToString(" ")
+        if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
         upsert(head)
         noteFinished(head, shown)
         upsert(tail)
@@ -2994,7 +3020,8 @@ class CaptionPipeline(
         lineVoices[tailID] = LineVoice(tailID).also {
             it.windows[cluster] = maxOf(1, voice.suspectWindows)
             it.speaker = cluster
-            it.boundaryWords = engineWords.size - start
+            it.boundaryWords = engineWords.size - cut
+            it.boundaryText = comparableWords(engineWords.drop(cut).joinToString(" "))
         }
         giveVoice(embedding, cluster, tailID)
         statsData.hasOpenLine = stabilizer.hasOpenLine
