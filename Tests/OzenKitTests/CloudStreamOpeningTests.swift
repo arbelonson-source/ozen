@@ -106,15 +106,25 @@ struct CloudStreamOpeningTests {
 
     @Test("a slow send of the settings followed by silence is given up on after one opening time, not one for the send and another for the wait", .timeLimit(.minutes(1)))
     func slowSendThenSilence() async {
-        let socket = ScriptedSocket(sendDelay: .milliseconds(3_000), endsReceiveOnClose: true)
-        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 4, apiKey: { "sm-test" })
+        let clock = HandClock()
+        let socket = ScriptedSocket(sendDelay: .zero, holdsSend: true, endsReceiveOnClose: true)
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 4, openingTimer: clock.timer, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let began = ContinuousClock.now
         let giveUp = deadline { await socket.close() }
-        let heard = await listen(engine, audio)
+        let listening = Task { await listen(engine, audio) }
+        let sending = await waitUntil(within: 30) { await !socket.attemptedTexts.isEmpty && clock.waiting == 1 }
+        clock.advance(bySeconds: 3)
+        await socket.releaseSend()
+        let sendDone = await waitUntil(within: 30) { await socket.sendReturned }
+        clock.advance(bySeconds: 0.9)
+        let stillOpen = await !socket.isClosed
+        clock.advance(bySeconds: 0.1)
+        let heard = await listening.value
         giveUp.cancel()
-        #expect(ContinuousClock.now - began < .milliseconds(5_500))
+        #expect(sending)
+        #expect(sendDone)
+        #expect(stillOpen)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await socket.isClosed)
         #expect(await socket.sentChunks == 0)
@@ -173,15 +183,20 @@ struct CloudStreamOpeningTests {
 
 private actor ScriptedSocket: HomeServerSocket {
     private let sendDelay: Duration
+    private let holdsSend: Bool
     private let endsReceiveOnClose: Bool
+    private var sendHeld: CheckedContinuation<Void, Never>?
+    private var released = false
+    private(set) var sendReturned = false
     private(set) var isClosed = false
     private(set) var attemptedTexts: [String] = []
     private(set) var sentChunks = 0
     private var queue: [String] = []
     private var waiters: [CheckedContinuation<String, Error>] = []
 
-    init(sendDelay: Duration, endsReceiveOnClose: Bool) {
+    init(sendDelay: Duration, holdsSend: Bool = false, endsReceiveOnClose: Bool) {
         self.sendDelay = sendDelay
+        self.holdsSend = holdsSend
         self.endsReceiveOnClose = endsReceiveOnClose
     }
 
@@ -192,8 +207,19 @@ private actor ScriptedSocket: HomeServerSocket {
     func send(text: String) async throws {
         attemptedTexts.append(text)
         if isClosed { throw StreamGone() }
-        try? await Task.sleep(for: sendDelay)
+        if holdsSend, !released {
+            await withCheckedContinuation { sendHeld = $0 }
+        } else {
+            try? await Task.sleep(for: sendDelay)
+        }
+        sendReturned = true
         if isClosed { throw StreamGone() }
+    }
+
+    func releaseSend() {
+        released = true
+        sendHeld?.resume()
+        sendHeld = nil
     }
 
     func send(data: Data) async throws {
@@ -240,4 +266,42 @@ private final class UnopenedDialer: CloudSocketConnecting, @unchecked Sendable {
     init(_ socket: UnopenedSocket) { self.socket = socket }
 
     func open(_ url: URL, headers: [String: String]) async throws -> any HomeServerSocket { socket }
+}
+
+/// A clock the test moves by hand, so an opening time passes without
+/// anyone waiting for it.
+private final class HandClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now = 0.0
+    private var sleepers: [(until: Double, resume: CheckedContinuation<Void, Error>)] = []
+
+    var waiting: Int { lock.withLock { sleepers.count } }
+
+    var timer: CloudStreamEngine<SpeechmaticsSpeech>.OpeningTimer {
+        { [self] seconds in
+            let until = lock.withLock { now } + seconds
+            return { [self] in try await wait(until: until) }
+        }
+    }
+
+    private func wait(until: Double) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let due = lock.withLock { () -> Bool in
+                if now >= until { return true }
+                sleepers.append((until, continuation))
+                return false
+            }
+            if due { continuation.resume() }
+        }
+    }
+
+    func advance(bySeconds seconds: Double) {
+        let due = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
+            now += seconds
+            let ready = sleepers.filter { $0.until <= now + 1e-9 }.map(\.resume)
+            sleepers.removeAll { $0.until <= now + 1e-9 }
+            return ready
+        }
+        due.forEach { $0.resume() }
+    }
 }

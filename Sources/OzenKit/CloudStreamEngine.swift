@@ -25,6 +25,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private let pongSeconds: Double
     private let approvalSeconds: Double
     private let handshakeSeconds: Double
+    private let openingTimer: OpeningTimer
     private var vocabulary: [String] = []
     /// The key the last check approved, trusted for `approvalSeconds`
     /// after the check or the last reply, as `CloudSpeechEngine` trusts
@@ -35,6 +36,16 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
 
+    /// Starts the opening's one clock now and returns the wait for its end.
+    public typealias OpeningTimer = @Sendable (_ seconds: Double) -> @Sendable () async throws -> Void
+
+    public static var realOpeningTimer: OpeningTimer {
+        { seconds in
+            let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+            return { try await Task.sleep(until: deadline, clock: .continuous) }
+        }
+    }
+
     public init(
         http: any CloudHTTP = URLSessionCloudHTTP(),
         connector: any CloudSocketConnecting,
@@ -42,6 +53,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         pongSeconds: Double = 8,
         approvalSeconds: Double = CloudSpeechEngine.defaultApprovalSeconds,
         handshakeSeconds: Double = 10,
+        openingTimer: @escaping OpeningTimer = CloudStreamEngine.realOpeningTimer,
         apiKey: @escaping @Sendable () -> String?
     ) {
         self.http = http
@@ -50,6 +62,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         self.pongSeconds = pongSeconds
         self.approvalSeconds = approvalSeconds
         self.handshakeSeconds = handshakeSeconds
+        self.openingTimer = openingTimer
         self.apiKey = apiKey
     }
 
@@ -135,10 +148,10 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         // on screen to say why. The state is this run's own, so a frame
         // from an earlier stream's connection cannot end the watch.
         let opening = RunOpening(settingsPending: !settings.isEmpty, startPending: Service.waitsForStart)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(handshakeSeconds))
+        let untilDeadline = openingTimer(handshakeSeconds)
         let openingWatch = Task {
             guard !opening.isOpen else { return }
-            try await Task.sleep(until: deadline, clock: .continuous)
+            try await untilDeadline()
             if !opening.isOpen { await socket.close() }
         }
         defer { openingWatch.cancel() }
