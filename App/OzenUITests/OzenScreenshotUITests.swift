@@ -582,7 +582,7 @@ final class OzenScreenshotUITests: XCTestCase {
     /// after each change, as on the 5.4-inch outer screen.
     func testCaptionScreenKeepsItsLinesWhenTheScreenChangesShape() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "english"]
+        app.launchArguments = ["-uiTestScreenshots", "galleryDark"]
         app.launch()
         let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 10), "fold: the first line never appeared")
