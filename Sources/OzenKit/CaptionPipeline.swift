@@ -2234,11 +2234,19 @@ public final class CaptionPipeline {
                     }
                     if joined.count > spokenJoined.count { break }
                 }
-                var cut = min(cleared.count, comparable.count)
+                let upper = min(comparable.count, cleared.count + 2)
+                let lower = min(max(0, cleared.count - 2), upper)
+                var cut = min(cleared.count, upper)
                 var cost = edits[cleared.count][cut]
-                for candidate in max(0, cleared.count - 2)...min(comparable.count, cleared.count + 2) {
+                for candidate in lower...upper {
                     let candidateCost = edits[cleared.count][candidate]
-                    if candidateCost < cost || (candidateCost == cost && abs(candidate - cleared.count) < abs(cut - cleared.count)) {
+                    let leavesWords = candidate < comparable.count
+                    let cutLeavesWords = cut < comparable.count
+                    let better = candidateCost < cost
+                        || (candidateCost == cost && leavesWords && !cutLeavesWords)
+                        || (candidateCost == cost && leavesWords == cutLeavesWords
+                            && abs(candidate - cleared.count) < abs(cut - cleared.count))
+                    if better {
                         cost = candidateCost
                         cut = candidate
                     }
@@ -2601,7 +2609,7 @@ public final class CaptionPipeline {
             return true
         }
         let engineID = splitRouteOwner[line] ?? line
-        guard clearedUtterances[engineID] == nil, let before = stabilizer.segment(id: line) else { return false }
+        guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
         let engineText = incomingText[line]
         let engineWords = (engineText ?? before.text).split(whereSeparator: \.isWhitespace).map(String.init)
         guard engineWords.count > startWords else { return false }

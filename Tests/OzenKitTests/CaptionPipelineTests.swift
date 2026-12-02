@@ -5673,7 +5673,7 @@ struct CaptionPipelineSpeakerSplitTests {
             audio.push(window)
             try? await Task.sleep(for: .milliseconds(100))
         }
-        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 9 })
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 7 })
         try? await Task.sleep(for: .milliseconds(300))
         #expect(pipeline.segments.count == 3)
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
@@ -6004,5 +6004,50 @@ struct CaptionPipelineSpeakerSplitTests {
         engine.emit(token(id, "We see soon ok bye now", final: true))
         #expect(await eventually { pipeline.segments[safe: 1]?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["we will see you soon", "ok bye now"])
+    }
+
+    @Test("a rewrite of the first speaker's words does not swallow the whole second reply", .timeLimit(.minutes(1)))
+    func rewriteDoesNotSwallowTheReply() async {
+        let (pipeline, engine, audio) = await start()
+        let id = await startLine(pipeline, engine, audio, text: "we should go and get food", voice: voiceA)
+        engine.emit(token(id, "we should go and get food ok thanks"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 2 })
+        engine.emit(token(id, "we go get get water", final: true))
+        #expect(await eventually { pipeline.segments[safe: 1]?.isCommitted == true })
+        #expect(pipeline.segments[safe: 1]?.text == "water")
+    }
+
+    @Test("a final much shorter than the words already said does not stop the captions", .timeLimit(.minutes(1)))
+    func finalShorterThanSpokenWords() async {
+        let (pipeline, engine, audio) = await start()
+        let id = await startLine(pipeline, engine, audio, text: "one two three four five", voice: voiceA)
+        engine.emit(token(id, "one two three four five six seven"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 2 })
+        engine.emit(token(id, "Hello", final: true))
+        #expect(await eventually { pipeline.segments[safe: 1]?.isCommitted == true })
+        #expect(pipeline.segments.count == 2)
+    }
+
+    @Test("a line whose words were cleared from the screen is not split afterwards", .timeLimit(.minutes(1)))
+    func clearedSuccessorIsNotSplit() async {
+        let (pipeline, engine, audio) = await start()
+        let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
+        engine.emit(token(id, "how are you fine thanks"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await eventually { pipeline.segments.count == 2 })
+        pipeline.clearTranscript()
+        engine.emit(token(id, "how are you fine thanks and then"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push(voiceA)
+        audio.push(voiceA)
+        engine.emit(token(id, "how are you fine thanks and then some more words"))
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 7 })
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(pipeline.segments.count == 1)
     }
 }

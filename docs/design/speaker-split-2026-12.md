@@ -37,3 +37,8 @@ Problem: one line (one engine utterance) can hold two people ("how are you / fin
 - `split` forgets a provisional commit of the cut line, so a late update under that id cannot reopen the first part.
 - A window embedded after its line was split (the embed runs off the main thread) is dropped: it could only relabel the first part. Remember old line -> new line for a short while (`splitSuccessors`, cleared with the routes).
 - The fallback of the route matcher (rewrite too different to match): first try the words joined (spoken "can not", engine "Cannot go" cuts after "Cannot"); then pick, within 2 words either side of N, the cut with the fewest edits against the spoken words, ties going to the cut nearest N (a word the engine dropped from the first part no longer takes the second person's first word).
+
+## Review fixes (round 3)
+- The matcher fallback never indexes out of range: its search window is clamped to the revised text (a revision shorter than the spoken words, e.g. one word after five spoken, used to trap).
+- On a tie in the fallback, a cut that leaves words for the second person wins over one that consumes every revised word (spoken "we should go and get food", engine "we go get get water": the reply shows "water", not nothing). A cut that consumes everything is only taken when it costs strictly fewer edits.
+- A line is not split when the line itself has cleared words (a split successor stores them under its own id, the engine id is not enough). Not reproduced as a wrong split on the iPhone (clearing resets the voice tracking), kept as a guard.
