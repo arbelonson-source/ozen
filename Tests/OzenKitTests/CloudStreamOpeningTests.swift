@@ -101,6 +101,137 @@ struct CloudStreamOpeningTests {
         #expect(await socket.sentChunks == 0)
         microphone.finish()
     }
+
+    private let started = #"{"message":"RecognitionStarted","id":"x"}"#
+
+    @Test("a slow send of the settings followed by silence is given up on after one opening time, not one for the send and another for the wait", .timeLimit(.minutes(1)))
+    func slowSendThenSilence() async {
+        let socket = ScriptedSocket(sendDelay: .milliseconds(1_800), endsReceiveOnClose: true)
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 2, apiKey: { "sm-test" })
+        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
+        speech(microphone, seconds: 1)
+        let began = ContinuousClock.now
+        let giveUp = deadline { await socket.close() }
+        let heard = await listen(engine, audio)
+        giveUp.cancel()
+        #expect(ContinuousClock.now - began < .milliseconds(3_000))
+        #expect(heard.error as? CloudSpeechError == .offline)
+        #expect(await socket.isClosed)
+        #expect(await socket.sentChunks == 0)
+        microphone.finish()
+    }
+
+    @Test("a start heard before the opening time ends still releases the audio, and the connection is left open past that time", .timeLimit(.minutes(1)))
+    func startHeardInTime() async {
+        let socket = ScriptedSocket(sendDelay: .milliseconds(300), endsReceiveOnClose: true)
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 1, apiKey: { "sm-test" })
+        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
+        speech(microphone, seconds: 1)
+        let giveUp = deadline { await socket.close() }
+        let listening = Task { await listen(engine, audio) }
+        try? await Task.sleep(for: .milliseconds(500))
+        await socket.deliver(started)
+        let sent = await waitUntil(within: 5) { await socket.sentChunks > 0 }
+        try? await Task.sleep(for: .milliseconds(1_200))
+        let closedEarly = await socket.isClosed
+        giveUp.cancel()
+        listening.cancel()
+        _ = await listening.value
+        microphone.finish()
+        #expect(sent)
+        #expect(!closedEarly)
+    }
+
+    @Test("a start that a stopped earlier stream's connection delivers late does not release the next stream's opening watch", .timeLimit(.minutes(1)))
+    func staleStartFromStoppedStream() async {
+        let old = ScriptedSocket(sendDelay: .zero, endsReceiveOnClose: false)
+        let next = ScriptedSocket(sendDelay: .zero, endsReceiveOnClose: true)
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([old, next]), handshakeSeconds: 1, apiKey: { "sm-test" })
+        let (firstAudio, firstMicrophone) = AsyncStream<[Float]>.makeStream()
+        let first = Task { await listen(engine, firstAudio) }
+        let opened = await waitUntil(within: 5) { await !old.attemptedTexts.isEmpty }
+        first.cancel()
+        _ = await first.value
+        let (audio, microphone) = AsyncStream<[Float]>.makeStream()
+        speech(microphone, seconds: 1)
+        let began = ContinuousClock.now
+        let giveUp = deadline { await next.close() }
+        let second = Task { await listen(engine, audio) }
+        let reopened = await waitUntil(within: 5) { await !next.attemptedTexts.isEmpty }
+        await old.deliver(started)
+        let heard = await second.value
+        giveUp.cancel()
+        #expect(opened)
+        #expect(reopened)
+        #expect(ContinuousClock.now - began < .seconds(5))
+        #expect(heard.error as? CloudSpeechError == .offline)
+        #expect(await next.isClosed)
+        microphone.finish()
+        firstMicrophone.finish()
+    }
+}
+
+private actor ScriptedSocket: HomeServerSocket {
+    private let sendDelay: Duration
+    private let endsReceiveOnClose: Bool
+    private(set) var isClosed = false
+    private(set) var attemptedTexts: [String] = []
+    private(set) var sentChunks = 0
+    private var queue: [String] = []
+    private var waiters: [CheckedContinuation<String, Error>] = []
+
+    init(sendDelay: Duration, endsReceiveOnClose: Bool) {
+        self.sendDelay = sendDelay
+        self.endsReceiveOnClose = endsReceiveOnClose
+    }
+
+    func deliver(_ frame: String) {
+        if waiters.isEmpty { queue.append(frame) } else { waiters.removeFirst().resume(returning: frame) }
+    }
+
+    func send(text: String) async throws {
+        attemptedTexts.append(text)
+        if isClosed { throw StreamGone() }
+        try? await Task.sleep(for: sendDelay)
+        if isClosed { throw StreamGone() }
+    }
+
+    func send(data: Data) async throws {
+        if isClosed { throw StreamGone() }
+        sentChunks += 1
+    }
+
+    func receive() async throws -> String {
+        if !queue.isEmpty { return queue.removeFirst() }
+        if isClosed && endsReceiveOnClose { throw StreamGone() }
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
+    }
+
+    func ping() async throws {
+        if isClosed { throw StreamGone() }
+    }
+
+    func close() async {
+        isClosed = true
+        guard endsReceiveOnClose else { return }
+        let pending = waiters
+        waiters = []
+        pending.forEach { $0.resume(throwing: StreamGone()) }
+    }
+}
+
+private final class ScriptedDialer: CloudSocketConnecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sockets: [ScriptedSocket]
+
+    init(_ sockets: [ScriptedSocket]) { self.sockets = sockets }
+
+    func open(_ url: URL, headers: [String: String]) async throws -> any HomeServerSocket {
+        try lock.withLock {
+            guard !sockets.isEmpty else { throw StreamGone() }
+            return sockets.removeFirst()
+        }
+    }
 }
 
 private final class UnopenedDialer: CloudSocketConnecting, @unchecked Sendable {

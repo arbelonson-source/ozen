@@ -171,9 +171,12 @@ class CloudStreamEngine(
             pingSentAt = null
         }
         val settings = service.config(languageCode, currentVocabulary())
+        // One time for the whole opening: the settings going out and the
+        // service's reply that it has started share it.
+        val openingEnds = timeSource.markNow() + handshakeSeconds.seconds
         if (settings.isNotEmpty()) {
             val sent = try {
-                withTimeoutOrNull(handshakeSeconds.seconds) {
+                withTimeoutOrNull(timeLeft(openingEnds)) {
                     socket.send(settings)
                     true
                 }
@@ -249,7 +252,7 @@ class CloudStreamEngine(
         // receive, which reports no internet.
         val startWatch = workers.launch {
             if (service.waitsForStart) {
-                delay(handshakeSeconds.seconds)
+                delay(timeLeft(openingEnds))
                 if (!started.isCompleted) withContext(NonCancellable) { socket.close() }
             }
         }
@@ -266,6 +269,8 @@ class CloudStreamEngine(
             startWatch.cancel()
         }
     }
+
+    private fun timeLeft(end: TimeMark): Duration = (-end.elapsedNow()).coerceAtLeast(Duration.ZERO)
 
     private suspend fun receive(
         socket: HomeServerSocket,
