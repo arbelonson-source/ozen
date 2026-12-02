@@ -415,4 +415,16 @@ class EmbeddingClustererTest {
         assertNotEquals(before, voices.map(clusterer::displayName))
         assertEquals(listOf(before[0], "Dana"), before.drop(1).take(2))
     }
+
+    @Test
+    fun `the clusterer says directly whether a window opened a voice`() {
+        val clusterer = EmbeddingClusterer()
+        clusterer.assign(oneHot(0, 4))
+        assertTrue(clusterer.lastWindowOpened)
+        clusterer.assign(oneHot(0, 4))
+        assertFalse(clusterer.lastWindowOpened)
+        clusterer.assign(oneHot(1, 4))
+        assertTrue(clusterer.lastWindowOpened)
+        assertFalse(clusterer.lastWindowOpenedByPair)
+    }
 }
