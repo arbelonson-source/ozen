@@ -249,6 +249,17 @@ extension CaptionLayout {
     /// ones are in the saved conversations.
     public static let onScreenLineLimit = 300
 
+    /// Up to this many lines the caption screen builds every line at once.
+    /// A lazy list left the last lines unbuilt after the jump to the end
+    /// when each line ran taller than the screen (largest text on an
+    /// iPhone SE with a warning up): a blank screen between the warning
+    /// and the bar.
+    public static let wholeTranscriptLineLimit = 40
+
+    public static func drawsEveryLineAtOnce(lineCount: Int) -> Bool {
+        lineCount <= wholeTranscriptLineLimit
+    }
+
     /// Where the lines drawn on the caption screen start.
     public static func firstOnScreenIndex(lineCount: Int) -> Int {
         max(0, lineCount - onScreenLineLimit)

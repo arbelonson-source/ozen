@@ -62,6 +62,8 @@ enum ScreenshotFixtures {
         /// Ozen in Arabic, the other right-to-left language, whose words
         /// and digits differ from Hebrew's.
         case arabic
+        /// Hebrew with sixty finished lines: more than a short transcript.
+        case hebrewLongTranscript
     }
 
     @MainActor
@@ -139,6 +141,11 @@ enum ScreenshotFixtures {
                 averageSeconds: 2.4,
                 supported: ["openai_whisper-small", "openai_whisper-large-v3-v20240930_626MB"]
             )
+        case .hebrewLongTranscript:
+            viewModel.setAppLanguage(.hebrew)
+            for number in 1...60 {
+                viewModel.pipeline.addLineForScreenshots("Line number \(number) of a long talk")
+            }
         case .hebrewLargeText:
             viewModel.setAppLanguage(.hebrew)
             viewModel.display.fontSize = 50

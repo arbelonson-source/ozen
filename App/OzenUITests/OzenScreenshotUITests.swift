@@ -303,7 +303,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "word fixes: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "word fixes: settings never appeared")
         let row = scrollDownUntilVisible(app, identifier: "vocabularyRow")
         XCTAssertTrue(row.exists, "word fixes: the names and words row never appeared")
@@ -545,7 +545,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         app.launch()
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the caption screen never came back")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
         openSettingsRow(app, rowIdentifier: "soundAlertsRow", screenIdentifier: "soundAlertsScreen", captureName: "\(prefix)-5-sound-alerts", back: settingsTitle)
         app.terminate()
@@ -587,6 +587,17 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
                 if settings.isHittable { break }
             }
+            // Hittable while still sliding up: the buttons then ran 4
+            // points past the screen's bottom edge (iPhone, run
+            // 46760245312). Measured once the bar rests.
+            var barFrame = settings.frame
+            for _ in 0..<20 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
+                let now = settings.frame
+                if now == barFrame, now.maxY <= app.windows.firstMatch.frame.maxY + 1 { break }
+                barFrame = now
+            }
             // The app's own screenshot, turned, kept a portrait-shaped slice
             // of the screen (run 37720563770); the device's has all of it.
             capture(XCUIScreen.main.screenshot(), name: "\(size.name)-controls-visible")
@@ -608,13 +619,71 @@ final class OzenScreenshotUITests: XCTestCase {
     /// size: every other screen was checked this way, not the one she
     /// spends her time on.
     func testCaptionScreenAccessibilityText() throws {
+        try checkCaptionScreenAtLargestText(variant: "hebrewDefault", pictures: "caption-screen-accessibility-text")
+    }
+
+    /// The blank stretch came and went from one launch to the next (it
+    /// showed in run 46775284438 and not in 46795746835), so one launch
+    /// proves nothing: the lines have to show on each of eight, and still
+    /// show a few seconds later.
+    func testCaptionScreenShowsItsLinesOnEveryLaunch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "hebrewDefault", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        var blank: [String] = []
+        for launch in 1...8 {
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "launch \(launch): the transcript never appeared")
+            var showing = false
+            for _ in 0..<16 where !showing {
+                showing = captionRowShowing(app)
+                if !showing { Thread.sleep(forTimeInterval: 0.25) }
+            }
+            if showing {
+                Thread.sleep(forTimeInterval: 3)
+                showing = captionRowShowing(app)
+            }
+            if !showing {
+                capture(app, name: "launch-\(launch)-blank")
+                blank.append("\(launch)")
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(blank.isEmpty, "no caption line showed between the warning and the bar on launch \(blank.joined(separator: ", ")) of 8")
+    }
+
+    /// Sixty lines, past what a short transcript draws all at once: the
+    /// same screen has to show the newest ones above the bar.
+    func testCaptionScreenAccessibilityTextLongTranscript() throws {
+        try checkCaptionScreenAtLargestText(variant: "hebrewLongTranscript", pictures: "caption-screen-long-transcript")
+    }
+
+    private func captionRowShowing(_ app: XCUIApplication) -> Bool {
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        guard captions.exists else { return false }
+        let bar = app.descendants(matching: .any)["controlBar"]
+        let top = captions.frame.minY
+        let bottom = bar.exists ? min(bar.frame.minY, app.windows.firstMatch.frame.maxY) : app.windows.firstMatch.frame.maxY
+        let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+        return rows.contains { min($0.maxY, bottom) - max($0.minY, top) >= 20 }
+    }
+
+    private func checkCaptionScreenAtLargestText(variant: String, pictures: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
 
         let transcript = app.descendants(matching: .any)["transcriptScroll"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10), "caption screen: the transcript never appeared")
-        capture(app, name: "caption-screen-accessibility-text")
+        // A person opening the screen sees the captions at once, not a
+        // black stretch under the warning (iPhone SE, run 46775284438 and
+        // the first seconds of a long transcript, run 46789905897).
+        var showing = false
+        for _ in 0..<16 where !showing {
+            showing = captionRowShowing(app)
+            if !showing { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        capture(app, name: pictures)
+        XCTAssertTrue(showing, "\(pictures): no caption line showed between the warning and the bar within 4 s of the screen appearing")
         let reveal = app.descendants(matching: .any)["showControlsButton"]
         if reveal.exists { reveal.tap() }
         let settings = app.descendants(matching: .any)["settingsButton"]
@@ -651,7 +720,7 @@ final class OzenScreenshotUITests: XCTestCase {
             if now == last && now.maxY <= screen.maxY + 1 { break }
             last = now
         }
-        capture(app, name: "caption-screen-accessibility-text-controls")
+        capture(app, name: "\(pictures)-controls")
         checkCaptionsShowBetweenWarningAndBar(app, "caption screen")
         for identifier in ["settingsButton", "micPickerButton", "transcriptScroll"] {
             // "transcriptScroll" names the captions inside the scroll view,
@@ -692,6 +761,13 @@ final class OzenScreenshotUITests: XCTestCase {
         // The bar hides after five idle seconds, and on a slow simulator
         // the wait below can outlast them (iPhone Duo, run 46302217696):
         // bring it back and wait again.
+        // The measures count only when the bar was up and where it is now
+        // before and after them: asked as its idle five seconds ran out,
+        // the lines measured were those of the hidden bar's layout against
+        // the shown bar's top (iPhone, run 46760245312).
+        var barTop = CGFloat.zero
+        var captionsTop = CGFloat.zero
+        var rows: [CGRect] = []
         var settled = false
         for _ in 0..<4 where !settled {
             var last = CGRect.null
@@ -704,12 +780,13 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             // The captions scroll back to the newest line after the bar is up.
             Thread.sleep(forTimeInterval: 1.5)
-            settled = settings.isHittable
+            guard settings.isHittable else { continue }
+            barTop = bar.frame.minY
+            captionsTop = captions.frame.minY
+            rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+            settled = settings.isHittable && bar.frame.minY == barTop
         }
         XCTAssertTrue(settled, "\(prefix): the control bar never stayed on screen for the check")
-        let barTop = bar.frame.minY
-        let captionsTop = captions.frame.minY
-        let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
         capture(app, name: "\(prefix)-captions-between-warning-and-bar")
         guard let newest = rows.max(by: { $0.maxY < $1.maxY }) else {
             XCTFail("\(prefix): no caption line on the screen")
@@ -994,7 +1071,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "settings direction: the button to open it never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "settings direction: the screen never appeared")
 
@@ -1078,7 +1155,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "english: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "english: settings never appeared")
         capture(app, name: "english-settings-page1")
         openSettingsRow(app, rowIdentifier: "keywordAlertsRow", screenIdentifier: "keywordAlertsScreen", captureName: "english-keyword-alerts", back: "Settings")
@@ -1116,7 +1193,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "hebrew default: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "hebrew default: settings never appeared")
         capture(app, name: "hebrew-settings-page1")
         for index in 2...10 {
@@ -1134,7 +1211,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "english: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "english: settings never appeared")
 
         openSettingsRow(app, rowIdentifier: "modelManagerRow", screenIdentifier: "modelManagerScreen", captureName: "english-model-manager", back: "Settings")
@@ -1394,7 +1471,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "home server guide: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "home server guide: settings never appeared")
         capture(app, name: "home-server-guide-settings-top")
@@ -1422,7 +1499,7 @@ final class OzenScreenshotUITests: XCTestCase {
             app.launch()
             let settingsButton = app.descendants(matching: .any)["settingsButton"]
             XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(run.name): the settings button never appeared")
-            settingsButton.tap()
+            tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
             XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(run.name): settings never appeared")
             let picker = scrollDownUntilVisible(app, identifier: "cloudServicePicker", maxSwipes: 40)
             if !picker.exists { capture(app, name: "debug-\(run.name)-no-picker") }
@@ -1474,7 +1551,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let settings = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "settings never appeared")
         let field = scrollDownUntilVisible(app, identifier: "cloudKeyField", maxSwipes: 40)
@@ -1582,7 +1659,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "secondary screens: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let settingsScreen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(settingsScreen.waitForExistence(timeout: 10), "secondary screens: settings never appeared")
 
