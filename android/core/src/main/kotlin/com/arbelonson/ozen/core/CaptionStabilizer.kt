@@ -231,6 +231,9 @@ class CaptionStabilizer(
     /** The newest line still being written, without copying the others. */
     val lastOpenLine: TranscriptSegment? get() = stored.lastOrNull { !it.isCommitted }
 
+    /** The newest line the engine can still write to: not finished, nor only guessed finished. */
+    val lastUnsettledLine: TranscriptSegment? get() = stored.lastOrNull { !it.isSettled }
+
     /**
      * Lines committed by the safety net rather than by the engine. That
      * commit is a guess that nothing more is coming; if the engine turns
@@ -379,7 +382,7 @@ class CaptionStabilizer(
      */
     fun split(id: UUID, headText: String, tailID: UUID, tailText: String): Pair<TranscriptSegment, TranscriptSegment>? {
         val index = lastIndexOf(id)
-        if (index < 0 || index != stored.size - 1 || stored[index].isCommitted) return null
+        if (index < 0 || index != stored.size - 1 || stored[index].isSettled) return null
         val line = stored[index]
         val head = line.copy(text = headText, isCommitted = true, isProvisionalCommit = false)
         val tail = line.copy(id = tailID, text = tailText, speakerClusterID = null, isCommitted = false, isProvisionalCommit = false)

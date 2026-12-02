@@ -187,7 +187,7 @@ class HomeServerReplayTest {
     fun `a final that comes long after its speech does not move the replay start forward`() = runTest {
         val rig = rig()
         rig.captions.start(homeSettings())
-        rig.audio.push(FloatArray(1_600))
+        rig.audio.push(FloatArray(1_600) { i -> if (i % 2 == 0) 0.2f else -0.2f })
         assertTrue(eventually { rig.captions.stats.audioSecondsReceived >= 0.05 })
         val id = UUID.randomUUID()
         rig.home.emit(line("hello", id, isFinal = false))
@@ -201,7 +201,7 @@ class HomeServerReplayTest {
 
         val heard = rig.phone.samplesSeen
         val live = heard.indexOfFirst { it == 0.5f }
-        assertEquals(128_000, heard.take(live).count { abs(it) == 0.2f })
+        assertEquals(129_600, heard.take(live).count { abs(it) == 0.2f })
     }
 
     @Test

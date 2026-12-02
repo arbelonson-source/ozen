@@ -197,7 +197,7 @@ class CaptionPipelineSpeakerSplitTest {
         engine.say(question, "are you coming tonight", final = true)
         speak(voiceB, 0.5)
         engine.say(reply, "yes sure")
-        quiet(0.4)
+        quiet(0.3)
         engine.say(reply, "yes sure", final = true)
     }
 
@@ -374,17 +374,19 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
-    fun `the first voice returning before the engine's words came does not cancel the change`() = runTest {
+    fun `the first voice returning before the engine's words came starts the change again`() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default)
         val id = UUID.randomUUID()
 
         engine.say(id, "are you coming tonight")
         audio.window(voiceA)
+        audio.window(voiceA)
         audio.window(voiceB)
         audio.window(voiceB)
         audio.window(voiceA)
         engine.say(id, "are you coming tonight yes I will")
+        audio.window(voiceB)
         audio.window(voiceB)
         engine.say(id, "are you coming tonight yes I will", final = true)
 
@@ -408,5 +410,114 @@ class CaptionPipelineSpeakerSplitTest {
         engine.say(id, "are you still coming tonight", final = true)
 
         assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a final that is the first to carry words past the change still splits the line`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes I will", final = true)
+
+        val lines = pipeline.segments
+        assertEquals(listOf("are you coming tonight", "yes I will"), lines.map { it.text })
+        assertNotEquals(lines[0].speakerClusterID, lines[1].speakerClusterID)
+    }
+
+    @Test
+    fun `new words from the engine alone cut a line whose change was already confirmed`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes I will")
+
+        assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a known second voice heard once splits when the engine ends the line`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val earlier = UUID.randomUUID()
+        val id = UUID.randomUUID()
+
+        engine.say(earlier, "hello there")
+        audio.window(voiceA)
+        engine.say(earlier, "hello there", final = true)
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        engine.say(id, "are you coming tonight yes sure")
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes sure", final = true)
+
+        assertEquals(listOf("hello there", "are you coming tonight", "yes sure"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `another voice, a doubtful window, another voice is not two windows in a row`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            now = { 1_000.0 },
+            embedder = object : SpeakerEmbedding {
+                override val recommendedSimilarityThreshold = 0.75f
+                override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? = when {
+                    samples[0] > 0.4f -> floatArrayOf(1f, 0f, 0f)
+                    samples[0] > 0f -> floatArrayOf(0.6f, 0.6f, 0.53f)
+                    else -> floatArrayOf(0f, 1f, 0f)
+                }
+            },
+        )
+        pipeline.start(AppSettings.default)
+        val earlier = UUID.randomUUID()
+        val id = UUID.randomUUID()
+
+        engine.say(earlier, "hello there")
+        audio.window(-0.5f)
+        engine.say(earlier, "hello there", final = true)
+        engine.say(id, "are you coming tonight")
+        audio.window(0.5f)
+        engine.say(id, "are you coming tonight yes")
+        audio.window(-0.5f)
+        engine.say(id, "are you coming tonight yes sure")
+        audio.push(FloatArray(24_000) { 0.5f }.also { it[0] = 0.25f })
+        delay(200.milliseconds)
+        engine.say(id, "are you coming tonight yes sure please")
+        audio.window(-0.5f)
+        engine.say(id, "are you coming tonight yes sure please", final = true)
+
+        assertEquals(listOf("hello there", "are you coming tonight yes sure please"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a rewrite too different to line up cuts at the fewest edits near the number said`() {
+        assertEquals("go yes", CaptionPipeline.wordsAfterUnmatched("Cannot go yes", listOf("can", "not")))
+        assertEquals("five", CaptionPipeline.wordsAfterUnmatched("uno dos tres four five", listOf("one", "two", "three", "four")))
+        assertEquals("yes yes", CaptionPipeline.wordsAfterUnmatched("y1 x3 x4 yes yes", listOf("x1", "x2", "x3", "x4")))
+    }
+
+    @Test
+    fun `a line the engine only guessed was over can still be split`() {
+        val stabilizer = CaptionStabilizer()
+        val id = UUID.randomUUID()
+        stabilizer.ingest(TranscriptToken(utteranceID = id, text = "are you coming tonight yes", isFinal = false, timestamp = 1_000.0))
+        stabilizer.commitStale(5_000.0)
+        val guessed = stabilizer.line(id)!!
+        assertTrue(guessed.isCommitted && !guessed.isSettled)
+
+        assertNotNull(stabilizer.split(id, "are you coming tonight", UUID.randomUUID(), "yes"))
     }
 }

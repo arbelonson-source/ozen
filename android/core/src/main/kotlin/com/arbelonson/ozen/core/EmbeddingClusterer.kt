@@ -85,6 +85,14 @@ class EmbeddingClusterer(
      */
     var lastWindowDoubtful = false
         private set
+
+    /** Whether the last [assign] opened a new speaker (whatever the number of voices now). */
+    var lastWindowOpened = false
+        private set
+
+    /** Whether it did so because two doubtful windows in a row agreed, not one window matching nobody. */
+    var lastWindowOpenedByPair = false
+        private set
     private var nextID = 0
 
     /**
@@ -116,6 +124,8 @@ class EmbeddingClusterer(
      */
     fun assign(embedding: FloatArray): Int {
         lastWindowDoubtful = false
+        lastWindowOpened = false
+        lastWindowOpenedByPair = false
         val id = match(direction(embedding))
         windowsHeard += 1
         lastHeard[id] = windowsHeard
@@ -150,6 +160,7 @@ class EmbeddingClusterer(
         val best = bestMatch(embedding)
         if (best == null || clusterList[best.first].centroid.size != embedding.size) {
             doubtful = null
+            lastWindowOpened = true
             return openCluster(embedding, name = null)
         }
         val (bestIndex, bestSimilarity) = best
@@ -162,6 +173,7 @@ class EmbeddingClusterer(
         val margin = if (clusterList[bestIndex].name == null) newSpeakerMargin else namedSpeakerMargin
         if (bestSimilarity < similarityThreshold - margin) {
             doubtful = null
+            lastWindowOpened = true
             return openCluster(embedding, name = null)
         }
         // Doubtful. If the window before it was doubtful in the same way, that
@@ -170,6 +182,8 @@ class EmbeddingClusterer(
         if (held != null && held.size == embedding.size && cosineSimilarity(held, embedding) >= similarityThreshold) {
             doubtful = null
             val merged = FloatArray(held.size) { (held[it] + embedding[it]) / 2 }
+            lastWindowOpened = true
+            lastWindowOpenedByPair = true
             return openCluster(merged, name = null, sampleCount = 2)
         }
         // Otherwise it is most likely the nearest voice on a bad window. It
