@@ -111,7 +111,8 @@ struct CloudStreamOpeningTests {
         let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 4, openingTimer: clock.timer, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let giveUp = deadline { await socket.close() }
+        let fallbackFired = Flag()
+        let giveUp = deadline { fallbackFired.set(); await socket.close() }
         let listening = Task { await listen(engine, audio) }
         let sending = await waitUntil(within: 30) { await !socket.attemptedTexts.isEmpty && clock.waiting == 1 }
         clock.advance(bySeconds: 3)
@@ -122,6 +123,7 @@ struct CloudStreamOpeningTests {
         clock.advance(bySeconds: 0.1)
         let heard = await listening.value
         giveUp.cancel()
+        #expect(!fallbackFired.isSet)
         #expect(sending)
         #expect(sendDone)
         #expect(stillOpen)
@@ -290,7 +292,7 @@ private final class UnopenedDialer: CloudSocketConnecting, @unchecked Sendable {
 private final class HandClock: @unchecked Sendable {
     private let lock = NSLock()
     private var now = 0.0
-    private var sleepers: [(until: Double, resume: CheckedContinuation<Void, Error>)] = []
+    private var sleepers: [(id: UUID, until: Double, resume: CheckedContinuation<Void, Error>)] = []
 
     var waiting: Int { lock.withLock { sleepers.count } }
 
@@ -302,13 +304,28 @@ private final class HandClock: @unchecked Sendable {
     }
 
     private func wait(until: Double) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let due = lock.withLock { () -> Bool in
-                if now >= until { return true }
-                sleepers.append((until, continuation))
-                return false
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                enum Outcome { case due, cancelled, parked }
+                let outcome = lock.withLock { () -> Outcome in
+                    if Task.isCancelled { return .cancelled }
+                    if now >= until { return .due }
+                    sleepers.append((id, until, continuation))
+                    return .parked
+                }
+                switch outcome {
+                case .due: continuation.resume()
+                case .cancelled: continuation.resume(throwing: CancellationError())
+                case .parked: break
+                }
             }
-            if due { continuation.resume() }
+        } onCancel: {
+            let gone = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return nil }
+                return sleepers.remove(at: index).resume
+            }
+            gone?.resume(throwing: CancellationError())
         }
     }
 
@@ -321,4 +338,11 @@ private final class HandClock: @unchecked Sendable {
         }
         due.forEach { $0.resume() }
     }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
