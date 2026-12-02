@@ -39,11 +39,28 @@ internal fun WholeWordsText(text: String, style: TextStyle, color: Color, modifi
 
 internal fun TextLayoutResult.breaksAWord(): Boolean {
     val text = layoutInput.text.text
-    return (0 until lineCount - 1).any { line ->
-        val end = getLineEnd(line)
-        end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace() && text[end - 1] !in WORD_JOINS
-    }
+    return (0 until lineCount - 1).any { line -> splitsAWord(text, getLineEnd(line)) }
 }
+
+internal fun splitsAWord(text: String, end: Int): Boolean =
+    end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace() && text[end - 1] !in WORD_JOINS &&
+        !wrapsBetweenCharacters(text, end)
+
+private fun wrapsBetweenCharacters(text: String, end: Int): Boolean {
+    val before = Character.UnicodeScript.of(text.codePointBefore(end))
+    val after = Character.UnicodeScript.of(text.codePointAt(end))
+    return before in UNSPACED_SCRIPTS || after in UNSPACED_SCRIPTS
+}
+
+private val UNSPACED_SCRIPTS = setOf(
+    Character.UnicodeScript.HAN,
+    Character.UnicodeScript.HIRAGANA,
+    Character.UnicodeScript.KATAKANA,
+    Character.UnicodeScript.THAI,
+    Character.UnicodeScript.LAO,
+    Character.UnicodeScript.KHMER,
+    Character.UnicodeScript.MYANMAR,
+)
 
 private const val WORD_JOINS = "-‐־/"
 

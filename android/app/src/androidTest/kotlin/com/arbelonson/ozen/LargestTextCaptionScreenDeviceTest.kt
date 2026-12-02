@@ -34,6 +34,7 @@ import org.junit.runner.RunWith
  * display size on a small phone (720 x 1280 at 360 dpi, 320 dp wide): turned
  * sideways or in half a split screen, a line of captions still shows beside
  * the buttons, and no word of a warning or of the pause button breaks in two.
+ * Chinese, which wraps between any two characters, keeps its normal size.
  */
 @RunWith(AndroidJUnit4::class)
 class LargestTextCaptionScreenDeviceTest {
@@ -183,5 +184,35 @@ class LargestTextCaptionScreenDeviceTest {
             assertNoWordBreaksIn(language, listOf(smoke, pause, battery))
             compose.runOnUiThread { CaptionState.clear() }
         }
+    }
+
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult? {
+        val layouts = ArrayList<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        return layouts.firstOrNull()
+    }
+
+    @Test
+    fun longChineseWarningsAndThePauseButtonKeepTheirSizeAtTheLargestText() {
+        atTheLargestText("720x1280", language = AppLanguage.ChineseSimplified)
+        showCaptions()
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+            CaptionState.battery(BatteryWarning.Critical(9))
+        }
+        compose.waitForIdle()
+        val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("9"))
+        val detail = tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
+        val pause = tr("השהיית כתוביות", "Pause captions")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(detail), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val expected = mapOf(title to 16f, detail to 14f, pause to 16f)
+        var wrapped = false
+        for ((text, size) in expected) {
+            val layout = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().firstNotNullOfOrNull(::layoutOf)
+            assertTrue("no text layout for \"$text\"", layout != null)
+            wrapped = wrapped || layout!!.lineCount > 1
+            assertTrue("\"$text\" shrank to ${layout!!.layoutInput.style.fontSize} for no reason", layout.layoutInput.style.fontSize.value == size)
+        }
+        assertTrue("no Chinese text wrapped, so the test proves nothing", wrapped)
     }
 }
