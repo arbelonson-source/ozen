@@ -66,12 +66,7 @@ struct AVAudioInputManagerResetTests {
     func neverBackLosesCapture() async throws {
         let activations = Activations(failingFrom: 2)
         let manager = try await preparedManager(activations)
-        guard (try? manager.startCapture()) != nil else {
-            // No microphone on this machine (a runner without audio
-            // hardware): only a real iPhone or a simulator with one can
-            // hold a capture open.
-            return
-        }
+        try manager.openCaptureWithoutEngine()
         var lost = 0
         manager.onCaptureLost = { lost += 1 }
 
