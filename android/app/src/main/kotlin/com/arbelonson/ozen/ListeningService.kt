@@ -55,6 +55,14 @@ class ListeningService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REPOST) {
+            if (!running || finished) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            putBack()
+            return START_STICKY
+        }
         running = true
         finished = false
         if (intent?.action == ACTION_PAUSE) {
@@ -224,6 +232,14 @@ class ListeningService : Service() {
         }
     }
 
+    /** Android 14 lets her swipe the notification away; the service is still listening, so it goes back up. */
+    private fun putBack() {
+        val public = onLockScreen()
+        val content = content()
+        manager.notify(NOTIFICATION_ID, notice(content, public))
+        drawn(content, public)
+    }
+
     private fun refreshAfter(seconds: Double) {
         if (flush != null) return
         flush = scope.launch {
@@ -242,6 +258,7 @@ class ListeningService : Service() {
     companion object {
         const val CHANNEL_ID = "listening"
         private const val NOTIFICATION_ID = 1
+        internal const val ACTION_REPOST = "com.arbelonson.ozen.REPOST"
         internal const val ACTION_PAUSE = "com.arbelonson.ozen.PAUSE"
         internal const val ACTION_PHONE_SOUND = "com.arbelonson.ozen.PHONE_SOUND"
         internal const val ACTION_SOUNDS_ONLY = "com.arbelonson.ozen.SOUNDS_ONLY"
@@ -297,6 +314,9 @@ class ListeningService : Service() {
             val stop: PendingIntent = PendingIntent.getService(
                 context, 1, Intent(context, ListeningService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE,
             )
+            val dismissed: PendingIntent = PendingIntent.getService(
+                context, 2, Intent(context, ListeningService::class.java).setAction(ACTION_REPOST), PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         /** The listening notification showing [content], its lines only when [public] (captions on the lock screen). */
@@ -305,6 +325,7 @@ class ListeningService : Service() {
                 .setSmallIcon(R.drawable.ic_listening)
                 .setContentTitle(content.status)
                 .setContentIntent(taps.open)
+                .setDeleteIntent(taps.dismissed)
                 .addAction(Notification.Action.Builder(null, tr("עצירה", "Stop"), taps.stop).build())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
