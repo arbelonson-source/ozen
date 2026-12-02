@@ -628,6 +628,16 @@ final class OzenScreenshotUITests: XCTestCase {
         try checkCaptionScreenAtLargestText(variant: "hebrewLongTranscript", pictures: "caption-screen-long-transcript")
     }
 
+    private func captionRowShowing(_ app: XCUIApplication) -> Bool {
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        guard captions.exists else { return false }
+        let bar = app.descendants(matching: .any)["controlBar"]
+        let top = captions.frame.minY
+        let bottom = bar.exists ? min(bar.frame.minY, app.windows.firstMatch.frame.maxY) : app.windows.firstMatch.frame.maxY
+        let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+        return rows.contains { min($0.maxY, bottom) - max($0.minY, top) >= 20 }
+    }
+
     private func checkCaptionScreenAtLargestText(variant: String, pictures: String) throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -635,7 +645,16 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let transcript = app.descendants(matching: .any)["transcriptScroll"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10), "caption screen: the transcript never appeared")
+        // A person opening the screen sees the captions at once, not a
+        // black stretch under the warning (iPhone SE, run 46775284438 and
+        // the first seconds of a long transcript, run 46789905897).
+        var showing = false
+        for _ in 0..<16 where !showing {
+            showing = captionRowShowing(app)
+            if !showing { Thread.sleep(forTimeInterval: 0.25) }
+        }
         capture(app, name: pictures)
+        XCTAssertTrue(showing, "\(pictures): no caption line showed between the warning and the bar within 4 s of the screen appearing")
         let reveal = app.descendants(matching: .any)["showControlsButton"]
         if reveal.exists { reveal.tap() }
         let settings = app.descendants(matching: .any)["settingsButton"]
