@@ -219,4 +219,24 @@ class HomeServerReplayTest {
         assertTrue(rig.phone.samplesSeen.isEmpty())
         assertEquals(PipelinePhase.Idle, rig.captions.phase)
     }
+
+    @Test
+    fun `a final that finishes a line whose split waits for words does not bring the replayed words back`() = runTest {
+        val rig = takenOverAfter("good morning")
+        val id = UUID.randomUUID()
+        suspend fun window(sign: Float) {
+            rig.audio.push(FloatArray(24_000) { i -> if (i % 2 == 0) sign * 0.2f else -sign * 0.2f })
+            delay(200)
+        }
+
+        rig.phone.emit(line("good morning how are", id, isFinal = false))
+        assertTrue(eventually { rig.captions.segments.size == 2 })
+        window(1f)
+        window(-1f)
+        window(-1f)
+        rig.phone.emit(line("good morning how are fine thanks", id))
+        assertTrue(eventually { rig.captions.segments.size == 3 })
+
+        assertEquals(listOf("good morning", "how are", "fine thanks"), rig.lines())
+    }
 }

@@ -2554,22 +2554,23 @@ class CaptionPipeline(
 
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
-        if (incoming.isFinal) {
-            // A final can be the first to carry words past a confirmed
-            // change of speaker: show them once as an update, so the line is
-            // cut there, before the final is handled as usual.
-            val line = lineSplits[incoming.utteranceID]?.target ?: incoming.utteranceID
-            if (lineVoices[line]?.confirmedCluster != null) {
-                // Twice: a line shows new words once two updates agree on them.
-                repeat(2) { handleTokenInner(incoming.copy(isFinal = false, startsNewSpeakerTurn = false)) }
-            }
-            splitOnEndOfLine(incoming.utteranceID)
-        }
         statsData.tokensReceived += 1
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
         var cleaned = trimmingReplayedWords(incoming, HebrewText.removingDirectionMarks(incoming.text)) ?: return
+        if (incoming.isFinal) {
+            // A final can be the first to carry words past a confirmed
+            // change of speaker: show them once as an update, so the line is
+            // cut there, before the final is handled as usual. The update carries
+            // the text with replayed words already removed, as the final does.
+            val line = lineSplits[incoming.utteranceID]?.target ?: incoming.utteranceID
+            if (lineVoices[line]?.confirmedCluster != null) {
+                // Twice: a line shows new words once two updates agree on them.
+                repeat(2) { handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false)) }
+            }
+            splitOnEndOfLine(incoming.utteranceID)
+        }
         if (replayDedupe.isEmpty()) {
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
