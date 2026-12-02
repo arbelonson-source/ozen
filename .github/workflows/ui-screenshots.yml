@@ -131,11 +131,12 @@ jobs:
           mkdir -p /tmp/ozen-screenshots
           ONLY=""
           if [ -n "$ONLY_TEST" ]; then
-            if ! printf '%s' "$ONLY_TEST" | grep -qE '^test[A-Za-z0-9_]+$'; then
+            if ! printf '%s' "$ONLY_TEST" | grep -qE '^test[A-Za-z0-9_ ]+$'; then
               echo "Not a test name: $ONLY_TEST" >&2
               exit 1
             fi
-            ONLY="-only-testing:OzenUITests/OzenScreenshotUITests/$ONLY_TEST"
+            ONLY=""
+            for T in $ONLY_TEST; do ONLY="$ONLY -only-testing:OzenUITests/OzenScreenshotUITests/$T"; done
           fi
           xcodebuild test \
             -project Ozen.xcodeproj \
