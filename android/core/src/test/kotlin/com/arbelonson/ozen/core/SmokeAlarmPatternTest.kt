@@ -208,6 +208,20 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `a low tone that is still sounding when a later tone closes still breaks the pause`() {
+        val beep = joined(tone(3_125.0, 0.5), quiet(0.5))
+        val before = joined(beep, beep, beep, quiet(1.0), beep, beep, beep)
+        val length = (10.0 * rate).toInt()
+        val sound = FloatArray(length) { if (it < before.size) before[it] else 0f }
+        for ((hertz, from, to) in listOf(Triple(500.0, 6.8, 10.0), Triple(6_000.0, 7.8, 8.0))) {
+            val extra = tone(hertz, to - from)
+            val offset = (from * rate).toInt()
+            for (i in extra.indices) sound[offset + i] += extra[i]
+        }
+        assertEquals(emptyList(), heardAt(sound))
+    }
+
+    @Test
     fun `an alarm at the quick and slow ends of the standard's timing is heard`() {
         assertTrue(heardAt(repeated(6, beeps(3, on = 0.45, off = 0.45, pause = 1.35))).isNotEmpty(), "quick")
         assertTrue(heardAt(repeated(6, beeps(3, on = 0.55, off = 0.55, pause = 1.65))).isNotEmpty(), "slow")

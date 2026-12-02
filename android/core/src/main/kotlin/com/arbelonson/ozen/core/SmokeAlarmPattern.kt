@@ -184,7 +184,7 @@ class SmokeAlarmPattern {
             if (b.start - a.start !in SPACING_SECONDS || c.start - b.start !in SPACING_SECONDS) continue
             if (b.start - a.end !in GAP_SECONDS || c.start - b.end !in GAP_SECONDS) continue
             if (!samePitch(a.bin, b.bin, c.bin)) continue
-            val after = if (k + 3 < sounds.size) sounds[k + 3].start else soundingSince(now)
+            val after = if (k + 3 < sounds.size) minOf(sounds[k + 3].start, soundingSince(now)) else soundingSince(now)
             if (after - c.start < PAUSE_SECONDS) continue
             if (previous != null && a.start - previous.start in CYCLE_SECONDS && samePitch(previous.bin, a.bin, a.bin)) {
                 sounds.clear()
