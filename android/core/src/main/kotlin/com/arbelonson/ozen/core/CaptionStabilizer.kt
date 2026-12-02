@@ -372,6 +372,27 @@ class CaptionStabilizer(
     }
 
     /**
+     * Ends the newest line, still open, after [headText] and starts a new
+     * open line [tailID] with [tailText] straight after it: someone else
+     * began talking before the engine ended the utterance. Returns the two
+     * lines, or null when [id] isn't the newest open line.
+     */
+    fun split(id: UUID, headText: String, tailID: UUID, tailText: String): Pair<TranscriptSegment, TranscriptSegment>? {
+        val index = lastIndexOf(id)
+        if (index < 0 || index != stored.size - 1 || stored[index].isCommitted) return null
+        val line = stored[index]
+        val head = line.copy(text = headText, isCommitted = true, isProvisionalCommit = false)
+        val tail = line.copy(id = tailID, text = tailText, speakerClusterID = null, isCommitted = false, isProvisionalCommit = false)
+        stored[index] = head
+        stored.add(tail)
+        provisionalCommits.remove(id)
+        liveAgreements.remove(id)
+        openIndices.remove(index)
+        openIndices.add(index + 1)
+        return head to tail
+    }
+
+    /**
      * Call periodically (e.g. once per incoming audio chunk) with the
      * current stream time. Returns whichever segments just became
      * committed as a result, so a caller can react (stop animating them)

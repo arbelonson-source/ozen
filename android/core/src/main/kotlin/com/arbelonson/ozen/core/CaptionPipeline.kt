@@ -661,6 +661,26 @@ class CaptionPipeline(
     private class RecentSpeechCluster(val id: Int, val at: Double)
 
     /**
+     * What the voice windows said about the line being written: how many
+     * were heard, how many words the line had when the last one ended, and
+     * a different voice waiting for a second window to agree before the
+     * line is split (and the word it began at).
+     */
+    private class LineVoice(val line: UUID, var windows: Int = 0, var wordsHeard: Int = 0) {
+        var lastWindowStart = 0
+        var pending: Int? = null
+        var pendingCount = 0
+        var pendingFromWord = 0
+    }
+
+    private var lineVoice: LineVoice? = null
+
+    /** A line ended after its first [headWords] words: the engine's later words for it go to [tail]. */
+    private class LineSplit(val headWords: Int, val tail: UUID)
+
+    private val lineSplits = HashMap<UUID, LineSplit>()
+
+    /**
      * The speaker of the most recent window that held speech while no line
      * was open. A short reply ("ken", yes) is often over before its
      * caption line exists, so a new line with no speaker yet takes this one
@@ -2350,6 +2370,8 @@ class CaptionPipeline(
         utteranceEmbeddings = HashMap()
         utteranceEmbeddingOrder = ArrayDeque()
         correctedUtterances = HashSet()
+        lineVoice = null
+        lineSplits.clear()
     }
 
     /** A saved speaker was renamed; lines already on screen follow. */
@@ -2562,7 +2584,7 @@ class CaptionPipeline(
         }
         val heardText = cleaned
         cleaned = WordFixes.apply(fixes, cleaned)
-        val token = if (cleaned == incoming.text) {
+        var token = if (cleaned == incoming.text) {
             incoming
         } else {
             TranscriptToken(
@@ -2578,6 +2600,15 @@ class CaptionPipeline(
             )
         }
         statsData.lastTokenAt = now()
+        while (true) {
+            val split = lineSplits[token.utteranceID] ?: break
+            val rest = wordsFrom(token.text, split.headWords)
+            if (rest.isEmpty()) {
+                if (token.isFinal) commitWithoutNewWords(split.tail)
+                return
+            }
+            token = token.copy(utteranceID = split.tail, text = rest)
+        }
         // A brand-new utterance with nothing to show yet isn't worth an
         // (empty) row on screen; wait for text before creating it.
         // Searched from the end, where the line being written is: a phone
@@ -2661,6 +2692,7 @@ class CaptionPipeline(
                 // and asking afterwards gave the voice to whichever line had
                 // started meanwhile, leaving the speaker's own line unnamed.
                 val heardDuring = stabilizer.lastOpenLine?.id
+                val wordsHeard = heardDuring?.let { stabilizer.line(it)?.text }?.let { wordList(it).size } ?: 0
                 // With no line open, the newest line that exists now: lines after
                 // it began after this audio was heard.
                 val lastBefore = stabilizer.lastLine?.id
@@ -2673,6 +2705,8 @@ class CaptionPipeline(
                 if (computed == null || !computed.all { it.isFinite() }) return@collect
                 val clusterCountBefore = clusterer.clusters.size
                 val clusterID = clusterer.assign(computed)
+                val agreedByClusterer = clusterer.clusters.size > clusterCountBefore &&
+                    (clusterer.clusters.firstOrNull { it.id == clusterID }?.sampleCount ?: 0) >= 2
                 if (clusterer.clusters.size > clusterCountBefore) {
                     statsData.speakerClustersOpened += 1
                 }
@@ -2696,7 +2730,7 @@ class CaptionPipeline(
                     }
                     return@collect
                 }
-                giveVoice(computed, clusterID, heardDuring)
+                hearOnOpenLine(computed, clusterID, heardDuring, wordsHeard, agreedByClusterer)
             }
         } catch (_: StopLoop) {
             return
@@ -2725,6 +2759,70 @@ class CaptionPipeline(
             }
         }
         return null
+    }
+
+    private fun wordList(text: String): List<String> = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+
+    private fun wordsFrom(text: String, from: Int): String = wordList(text).drop(from).joinToString(" ")
+
+    /**
+     * A window heard while [line] was being written. The first windows name
+     * the line. A different voice must be heard in two windows in a row
+     * before it counts, so one bad window cannot rename or cut a line; then
+     * the words said before that voice began stay with the first person and
+     * the rest becomes a line of its own. Nothing the first person said is
+     * ever renamed by what came after it.
+     */
+    private fun hearOnOpenLine(embedding: FloatArray, clusterID: Int, line: UUID, wordsHeard: Int, agreedByClusterer: Boolean) {
+        val voice = lineVoice?.takeIf { it.line == line } ?: LineVoice(line).also { lineVoice = it }
+        val boundary = voice.wordsHeard
+        val previousStart = voice.lastWindowStart
+        voice.lastWindowStart = boundary
+        voice.wordsHeard = wordsHeard
+        val established = utteranceClusterAssignments[line]
+        val heardBefore = voice.windows
+        voice.windows += 1
+        if (established == null || heardBefore == 0 || established == clusterID || line in correctedUtterances ||
+            settingsInUse?.engine == TranscriptionEngineKind.Cloud || clearedUtterances[line] != null
+        ) {
+            voice.pending = null
+            voice.pendingCount = 0
+            giveVoice(embedding, clusterID, line)
+            return
+        }
+        if (agreedByClusterer) {
+            // The voice model already needed two windows to open this speaker.
+            voice.pending = clusterID
+            voice.pendingCount = 2
+            voice.pendingFromWord = previousStart
+        } else if (voice.pending == clusterID) {
+            voice.pendingCount += 1
+        } else {
+            voice.pending = clusterID
+            voice.pendingCount = 1
+            voice.pendingFromWord = boundary
+        }
+        if (voice.pendingCount < 2) return
+        val shown = stabilizer.line(line) ?: return
+        val words = wordList(shown.text)
+        val from = voice.pendingFromWord
+        if (from < 1) {
+            voice.pending = null
+            voice.pendingCount = 0
+            giveVoice(embedding, clusterID, line)
+            return
+        }
+        if (words.size <= from) return
+        val tailID = UUID.randomUUID()
+        val (head, tail) = stabilizer.split(line, words.take(from).joinToString(" "), tailID, words.drop(from).joinToString(" ")) ?: return
+        lineSplits[line] = LineSplit(from, tailID)
+        if (lineSplits.size > 32) lineSplits.keys.retainAll(setOf(line))
+        upsert(head)
+        noteFinished(head, shown)
+        upsert(tail)
+        giveVoice(embedding, clusterID, tailID)
+        lineVoice = LineVoice(tailID, windows = voice.pendingCount, wordsHeard = words.size - from)
+        statsData.hasOpenLine = stabilizer.hasOpenLine
     }
 
     private fun giveVoice(embedding: FloatArray, clusterID: Int, line: UUID) {
@@ -4579,6 +4677,7 @@ class CaptionPipeline(
 
         /** Watchdog failures of her pick in a row before the phone's own microphone takes over. */
         const val FALLBACK_AFTER_FAILURES = 2
+        private val WHITESPACE = Regex("\\s+")
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
         private const val SAMPLE_RATE = 16_000.0
         private const val REPLAY_MARGIN_SECONDS = 2.0
