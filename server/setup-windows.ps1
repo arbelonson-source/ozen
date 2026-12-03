@@ -6,6 +6,9 @@ param(
     [switch]$Quiet
 )
 $ErrorActionPreference = 'Stop'
+# Set only by the CI check of this script (.github/workflows/windows-setup.yml): no downloads of Python or the speech libraries, no service start.
+$dryRun = $env:OZEN_SETUP_DRY_RUN -eq '1' -and $env:GITHUB_ACTIONS -eq 'true'
+if ($dryRun) { Write-Output 'DRY RUN: nothing was installed' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Windows.Forms
@@ -93,7 +96,7 @@ if (-not $Quiet) {
 New-Item -Force -ItemType Directory $Dir | Out-Null
 icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
-$python = Join-Path $Dir 'python\python.exe'
+$python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }
 if (-not (Test-Path $python)) {
     $installer = Join-Path $Dir 'python-installer.exe'
     Invoke-WebRequest -UseBasicParsing 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $installer
@@ -106,7 +109,8 @@ $venvPython = Join-Path $Dir 'venv\Scripts\python.exe'
 $ServerPort = 8765
 if (-not (Test-Path $venvPython)) { & $python -m venv (Join-Path $Dir 'venv') }
 & $venvPython -m pip install --quiet --upgrade pip
-& $venvPython -m pip install --quiet -r (Join-Path $here 'requirements.txt') nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
+$packages = if ($dryRun) { @('qrcode>=7,<9', 'cryptography>=42,<51') } else { @('-r', (Join-Path $here 'requirements.txt'), 'nvidia-cublas-cu12', 'nvidia-cudnn-cu12==9.*') }
+& $venvPython -m pip install --quiet @packages
 # A re-run after a setup closed halfway finds the venv already there and
 # skips the space check above, so a full disk shows up only here.
 if ($LASTEXITCODE -ne 0) {
@@ -168,6 +172,7 @@ if (Ask ("Captions from this computer only work while it is awake.`n`n" +
     powercfg /change hibernate-timeout-ac 0 | Out-Null
 }
 
+if (-not $dryRun) {
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/c `"$Dir\run.cmd`""
 # A computer where Windows already refused the start-before-sign-in task
 # refuses it again on every re-run; it keeps its sign-in task, without
@@ -207,6 +212,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
     }
     Tell ("The Ozen server runs whenever $env:USERNAME is signed in to this computer.`n`n" +
         "Windows wouldn't let it start before anyone signs in, so after a restart someone has to sign in (or turn on automatic sign-in) for the phone to get captions from it.") 'Warning'
+}
 }
 
 # Away from home the phone needs an address it can reach from anywhere.
