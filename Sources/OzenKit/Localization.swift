@@ -236,7 +236,9 @@ public enum Localization {
         set { store.value = newValue }
     }
 
-    public static var locale: Locale { language.locale(keepingRegionOf: .current) }
+    @TaskLocal static var localeOverride: Locale?
+
+    public static var locale: Locale { language.locale(keepingRegionOf: localeOverride ?? .current) }
 
     private static let store = LanguageStore()
 }
