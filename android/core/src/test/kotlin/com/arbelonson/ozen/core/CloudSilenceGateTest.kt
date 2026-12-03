@@ -22,7 +22,7 @@ class CloudSilenceGateTest {
     @Test
     fun `a minute of silence sends almost nothing`() {
         val pieces = CloudAudioFrames()
-        val sent = feed(pieces, 60.0, 0.0005f)
+        val sent = feed(pieces, 60.0, 0.0002f)
         assertTrue(samples(sent) < 0.03 * 60 * CloudSpeechEngine.SAMPLE_RATE, "sent ${samples(sent)} samples")
         assertTrue(sent.isNotEmpty())
     }
@@ -55,6 +55,23 @@ class CloudSilenceGateTest {
         feed(pieces, 8.0, 0.0f)
         val second = feed(pieces, 1.0, 0.2f)
         assertEquals(CloudSpeechEngine.SAMPLE_RATE, second.flatMap { it.toList() }.count { it != 0f })
+    }
+
+    @Test
+    fun `quiet speech at the level the phone's own detection still hears opens the gate whole`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        val sent = feed(pieces, 1.0, 0.0012f)
+        assertEquals(CloudSpeechEngine.SAMPLE_RATE, sent.flatMap { it.toList() }.count { it != 0f })
+        assertTrue(0.0012f >= EnergyVoiceDetector().absoluteThreshold)
+    }
+
+    @Test
+    fun `speech a little under the phone's own detection line still opens the gate`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        val sent = feed(pieces, 1.0, 0.0007f)
+        assertEquals(CloudSpeechEngine.SAMPLE_RATE, sent.flatMap { it.toList() }.count { it != 0f })
     }
 
     @Test

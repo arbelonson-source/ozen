@@ -71,7 +71,7 @@ class CloudAudioFrames {
     companion object {
         const val SHORTEST = CloudSpeechEngine.SAMPLE_RATE / 20
         const val LONGEST = CloudSpeechEngine.SAMPLE_RATE
-        const val LOUDNESS = 0.003
+        const val LOUDNESS = 0.0005
         const val LEAD_IN = CloudSpeechEngine.SAMPLE_RATE * 4 / 10
         const val HANGOVER = CloudSpeechEngine.SAMPLE_RATE * 2
         const val KEEPALIVE = CloudSpeechEngine.SAMPLE_RATE * 5

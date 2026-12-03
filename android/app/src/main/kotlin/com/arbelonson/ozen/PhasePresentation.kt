@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -139,6 +140,7 @@ class PhasePresentation private constructor(
             "key" -> Icons.Rounded.Key
             "creditcard" -> Icons.Rounded.CreditCard
             "clock" -> Icons.Rounded.Schedule
+            "lock.slash" -> Icons.Rounded.Lock
             "desktopcomputer.trianglebadge.exclamationmark" -> Icons.Rounded.Computer
             else -> if (tint == PhaseTint.Problem) Icons.Rounded.ErrorOutline else Icons.Rounded.Warning
         }

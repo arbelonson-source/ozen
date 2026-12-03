@@ -1,7 +1,7 @@
 struct CloudAudioFrames {
     static let shortest = CloudSpeechEngine.sampleRate / 20
     static let longest = CloudSpeechEngine.sampleRate
-    static let loudness: Float = 0.003
+    static let loudness: Float = 0.0005
     static let leadIn = CloudSpeechEngine.sampleRate * 4 / 10
     static let hangover = CloudSpeechEngine.sampleRate * 2
     static let keepAlive = CloudSpeechEngine.sampleRate * 5

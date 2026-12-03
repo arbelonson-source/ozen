@@ -20,7 +20,7 @@ struct CloudSilenceGateTests {
     @Test("a minute of silence sends almost nothing")
     func silence() {
         var pieces = CloudAudioFrames()
-        let sent = feed(&pieces, seconds: 60, level: 0.0005)
+        let sent = feed(&pieces, seconds: 60, level: 0.0002)
         #expect(Double(total(sent)) < 0.03 * 60 * Double(CloudSpeechEngine.sampleRate))
         #expect(!sent.isEmpty)
     }
@@ -53,6 +53,23 @@ struct CloudSilenceGateTests {
         _ = feed(&pieces, seconds: 8, level: 0)
         let second = feed(&pieces, seconds: 1, level: 0.2)
         #expect(second.flatMap { $0 }.filter { $0 != 0 }.count == CloudSpeechEngine.sampleRate)
+    }
+
+    @Test("quiet speech at the level the phone's own detection still hears opens the gate whole")
+    func quietSpeech() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        let sent = feed(&pieces, seconds: 1, level: 0.0012)
+        #expect(sent.flatMap { $0 }.filter { $0 != 0 }.count == CloudSpeechEngine.sampleRate)
+        #expect(0.0012 >= EnergyVoiceDetector().absoluteThreshold)
+    }
+
+    @Test("speech a little under the phone's own detection line still opens the gate")
+    func quieterSpeech() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        let sent = feed(&pieces, seconds: 1, level: 0.0007)
+        #expect(sent.flatMap { $0 }.filter { $0 != 0 }.count == CloudSpeechEngine.sampleRate)
     }
 
     @Test("a quiet end of the conversation drops the silent rest")
