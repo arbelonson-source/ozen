@@ -39,7 +39,7 @@ run_case() {
     echo "$out" > "$d.out"
     if [[ $status != "$want" ]] || ! grep -qF -- "$text" <<<"$out"; then
         echo "FAIL $name: exit $status (want $want), wanted text: $text"
-        sed 's/^/    /' <<<"$out"
+        printf '    %s\n' "${out//$'\n'/$'\n'    }"
         fails=$((fails + 1))
     else
         echo "ok   $name"
