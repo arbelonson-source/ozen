@@ -3659,7 +3659,8 @@ public final class CaptionPipeline {
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
         case .noInternet, .homeServerUnreachable:
-            returned = !(previous?.isConnected ?? false) && conditions.isConnected
+            let switched = previous == conditions
+            returned = conditions.isConnected && (switched || !(previous?.isConnected ?? false))
         default:
             returned = false
         }

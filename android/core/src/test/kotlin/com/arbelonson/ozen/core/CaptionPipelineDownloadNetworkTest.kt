@@ -312,6 +312,29 @@ class CaptionPipelineDownloadNetworkTest {
         streamingReturnsWithConnection(EngineUnavailability.Kind.HomeServerUnreachable)
     }
 
+    private suspend fun TestScope.streamingReturnsOnANetworkSwitch(kind: EngineUnavailability.Kind) {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val engine = FakeEngine(availability = EngineAvailability.unavailable(kind, "cut"))
+        val pipeline = directPipeline(engine, network)
+        pipeline.start(cellularSettings())
+        assertEquals(1, engine.prepareCount)
+
+        engine.availability = EngineAvailability.Available
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { pipeline.phase.isListening })
+        assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to another network - noInternet`() = runTest {
+        streamingReturnsOnANetworkSwitch(EngineUnavailability.Kind.NoInternet)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to another network - homeServerUnreachable`() = runTest {
+        streamingReturnsOnANetworkSwitch(EngineUnavailability.Kind.HomeServerUnreachable)
+    }
+
     private suspend fun TestScope.connectionReturnsDuringCall(kind: EngineUnavailability.Kind) {
         val network = FakeNetworkMonitor(NetworkConditions.offline)
         val engine = FakeEngine(availability = EngineAvailability.unavailable(kind, "offline"))
