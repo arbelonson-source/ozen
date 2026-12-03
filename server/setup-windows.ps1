@@ -6,6 +6,9 @@ param(
     [switch]$Quiet
 )
 $ErrorActionPreference = 'Stop'
+# Set only by the CI check of this script (.github/workflows/windows-setup.yml): no downloads of Python or the speech libraries, no service start.
+$dryRun = $env:OZEN_SETUP_DRY_RUN -eq '1' -and $env:GITHUB_ACTIONS -eq 'true'
+if ($dryRun) { Write-Output 'DRY RUN: nothing was installed' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Everything printed here is also saved, so a person can send this file
 # when something goes wrong. The launcher writes to the same file.
@@ -127,7 +130,7 @@ if (-not $Quiet) {
 New-Item -Force -ItemType Directory $Dir | Out-Null
 icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
-$python = Join-Path $Dir 'python\python.exe'
+$python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }
 Step 2 'getting Python (about 25 MB)...'
 if (Test-Path $python) { Write-Host 'Python is already here.' }
 if (-not (Test-Path $python)) {
@@ -145,7 +148,8 @@ Step 3 "downloading and installing the parts Ozen needs (about $(if ($accurate) 
 Write-Host 'Each line below is one part being downloaded, with its size. It is not stuck while a line stays on screen.'
 if (-not (Test-Path $venvPython)) { RunLogged { & $python -m venv (Join-Path $Dir 'venv') } }
 RunLogged { & $venvPython -m pip install --quiet --upgrade pip }
-RunLogged { & $venvPython -m pip install --progress-bar off -r (Join-Path $here 'requirements.txt') nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*' }
+$packages = if ($dryRun) { @('qrcode>=7,<9', 'cryptography>=42,<51') } else { @('-r', (Join-Path $here 'requirements.txt'), 'nvidia-cublas-cu12', 'nvidia-cudnn-cu12==9.*') }
+RunLogged { & $venvPython -m pip install --progress-bar off @packages }
 # A re-run after a setup closed halfway finds the venv already there and
 # skips the space check above, so a full disk shows up only here.
 if ($LASTEXITCODE -ne 0) {
@@ -209,6 +213,7 @@ if (Ask ("Captions from this computer only work while it is awake.`n`n" +
     powercfg /change hibernate-timeout-ac 0 | Out-Null
 }
 
+if (-not $dryRun) {
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/c `"$Dir\run.cmd`""
 # A computer where Windows already refused the start-before-sign-in task
 # refuses it again on every re-run; it keeps its sign-in task, without
@@ -248,6 +253,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
     }
     Tell ("The Ozen server runs whenever $env:USERNAME is signed in to this computer.`n`n" +
         "Windows wouldn't let it start before anyone signs in, so after a restart someone has to sign in (or turn on automatic sign-in) for the phone to get captions from it.") 'Warning'
+}
 }
 
 Write-Host 'The server is running.'
