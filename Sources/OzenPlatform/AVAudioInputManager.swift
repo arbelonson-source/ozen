@@ -163,6 +163,18 @@ public final class AVAudioInputManager: AudioCapturing {
         return stream
     }
 
+    /// Marks a capture as open without starting the engine, for tests of
+    /// the recovery paths: a real engine needs a working microphone, and on
+    /// a loaded runner its teardown can block the main thread on the audio
+    /// server until the test app is aborted.
+    func openCaptureWithoutEngine() throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            throw CaptureError.invalidInputFormat
+        }
+        let (_, continuation) = AsyncStream<[Float]>.makeStream()
+        activeTap = try TapState(inputFormat: format, continuation: continuation, onLevel: { _ in })
+    }
+
     public func stopCapture() {
         // A rebuild still waiting for the session would put a new engine
         // over whatever capture starts next.
