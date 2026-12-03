@@ -397,8 +397,11 @@ class Restart(unittest.TestCase):
         self.assertEqual(sum("live model" in line for line in logged.output), 1, logged.output)
 
     def test_a_finished_line_model_that_keeps_failing_restarts_the_server_after_ten_lines(self):
+        failures = []
+
         class FullCard:
             def transcribe(self, audio, **kw):
+                failures.append(1)
                 raise RuntimeError("CUDA failed with error out of memory")
 
         t = self.finished_line_card(FullCard())
@@ -411,10 +414,11 @@ class Restart(unittest.TestCase):
                 await t.transcribe(speech, "he", None, False)
                 await t.transcribe(speech, "he", None, True)
 
-        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None), \
+        with mock.patch.object(S.os, "_exit", lambda code: exits.append((code, len(failures)))), mock.patch.object(S.logging, "shutdown", lambda: None), \
                 self.assertLogs(S.log):
             asyncio.run(evening())
-        self.assertEqual(exits[:1], [3])
+        # The first restart comes on the tenth failing finished line, not before.
+        self.assertEqual(exits[:1], [(3, 10)])
 
     def test_what_the_failed_finished_line_pass_held_is_let_go_before_the_live_model_runs(self):
         # On a nearly full card the failed pass's frames keep its encoder
