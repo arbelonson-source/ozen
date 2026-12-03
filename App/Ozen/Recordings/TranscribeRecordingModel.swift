@@ -26,6 +26,18 @@ final class DeviceScreenAwake: ScreenAwakeHolding {
     }
 }
 
+/// Every line the run has reported so far, set the moment it is reported;
+/// the screen applies a report a moment later, and an expiring background
+/// task must not miss the lines in between.
+final class ReportedLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: [TranscribedLine] = []
+
+    var lines: [TranscribedLine] { lock.withLock { value } }
+
+    func set(_ lines: [TranscribedLine]) { lock.withLock { value = lines } }
+}
+
 /// What the screen that turns one recording into text shows and does. The
 /// recording is read in place of the person's file, never changed, and the
 /// text is only kept if saving History is on.
@@ -50,6 +62,7 @@ final class TranscribeRecordingModel {
     @ObservationIgnored private var holdsCaptions = false
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var expired = false
+    @ObservationIgnored private let reported = ReportedLines()
     @ObservationIgnored private var activeRun: (ready: FileTranscription.Ready, model: WhisperModelOption)?
     @ObservationIgnored private var stopInFlight = false
     @ObservationIgnored private var language: UILanguage
@@ -187,6 +200,7 @@ final class TranscribeRecordingModel {
         state = .working(.init(name: ready.name, language: ready.language, model: model, stage: ready.model == nil ? .downloading : .loading))
         awake.hold()
         expired = false
+        reported.set([])
         activeRun = (ready, model)
         background.begin { [weak self] in self?.backgroundTimeRanOut() }
         running = Task { [weak self] in await self?.run(ready, model: model) }
@@ -205,11 +219,12 @@ final class TranscribeRecordingModel {
         guard case .working(let working) = state, let active = activeRun, !expired else { return }
         expired = true
         running?.cancel()
-        if working.lines.isEmpty {
+        let lines = max(working.lines.count, reported.lines.count) == working.lines.count ? working.lines : reported.lines
+        if lines.isEmpty {
             keeper.discard()
             state = .ready(makeReady())
         } else {
-            finish(active.ready, model: active.model, lines: working.lines, endMissing: true)
+            finish(active.ready, model: active.model, lines: lines, endMissing: true)
         }
     }
 
@@ -287,7 +302,9 @@ final class TranscribeRecordingModel {
             // not loaded at all.
             result = .cancelled
         } else {
+            let reported = reported
             result = await transcriber.transcribe(request, url: file.url) { [weak self] progress in
+                reported.set(progress.lines)
                 Task { @MainActor in self?.apply(progress, run: runID) }
             }
         }

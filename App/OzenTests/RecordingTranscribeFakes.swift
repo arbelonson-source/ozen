@@ -124,6 +124,19 @@ final class RecordingBackgroundFake: BackgroundWorkHolding {
     func timeRunsOut() { expire?() }
 }
 
+final class RecordingStepFlags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = Set<String>()
+
+    var started: Bool { has("started") }
+    var go: Bool { has("go") }
+    var reported: Bool { has("reported") }
+
+    func set(_ name: String) { lock.withLock { _ = values.insert(name) } }
+
+    private func has(_ name: String) -> Bool { lock.withLock { values.contains(name) } }
+}
+
 actor RecordingTestGate {
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []

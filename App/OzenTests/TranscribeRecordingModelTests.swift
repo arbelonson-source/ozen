@@ -375,6 +375,41 @@ struct TranscribeRecordingModelTests {
         await screen.close()
     }
 
+    @Test("lines reported just before background time runs out are saved even though the screen has not applied them yet")
+    func backgroundTimeRunsOutRightAfterAReport() async throws {
+        let lines = [first, second]
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let flags = RecordingStepFlags()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, report in
+            flags.set("started")
+            while !flags.go { try? await Task.sleep(for: .milliseconds(2)) }
+            report(.init(stage: .transcribing, fraction: 0.5, lines: lines))
+            flags.set("reported")
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        for _ in 0..<400 where !flags.started { try? await Task.sleep(for: .milliseconds(5)) }
+        flags.set("go")
+        for _ in 0..<400 where !flags.reported { Thread.sleep(forTimeInterval: 0.005) }
+        #expect(flags.reported)
+        background.timeRunsOut()
+        guard case .done(let done) = screen.state else {
+            Issue.record("expected the reported lines to be saved, got \(screen.state)")
+            return
+        }
+        #expect(done.lines == lines)
+        #expect(host.saved.first?.cutShort == true)
+        await screen.runFinished()
+        await screen.close()
+    }
+
     @Test("when background time runs out before any line, the screen goes back to the start and keeps nothing")
     func backgroundTimeRunsOutEarly() async throws {
         let host = RecordingHostFake()

@@ -17,13 +17,19 @@ import com.arbelonson.ozen.core.tr
  * recording takes many minutes, and without a foreground service Android
  * freezes or ends the app soon after the screen locks or the person leaves.
  * It does no work itself: the notification is what asks Android to leave the
- * app alone, and it goes when the run ends. It uses the data sync type the
+ * app alone, and it goes when the run ends. A partial wake lock, limited to
+ * four hours and let go on every way out, keeps the processor going with the
+ * screen off (WAKE_LOCK is a normal permission, already declared). It uses the data sync type the
  * model download already declares, so no new permission is needed.
  */
 class TranscribeKeepAliveService : Service() {
+    private var wake: RunWakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (wake == null) wake = RunWakeLock(partialWakeLock(this, "ozen:recording-transcription"))
+        wake?.hold()
         val shown = notification(this)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -32,23 +38,26 @@ class TranscribeKeepAliveService : Service() {
                 startForeground(NOTIFICATION_ID, shown)
             }
         } catch (_: SecurityException) {
-            stopSelf()
+            finish()
         } catch (_: IllegalStateException) {
-            stopSelf()
+            finish()
         }
         return START_NOT_STICKY
     }
 
-    /** Android 15 caps how long a data sync service may run in a day; the run goes on as it would without one. */
-    override fun onTimeout(startId: Int, fgsType: Int) {
+    private fun finish() {
+        wake?.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+    override fun onDestroy() {
+        wake?.release()
+        super.onDestroy()
     }
+
+    /** Android 15 caps how long a data sync service may run in a day; the run goes on as it would without one. */
+    override fun onTimeout(startId: Int, fgsType: Int) = finish()
 
     companion object {
         const val CHANNEL_ID = "recording-transcription"
