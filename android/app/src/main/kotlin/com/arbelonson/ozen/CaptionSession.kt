@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.media.projection.MediaProjection
 import android.os.BatteryManager
@@ -74,6 +75,7 @@ import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
 import com.arbelonson.ozen.core.TranscriptHistoryStore
@@ -299,7 +301,9 @@ class CaptionSession(
     private val replies = SpokenReplies(
         voice,
         scope,
-        object : SpokenReplies.Captions {
+        route = { replyRoute() },
+        latencyMillis = { bufferLatencyMillis() },
+        captions = object : SpokenReplies.Captions {
             override val isListening get() = pipeline.phase.isListening
             override val isPaused get() = pipeline.phase == PipelinePhase.Paused
             override val duringCall get() = interruptedBySystem
@@ -1424,6 +1428,20 @@ class CaptionSession(
      * built-in recognizer only ever stands in while that model waits for
      * Wi-Fi, never as the chosen engine.
      */
+    private fun replyRoute(): SpeakingOutput.Kind {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return SpeakingOutput.Kind.PhoneSpeaker
+        val kinds = SpeakerChoice.outputs(audio).map { it.kind }
+        return kinds.firstOrNull { it == SpeakingOutput.Kind.Bluetooth || it == SpeakingOutput.Kind.HearingAid || it == SpeakingOutput.Kind.Car }
+            ?: kinds.firstOrNull() ?: SpeakingOutput.Kind.PhoneSpeaker
+    }
+
+    private fun bufferLatencyMillis(): Int? {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return null
+        val frames = audio.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: return null
+        val rate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: return null
+        return if (frames > 0 && rate > 0) (frames * 1_000L / rate).toInt() else null
+    }
+
     private fun chosenSettings(): AppSettings = settings.current.value.let { saved ->
         if (saved.engine == TranscriptionEngineKind.AppleSpeech) saved.copy().apply { engine = TranscriptionEngineKind.WhisperKit } else saved
     }

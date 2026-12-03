@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.ReplySettle
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.SpeechPauseCoordinator
 import com.arbelonson.ozen.core.SpeechSynthesizing
 import com.arbelonson.ozen.core.tr
@@ -7,7 +9,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class SpokenReplies(private val voice: SpeechSynthesizing, private val scope: CoroutineScope, private val captions: Captions) {
+class SpokenReplies(
+    private val voice: SpeechSynthesizing,
+    private val scope: CoroutineScope,
+    private val captions: Captions,
+    private val route: () -> SpeakingOutput.Kind = { SpeakingOutput.Kind.PhoneSpeaker },
+    private val latencyMillis: () -> Int? = { null },
+) {
     interface Captions {
         val isListening: Boolean
         val isPaused: Boolean
@@ -62,7 +70,7 @@ class SpokenReplies(private val voice: SpeechSynthesizing, private val scope: Co
         if (speaking) return
         val generation = hold.speechWentQuiet() ?: return
         scope.launch {
-            delay((SpeechPauseCoordinator.SETTLE_SECONDS * 1_000).toLong())
+            delay((ReplySettle.seconds(true, route(), latencyMillis()) * 1_000).toLong())
             if (hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
         }
     }
