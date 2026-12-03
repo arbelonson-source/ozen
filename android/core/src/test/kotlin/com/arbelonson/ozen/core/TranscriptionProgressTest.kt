@@ -48,6 +48,15 @@ class TranscriptionProgressTest {
     }
 
     @Test
+    fun aSilentFirstThirdDoesNotMakeTheTimeLeftReadFarTooLow() {
+        val early = TranscriptionProgress.secondsLeft(elapsedSeconds = 10.0, doneSeconds = 600.0, totalSeconds = 1_800.0)!!
+        assertTrue(early >= 120.0)
+        val later = TranscriptionProgress.secondsLeft(elapsedSeconds = 400.0, doneSeconds = 900.0, totalSeconds = 1_800.0)!!
+        assertEquals(400.0, later, 1e-9)
+        assertTrue(later / early <= 4.0)
+    }
+
+    @Test
     fun timeLeftIsNothingOnceAllIsHeard() {
         assertEquals(0.0, TranscriptionProgress.secondsLeft(elapsedSeconds = 50.0, doneSeconds = 240.0, totalSeconds = 240.0)!!, 1e-9)
     }
