@@ -68,6 +68,7 @@ import com.arbelonson.ozen.core.PreviewDemand
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.RecentConversation
+import com.arbelonson.ozen.core.ReplySettle
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.RetryWait
@@ -1430,9 +1431,10 @@ class CaptionSession(
      */
     private fun replyRoute(): SpeakingOutput.Kind {
         val audio = context.getSystemService(AudioManager::class.java) ?: return SpeakingOutput.Kind.PhoneSpeaker
-        val kinds = SpeakerChoice.outputs(audio).map { it.kind }
-        return kinds.firstOrNull { it == SpeakingOutput.Kind.Bluetooth || it == SpeakingOutput.Kind.HearingAid || it == SpeakingOutput.Kind.Car }
-            ?: kinds.firstOrNull() ?: SpeakingOutput.Kind.PhoneSpeaker
+        return ReplySettle.routeKind(
+            playing = SpeakerChoice.playing(audio)?.map { it.kind },
+            connected = SpeakerChoice.outputs(audio).map { it.kind },
+        )
     }
 
     private fun bufferLatencyMillis(): Int? {

@@ -44,4 +44,31 @@ class ReplySettleTest {
             ReplySettle.seconds(true, SpeakingOutput.Kind.Wired, latencyMillis = -300),
         )
     }
+
+    @Test
+    fun `a paired Bluetooth device the reply is not playing on adds nothing`() {
+        val kind = ReplySettle.routeKind(
+            playing = listOf(SpeakingOutput.Kind.PhoneSpeaker),
+            connected = listOf(SpeakingOutput.Kind.Bluetooth),
+        )
+        assertEquals(SpeakingOutput.Kind.PhoneSpeaker, kind)
+    }
+
+    @Test
+    fun `the device the reply plays on decides the route`() {
+        val kind = ReplySettle.routeKind(
+            playing = listOf(SpeakingOutput.Kind.Bluetooth),
+            connected = listOf(SpeakingOutput.Kind.Bluetooth, SpeakingOutput.Kind.Wired),
+        )
+        assertEquals(SpeakingOutput.Kind.Bluetooth, kind)
+    }
+
+    @Test
+    fun `without playback information any connected Bluetooth output counts`() {
+        assertEquals(
+            SpeakingOutput.Kind.Bluetooth,
+            ReplySettle.routeKind(playing = null, connected = listOf(SpeakingOutput.Kind.Wired, SpeakingOutput.Kind.Bluetooth)),
+        )
+        assertEquals(SpeakingOutput.Kind.PhoneSpeaker, ReplySettle.routeKind(playing = null, connected = emptyList()))
+    }
 }

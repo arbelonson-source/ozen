@@ -27,6 +27,7 @@ class SpokenReplies(
     }
 
     private val hold = SpeechPauseCoordinator()
+    private var started = false
 
     var onSpeaking: ((Boolean) -> Unit)? = null
 
@@ -67,10 +68,15 @@ class SpokenReplies(
 
     private fun speakingChanged(speaking: Boolean) {
         onSpeaking?.invoke(speaking)
-        if (speaking) return
+        if (speaking) {
+            started = true
+            return
+        }
+        val spoken = started
+        started = false
         val generation = hold.speechWentQuiet() ?: return
         scope.launch {
-            delay((ReplySettle.seconds(true, route(), latencyMillis()) * 1_000).toLong())
+            delay((ReplySettle.seconds(spoken, route(), latencyMillis()) * 1_000).toLong())
             if (hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
         }
     }

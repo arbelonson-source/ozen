@@ -177,4 +177,14 @@ class SpokenRepliesTest {
         runCurrent()
         assertEquals(1, captions.resumes)
     }
+
+    @Test
+    fun `a reply the voice refuses brings captions back at once, without the Bluetooth wait`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, route = { SpeakingOutput.Kind.Bluetooth })
+        voice.refuses = true
+        replies.speak("Hello", rate = 0.45f)
+        assertEquals(1, captions.pauses)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
 }
