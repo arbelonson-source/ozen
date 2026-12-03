@@ -1224,7 +1224,11 @@
   "Merge": "አዋህድ",
   "No voice reads this writing, so the text can’t be played aloud.": "ይህን ጽሑፍ የሚያነብ ድምጽ ስለሌለ ጽሑፉን ጮኽ ብሎ ማጫወት አይቻልም።",
   "This phone doesn’t have enough memory for this model": "ይህ ስልክ ለዚህ ሞዴል በቂ ማህደረ ትውስታ የለውም",
-  "Tap to choose a lighter model": "ቀለል ያለ ሞዴል ለመምረጥ ይንኩ"
+  "Tap to choose a lighter model": "ቀለል ያለ ሞዴል ለመምረጥ ይንኩ",
+  "Keep a backup on the phone too?": "በስልኩ ላይም ምትኬ ይቀመጥ?",
+  "Download the backup": "ምትኬውን አውርድ",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "ስልኩ ከቤት ኮምፒዩተሩ ጋር ተገናኝቷል። ኮምፒዩተሩ ሊደረስበት ካልቻለ፣ በስልኩ ላይ ያለው ምትኬ ካፕሽኖችን ማሳየቱን ይቀጥላል። ማውረዱ ወደ %1 ነው፤ በኋላም ከቅንብሮች ማውረድ ይቻላል።",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "ኮምፒዩተሩ ሊደረስበት ካልቻለ፣ በስልኩ ላይ ያለው ምትኬ ካፕሽኖችን ማሳየቱን ይቀጥላል። ማውረዱ ወደ %1 ነው፤ በኋላም ከቅንብሮች ማውረድ ይቻላል።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2451,7 +2455,11 @@
   "Merge": "دمج",
   "No voice reads this writing, so the text can’t be played aloud.": "لا يوجد صوت يقرأ هذه الكتابة، لذا لا يمكن تشغيل النص بصوت عالٍ.",
   "This phone doesn’t have enough memory for this model": "لا توجد في هذا الهاتف ذاكرة كافية لهذا النموذج",
-  "Tap to choose a lighter model": "المسوا لاختيار نموذج أخف"
+  "Tap to choose a lighter model": "المسوا لاختيار نموذج أخف",
+  "Keep a backup on the phone too?": "هل تريد حفظ نسخة احتياطية على الهاتف أيضًا؟",
+  "Download the backup": "تنزيل النسخة الاحتياطية",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "الهاتف متصل بالكمبيوتر المنزلي. إذا تعذر الوصول إلى الكمبيوتر، فستواصل النسخة الاحتياطية على الهاتف عرض الترجمة النصية. حجم التنزيل نحو %1، ويمكن تنزيلها لاحقًا من الإعدادات.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "إذا تعذر الوصول إلى الكمبيوتر، فستواصل النسخة الاحتياطية على الهاتف عرض الترجمة النصية. حجم التنزيل نحو %1، ويمكن تنزيلها لاحقًا من الإعدادات."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3678,7 +3686,11 @@
   "Merge": "合并",
   "No voice reads this writing, so the text can’t be played aloud.": "没有可朗读这种文字的语音，因此无法朗读该文本。",
   "This phone doesn’t have enough memory for this model": "这部手机的内存不足以运行此模型",
-  "Tap to choose a lighter model": "点按选择更轻量的模型"
+  "Tap to choose a lighter model": "点按选择更轻量的模型",
+  "Keep a backup on the phone too?": "也在手机上保存备用模型吗？",
+  "Download the backup": "下载备用模型",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "手机已连接到家里的电脑。如果连不上电脑，手机上的备用模型会让字幕继续显示。下载大小约 %1，也可以稍后在设置中下载。",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "如果连不上电脑，手机上的备用模型会让字幕继续显示。下载大小约 %1，也可以稍后在设置中下载。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4905,7 +4917,11 @@
   "Merge": "Fusionner",
   "No voice reads this writing, so the text can’t be played aloud.": "Aucune voix ne lit cette écriture, le texte ne peut donc pas être lu à voix haute.",
   "This phone doesn’t have enough memory for this model": "Ce téléphone n’a pas assez de mémoire pour ce modèle",
-  "Tap to choose a lighter model": "Touchez pour choisir un modèle plus léger"
+  "Tap to choose a lighter model": "Touchez pour choisir un modèle plus léger",
+  "Keep a backup on the phone too?": "Garder aussi une copie de secours sur le téléphone ?",
+  "Download the backup": "Télécharger la copie de secours",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Le téléphone est connecté à l’ordinateur de la maison. Si l’ordinateur est injoignable, une copie de secours sur le téléphone maintient les sous-titres. Le téléchargement fait environ %1, et vous pouvez aussi le faire plus tard dans les réglages.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Si l’ordinateur est injoignable, une copie de secours sur le téléphone maintient les sous-titres. Le téléchargement fait environ %1, et vous pouvez aussi le faire plus tard dans les réglages."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6132,7 +6148,11 @@
   "Merge": "Zusammenführen",
   "No voice reads this writing, so the text can’t be played aloud.": "Keine Stimme liest diese Schrift, deshalb kann der Text nicht vorgelesen werden.",
   "This phone doesn’t have enough memory for this model": "Dieses Telefon hat nicht genug Arbeitsspeicher für dieses Modell",
-  "Tap to choose a lighter model": "Tippen, um ein leichteres Modell zu wählen"
+  "Tap to choose a lighter model": "Tippen, um ein leichteres Modell zu wählen",
+  "Keep a backup on the phone too?": "Auch auf dem Telefon eine Reserve behalten?",
+  "Download the backup": "Reserve herunterladen",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Das Telefon ist mit dem Computer zu Hause verbunden. Wenn der Computer nicht erreichbar ist, hält eine Reserve auf dem Telefon die Untertitel am Laufen. Der Download ist etwa %1 groß und lässt sich auch später in den Einstellungen starten.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Wenn der Computer nicht erreichbar ist, hält eine Reserve auf dem Telefon die Untertitel am Laufen. Der Download ist etwa %1 groß und lässt sich auch später in den Einstellungen starten."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7359,7 +7379,11 @@
   "Merge": "मिलाएं",
   "No voice reads this writing, so the text can’t be played aloud.": "इस लिपि को पढ़ने वाली कोई आवाज़ नहीं है, इसलिए यह टेक्स्ट बोलकर नहीं सुनाया जा सकता।",
   "This phone doesn’t have enough memory for this model": "इस फ़ोन में इस मॉडल के लिए पर्याप्त मेमोरी नहीं है",
-  "Tap to choose a lighter model": "हल्का मॉडल चुनने के लिए टैप करें"
+  "Tap to choose a lighter model": "हल्का मॉडल चुनने के लिए टैप करें",
+  "Keep a backup on the phone too?": "क्या फ़ोन पर भी बैकअप रखें?",
+  "Download the backup": "बैकअप डाउनलोड करें",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "फ़ोन घर के कंप्यूटर से जुड़ा है। अगर कंप्यूटर तक पहुंच न हो पाए, तो फ़ोन पर रखा बैकअप कैप्शन चलते रखेगा। डाउनलोड लगभग %1 का है, और इसे बाद में सेटिंग में भी डाउनलोड किया जा सकता है।",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "अगर कंप्यूटर तक पहुंच न हो पाए, तो फ़ोन पर रखा बैकअप कैप्शन चलते रखेगा। डाउनलोड लगभग %1 का है, और इसे बाद में सेटिंग में भी डाउनलोड किया जा सकता है।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8586,7 +8610,11 @@
   "Merge": "Unir",
   "No voice reads this writing, so the text can’t be played aloud.": "Nenhuma voz lê esta escrita, por isso o texto não pode ser lido em voz alta.",
   "This phone doesn’t have enough memory for this model": "Este telemóvel não tem memória suficiente para este modelo",
-  "Tap to choose a lighter model": "Toque para escolher um modelo mais leve"
+  "Tap to choose a lighter model": "Toque para escolher um modelo mais leve",
+  "Keep a backup on the phone too?": "Guardar também uma cópia de segurança no telemóvel?",
+  "Download the backup": "Transferir a cópia de segurança",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "O telemóvel está ligado ao computador de casa. Se não for possível contactar o computador, uma cópia de segurança no telemóvel mantém as legendas. A transferência tem cerca de %1 e também pode ser feita mais tarde nas definições.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Se não for possível contactar o computador, uma cópia de segurança no telemóvel mantém as legendas. A transferência tem cerca de %1 e também pode ser feita mais tarde nas definições."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9813,7 +9841,11 @@
   "Merge": "Объединить",
   "No voice reads this writing, so the text can’t be played aloud.": "Нет голоса, который читает это письмо, поэтому текст нельзя озвучить.",
   "This phone doesn’t have enough memory for this model": "На этом телефоне недостаточно памяти для этой модели",
-  "Tap to choose a lighter model": "Нажмите, чтобы выбрать модель полегче"
+  "Tap to choose a lighter model": "Нажмите, чтобы выбрать модель полегче",
+  "Keep a backup on the phone too?": "Сохранить резервную модель и на телефоне?",
+  "Download the backup": "Скачать резервную модель",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Телефон подключён к домашнему компьютеру. Если компьютер станет недоступен, резервная модель на телефоне продолжит выводить субтитры. Размер загрузки около %1, а скачать её можно и позже в настройках.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Если компьютер станет недоступен, резервная модель на телефоне продолжит выводить субтитры. Размер загрузки около %1, а скачать её можно и позже в настройках."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11040,7 +11072,11 @@
   "Merge": "Combinar",
   "No voice reads this writing, so the text can’t be played aloud.": "Ninguna voz lee esta escritura, así que el texto no se puede leer en voz alta.",
   "This phone doesn’t have enough memory for this model": "Este teléfono no tiene suficiente memoria para este modelo",
-  "Tap to choose a lighter model": "Toca para elegir un modelo más ligero"
+  "Tap to choose a lighter model": "Toca para elegir un modelo más ligero",
+  "Keep a backup on the phone too?": "¿Guardar también una copia de seguridad en el teléfono?",
+  "Download the backup": "Descargar la copia de seguridad",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "El teléfono está conectado al ordenador de casa. Si no se puede contactar con el ordenador, una copia de seguridad en el teléfono mantiene los subtítulos. La descarga ocupa unos %1, y también puedes hacerla más tarde en los ajustes.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Si no se puede contactar con el ordenador, una copia de seguridad en el teléfono mantiene los subtítulos. La descarga ocupa unos %1, y también puedes hacerla más tarde en los ajustes."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12267,6 +12303,10 @@
   "Merge": "Об’єднати",
   "No voice reads this writing, so the text can’t be played aloud.": "Немає голосу, який читає це письмо, тому текст не можна озвучити.",
   "This phone doesn’t have enough memory for this model": "На цьому телефоні недостатньо пам’яті для цієї моделі",
-  "Tap to choose a lighter model": "Натисніть, щоб вибрати легшу модель"
+  "Tap to choose a lighter model": "Натисніть, щоб вибрати легшу модель",
+  "Keep a backup on the phone too?": "Зберегти резервну модель і на телефоні?",
+  "Download the backup": "Завантажити резервну модель",
+  "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Телефон підключено до домашнього комп’ютера. Якщо комп’ютер стане недоступним, резервна модель на телефоні продовжить показувати субтитри. Розмір завантаження приблизно %1, а завантажити її можна й пізніше в налаштуваннях.",
+  "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Якщо комп’ютер стане недоступним, резервна модель на телефоні продовжить показувати субтитри. Розмір завантаження приблизно %1, а завантажити її можна й пізніше в налаштуваннях."
  }
 }
