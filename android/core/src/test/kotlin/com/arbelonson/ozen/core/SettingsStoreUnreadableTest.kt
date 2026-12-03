@@ -60,7 +60,7 @@ class SettingsStoreUnreadableTest {
         val store = SettingsStore(file)
         val session = store.load().copy().apply {
             speechRate = 0.5f
-            vocabulary = vocabulary + "Avi"
+            vocabulary = listOf("Avi") + vocabulary
         }
         runCatching { store.save(session) }
         unlock()
@@ -68,10 +68,47 @@ class SettingsStoreUnreadableTest {
 
         val back = SettingsStore(file).load()
         assertEquals(listOf("Dana"), back.speakerProfiles.map { it.name })
-        assertEquals(listOf("Noa", "Avi"), back.vocabulary)
+        assertEquals(listOf("Avi", "Noa"), back.vocabulary)
         assertEquals(listOf(WordFix("dona", "Dana")), back.wordFixes)
         assertTrue(back.hasCompletedOnboarding)
         assertEquals(0.5f, back.speechRate)
+    }
+
+    @Test
+    fun `a name added while the file couldn't be read stays first so the cloud's first 100 still include it`() {
+        val names = (1..120).map { "Name$it" }
+        SettingsStore(file).save(personal().apply { vocabulary = names })
+        lock()
+        val store = SettingsStore(file)
+        val session = store.load().copy().apply { vocabulary = listOf("Avi") + vocabulary }
+        runCatching { store.save(session) }
+        unlock()
+        store.save(session)
+
+        val back = SettingsStore(file).load()
+        assertEquals("Avi", back.vocabulary.first())
+        assertEquals(listOf("Avi") + names, back.vocabulary)
+    }
+
+    @Test
+    fun `a name added again while the file couldn't be read moves to the front, even spelled in another case, and is not listed twice`() {
+        for (again in listOf("Name110", "name110")) {
+            file.delete()
+            val names = (1..120).map { "Name$it" }
+            SettingsStore(file).save(personal().apply { vocabulary = names })
+            lock()
+            val store = SettingsStore(file)
+            val session = store.load().copy().apply { vocabulary = listOf(again) + vocabulary }
+            runCatching { store.save(session) }
+            unlock()
+            store.save(session)
+
+            val back = SettingsStore(file).load()
+            assertEquals(again, back.vocabulary.first())
+            assertEquals(120, back.vocabulary.size)
+            assertEquals(1, back.vocabulary.count { it.lowercase() == "name110" })
+            assertEquals(names.filter { it != "Name110" }, back.vocabulary.drop(1))
+        }
     }
 
     @Test

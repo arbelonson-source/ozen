@@ -88,6 +88,14 @@ struct ListeningCutTests {
         #expect(ListeningCut.notice(alive, now: at(1, 10) + 301, version: version) != nil)
     }
 
+    @Test("a cut older than a day says nothing, as after moving to a new phone")
+    func staleCut() {
+        let alive = record(at(1, 10))
+        #expect(ListeningCut.notice(alive, now: at(1, 10) + 86_400, version: version) != nil)
+        #expect(ListeningCut.notice(alive, now: at(1, 10) + 86_401, version: version) == nil)
+        #expect(ListeningCut.notice(alive, now: at(1, 10) + 5 * 86_400, version: version) == nil)
+    }
+
     @Test("the record is written every two minutes and a cut needs a gap of two and a half times that")
     func writeIntervalAndThreshold() {
         #expect(ListeningRecorder.keepAliveInterval == .seconds(120))

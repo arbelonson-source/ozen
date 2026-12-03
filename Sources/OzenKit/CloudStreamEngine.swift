@@ -32,9 +32,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     /// its own: the checks for whether the cloud is back use this engine.
     private var approvedKey: String?
     private var approvedAt: ContinuousClock.Instant?
-    private var endSent = false
-    private var pingSentAt: ContinuousClock.Instant?
-    private var pongLost = false
 
     /// Starts the opening's one clock now and returns the wait for its end.
     public typealias OpeningTimer = @Sendable (_ seconds: Double) -> @Sendable () async throws -> Void
@@ -137,9 +134,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         } catch {
             throw CloudSpeechError.offline
         }
-        endSent = false
-        pongLost = false
-        pingSentAt = nil
+        let liveness = RunLiveness()
         let settings = Service.config(languageCode: languageCode, vocabulary: vocabulary)
         // One time for the whole opening, the settings going out and the
         // service's reply that it has started together: a network that
@@ -192,7 +187,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
             }
             // Marked before it is sent: the service may close the
             // connection as soon as it has answered the last words.
-            self.markEndSent()
+            liveness.markEndSent()
             try? await socket.send(text: Service.endMessage(chunksSent: chunks))
         }
         let heartbeat = Task {
@@ -201,7 +196,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 try? await Task.sleep(for: nextCheck)
                 if Task.isCancelled { return }
                 nextCheck = .seconds(self.pingSeconds)
-                switch self.heartbeatStep() {
+                switch liveness.heartbeatStep(pongSeconds: self.pongSeconds) {
                 case .wait(let overdueIn):
                     nextCheck = min(nextCheck, overdueIn)
                 case .lost:
@@ -210,7 +205,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 case .ping:
                     Task {
                         guard (try? await socket.ping()) != nil else { return }
-                        self.notePong()
+                        liveness.notePong()
                     }
                 }
             }
@@ -222,7 +217,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         // A socket's receive doesn't notice cancellation: stopping
         // captions closes the connection, which ends it.
         try await withTaskCancellationHandler {
-            try await receive(from: socket, key: key, languageCode: languageCode, opening: opening, start: start, continuation: continuation)
+            try await receive(from: socket, key: key, languageCode: languageCode, opening: opening, liveness: liveness, start: start, continuation: continuation)
         } onCancel: {
             Task { await socket.close() }
         }
@@ -233,6 +228,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         key: String,
         languageCode: String,
         opening: RunOpening,
+        liveness: RunLiveness,
         start: AsyncStream<Void>.Continuation,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async throws {
@@ -245,7 +241,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 await socket.close()
                 // Stopping captions leaves the lines as they are.
                 if Task.isCancelled { throw CancellationError() }
-                if endSent && !pongLost {
+                if liveness.endedCleanly {
                     lines.finish(at: Date().timeIntervalSince1970).forEach { continuation.yield($0) }
                     return
                 }
@@ -299,33 +295,6 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         }
         return .offline
     }
-
-    private func markEndSent() {
-        endSent = true
-    }
-
-    /// A connection that died without closing (Wi-Fi gone under a router
-    /// that never says so) sends no error, and in a quiet room there are
-    /// no words to miss. A ping left unanswered for `pongSeconds` means
-    /// the path is gone; a ping is only sent once the last one was
-    /// answered.
-    private func heartbeatStep() -> HeartbeatStep {
-        let now = ContinuousClock.now
-        guard let sent = pingSentAt else {
-            pingSentAt = now
-            return .ping
-        }
-        let overdueIn = Duration.seconds(pongSeconds) - sent.duration(to: now)
-        guard overdueIn <= .zero else { return .wait(overdueIn) }
-        pongLost = true
-        return .lost
-    }
-
-    private enum HeartbeatStep { case ping, wait(Duration), lost }
-
-    private func notePong() {
-        pingSentAt = nil
-    }
 }
 
 /// How far one run's opening has got, kept apart from the engine's other
@@ -345,4 +314,42 @@ private final class RunOpening: @unchecked Sendable {
     func noteSettingsTaken() { lock.withLock { settingsPending = false } }
 
     func noteStarted() { lock.withLock { startPending = false } }
+}
+
+/// What one run knows of its own connection (whether it said the audio
+/// was over, the ping waiting for an answer), kept per run so a ping
+/// answered late, or an end marked late, by an earlier run's connection
+/// cannot change the next run's.
+private final class RunLiveness: @unchecked Sendable {
+    enum HeartbeatStep { case ping, wait(Duration), lost }
+
+    private let lock = NSLock()
+    private var endSent = false
+    private var pingSentAt: ContinuousClock.Instant?
+    private var pongLost = false
+
+    var endedCleanly: Bool { lock.withLock { endSent && !pongLost } }
+
+    func markEndSent() { lock.withLock { endSent = true } }
+
+    func notePong() { lock.withLock { pingSentAt = nil } }
+
+    /// A connection that died without closing (Wi-Fi gone under a router
+    /// that never says so) sends no error, and in a quiet room there are
+    /// no words to miss. A ping left unanswered for `pongSeconds` means
+    /// the path is gone; a ping is only sent once the last one was
+    /// answered.
+    func heartbeatStep(pongSeconds: Double) -> HeartbeatStep {
+        lock.withLock {
+            let now = ContinuousClock.now
+            guard let sent = pingSentAt else {
+                pingSentAt = now
+                return .ping
+            }
+            let overdueIn = Duration.seconds(pongSeconds) - sent.duration(to: now)
+            guard overdueIn <= .zero else { return .wait(overdueIn) }
+            pongLost = true
+            return .lost
+        }
+    }
 }

@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 object TranscriptionProgress {
     private const val LEAST_ELAPSED_SECONDS = 5.0
     private const val LEAST_DONE_SECONDS = 3.0
+    private const val LEAST_WORK_PER_AUDIO_SECOND = 0.1
 
     fun fraction(doneSeconds: Double, totalSeconds: Double?): Float? {
         if (totalSeconds == null || !(totalSeconds > 0)) return null
@@ -24,7 +25,8 @@ object TranscriptionProgress {
         if (totalSeconds == null || !(totalSeconds > 0)) return null
         if (doneSeconds >= totalSeconds) return 0.0
         if (elapsedSeconds < LEAST_ELAPSED_SECONDS || doneSeconds < LEAST_DONE_SECONDS) return null
-        return elapsedSeconds * (totalSeconds - doneSeconds) / doneSeconds
+        val left = totalSeconds - doneSeconds
+        return maxOf(elapsedSeconds * left / doneSeconds, left * LEAST_WORK_PER_AUDIO_SECOND)
     }
 
     fun timeLeftText(seconds: Double): String {

@@ -12,7 +12,6 @@ import android.net.Uri
 import android.media.projection.MediaProjection
 import android.os.BatteryManager
 import android.os.Build
-import android.os.Debug
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -140,6 +139,7 @@ class CaptionSession(
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
+    private val memoryReading = MemoryReading().also { it.refresh() }
     private val scope: CoroutineScope = errorGuardedScope { pipeline.unexpectedError(it) }
 
     /** Asked again before it ran (settings that came back with a new engine chosen), captions start again once. */
@@ -1535,7 +1535,7 @@ class CaptionSession(
             batteryPercent = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }?.takeIf { it >= 0 },
             charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
             freeBytes = read.freeBytes,
-            memoryInUseBytes = Debug.getPss() * 1_024,
+            memoryInUseBytes = (memoryReading.kilobytes() ?: 0L) * 1_024,
             memoryAvailableBytes = memory.availMem,
             memoryTotalBytes = memory.totalMem,
             builtInRecognition = BuiltInRecognition.answer,
@@ -1618,7 +1618,11 @@ class CaptionSession(
     /** Heat, Battery Saver and the memory the app holds: all slow captions down with nothing on screen saying so. */
     private fun deviceState(): String {
         val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "${power.currentThermalStatus}" else "-"
-        return "thermal $thermal low power ${power.isPowerSaveMode} memory ${Debug.getPss() / 1_024}MB"
+        // On the main thread the value is the last background reading, which
+        // can be older than the event (marked "earlier").
+        val (kilobytes, fresh) = memoryReading.kilobytesWithFreshness()
+        val memory = kilobytes?.let { "${it / 1_024}MB" + if (fresh) "" else " (earlier reading)" } ?: "-"
+        return "thermal $thermal low power ${power.isPowerSaveMode} memory $memory"
     }
 
     private fun utcOffsetAt(at: Double): Int = TimeZone.getDefault().getOffset((at * 1_000).toLong()) / 1_000

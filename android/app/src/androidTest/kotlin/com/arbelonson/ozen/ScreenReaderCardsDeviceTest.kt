@@ -30,6 +30,7 @@ import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.tr
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -159,6 +160,21 @@ class ScreenReaderCardsDeviceTest {
     fun theSoundAlertsNotWorkingBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
         show { SoundAlertsNotWorkingBanner() }
         compose.onNodeWithText("Sound alerts aren’t working")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun theStartRefusedBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        show { StartRefusedBanner() }
+        compose.onNodeWithText(tr("הכתוביות נעצרו", "Captions stopped"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun theEmergencyAlertsBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        val warning = EmergencyChannelNotice.Warning.Off
+        show { EmergencyChannelBanner(warning, onOpenSettings = {}) }
+        compose.onNodeWithText(EmergencyChannelNotice.title(warning))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 

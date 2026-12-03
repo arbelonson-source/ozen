@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,7 +41,13 @@ class PhoneVoiceDeviceTest {
     fun aReplyIsStillSaidAfterThePhonesSpeechEngineWasStopped() {
         val voice = connected()
         speechEngineStopped()
-        assertEquals("the reply was not said", listOf(true, false), said(voice))
+        val reconnectedAt = AtomicLong()
+        voice.onReconnect = { reconnectedAt.set(System.currentTimeMillis()) }
+        val askedAt = System.currentTimeMillis()
+        assertEquals("the reply was not said", listOf(true, false), said(voice, engineMillis = 60_000))
+        val reconnected = reconnectedAt.get()
+        assertTrue("the voice never asked the speech engine to connect again", reconnected != 0L)
+        assertTrue("the voice took ${reconnected - askedAt} ms to ask the speech engine to connect again", reconnected - askedAt < 5_000)
     }
 
     @Test
@@ -305,13 +312,16 @@ class PhoneVoiceDeviceTest {
         Thread.sleep(3_000)
     }
 
-    private fun said(voice: PhoneVoice): List<Boolean> {
+    // A speech engine started from nothing (after the phone stopped it) can
+    // take over ten seconds to say its first phrase, on a phone with no
+    // network to fetch its default voice from; [engineMillis] is for that.
+    private fun said(voice: PhoneVoice, engineMillis: Long = 10_000): List<Boolean> {
         val events = CopyOnWriteArrayList<Boolean>()
         instrumentation.runOnMainSync {
             voice.onSpeakingChanged = { events += it }
             voice.speak("Hello there", 0.5f)
         }
-        within(10_000) { events.lastOrNull() == false }
+        within(engineMillis) { events.lastOrNull() == false }
         return events.toList()
     }
 
