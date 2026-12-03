@@ -99,8 +99,9 @@ struct FileModelChoiceTests {
     @Test("a downloaded model too big for the phone's memory is passed over for one that fits")
     func installedTooBig() {
         let threeGigabytes: Int64 = 3_200_000_000
-        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small], memoryBytes: threeGigabytes)?.variant == small)
-        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen], memoryBytes: threeGigabytes)?.variant == ozen)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small, base], memoryBytes: threeGigabytes)?.variant == base)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small], memoryBytes: threeGigabytes) == nil)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen], memoryBytes: threeGigabytes) == nil)
         #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small], memoryBytes: nil)?.variant == ozen)
     }
 }

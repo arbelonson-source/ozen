@@ -11,7 +11,7 @@ public enum FileModelChoice {
 
     public static func pick(for language: UILanguage, installedVariants: Set<String>, memoryBytes: Int64?) -> WhisperModelOption? {
         let here = installed(for: language, variants: installedVariants)
-        return here.first { DeviceModelAdvisor.fitsMemory($0, memoryBytes: memoryBytes) } ?? here.min { $0.sizeMB < $1.sizeMB }
+        return here.first { DeviceModelAdvisor.fitsMemory($0, memoryBytes: memoryBytes) }
     }
 
     public static func variant(for language: UILanguage, installedVariants: Set<String>) -> String {

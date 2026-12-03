@@ -266,7 +266,7 @@ final class TranscribeRecordingModel {
         return .init(
             name: displayName,
             language: language,
-            model: installed.first { $0.variant == chosenVariant } ?? FileModelChoice.pick(for: language, installedVariants: variants, memoryBytes: memory),
+            model: installed.first { $0.variant == chosenVariant && DeviceModelAdvisor.fitsMemory($0, memoryBytes: memory) } ?? FileModelChoice.pick(for: language, installedVariants: variants, memoryBytes: memory),
             installed: installed,
             toDownload: FileModelChoice.toDownload(for: language, on: host.deviceModelCheck, memoryBytes: memory),
             durationSeconds: duration,
