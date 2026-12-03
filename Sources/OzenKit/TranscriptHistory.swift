@@ -572,6 +572,11 @@ extension TranscriptSessionSummary {
     }
 }
 
+/// An atomic replace of one file by another.
+private func moveOverFile(_ from: String, _ to: String) -> Bool {
+    rename(from, to) == 0
+}
+
 /// Reads and writes `TranscriptSessionRecord`s as one JSON file per session
 /// in a caller-supplied directory. Kept file-based and pointed at an
 /// injected URL, like `SettingsStore`, purely so tests can use a temp
@@ -607,6 +612,8 @@ public struct TranscriptHistoryStore: Sendable {
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
     var linesEncoded: Int { encodedLines.encodes }
+    /// Bytes the conversation file's saves have written, for tests.
+    var conversationBytesWritten: Int { memory.writtenBytes }
 
     /// Bumped whenever `TranscriptSessionSummary` changes meaning, so
     /// summaries written by an older build are rebuilt instead of trusted.
@@ -698,9 +705,10 @@ public struct TranscriptHistoryStore: Sendable {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let url = fileURL(for: record.id)
         let record = try keepingSavedDetails(of: record, at: url)
+        let onDisk = memory.remembered(url) != nil ? encodedLines.lastOutput(of: record.id) : nil
         memory.forget(url)
         let data = try encodedLines.encode(record)
-        try data.write(to: url, options: .privateFile)
+        try writeConversation(data, to: url, replacing: onDisk)
         memory.remember(record, at: url)
         guard updateSearchCaches else { return true }
         if throttleCaches, !memory.cacheRefreshDue(url, at: now()) { return true }
@@ -712,6 +720,53 @@ public struct TranscriptHistoryStore: Sendable {
         writeSummary(TranscriptSessionSummary(summarizing: record), forRecordFile: url, recordModifiedAt: written)
         writeSearchText(searchLines.searchableText(of: record), forRecordFile: url, recordModifiedAt: written)
         return true
+    }
+
+    /// Writes the conversation file. When the file is known to hold `onDisk`
+    /// and the new bytes start the same way (an autosave that added lines
+    /// at the end), a copy of the file (a clone on iPhone: no data is
+    /// written for it) is patched from where the bytes first differ and
+    /// moved over the file, so the swap stays atomic and only the changed
+    /// end of a megabytes-long file is written. Any trouble writes the
+    /// whole file as before.
+    private func writeConversation(_ data: Data, to url: URL, replacing onDisk: Data?) throws {
+        if let onDisk, data.count >= Self.patchFloor, let written = patch(url, from: onDisk, to: data) {
+            memory.countWritten(written)
+            return
+        }
+        try data.write(to: url, options: .privateFile)
+        memory.countWritten(data.count)
+    }
+
+    static let patchFloor = 64 * 1024
+
+    private func patch(_ url: URL, from old: Data, to new: Data) -> Int? {
+        let common = old.withUnsafeBytes { a in
+            new.withUnsafeBytes { b in
+                var index = 0
+                let limit = min(a.count, b.count)
+                while index < limit, a[index] == b[index] { index += 1 }
+                return index
+            }
+        }
+        let temporary = url.appendingPathExtension("patch")
+        let manager = FileManager.default
+        try? manager.removeItem(at: temporary)
+        do {
+            try manager.copyItem(at: url, to: temporary)
+            let handle = try FileHandle(forWritingTo: temporary)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: UInt64(common))
+            try handle.write(contentsOf: new[(new.startIndex + common)...])
+            try handle.truncate(atOffset: UInt64(new.count))
+            try handle.synchronize()
+            if let attributes = privateFileAttributes { try? manager.setAttributes(attributes, ofItemAtPath: temporary.path) }
+            guard moveOverFile(temporary.path, url.path) else { throw CocoaError(.fileWriteUnknown) }
+            return new.count - common
+        } catch {
+            try? manager.removeItem(at: temporary)
+            return nil
+        }
     }
 
     /// `record` as `save` writes it: without a title it takes the one the

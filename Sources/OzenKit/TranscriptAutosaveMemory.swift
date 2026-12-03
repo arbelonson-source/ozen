@@ -56,6 +56,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     private var lastRefresh: [String: Date] = [:]
     private var readCount = 0
     private var refreshCount = 0
+    private var writtenByteCount = 0
 
     init(edits: TranscriptFolderEdits = TranscriptFolderEdits()) {
         self.edits = edits
@@ -64,6 +65,9 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     var reads: Int { locked { readCount } }
     var refreshes: Int { locked { refreshCount } }
 
+    var writtenBytes: Int { locked { writtenByteCount } }
+
+    func countWritten(_ bytes: Int) { locked { writtenByteCount += bytes } }
     func countRead() { locked { readCount += 1 } }
     func countRefresh() { locked { refreshCount += 1 } }
 
@@ -181,6 +185,15 @@ final class TranscriptEncodedLines: @unchecked Sendable {
     private var conversation: UUID?
     private var lines: [UUID: (line: SavedSegment, data: Data)] = [:]
     private var count = 0
+    private var output: (id: UUID, data: Data)?
+
+    /// What the last `encode` produced, if it was this conversation.
+    func lastOutput(of id: UUID) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let output, output.id == id else { return nil }
+        return output.data
+    }
 
     /// Lines encoded so far, for tests.
     var encodes: Int {
@@ -197,12 +210,20 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         guard id == nil || conversation == id else { return }
         conversation = nil
         lines = [:]
+        output = nil
     }
 
     func encode(_ record: TranscriptSessionRecord) throws -> Data {
         lock.lock()
         defer { lock.unlock() }
+        let data = try encodeLocked(record)
+        output = (record.id, data)
+        return data
+    }
+
+    private func encodeLocked(_ record: TranscriptSessionRecord) throws -> Data {
         let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         var shellRecord = record
         shellRecord.segments = []
         let shell = try encoder.encode(shellRecord)
