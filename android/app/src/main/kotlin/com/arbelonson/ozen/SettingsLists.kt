@@ -10,16 +10,22 @@ class SettingsLists(private val settings: SettingsHolder) {
 
     fun setWords(words: List<String>) = editWords { words }
 
-    fun addWord(word: String) = editWords { listOf(word) + it }
+    fun changeWords(edit: (List<String>) -> List<String>) = editWords(edit)
 
-    fun setWordFixes(fixes: List<WordFix>): List<WordFix> {
+    fun changeWordFixes(edit: (List<WordFix>) -> List<WordFix>): List<WordFix> {
         var kept = emptyList<WordFix>()
         settings.change {
-            it.wordFixes = WordFixes.normalized(fixes)
+            it.wordFixes = WordFixes.normalized(edit(it.wordFixes))
             kept = it.wordFixes
         }
         return kept
     }
+
+    fun changeAlerts(edit: (List<KeywordAlert>) -> List<KeywordAlert>) = editAlerts(edit)
+
+    fun addWord(word: String) = editWords { listOf(word) + it }
+
+    fun setWordFixes(fixes: List<WordFix>) = changeWordFixes { fixes }
 
     fun setAlerts(alerts: List<KeywordAlert>) = editAlerts { alerts }
 
