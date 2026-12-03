@@ -163,6 +163,21 @@ class ScreenReaderCardsDeviceTest {
     }
 
     @Test
+    fun theStartRefusedBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        show { StartRefusedBanner() }
+        compose.onNodeWithText("Captions stopped")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun theEmergencyAlertsBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        val warning = EmergencyChannelNotice.Warning.Off
+        show { EmergencyChannelBanner(warning, onOpenSettings = {}) }
+        compose.onNodeWithText(EmergencyChannelNotice.title(warning))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
     fun theSaidPillIsAButtonToTalkBack() {
         val now = System.currentTimeMillis() / 1_000.0
         compose.runOnUiThread { CaptionState.clear(); CaptionState.heard(HeardWord(UUID.randomUUID(), "Doctor", now)) }
