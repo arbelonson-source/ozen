@@ -8,6 +8,8 @@ on:
       - server/pairing.py
       - server/lan_tls.py
       - server/link_status.py
+      - server/download_models.py
+      - server/wait_ready.py
       - server/Ozen-Home-Setup.cmd
       - .github/workflows/windows-setup.yml
   workflow_dispatch:
@@ -85,8 +87,9 @@ jobs:
           $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
           $big = 'C:\ozen-ci-big'
           $r = Run 'RTX 2080 Ti, 11 GB' $big
+          $r0 = $r
           Expect ($r.Code -eq 0) 'big card: setup exits 0'
-          foreach ($f in 'run.cmd', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+          foreach ($f in 'run.cmd', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
               Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
           }
           Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
@@ -103,7 +106,12 @@ jobs:
           $code1 = Get-Content -Raw (Join-Path $big 'pairing-code')
           Expect (Test-Path $env:OZEN_SETUP_LOG) 'big card: setup.log was written'
           $log = Get-Content -Raw $env:OZEN_SETUP_LOG
-          Expect ($log -match 'Step 6 of 6') 'big card: setup.log has the steps'
+          Expect ($log -match 'Step 8 of 8') 'big card: setup.log has the steps'
+          $dl = $r0.Out.IndexOf('DRY RUN: the speech model is not downloaded')
+          $wt = $r0.Out.IndexOf('DRY RUN: the server is not started and not waited for')
+          $pc = $r0.Out.IndexOf('Pairing code:')
+          Expect (($dl -ge 0) -and ($wt -gt $dl) -and ($pc -gt $wt)) 'big card: order is model download, server wait, pairing code'
+          Expect ($log.Contains('DRY RUN: the server is not started and not waited for')) 'big card: setup.log has the wait step'
           Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
 
           $r = Run 'Second run keeps the pairing code' $big

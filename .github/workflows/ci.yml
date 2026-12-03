@@ -85,7 +85,7 @@ jobs:
           python-version: "3.12"
       - name: Home server tests
         working-directory: server
-        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_pairing test_try_server test_lan_tls -v
+        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_pairing test_try_server test_lan_tls test_wait_ready -v
 
   # The Android app. Its shared core is plain Kotlin, so its tests run on
   # the JVM in seconds, reading the same translations and test cases as

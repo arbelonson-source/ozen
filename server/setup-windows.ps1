@@ -31,7 +31,7 @@ trap {
 }
 function Step([int]$n, [string]$text) {
     Write-Host ''
-    Write-Host "Step $n of 6: $text"
+    Write-Host "Step $n of 8: $text"
 }
 # PowerShell's own progress bar makes big downloads many times slower.
 function Download([string]$url, [string]$file, [string]$what) {
@@ -164,8 +164,24 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 Write-Host 'The parts are installed.'
-Step 4 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py') $Dir -Force
+Step 4 "downloading the speech model$(if ($accurate) { 's' }) (about $(if ($accurate) { '3' } else { '1.5' }) GB, 2-15 minutes; each line is one model being downloaded)..."
+if ($dryRun) {
+    Write-Host 'DRY RUN: the speech model is not downloaded'
+} else {
+    $env:HF_HOME = Join-Path $Dir 'hf'
+    $modelArgs = if ($accurate) { @('--accurate') } else { @() }
+    RunLogged { & $venvPython (Join-Path $here 'download_models.py') @modelArgs }
+    if ($LASTEXITCODE -ne 0) {
+        Tell ("Downloading the speech model didn't finish. Usually the disk is full or the internet dropped.`
+`
+" +
+            "Free some space or check the internet, then run this setup again; it carries on where it stopped. The phone keeps writing captions by itself.") 'Warning'
+        exit 1
+    }
+    Write-Host 'The speech model is downloaded.'
+}
+Step 5 'setting up the server to start with Windows...'
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py') $Dir -Force
 
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {
@@ -261,8 +277,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
 }
 }
 
-Write-Host 'The server is running.'
-Step 5 'away-from-home address (optional)...'
+Step 6 'away-from-home address (optional)...'
 # Away from home the phone needs an address it can reach from anywhere.
 # Tailscale Funnel gives the computer one with a real certificate; only
 # the pairing code lets anyone use it. It needs a free Tailscale account,
@@ -324,7 +339,7 @@ if (-not $awayReady -and (Ask ("Should the phone also get captions from this com
 }
 if ($awayReady) { $pairArgs = @() }
 
-Step 6 'making the page that pairs the phone...'
+Step 7 'making the page that pairs the phone...'
 $pairingPage = Join-Path $Dir 'pairing.html'
 & $venvPython (Join-Path $Dir 'pairing.py') --code-file $codeFile --out $pairingPage --no-open @pairArgs | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not make the pairing page' }
@@ -339,6 +354,26 @@ $link.Arguments = (@("`"$(Join-Path $Dir 'pairing.py')`"", '--code-file', "`"$co
 $link.WorkingDirectory = $Dir
 $link.Save()
 
+Step 8 'starting the server and waiting until it answers (the first start loads the speech model, up to 5 minutes)...'
+if ($dryRun) {
+    Write-Host 'DRY RUN: the server is not started and not waited for'
+} else {
+    RunLogged { & $venvPython (Join-Path $Dir 'wait_ready.py') $codeFile $ServerPort 300 }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ''
+        Write-Host 'The server did not answer within 5 minutes, so captions from this computer are not working yet.'
+        Write-Host 'The last lines of its log:'
+        $serverLog = Join-Path $Dir 'server.log'
+        if (Test-Path $serverLog) { Get-Content $serverLog -Tail 15 | ForEach-Object { Write-Host "$_" } } else { Write-Host '(there is no server log yet)' }
+        Write-Host ''
+        Write-Host "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $setupLog"
+        Write-Host "Server log: $serverLog"
+        try { Stop-Transcript | Out-Null } catch { }
+        exit 1
+    }
+    Write-Host 'The server answers: captions from this computer work.'
+}
+
 Write-Host ''
 Write-Host "Done. Set up in $Dir. The server starts with Windows and restarts itself if it stops."
 Write-Host "Setup log (send this file if anything went wrong): $setupLog"
@@ -348,7 +383,7 @@ try { Stop-Transcript | Out-Null } catch { }
 Write-Output "Pairing code: $(Get-Content $codeFile)"
 Write-Output ('Server log: ' + (Join-Path $Dir 'server.log'))
 if (-not $Quiet) {
-    Tell ("Done. The first start downloads the speech model, so give it about 10 minutes before the first captions.`n`n" +
+    Tell ("Done. The server is running and answering, so captions from this computer work.`n`n" +
         "Now a page with a square code opens. On the iPhone, open the Camera, point it at the code, tap the Ozen link and confirm.`n`n" +
         "To show the code again later: Start menu, 'Ozen - pair a phone'.")
     Start-Process $pairingPage

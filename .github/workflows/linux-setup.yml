@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - server/setup.sh
+      - server/download_models.py
+      - server/wait_ready.py
       - scripts/test-linux-setup.sh
       - .github/workflows/linux-setup.yml
   workflow_dispatch:

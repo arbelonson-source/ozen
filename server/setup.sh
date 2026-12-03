@@ -47,7 +47,7 @@ refuse() {
 }
 
 if [[ $cpu == 0 ]]; then
-    step "1 of 5" "checking the graphics card"
+    step "1 of 7" "checking the graphics card"
     gpu_name=""
     gpu_mib=0
     if line="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1)" && [[ -n "$line" ]]; then
@@ -80,7 +80,7 @@ if [[ $cpu == 0 ]]; then
     venv_gb=5
     models_gb=2
 else
-    step "1 of 5" "using the processor (--cpu), so the graphics card is not checked"
+    step "1 of 7" "using the processor (--cpu), so the graphics card is not checked"
     venv_gb=2
     models_gb=3
 fi
@@ -108,7 +108,7 @@ install_complete() {
 }
 
 needed_gb=$(( venv_gb + models_gb ))
-step "2 of 5" "checking free disk space"
+step "2 of 7" "checking free disk space"
 if install_complete; then
     echo "Ozen is already installed here; only updating it."
 else
@@ -139,7 +139,7 @@ install_failed() {
     exit 1
 }
 
-step "3 of 5" "installing Python parts (this downloads a few GB and can take 10-30 minutes)"
+step "3 of 7" "installing Python parts (this downloads a few GB and can take 10-30 minutes)"
 if [[ $dry == 1 ]]; then
     echo "(dry run: nothing downloaded)"
     token_python="python3"
@@ -155,7 +155,20 @@ else
     touch "$home_dir/.setup-complete"
     token_python="$home_dir/venv/bin/python"
 fi
-cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$home_dir/"
+cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+
+step "4 of 7" "downloading the speech model (about $models_gb GB, 2-15 minutes; each line is one model being downloaded)"
+if [[ $dry == 1 ]]; then
+    echo "DRY RUN: the speech model is not downloaded"
+else
+    "$home_dir/venv/bin/python" "$home_dir/download_models.py" || {
+        echo >&2
+        echo "Downloading the speech model didn't finish. Usually the disk is full (Ozen needs about $needed_gb GB) or the internet dropped." >&2
+        echo "Free some space or check the internet, then run this setup again; it carries on where it stopped. The phone keeps writing captions by itself. Details: $log" >&2
+        exit 1
+    }
+    echo "The speech model is downloaded."
+fi
 
 code_file="$home_dir/pairing-code"
 if [[ ! -s "$code_file" ]]; then
@@ -163,7 +176,7 @@ if [[ ! -s "$code_file" ]]; then
 fi
 chmod 600 "$code_file"
 
-step "4 of 5" "writing the start script"
+step "5 of 7" "writing the start script"
 if [[ $cpu == 1 ]]; then
     defaults="--device cpu --compute-type int8"
 else
@@ -191,7 +204,7 @@ done
 RUN
 chmod 700 "$home_dir/run.sh"
 
-step "5 of 5" "finishing"
+step "6 of 7" "finishing"
 # systemd reads quotes, backslashes and % in a command line.
 unit_quote() {
     local v="$1"
@@ -230,6 +243,36 @@ UNIT
         systemctl --user restart ozen-server.service
         echo "The server now starts when the computer starts and restarts itself if it stops."
         echo "Look at it:    systemctl --user status ozen-server   (log: journalctl --user -u ozen-server)"
+    fi
+fi
+
+step "7 of 7" "starting the server and waiting until it answers (the first start loads the speech model, up to 5 minutes)"
+if [[ $dry == 1 ]]; then
+    echo "DRY RUN: the server is not started and not waited for"
+else
+    ready() { "$home_dir/venv/bin/python" "$home_dir/wait_ready.py" "$code_file" 8765 "$1"; }
+    if [[ $service == 0 ]]; then
+        if ready 3 >/dev/null 2>&1; then
+            echo "A server was already answering here, so it was left running."
+        else
+            (umask 077; touch "$home_dir/server.log")
+            setsid nohup "$home_dir/run.sh" >> "$home_dir/server.log" 2>&1 < /dev/null &
+        fi
+    fi
+    if ready 300; then
+        echo "The server answers: captions from this computer work."
+    else
+        echo >&2
+        echo "The server did not answer within 5 minutes, so captions from this computer are not working yet." >&2
+        echo "The last lines of its log:" >&2
+        if [[ $service == 1 ]]; then
+            journalctl --user -u ozen-server -n 15 --no-pager >&2 || true
+        else
+            tail -n 15 "$home_dir/server.log" >&2 || true
+        fi
+        echo >&2
+        echo "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $log" >&2
+        exit 1
     fi
 fi
 
