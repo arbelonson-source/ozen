@@ -18,6 +18,7 @@ struct HistoryRetentionTests {
         endedDaysAgo: Double?,
         starred: Bool = false,
         title: String? = nil,
+        titleIsAutomatic: Bool = false,
         lastLineDaysAgo: Double? = nil,
         id: UUID = UUID()
     ) -> TranscriptSessionRecord {
@@ -31,7 +32,8 @@ struct HistoryRetentionTests {
             segments: [
                 SavedSegment(id: UUID(), text: "שלום", speakerName: nil, speakerClusterID: nil, startTimestamp: now - startedDaysAgo * day, isCommitted: true, isStarred: starred),
             ] + (lastLineDaysAgo.map { [SavedSegment(id: UUID(), text: "להתראות", speakerName: nil, speakerClusterID: nil, startTimestamp: now - $0 * day, isCommitted: true)] } ?? []),
-            title: title
+            title: title,
+            titleIsAutomatic: titleIsAutomatic
         )
     }
 
@@ -68,6 +70,46 @@ struct HistoryRetentionTests {
         #expect(left == [recent.id, oldStarred.id, oldNamed.id, longRunning.id, neverClosedButTalkedYesterday.id])
         #expect(store.load(id: old.id) == nil)
         #expect(store.search("שלום").count == 5)
+    }
+
+    @Test("a transcribed recording titled by its file name is cleared out like any untitled conversation, until the person renames it")
+    func fileNameTitleIsNotAChoice() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fromFile = conversation(startedDaysAgo: 40, endedDaysAgo: 40, title: "IMG_0042", titleIsAutomatic: true)
+        let renamed = conversation(startedDaysAgo: 40, endedDaysAgo: 40, title: "IMG_0043", titleIsAutomatic: true)
+        let named = conversation(startedDaysAgo: 40, endedDaysAgo: 40, title: "יום הולדת")
+        for record in [fromFile, renamed, named] {
+            try store.save(record)
+        }
+        try store.rename(id: renamed.id, title: "ביקור אצל הרופא")
+
+        let summaries = store.listSummaries()
+        #expect(summaries.first { $0.id == fromFile.id }?.title == "IMG_0042")
+        #expect(summaries.first { $0.id == fromFile.id }?.isKeptByChoice == false)
+        #expect(summaries.first { $0.id == renamed.id }?.isKeptByChoice == true)
+        #expect(HistoryRetention.month.expiringCount(in: summaries, now: now) == 1)
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day) == 1)
+        #expect(Set(store.listSummaries().map(\.id)) == [renamed.id, named.id])
+    }
+
+    @Test("a record saved before the automatic-title mark existed reads as named, and an unreadable mark reads as none")
+    func recordWithoutTheMarkReadsAsNamed() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let automatic = conversation(startedDaysAgo: 1, endedDaysAgo: 1, title: "IMG_1", titleIsAutomatic: true)
+        try store.save(automatic)
+        #expect(store.load(id: automatic.id)?.titleIsAutomatic == true)
+
+        let data = try JSONEncoder().encode(automatic)
+        var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "titleIsAutomatic")
+        let old = try JSONDecoder().decode(TranscriptSessionRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.title == "IMG_1")
+        #expect(!old.titleIsAutomatic)
+        object["titleIsAutomatic"] = "yes"
+        let damaged = try JSONDecoder().decode(TranscriptSessionRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(!damaged.titleIsAutomatic)
     }
 
     @Test("picking a shorter time counts what it would delete from every saved conversation, and doesn't know while that list isn't loaded")

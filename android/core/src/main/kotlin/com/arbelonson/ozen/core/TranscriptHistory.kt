@@ -144,6 +144,13 @@ data class TranscriptSessionRecord(
     /** A name the reader gave the conversation ("bikur etzel harofe" - "visit to the doctor"). */
     val title: String? = null,
     /**
+     * The title was made by the app (a transcribed recording takes its file
+     * name), not given by the person, so it does not keep the conversation
+     * from being cleared out. Renaming it removes the mark. Records saved
+     * before this existed read as named.
+     */
+    val titleIsAutomatic: Boolean = false,
+    /**
      * The language the conversation was spoken in (the spoken-language
      * setting when it was first saved). Number highlights and the reading
      * direction of its lines follow it, not whatever the setting says by
@@ -241,6 +248,7 @@ data class TranscriptSessionRecord(
         inputName?.let { put("inputName", it) }
         put("segments", JsonArray(segments.map { it.toJsonObject() }))
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         languageCode?.let { put("languageCode", it) }
         if (cutShort) put("cutShort", true)
         if (fromRecording) put("fromRecording", true)
@@ -333,6 +341,7 @@ data class TranscriptSessionRecord(
                     container.optional("segments")?.asHistoryArray()?.mapNotNull { entry -> lenientHistory { SavedSegment.fromJsonElement(entry) } }
                 } ?: emptyList(),
                 title = lenientHistory { container.optional("title")?.asHistoryString() },
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 // A value the reader cannot make sense of reads as none.
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(::plausibleLanguageCode),
                 cutShort = lenientHistory { container.optional("cutShort")?.asHistoryBoolean() } ?: false,
@@ -434,6 +443,8 @@ data class TranscriptSessionSummary(
     /** Lines marked as important. */
     val starredCount: Int = 0,
     val title: String? = null,
+    /** See [TranscriptSessionRecord.titleIsAutomatic]. */
+    val titleIsAutomatic: Boolean = false,
     /**
      * When the newest line began. A conversation the app never got to
      * close (the system ended the app in the background) has no end time, and
@@ -476,6 +487,7 @@ data class TranscriptSessionSummary(
         put("speakerNames", JsonArray(speakerNames.map { JsonPrimitive(it) }))
         put("starredCount", starredCount)
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         lastLineAt?.let { put("lastLineAt", historyNumber(it)) }
         languageCode?.let { put("languageCode", it) }
         utcOffsetSeconds?.let { put("utcOffsetSeconds", it) }
@@ -501,6 +513,7 @@ data class TranscriptSessionSummary(
                 speakerNames = realNames(record.segments),
                 starredCount = record.segments.count { it.isStarred },
                 title = record.title,
+                titleIsAutomatic = record.titleIsAutomatic,
                 lastLineAt = record.segments.maxOfOrNull { it.startTimestamp },
                 languageCode = record.languageCode,
                 utcOffsetSeconds = record.utcOffsetSeconds,
@@ -519,6 +532,7 @@ data class TranscriptSessionSummary(
                 speakerNames = container.required("speakerNames").asHistoryArray().map { it.asHistoryString() },
                 starredCount = container.required("starredCount").asHistoryInt(),
                 title = container.optional("title")?.asHistoryString(),
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 lastLineAt = container.optional("lastLineAt")?.asHistoryDouble(),
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() },
                 utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(TranscriptSessionRecord.Companion::plausibleUtcOffset),
@@ -1189,7 +1203,8 @@ class TranscriptHistoryStore(
         val trimmed = historyTrimmed(title)
         patchRecordFile(file, writeSearchText = true, throwIfUnreadable = true) { object_ ->
             read()
-            if (trimmed.isEmpty()) JsonObject(object_ - "title") else JsonObject(object_ + ("title" to JsonPrimitive(trimmed)))
+            val untouched = object_ - "titleIsAutomatic"
+            if (trimmed.isEmpty()) JsonObject(untouched - "title") else JsonObject(untouched + ("title" to JsonPrimitive(trimmed)))
         }
     }
 

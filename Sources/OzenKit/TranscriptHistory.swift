@@ -84,6 +84,11 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     /// A name the reader gave the conversation ("bikur etzel harofe" — "visit
     /// to the doctor").
     public var title: String?
+    /// The title was made by the app (a transcribed recording takes its file
+    /// name), not given by the person, so it does not keep the conversation
+    /// from being cleared out. Renaming it removes the mark. Records saved
+    /// before this existed read as named.
+    public var titleIsAutomatic: Bool
     /// The language the conversation was spoken in (the spoken-language
     /// setting when it was first saved). Number highlights and the reading
     /// direction of its lines follow it, not whatever the setting says by
@@ -120,6 +125,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         inputName: String?,
         segments: [SavedSegment],
         title: String? = nil,
+        titleIsAutomatic: Bool = false,
         languageCode: String? = nil,
         fromRecording: Bool = false,
         cutShort: Bool = false,
@@ -134,6 +140,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         self.inputName = inputName
         self.segments = segments
         self.title = title
+        self.titleIsAutomatic = titleIsAutomatic
         self.languageCode = languageCode
         self.fromRecording = fromRecording
         self.cutShort = cutShort
@@ -228,7 +235,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, languageCode, fromRecording, cutShort, utcOffsetSeconds, timeZoneIdentifier
+        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, titleIsAutomatic, languageCode, fromRecording, cutShort, utcOffsetSeconds, timeZoneIdentifier
     }
 
     // Decoding is tolerant of missing keys on the fields a later build
@@ -248,6 +255,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         // A damaged line is left out; the rest of the conversation loads.
         segments = container.lenientArray(of: SavedSegment.self, forKey: .segments) ?? []
         title = container.lenient(String.self, forKey: .title)
+        titleIsAutomatic = container.lenient(Bool.self, forKey: .titleIsAutomatic) ?? false
         // A value the reader cannot make sense of reads as none.
         languageCode = container.lenient(String.self, forKey: .languageCode).flatMap(Self.plausibleLanguageCode)
         fromRecording = container.lenient(Bool.self, forKey: .fromRecording) ?? false
@@ -404,6 +412,8 @@ public struct TranscriptSessionSummary: Codable, Sendable, Equatable, Identifiab
     /// Lines marked as important.
     public var starredCount: Int
     public var title: String?
+    /// See `TranscriptSessionRecord.titleIsAutomatic`.
+    public var titleIsAutomatic: Bool
     /// When the newest line began. A conversation the app never got to
     /// close (iOS ended the app in the background) has no end time, and
     /// this is the closest thing to one.
@@ -423,6 +433,7 @@ public struct TranscriptSessionSummary: Codable, Sendable, Equatable, Identifiab
         speakerNames: [String] = [],
         starredCount: Int = 0,
         title: String? = nil,
+        titleIsAutomatic: Bool = false,
         lastLineAt: TimeInterval? = nil,
         languageCode: String? = nil,
         utcOffsetSeconds: Int? = nil
@@ -436,6 +447,7 @@ public struct TranscriptSessionSummary: Codable, Sendable, Equatable, Identifiab
         self.speakerNames = speakerNames
         self.starredCount = starredCount
         self.title = title
+        self.titleIsAutomatic = titleIsAutomatic
         self.lastLineAt = lastLineAt
         self.languageCode = languageCode
         self.utcOffsetSeconds = utcOffsetSeconds
@@ -481,6 +493,7 @@ extension TranscriptSessionSummary {
             speakerNames: Self.realNames(in: record.segments),
             starredCount: record.segments.filter(\.isStarred).count,
             title: record.title,
+            titleIsAutomatic: record.titleIsAutomatic,
             lastLineAt: record.segments.map(\.startTimestamp).max(),
             languageCode: record.languageCode,
             utcOffsetSeconds: record.utcOffsetSeconds
@@ -1282,6 +1295,7 @@ public struct TranscriptHistoryStore: Sendable {
             } else {
                 object["title"] = trimmed
             }
+            if object["titleIsAutomatic"] != nil { object["titleIsAutomatic"] = false }
             return true
         }
     }

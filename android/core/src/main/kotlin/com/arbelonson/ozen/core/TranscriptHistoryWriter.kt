@@ -182,7 +182,7 @@ class TranscriptHistoryWriter(
         val waiting = pendingSaves.records[id]
         if (waiting != null) {
             val trimmed = historyTrimmed(title)
-            pendingSaves.records[id] = waiting.copy(title = trimmed.ifEmpty { null })
+            pendingSaves.records[id] = waiting.copy(title = trimmed.ifEmpty { null }, titleIsAutomatic = false)
             kept = true
         }
         if (read) catchUp(null) else catchUpAfterFix()

@@ -34,6 +34,7 @@ private fun conversation(
     endedDaysAgo: Double?,
     starred: Boolean = false,
     title: String? = null,
+    titleIsAutomatic: Boolean = false,
     lastLineDaysAgo: Double? = null,
     id: UUID = UUID.randomUUID(),
 ): TranscriptSessionRecord = TranscriptSessionRecord(
@@ -49,6 +50,7 @@ private fun conversation(
         listOf(SavedSegment(UUID.randomUUID(), "להתראות", null, null, NOW - it * DAY, true))
     } ?: emptyList()),
     title = title,
+    titleIsAutomatic = titleIsAutomatic,
 )
 
 class HistoryRetentionTest {
@@ -83,6 +85,36 @@ class HistoryRetentionTest {
             assertNull(store.load(old.id))
             assertEquals(5, store.search("שלום").size)
         }
+    }
+
+    @Test
+    fun `a transcribed recording titled by its file name is cleared out like any untitled conversation, until the person renames it`() {
+        withRetentionStore { store ->
+            val fromFile = conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, title = "IMG_0042", titleIsAutomatic = true)
+            val renamed = conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, title = "IMG_0043", titleIsAutomatic = true)
+            val named = conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, title = "יום הולדת")
+            for (record in listOf(fromFile, renamed, named)) store.save(record)
+            store.rename(renamed.id, "ביקור אצל הרופא")
+
+            val summaries = store.listSummaries()
+            assertEquals("IMG_0042", summaries.first { it.id == fromFile.id }.title)
+            assertFalse(summaries.first { it.id == fromFile.id }.isKeptByChoice)
+            assertTrue(summaries.first { it.id == renamed.id }.isKeptByChoice)
+            assertEquals(1, HistoryRetention.Month.expiringCount(summaries, NOW))
+            assertEquals(1, store.deleteConversations(inactiveBefore = NOW - 30 * DAY))
+            assertEquals(setOf(renamed.id, named.id), store.listSummaries().map { it.id }.toSet())
+        }
+    }
+
+    @Test
+    fun `the automatic-title mark is written only when set, so a record without it reads as named and older builds ignore it`() {
+        val automatic = conversation(startedDaysAgo = 1.0, endedDaysAgo = 1.0, title = "IMG_1", titleIsAutomatic = true)
+        val named = conversation(startedDaysAgo = 1.0, endedDaysAgo = 1.0, title = "שם")
+        assertTrue(automatic.toJson().contains("titleIsAutomatic"))
+        assertFalse(named.toJson().contains("titleIsAutomatic"))
+        assertTrue(TranscriptSessionRecord.fromJson(automatic.toJson()).titleIsAutomatic)
+        assertFalse(TranscriptSessionRecord.fromJson(named.toJson()).titleIsAutomatic)
+        assertFalse(TranscriptSessionRecord.fromJson(automatic.toJson().replace("\"titleIsAutomatic\":true", "\"titleIsAutomatic\":\"yes\"")).titleIsAutomatic)
     }
 
     @Test
