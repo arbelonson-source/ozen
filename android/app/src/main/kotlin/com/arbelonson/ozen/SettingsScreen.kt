@@ -167,6 +167,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.BackupModel
@@ -428,6 +429,7 @@ private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Soun
 private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
     SectionHeader(tr("תצוגה", "Display"))
     var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
+    val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble(), LocalDensity.current.fontScale)
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
     val lockScreenBlocked = lockScreenNotificationsBlocked()
@@ -439,7 +441,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                 Row(modifier = Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                     Text(sizeLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text(
-                        "${size.roundToInt()}",
+                        "$drawnSize",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -455,7 +457,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                         steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
                         modifier = Modifier.weight(1f).semantics {
                             contentDescription = sizeLabel
-                            stateDescription = SliderSpeech.textSize(size.roundToInt().toDouble())
+                            stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
                         },
                     )
                     Text("A", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})

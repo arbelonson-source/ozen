@@ -125,6 +125,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.BackupModelStatus
@@ -1016,6 +1017,7 @@ private fun CaptionScreen(
     // final size is saved.
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
+    val drawnSize = DrawnCaptionSize.label(pinchedSize, LocalDensity.current.fontScale)
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
     // them by identity, and a fresh copy at every word or clock tick drew
@@ -1421,7 +1423,7 @@ private fun CaptionScreen(
                     }
                     if (pinchScale != 1.0) {
                         Text(
-                            tr("גודל טקסט %1", "Text size %1", listOf("${pinchedSize.toInt()}")),
+                            tr("גודל טקסט %1", "Text size %1", listOf("$drawnSize")),
                             color = look.chrome,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
