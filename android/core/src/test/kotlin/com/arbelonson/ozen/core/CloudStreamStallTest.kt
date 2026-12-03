@@ -58,6 +58,25 @@ class CloudStreamStallTest {
     }
 
     @Test
+    fun `a quiet room on a live Speechmatics connection that is slow to confirm but keeps sending is never ended`() = runTest(timeout = 1.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
+        val microphone = AudioFeed()
+        microphone.add(silence(15.0))
+        microphone.finish()
+        val alive = launch {
+            repeat(6) {
+                delay(500.milliseconds)
+                socket.deliver("""{"message":"Info","type":"recognition_quality"}""")
+            }
+            socket.deliver("""{"message":"AudioAdded","seq_no":150}""")
+        }
+        val heard = listen(speechmatics(StreamDialer(socket)), microphone.flow)
+        alive.join()
+        assertNull(heard.error)
+        assertEquals(150, socket.sentChunks)
+    }
+
+    @Test
     fun `loud sound with no words in it keeps every service's connection open, Speechmatics confirming the audio, Soniox and AssemblyAI saying nothing at all`() = runTest(timeout = 1.minutes) {
         val confirming = StreamSocket(onConfig = listOf(started), confirmsAudio = Int.MAX_VALUE, endsAudio = endsSpeechmatics)
         val silentSoniox = StreamSocket()

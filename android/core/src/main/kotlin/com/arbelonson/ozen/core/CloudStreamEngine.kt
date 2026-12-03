@@ -107,8 +107,8 @@ class CloudStreamEngine(
          * is all replayed, with room left for the handover itself.
          */
         const val DEFAULT_STALL_SECONDS = 12.0
-        private const val CONFIRMATION_WAITS = 10
-        private val CONFIRMATION_WAIT = 100.milliseconds
+        private const val QUIET_SECONDS = 2.0
+        private val QUIET_POLL = 100.milliseconds
     }
 
     private val lock = Any()
@@ -125,6 +125,7 @@ class CloudStreamEngine(
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
     private var stalled = false
+    private var lastFrameAt: TimeMark? = null
 
     /** Which connection is the current one, so a sender or a receive left over from the last one can't count in this one's audio. */
     private var stream = 0
@@ -195,6 +196,7 @@ class CloudStreamEngine(
             pongLost = false
             pingSentAt = null
             stalled = false
+            lastFrameAt = timeSource.markNow()
             unconfirmed.clear()
             unconfirmedSamples = 0
             confirmedPieces = 0
@@ -341,6 +343,7 @@ class CloudStreamEngine(
                 forgetApproval()
                 throw failure(error)
             }
+            synchronized(lock) { if (current == stream) lastFrameAt = timeSource.markNow() }
             val taken = if (service.confirmsAudio) service.audioTaken(frame) else null
             if (taken != null) {
                 confirm(taken, current)
@@ -394,13 +397,13 @@ class CloudStreamEngine(
 
     /**
      * False closes the connection: it is no longer the current one, or
-     * the service has left `stallSeconds` of audio unconfirmed, which a
-     * live one reads within moments whether there are words in it or
-     * not. A service that confirms nothing says nothing through music
+     * the service has left `stallSeconds` of audio unconfirmed and has
+     * also sent no frame of any kind for `QUIET_SECONDS`. A live
+     * connection keeps sending something while it works through audio,
+     * words in it or not, so one that is merely slow is waited for. A service that confirms nothing says nothing through music
      * or a quiet room alike, so its silence is never taken for a stall.
      */
     private suspend fun maySend(samples: Int, current: Int): Boolean {
-        var waits = 0
         while (true) {
             val verdict = synchronized(lock) {
                 when {
@@ -411,7 +414,7 @@ class CloudStreamEngine(
                         unconfirmedSamples += samples
                         Verdict.Send
                     }
-                    waits >= CONFIRMATION_WAITS -> {
+                    (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds -> {
                         stalled = true
                         Verdict.Stop
                     }
@@ -422,9 +425,7 @@ class CloudStreamEngine(
                 Verdict.Send -> return true
                 Verdict.Stop -> return false
                 Verdict.Wait -> {
-                    // Confirmations may already be in the connection, not yet read: the reader gets this long to catch up before the silence counts.
-                    waits += 1
-                    delay(CONFIRMATION_WAIT)
+                    delay(QUIET_POLL)
                 }
             }
         }
