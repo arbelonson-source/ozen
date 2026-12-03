@@ -1058,8 +1058,11 @@ private fun settingsJson(settings: AppSettings): JsonObject = Json.parseToJsonEl
  * entries it removed leave them, and the file's other entries stay. The
  * iPhone merges by the same rules (`SettingsJSON` in AppSettings.swift).
  * The names list (`vocabulary`) is newest first and cloud recognition reads
- * its first 100, so names [mine] added go in front of the file's.
+ * its first 100, so names [mine] added go in front of the file's, and one added again moves
+ * to the front instead of staying where the file had it.
  */
+private fun settingsListKey(item: JsonElement): String? = item.settingsString()?.let { VocabularyHints.dedupKey(it) }
+
 private fun mergedSettingsJson(
     base: JsonElement?,
     mine: JsonElement?,
@@ -1075,8 +1078,12 @@ private fun mergedSettingsJson(
     }
     if (base is JsonArray && mine is JsonArray && theirs is JsonArray) {
         val kept = theirs.filter { it in mine || it !in base }
-        val added = mine.filter { it !in base && it !in theirs }
-        return JsonArray(if (addedFirst) added + kept else kept + added)
+        if (addedFirst) {
+            val added = mine.filter { it !in base }
+            val addedKeys = added.mapNotNull { settingsListKey(it) }.toSet()
+            return JsonArray(added + kept.filter { settingsListKey(it).let { key -> key == null || key !in addedKeys } })
+        }
+        return JsonArray(kept + mine.filter { it !in base && it !in theirs })
     }
     return mine
 }

@@ -91,6 +91,27 @@ class SettingsStoreUnreadableTest {
     }
 
     @Test
+    fun `a name added again while the file couldn't be read moves to the front, even spelled in another case, and is not listed twice`() {
+        for (again in listOf("Name110", "name110")) {
+            file.delete()
+            val names = (1..120).map { "Name$it" }
+            SettingsStore(file).save(personal().apply { vocabulary = names })
+            lock()
+            val store = SettingsStore(file)
+            val session = store.load().copy().apply { vocabulary = listOf(again) + vocabulary }
+            runCatching { store.save(session) }
+            unlock()
+            store.save(session)
+
+            val back = SettingsStore(file).load()
+            assertEquals(again, back.vocabulary.first())
+            assertEquals(120, back.vocabulary.size)
+            assertEquals(1, back.vocabulary.count { it.lowercase() == "name110" })
+            assertEquals(names.filter { it != "Name110" }, back.vocabulary.drop(1))
+        }
+    }
+
+    @Test
     fun `later changes in that session still reach the file, removals and changes back included`() {
         SettingsStore(file).save(personal())
         lock()

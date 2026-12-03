@@ -912,13 +912,19 @@ private enum SettingsJSON: Codable, Equatable {
     /// file's other entries stay. Settings Android writes use the same
     /// rules (`SettingsStore` in AppSettings.kt). The names list (`vocabulary`)
     /// is newest first and cloud recognition reads its first 100, so names
-    /// `mine` added go in front of the file's.
+    /// `mine` added go in front of the file's, and one added again moves
+    /// to the front instead of staying where the file had it.
     static func merged(base: AppSettings, mine: AppSettings, theirs: AppSettings) throws -> AppSettings {
         func json(_ settings: AppSettings) throws -> SettingsJSON {
             try JSONDecoder().decode(SettingsJSON.self, from: JSONEncoder().encode(settings))
         }
         let result = mergedValue(base: try json(base), mine: try json(mine), theirs: try json(theirs)) ?? .object([:])
         return try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(result))
+    }
+
+    private static func listKey(_ item: SettingsJSON) -> String? {
+        if case .string(let text) = item { return VocabularyHints.dedupKey(text) }
+        return nil
     }
 
     private static func mergedValue(base: SettingsJSON?, mine: SettingsJSON?, theirs: SettingsJSON?, addedFirst: Bool = false) -> SettingsJSON? {
@@ -932,8 +938,12 @@ private enum SettingsJSON: Codable, Equatable {
             return .object(result)
         case let (.array(baseItems)?, .array(myItems)?, .array(savedItems)?):
             let kept = savedItems.filter { myItems.contains($0) || !baseItems.contains($0) }
-            let added = myItems.filter { !baseItems.contains($0) && !savedItems.contains($0) }
-            return .array(addedFirst ? added + kept : kept + added)
+            if addedFirst {
+                let added = myItems.filter { !baseItems.contains($0) }
+                let addedKeys = Set(added.compactMap(listKey))
+                return .array(added + kept.filter { !addedKeys.contains(listKey($0) ?? "") || listKey($0) == nil })
+            }
+            return .array(kept + myItems.filter { !baseItems.contains($0) && !savedItems.contains($0) })
         default:
             return mine
         }
