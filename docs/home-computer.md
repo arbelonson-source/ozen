@@ -316,7 +316,7 @@ bash setup.sh --uninstall
 
 It shows what it will remove and asks first (`--yes` skips the question). It
 stops and removes the service, and deletes the `~/ozen-server` folder (the
-server, its pairing code, its certificate and any reports a phone sent). If you
+server, its pairing code, its certificate and any reports a phone sent). If the speech-model cache is inside that folder, the uninstall removes everything else in it but keeps the folder and the cache (unless you add `--remove-models`). If you
 installed into another folder by setting `OZEN_HOME`, use the same setting
 when you uninstall. Add `--remove-models` to delete the speech models Ozen
 downloaded; without it they stay, and the message says how much space they take. The uninstall finds
@@ -325,15 +325,16 @@ changed it since setup, repeat the same setting when you run the uninstall.
 
 To do the same steps by hand: stop and disable the service (and stop the
 server if you started it without `--service`), delete its service file and the
-`~/ozen-server` folder, then let systemd forget the service. Note that `rm -r
-~/ozen-server` also deletes any speech-model cache you put inside that folder
-(the uninstall command keeps it unless you add `--remove-models`): move it out
-first if other programs use it.
+install folder (`~/ozen-server`, or the folder you chose with `OZEN_HOME`: use
+that folder in the command below), then let systemd forget the service. Note
+that `rm -r` on the install folder also deletes any speech-model cache you put
+inside it (the uninstall command keeps it unless you add `--remove-models`):
+move it out first if other programs use it.
 
 ```
 systemctl --user disable --now ozen-server
 rm ~/.config/systemd/user/ozen-server.service
-rm -r ~/ozen-server
+rm -r ~/ozen-server    # or the folder you chose with OZEN_HOME
 systemctl --user daemon-reload
 ```
 

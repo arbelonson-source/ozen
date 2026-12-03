@@ -85,10 +85,13 @@ grep -qF 'DRY RUN: the speech model' "$work/good/ozen/setup.log" || { echo "FAIL
 [[ -s "$work/good/ozen/setup.log" ]] || { echo "FAIL good: no setup log"; fails=$((fails + 1)); }
 [[ "$(stat -c %a "$work/good/ozen/setup.log")" == 600 ]] || { echo "FAIL good: setup.log is not mode 600"; fails=$((fails + 1)); }
 good_code="$(cat "$work/good/ozen/pairing-code")"
-grep -qF "$good_code" "$work/good.out" || { echo "FAIL good: terminal did not show the pairing code"; fails=$((fails + 1)); }
-! grep -qF "$good_code" "$work/good/ozen/setup.log" || { echo "FAIL good: pairing code is in setup.log"; fails=$((fails + 1)); }
+grep -qF -- "$good_code" "$work/good.out" || { echo "FAIL good: terminal did not show the pairing code"; fails=$((fails + 1)); }
+! grep -qF -- "$good_code" "$work/good/ozen/setup.log" || { echo "FAIL good: pairing code is in setup.log"; fails=$((fails + 1)); }
 [[ -x "$work/good/ozen/run.sh" ]] || { echo "FAIL good: no run.sh"; fails=$((fails + 1)); }
 [[ ! -e "$work/good/cfg/systemd/user/ozen-server.service" ]] || { echo "FAIL good: unit written without --service"; fails=$((fails + 1)); }
+prep_dash_code() { mkdir -p "$1/ozen"; echo "-dash-code-abc" > "$1/ozen/pairing-code"; }
+PREP=prep_dash_code run_case dash-code 0 "Pairing code:  -dash-code-abc" 11264 7.5 100
+! grep -qF -- "-dash-code-abc" "$work/dash-code/ozen/setup.log" || { echo "FAIL dash-code: pairing code is in setup.log"; fails=$((fails + 1)); }
 run_case small 1 "too small for Ozen" 4096 7.5 100
 run_case old 1 "too old for Ozen" 11264 6.1 100
 run_case nocard 1 "--cpu" none 0 100
@@ -223,6 +226,23 @@ UN_HF="" uninst "$d" --uninstall --yes; st=$?
 check un-eval-exits-0 test "$st" = 0
 check un-eval-runs-no-code test ! -e "$d/canary"
 check un-eval-says-so out_has "safely"
+
+OZEN_SUB='ozen[1]' run_case un-bracket-hf 0 "Set up in" 11264 7.5 100
+d="$work/un-bracket-hf"
+mkdir -p "$d/ozen[1]/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+echo model > "$d/ozen[1]/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HOME="$d/ozen[1]" UN_HF="$d/ozen[1]/hf" uninst "$d" --uninstall --yes; st=$?
+check un-bracket-hf-exits-0 test "$st" = 0
+check un-bracket-hf-models-kept test -f "$d/ozen[1]/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+
+run_case un-nested 0 "Set up in" 11264 7.5 100
+d="$work/un-nested"
+mkdir -p "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+echo model > "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HF="$d/ozen/cache/nested" uninst "$d" --uninstall --yes; st=$?
+check un-nested-exits-0 test "$st" = 0
+check un-nested-models-kept test -f "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+check un-nested-install-files-gone test ! -e "$d/ozen/run.sh" -a ! -e "$d/ozen/venv"
 
 mkdir -p "$work/un-stranger/home/ozen/models--someone--else"
 echo model > "$work/un-stranger/home/ozen/models--someone--else/blob"

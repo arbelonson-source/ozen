@@ -54,6 +54,14 @@ stop_ours() {
     ! ours_running "$1"
 }
 
+has_models_in() {
+    local m
+    for m in "$1/hub/"models--* "$1/"models--*; do
+        [[ -d "$m" ]] && return 0
+    done
+    return 1
+}
+
 uninstall_ozen() {
     local target real_home unit hub answer name marker has_marker=0 child other=0 var line
     local models_kb=0 models_gb has_unit=0 has_target=0 state
@@ -69,32 +77,6 @@ uninstall_ozen() {
         echo "Refusing to remove $target: it is not a folder. Nothing was removed." >&2
         return 1
     fi
-    if [[ -d "$target" ]]; then
-        has_target=1
-        for child in "$target"/* "$target"/.[!.]*; do
-            [[ -e "$child" ]] || continue
-            if [[ "${child##*/}" == .ozen-install ]]; then
-                continue
-            elif [[ -d "$child" && "${child##*/}" == models--* ]]; then
-                direct+=("$child")
-            elif [[ -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
-                holders+=("$child")
-            else
-                other=1
-            fi
-        done
-        keep_paths=("${holders[@]}" "${direct[@]}")
-        if (( ${#holders[@]} == 1 && ${#direct[@]} == 0 )); then models_where="${holders[0]}"; elif (( ${#keep_paths[@]} > 0 )); then models_where="$target"; fi
-        for marker in ozen_server.py run.sh pairing-code .setup-complete .ozen-install; do
-            [[ -e "$target/$marker" ]] && has_marker=1
-        done
-        if (( ! has_marker )); then
-            echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
-            return 1
-        fi
-    fi
-    unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
-    if [[ -f "$unit" ]] && grep -q '^Description=Ozen ' "$unit"; then has_unit=1; fi
     # The cache settings are read as plain data, never run: from the file
     # setup wrote for this, or from run.sh when its value is a plain path.
     for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
@@ -117,6 +99,49 @@ uninstall_ozen() {
         fi
         [[ -n "$value" ]] && printf -v "$var" '%s' "$value"
     done
+    if [[ -d "$target" ]]; then
+        has_target=1
+        for child in "$target"/* "$target"/.[!.]*; do
+            [[ -e "$child" ]] || continue
+            if [[ "${child##*/}" == .ozen-install ]]; then
+                continue
+            elif [[ -d "$child" && "${child##*/}" == models--* ]]; then
+                direct+=("$child")
+            elif [[ -d "$child" ]] && has_models_in "$child"; then
+                holders+=("$child")
+            fi
+        done
+        for key in "${HF_HUB_CACHE:-}" "${HUGGINGFACE_HUB_CACHE:-}" "${HF_HOME:-}"; do
+            [[ -n "$key" ]] || continue
+            value="$(realpath -m -- "$key")"
+            [[ "$value" == "$target"/* ]] || continue
+            ours="${value#"$target"/}"
+            ours="$target/${ours%%/*}"
+            [[ -d "$ours" && "${ours##*/}" != models--* ]] || continue
+            keep_path=0
+            for child in "${holders[@]}"; do [[ "$child" == "$ours" ]] && keep_path=1; done
+            (( keep_path )) && continue
+            if [[ -n "$(find "$ours" -maxdepth 5 -type d -name 'models--*' -print -quit)" ]]; then holders+=("$ours"); fi
+        done
+        keep_paths=("${holders[@]}" "${direct[@]}")
+        for child in "$target"/* "$target"/.[!.]*; do
+            [[ -e "$child" || -L "$child" ]] || continue
+            [[ "${child##*/}" == .ozen-install ]] && continue
+            keep_path=0
+            for ours in "${keep_paths[@]}"; do [[ "$child" == "$ours" ]] && keep_path=1; done
+            (( keep_path )) || other=1
+        done
+        if (( ${#holders[@]} == 1 && ${#direct[@]} == 0 )); then models_where="${holders[0]}"; elif (( ${#keep_paths[@]} > 0 )); then models_where="$target"; fi
+        for marker in ozen_server.py run.sh pairing-code .setup-complete .ozen-install; do
+            [[ -e "$target/$marker" ]] && has_marker=1
+        done
+        if (( ! has_marker )); then
+            echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
+            return 1
+        fi
+    fi
+    unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
+    if [[ -f "$unit" ]] && grep -q '^Description=Ozen ' "$unit"; then has_unit=1; fi
     hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}}"
     hub="${hub:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface/hub}"
     for name in models--ivrit-ai--whisper-large-v3-turbo-ct2 models--ivrit-ai--whisper-large-v3-ct2 models--mobiuslabsgmbh--faster-whisper-large-v3-turbo; do
