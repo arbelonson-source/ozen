@@ -61,17 +61,40 @@ struct SettingsStoreUnreadableTests {
         let store = SettingsStore(fileURL: url)
         var session = store.load()
         session.speechRate = 0.5
-        session.vocabulary.append("Avi")
+        session.vocabulary.insert("Avi", at: 0)
         try? store.save(session)
         try unlock(url)
         try store.save(session)
 
         let back = SettingsStore(fileURL: url).load()
         #expect(back.speakerProfiles.map(\.name) == ["Dana"])
-        #expect(back.vocabulary == ["Noa", "Avi"])
+        #expect(back.vocabulary == ["Avi", "Noa"])
         #expect(back.wordFixes == [WordFix(heard: "dona", written: "Dana")])
         #expect(back.hasCompletedOnboarding)
         #expect(back.speechRate == 0.5)
+    }
+
+    @Test("a name added while the file couldn't be read stays first, so the cloud's first 100 still include it")
+    func addedNameStaysFirst() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        var saved = personal()
+        saved.vocabulary = (1...120).map { "Name\($0)" }
+        try SettingsStore(fileURL: url).save(saved)
+        try lock(url)
+
+        let store = SettingsStore(fileURL: url)
+        var session = store.load()
+        session.vocabulary.insert("Avi", at: 0)
+        try? store.save(session)
+        try unlock(url)
+        try store.save(session)
+
+        let back = SettingsStore(fileURL: url).load()
+        #expect(back.vocabulary.first == "Avi")
+        #expect(back.vocabulary.count == 121)
+        #expect(Array(back.vocabulary.dropFirst()) == saved.vocabulary)
     }
 
     @Test("later changes in that session still reach the file, removals and changes back included")
