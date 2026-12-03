@@ -1,0 +1,25 @@
+name: Linux setup
+
+on:
+  pull_request:
+    paths:
+      - server/setup.sh
+      - scripts/test-linux-setup.sh
+      - .github/workflows/linux-setup.yml
+  workflow_dispatch:
+
+concurrency:
+  group: linux-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Linux setup script (checks, service file)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck server/setup.sh scripts/test-linux-setup.sh
+      - name: Run setup.sh with a stub graphics card (no downloads, no service start)
+        run: bash scripts/test-linux-setup.sh
