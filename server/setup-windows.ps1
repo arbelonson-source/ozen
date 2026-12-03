@@ -7,7 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # Set only by the CI check of this script (.github/workflows/windows-setup.yml): no downloads of Python or the speech libraries, no service start.
-$dryRun = $env:OZEN_SETUP_DRY_RUN -eq '1'
+$dryRun = $env:OZEN_SETUP_DRY_RUN -eq '1' -and $env:GITHUB_ACTIONS -eq 'true'
+if ($dryRun) { Write-Output 'DRY RUN: nothing was installed' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Windows.Forms
