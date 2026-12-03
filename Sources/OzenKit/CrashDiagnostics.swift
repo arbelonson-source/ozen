@@ -51,8 +51,8 @@ public struct CrashDiagnostic: Codable, Sendable, Equatable {
 }
 
 public enum CrashDiagnosticsText {
-    public static func lines(_ entries: [CrashDiagnostic], utcOffsetSeconds: Int) -> [String] {
-        entries.map { line($0, utcOffsetSeconds: utcOffsetSeconds) }
+    public static func lines(_ entries: [CrashDiagnostic], utcOffsetAt: (TimeInterval) -> Int) -> [String] {
+        entries.map { line($0, utcOffsetSeconds: utcOffsetAt($0.at)) }
     }
 
     static func line(_ entry: CrashDiagnostic, utcOffsetSeconds: Int) -> String {
@@ -105,6 +105,7 @@ public final class CrashDiagnosticStore: @unchecked Sendable {
         while all.count > 1, encode(all).count > Self.maximumBytes {
             all.removeFirst()
         }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? encode(all).write(to: fileURL, options: .atomic)
     }
 

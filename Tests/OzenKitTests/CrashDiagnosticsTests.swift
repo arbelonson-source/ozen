@@ -17,7 +17,7 @@ struct CrashDiagnosticsTests {
 
     @Test("a crash becomes one plain English line with its details and only the top frames")
     func crashLine() {
-        let lines = CrashDiagnosticsText.lines([crash], utcOffsetSeconds: 0)
+        let lines = CrashDiagnosticsText.lines([crash], utcOffsetAt: { _ in 0 })
         #expect(lines.count == 1)
         let line = lines[0]
         #expect(line.contains("crash"))
@@ -31,7 +31,7 @@ struct CrashDiagnosticsTests {
 
     @Test("a path with a person's name is cut down to the file name")
     func noPaths() {
-        let line = CrashDiagnosticsText.lines([crash], utcOffsetSeconds: 0)[0]
+        let line = CrashDiagnosticsText.lines([crash], utcOffsetAt: { _ in 0 })[0]
         #expect(!line.contains("dana"))
         #expect(!line.contains("/Users"))
     }
@@ -39,8 +39,8 @@ struct CrashDiagnosticsTests {
     @Test("a hang names how long it lasted and an empty list says nothing was seen")
     func hangAndEmpty() {
         let hang = CrashDiagnostic(kind: .hang, appVersion: "0.4.0 (57)", at: 0, durationSeconds: 3.5, frames: [])
-        #expect(CrashDiagnosticsText.lines([hang], utcOffsetSeconds: 0)[0].contains("hang 3.5 s"))
-        #expect(CrashDiagnosticsText.lines([], utcOffsetSeconds: 0) == [])
+        #expect(CrashDiagnosticsText.lines([hang], utcOffsetAt: { _ in 0 })[0].contains("hang 3.5 s"))
+        #expect(CrashDiagnosticsText.lines([], utcOffsetAt: { _ in 0 }) == [])
     }
 
     @Test("the store keeps the newest few entries within a small size and survives a reopen")
@@ -55,6 +55,27 @@ struct CrashDiagnosticsTests {
         #expect(kept.count == CrashDiagnosticStore.maximumEntries)
         #expect(kept.last?.at == TimeInterval(CrashDiagnosticStore.maximumEntries + 4))
         #expect((try Data(contentsOf: url)).count <= CrashDiagnosticStore.maximumBytes)
+    }
+}
+
+@Suite("CrashDiagnosticsFixes")
+struct CrashDiagnosticsFixesTests {
+    @Test("a report saved before its folder exists is kept")
+    func createsFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fresh-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CrashDiagnosticStore(fileURL: folder.appendingPathComponent("nested/crash.json"))
+        store.add(CrashDiagnostic(kind: .crash, appVersion: "57", at: 5, frames: []))
+        #expect(store.entries().count == 1)
+    }
+
+    @Test("each entry is shown with the offset that applied at its own time")
+    func offsetPerEntry() {
+        let summer = CrashDiagnostic(kind: .crash, appVersion: "1", at: 1_750_000_000, frames: [])
+        let winter = CrashDiagnostic(kind: .crash, appVersion: "1", at: 1_764_000_000, frames: [])
+        let lines = CrashDiagnosticsText.lines([summer, winter], utcOffsetAt: { $0 < 1_760_000_000 ? 10_800 : 7_200 })
+        #expect(lines[0].hasPrefix("2025-06-15 18:06:40"))
+        #expect(lines[1].hasPrefix("2025-11-24 18:00:00"))
     }
 }
 

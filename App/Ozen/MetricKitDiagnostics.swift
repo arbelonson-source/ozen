@@ -18,7 +18,7 @@ final class MetricKitDiagnostics: NSObject, MXMetricManagerSubscriber {
     }
 
     static func reportLines() -> [String] {
-        CrashDiagnosticsText.lines(shared.store.entries(), utcOffsetSeconds: TimeZone.current.secondsFromGMT())
+        CrashDiagnosticsText.lines(shared.store.entries(), utcOffsetAt: { TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: $0)) })
     }
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
