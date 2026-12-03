@@ -3,7 +3,11 @@ param(
     [string]$TaskName = 'Ozen server',
     # Skips every question (and the away-from-home setup), for a re-run
     # that only updates the server, and for testing.
-    [switch]$Quiet
+    [switch]$Quiet,
+    # Removes what this script set up (asks first unless -Yes). The speech models stay unless -RemoveModels.
+    [switch]$Uninstall,
+    [switch]$Yes,
+    [switch]$RemoveModels
 )
 $ErrorActionPreference = 'Stop'
 # Set only by the CI check of this script (.github/workflows/windows-setup.yml): no downloads of Python or the speech libraries, no service start.
@@ -63,6 +67,110 @@ function Tell([string]$text, [string]$icon = 'Information') {
 function Ask([string]$text) {
     if ($Quiet) { return $false }
     [System.Windows.Forms.MessageBox]::Show($dialogOwner, $text, 'Ozen', 'YesNo', 'Question') -eq 'Yes'
+}
+
+# Removes what this script created. Only the install folder and the named
+# items below are touched; the models are kept unless -RemoveModels is given.
+function Uninstall-Ozen {
+    $resolved = [IO.Path]::GetFullPath($Dir)
+    $isRoot = $resolved -eq [IO.Path]::GetPathRoot($resolved)
+    $full = $resolved.TrimEnd('\')
+    $protected = @($env:SystemDrive, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP, $env:HOME) |
+        Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') }
+    $holdsProtected = $protected | Where-Object { $_ -eq $full -or $_.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) }
+    if ($isRoot -or $holdsProtected) {
+        Write-Host "Refusing to remove ${Dir}: it is a Windows or personal folder, not an Ozen folder. Nothing was removed."
+        return 1
+    }
+    $folderExists = Test-Path -LiteralPath $full
+    if ($folderExists) {
+        $looksLikeOzen = @('run.cmd', 'ozen_server.py') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
+        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'hf' }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf'))
+        if ($onlyModelsLeft) { $looksLikeOzen = @('hf') }
+        if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
+            Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd or ozen_server.py in it). Nothing was removed."
+            return 1
+        }
+    }
+    $models = Join-Path $full 'hf'
+    $hasModels = $folderExists -and (Test-Path -LiteralPath $models)
+    $modelsGB = 0
+    if ($hasModels) {
+        $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        $modelsGB = [math]::Round($bytes / 1GB, 1)
+    }
+    $ruleNames = @('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue }
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
+    $hasShortcut = Test-Path -LiteralPath $shortcut
+    if (-not ($folderExists -or $ruleNames -or $task -or $hasShortcut)) {
+        Write-Host "Ozen is not installed here ($full), so there is nothing to remove."
+        return 0
+    }
+    $plan = @()
+    if ($task) { $plan += "the startup task '$TaskName' (stopped, then removed)" }
+    foreach ($r in $ruleNames) { $plan += "the firewall rule '$r'" }
+    if ($hasShortcut) { $plan += "the Start menu shortcut 'Ozen - pair a phone'" }
+    if ($folderExists) {
+        $plan += $(if ($hasModels -and -not $RemoveModels) { "the folder $full, except its speech models (the 'hf' folder)" } else { "the folder $full" })
+    }
+    Write-Host 'This removes Ozen from this computer:'
+    $plan | ForEach-Object { Write-Host "  - $_" }
+    if ($hasModels -and $RemoveModels) { Write-Host "  - the speech models in $models ($modelsGB GB)" }
+    if (-not $Yes) {
+        if (-not (Ask ("This removes Ozen from this computer:`n`n- " + ($plan -join "`n- ") + "`n`nRemove it?"))) {
+            Write-Host 'Nothing was removed.'
+            return 0
+        }
+    }
+    if ($task) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if ($folderExists) {
+        $literal = [WildcardPattern]::Escape($full)
+        Get-CimInstance Win32_Process -Filter "name='python.exe' or name='pythonw.exe' or name='cmd.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "*$literal\*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep 1
+        $hasModels = Test-Path -LiteralPath $models
+        if ($hasModels) {
+            $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            $modelsGB = [math]::Round($bytes / 1GB, 1)
+        }
+    }
+    foreach ($r in $ruleNames) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
+    if ($hasShortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
+    if ($folderExists) {
+        if ($hasModels -and -not $RemoveModels) {
+            Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -ne 'hf' } | Remove-Item -Recurse -Force
+        } else {
+            Remove-Item -LiteralPath $full -Recurse -Force
+        }
+    }
+    $removed = @($plan)
+    if ($folderExists -and (Test-Path -LiteralPath $full) -and -not ($hasModels -and -not $RemoveModels)) {
+        Write-Host "Could not remove everything in $full (a file is still in use). Restart the computer and run -Uninstall again."
+        return 1
+    }
+    $fullQuoted = $full -replace "'", "''"
+    $summary = "Removed:`n"
+    $summary += ($removed | ForEach-Object { "  - $_" }) -join "`n"
+    if ($hasModels -and $RemoveModels) { $summary += "`n  - the speech models ($modelsGB GB freed)" }
+    $summary += "`n`nLeft alone:`n"
+    if ($hasModels -and -not $RemoveModels) {
+        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
+    }
+    $summary += "  - Tailscale, if it was installed for the away-from-home address: remove it in Settings, Apps, and run 'tailscale funnel reset' first.`n"
+    $summary += "  - the setup log $setupLog`n"
+    $summary += "`nOn the phone: Settings, Home computer, Delete code."
+    Tell $summary | Out-Host
+    return 0
+}
+if ($Uninstall) {
+    $uninstallCode = [int](@(Uninstall-Ozen) | Select-Object -Last 1)
+    try { Stop-Transcript | Out-Null } catch { }
+    exit $uninstallCode
 }
 
 Step 1 'checking this computer (graphics card and free space)...'

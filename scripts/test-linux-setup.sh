@@ -29,6 +29,14 @@ case "\${*: -1}" in
 esac
 STUB
     chmod +x "$dir/df"
+    cat > "$dir/systemctl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    *is-active*) echo "${STUB_UNIT_STATE:-inactive}"; exit 3 ;;
+esac
+exit "${STUB_SYSTEMCTL_FAIL:-0}"
+STUB
+    chmod +x "$dir/systemctl"
 }
 
 # run_case NAME EXPECT_EXIT EXPECT_TEXT MIB CAP FREE_GB [args...]
@@ -115,6 +123,98 @@ env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG
 grep -qF "Pairing code:  $code1" "$work/rerun.out" || { echo "FAIL rerun: printed code differs"; fails=$((fails + 1)); }
 [[ "$(cat "$d/ozen/pairing-code")" == "$code1" ]] || { echo "FAIL rerun: pairing code changed"; fails=$((fails + 1)); }
 cmp -s "$root/server/ozen_server.py" "$d/ozen/ozen_server.py" || { echo "FAIL rerun: server file not updated"; fails=$((fails + 1)); }
+
+check() { # check NAME CONDITION-COMMAND...
+    local name="$1"; shift
+    "$@" || { echo "FAIL $name"; fails=$((fails + 1)); return 0; }
+    echo "ok   $name"
+}
+uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
+    local d="$1"; shift
+    env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
+        HF_HOME="${UN_HF:-$d/hf}" STUB_SYSTEMCTL_FAIL="${STUB_SYSTEMCTL_FAIL:-0}" STUB_UNIT_STATE="${STUB_UNIT_STATE:-inactive}" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
+}
+out_has() { grep -qF -- "$1" "$work/uninst.out"; }
+
+run_case un-setup 0 "ozen-server.service" 11264 7.5 100 --service
+d="$work/un-setup"
+mkdir -p "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2" "$d/hf/hub/models--someone--else-model" "$d/cfg/systemd/user"
+head -c 2000000 /dev/zero > "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+echo keep > "$d/hf/hub/models--someone--else-model/blob"
+printf '[Unit]\nDescription=Somebody else\n' > "$d/cfg/systemd/user/other.service"
+uninst "$d" --uninstall; st=$?
+check un-needs-yes-without-keyboard test "$st" = 1
+check un-needs-yes-keeps-folder test -d "$d/ozen"
+check un-needs-yes-says-so out_has "Run again with --yes"
+uninst "$d" --uninstall --yes; st=$?
+check un-exits-0 test "$st" = 0
+check un-folder-gone test ! -e "$d/ozen"
+check un-unit-gone test ! -e "$d/cfg/systemd/user/ozen-server.service"
+check un-other-unit-kept test -f "$d/cfg/systemd/user/other.service"
+check un-says-removed out_has "Removed:"
+check un-says-left-alone out_has "Left alone:"
+check un-models-kept test -d "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+check un-models-hint out_has "--remove-models"
+uninst "$d" --uninstall --yes; st=$?
+check un-second-run-exits-0 test "$st" = 0
+check un-second-run-says-nothing out_has "nothing to remove"
+uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-models-flag-exits-0 test "$st" = 0
+check un-models-removed test ! -e "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+check un-other-model-kept test -f "$d/hf/hub/models--someone--else-model/blob"
+uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-models-second-run-exits-0 test "$st" = 0
+
+run_case un-svc 0 "ozen-server.service" 11264 7.5 100 --service
+d="$work/un-svc"
+STUB_SYSTEMCTL_FAIL=1 STUB_UNIT_STATE=active uninst "$d" --uninstall --yes; st=$?
+check un-service-still-running-exits-1 test "$st" = 1
+check un-service-still-running-keeps-folder test -d "$d/ozen"
+check un-service-still-running-keeps-unit test -f "$d/cfg/systemd/user/ozen-server.service"
+check un-service-still-running-says-so out_has "Could not stop the Ozen service"
+STUB_SYSTEMCTL_FAIL=1 STUB_UNIT_STATE=unreachable uninst "$d" --uninstall --yes; st=$?
+check un-service-no-answer-exits-1 test "$st" = 1
+check un-service-no-answer-keeps-folder test -d "$d/ozen"
+STUB_SYSTEMCTL_FAIL=1 STUB_UNIT_STATE=inactive uninst "$d" --uninstall --yes; st=$?
+check un-service-already-stopped-exits-0 test "$st" = 0
+check un-service-already-stopped-folder-gone test ! -e "$d/ozen"
+
+run_case un-inside 0 "Set up in" 11264 7.5 100
+d="$work/un-inside"
+mkdir -p "$d/ozen/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+head -c 1000000 /dev/zero > "$d/ozen/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HF="$d/ozen/hf" uninst "$d" --uninstall --yes; st=$?
+check un-inside-exits-0 test "$st" = 0
+check un-inside-models-kept test -f "$d/ozen/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+check un-inside-install-files-gone test ! -e "$d/ozen/run.sh" -a ! -e "$d/ozen/pairing-code" -a ! -e "$d/ozen/venv"
+check un-inside-says-kept out_has "kept"
+uninst "$d" --uninstall --yes; st=$?
+check un-inside-second-run-exits-0 test "$st" = 0
+check un-inside-second-run-keeps-models test -d "$d/ozen/hf"
+UN_HF="$d/ozen/hf" uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-inside-remove-models-exits-0 test "$st" = 0
+check un-inside-remove-models-folder-gone test ! -e "$d/ozen"
+
+run_case un-inside2 0 "Set up in" 11264 7.5 100
+d="$work/un-inside2"
+mkdir -p "$d/ozen/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+UN_HF="$d/ozen/hf" uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-inside-first-remove-models-exits-0 test "$st" = 0
+check un-inside-first-remove-models-gone test ! -e "$d/ozen"
+
+mkdir -p "$work/un-bad/home" "$work/un-bad/stranger"
+echo precious > "$work/un-bad/stranger/notes.txt"
+for bad in "$work/un-bad/home" "/" "$work/un-bad" "$work/un-bad/stranger"; do
+    UN_HOME="$bad" uninst "$work/un-bad" --uninstall --yes; st=$?
+    check "un-refuses-$bad" test "$st" = 1
+    check "un-refuses-$bad-says-so" out_has "Refusing to remove"
+done
+check un-refused-home-intact test -d "$work/un-bad/home"
+check un-refused-stranger-intact test -f "$work/un-bad/stranger/notes.txt"
+uninst "$work/un-bad" --yes; st=$?
+check un-yes-alone-refused test "$st" = 2
+uninst "$work/un-bad" --uninstall --cpu; st=$?
+check un-with-cpu-refused test "$st" = 2
 
 rm -rf "$work"
 if (( fails > 0 )); then echo "$fails check(s) failed"; exit 1; fi
