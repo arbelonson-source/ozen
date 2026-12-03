@@ -130,6 +130,22 @@ struct HistoryRetentionTests {
         #expect(!damaged.titleIsAutomatic)
     }
 
+    @Test("a saved file with a damaged automatic-title mark still keeps its title through a save without one")
+    func damagedMarkKeepsTheTitle() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let saved = conversation(startedDaysAgo: 1, endedDaysAgo: 1, title: "IMG_7", titleIsAutomatic: true)
+        _ = try store.save(saved, updateSearchCaches: false)
+        let file = dir.appendingPathComponent("\(saved.id.uuidString).json")
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        object["titleIsAutomatic"] = "yes"
+        try JSONSerialization.data(withJSONObject: object).write(to: file)
+
+        let fresh = TranscriptHistoryStore(directoryURL: dir)
+        _ = try fresh.save(conversation(startedDaysAgo: 1, endedDaysAgo: 1, id: saved.id), updateSearchCaches: false)
+        #expect(fresh.load(id: saved.id)?.title == "IMG_7")
+    }
+
     @Test("picking a shorter time counts what it would delete from every saved conversation, and doesn't know while that list isn't loaded")
     func expiringCount() {
         let summaries = [

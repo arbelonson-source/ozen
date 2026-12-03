@@ -53,7 +53,7 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
     }
     TonalButton(tr("הוספת תיקון", "Add fix"), onClick = {
         val fix = WordFix(heard, written)
-        val watched = WatchedEdit<WordFix> { WordFixes.addingIfRoom(fix, it) }
+        val watched = WatchedEdit<WordFix>(refusedWhen = { WordFixes.refusal(fix, it) == WordFixes.Refusal.Full }) { WordFixes.addingIfRoom(fix, it) }
         onChange(watched::apply)
         refused = watched.accepted == false
         if (!refused) {

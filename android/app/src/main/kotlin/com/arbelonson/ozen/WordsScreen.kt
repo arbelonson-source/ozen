@@ -64,7 +64,7 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
     val add = {
         if (canAdd) {
             val added = draft
-            val watched = WatchedEdit<String> { VocabularyHints.adding(added, it) }
+            val watched = WatchedEdit<String>(refusedWhen = { it.size >= VocabularyHints.maximumTerms && VocabularyHints.listedEntry(added, it) == null }) { VocabularyHints.adding(added, it) }
             onChange(watched::apply)
             if (watched.accepted == false) {
                 ScreenReader.said(context, tr("הרשימה מלאה. מחקו מילה כדי להוסיף אחרת.", "The list is full. Delete a word to add another."))

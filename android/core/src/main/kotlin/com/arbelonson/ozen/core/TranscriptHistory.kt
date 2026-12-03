@@ -768,10 +768,11 @@ class TranscriptHistoryStore(
      */
     fun keepingSavedDetails(record: TranscriptSessionRecord): TranscriptSessionRecord = synchronized(lock) {
         val file = fileFor(record.id)
-        var toSave = record
+        val cleared = record.title == ""
+        var toSave = if (cleared) record.copy(title = null, titleIsAutomatic = false) else record
         val remembered = remembered(record.id, file)
         if (remembered != null) {
-            if (toSave.title == null) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
+            if (toSave.title == null && !cleared) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
             val engine = remembered.engine
             if (engine != null) {
                 toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode, utcOffsetSeconds = remembered.utcOffsetSeconds, timeZoneId = remembered.timeZoneId)
@@ -779,7 +780,7 @@ class TranscriptHistoryStore(
         } else {
             val data = readConversation(file)
             if (data != null) {
-                if (toSave.title == null) {
+                if (toSave.title == null && !cleared) {
                     // A save that skipped the caches leaves the summary older than
                     // the conversation, so the next save can't trust it: the name
                     // is then read from the conversation file itself.

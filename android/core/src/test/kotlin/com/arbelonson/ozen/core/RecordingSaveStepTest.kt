@@ -5,9 +5,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 
 class RecordingSaveStepTest {
@@ -16,12 +17,20 @@ class RecordingSaveStepTest {
     @Test
     fun aCancelBeforeTheSaveStartsSavesNothing() = runBlocking {
         val events = CopyOnWriteArrayList<String>()
-        val job = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
-            RecordingSaveStep.finish(Dispatchers.IO, save = { events.add("save"); saved }, afterSave = { events.add("after") })
+        val cancelled = CompletableDeferred<Unit>()
+        val job = launch(Dispatchers.Default) {
+            withContext(NonCancellable) { cancelled.await() }
+            try {
+                RecordingSaveStep.finish(Dispatchers.IO, save = { events.add("save"); saved }, afterSave = { events.add("after") })
+            } catch (stopped: kotlin.coroutines.cancellation.CancellationException) {
+                events.add("stopped")
+                throw stopped
+            }
         }
         job.cancel()
+        cancelled.complete(Unit)
         job.join()
-        assertEquals(emptyList(), events.toList())
+        assertEquals(listOf("stopped"), events.toList())
     }
 
     @Test

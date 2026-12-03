@@ -50,7 +50,7 @@ class ImportantWordsTest {
     fun `an add applied twice, as when a save replays it, makes the same alert so a delete by its id still finds it`() {
         val id = java.util.UUID.randomUUID()
         val once = ImportantWords.adding("Dana", emptyList(), id)
-        val replayed = ImportantWords.adding("Dana", emptyList(), id)
+        val replayed = ImportantWords.adding("Dana", once, id)
 
         assertEquals(once, replayed)
         assertEquals(emptyList(), ImportantWords.removing(id, replayed))

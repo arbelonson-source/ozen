@@ -799,6 +799,14 @@ public struct TranscriptHistoryStore: Sendable {
     private struct SavedTitle: Decodable {
         let title: String?
         let titleIsAutomatic: Bool?
+
+        private enum CodingKeys: String, CodingKey { case title, titleIsAutomatic }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            title = container.lenient(String.self, forKey: .title)
+            titleIsAutomatic = container.lenient(Bool.self, forKey: .titleIsAutomatic)
+        }
     }
 
     private struct SavedSource: Decodable {

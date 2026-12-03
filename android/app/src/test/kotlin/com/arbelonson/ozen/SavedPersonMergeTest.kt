@@ -77,4 +77,12 @@ class SavedPersonMergeTest {
         assertFalse(SavedPersonMerge.asksBeforeRenaming("Yossi", " YOSSI"))
         assertTrue(SavedPersonMerge.asksBeforeRenaming("Noa", "Noam"))
     }
+
+    @Test
+    fun `with saved names differing only by case, the typed name marks exactly one of them`() {
+        val saved = listOf("YOSSI", "Yossi", "yossi ")
+        assertEquals("Yossi", SavedPersonMerge.target(null, "Yossi", saved))
+        assertEquals("YOSSI", SavedPersonMerge.target(null, "yossi", listOf("YOSSI", "Yossi")))
+        assertEquals(1, saved.count { it == SavedPersonMerge.target(null, "Yossi", saved) })
+    }
 }

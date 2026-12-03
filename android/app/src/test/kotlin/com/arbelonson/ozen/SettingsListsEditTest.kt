@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.SettingsStore
+import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.WordFix
 import java.io.File
 import java.nio.file.Files
@@ -43,5 +44,22 @@ class SettingsListsEditTest {
         lists.changeAlerts { it + KeywordAlert(phrase = "Noa") }
 
         assertEquals(before + setOf("Dana", "Noa"), holder.current.value.keywordAlerts.map { it.phrase }.toSet())
+    }
+
+    @Test
+    fun `renaming a saved person writes the new profile name and the new vocabulary term in one saved snapshot`() {
+        val seen = mutableListOf<Pair<List<String>, List<String>>>()
+        val stored = SettingsStore(File(folder, "ozen-settings-rename.json"))
+        val watched = SettingsHolder(stored, writer = { it.run() }, save = { saved ->
+            seen.add(saved.speakerProfiles.map { it.name } to saved.vocabulary)
+            saved
+        })
+        watched.change { it.speakerProfiles = listOf(SpeakerProfile(name = "Dani", embedding = FloatArray(4))); it.vocabulary = listOf("Dani", "Noa") }
+        seen.clear()
+        SettingsLists(watched).renamePerson("Dani", "Dana")
+
+        assertEquals(listOf("Dana"), watched.current.value.speakerProfiles.map { it.name })
+        assertEquals(listOf("Dana", "Noa"), watched.current.value.vocabulary)
+        assertEquals(listOf(listOf("Dana") to listOf("Dana", "Noa")), seen)
     }
 }

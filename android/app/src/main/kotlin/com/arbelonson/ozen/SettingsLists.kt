@@ -23,6 +23,13 @@ class SettingsLists(private val settings: SettingsHolder) {
 
     fun changeAlerts(edit: (List<KeywordAlert>) -> List<KeywordAlert>) = editAlerts(edit)
 
+    fun renamePerson(from: String, to: String) {
+        settings.change { current ->
+            current.speakerProfiles = current.speakerProfiles.map { if (it.name == from) it.copy(name = to) else it }
+            if (from in current.vocabulary) current.vocabulary = VocabularyHints.normalized(current.vocabulary.map { if (it == from) to else it })
+        }
+    }
+
     fun addWord(word: String) = editWords { listOf(word) + it }
 
     fun setWordFixes(fixes: List<WordFix>) = changeWordFixes { fixes }

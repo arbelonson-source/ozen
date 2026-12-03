@@ -1072,10 +1072,16 @@ class CaptionPipeline(
             fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
             return
         }
-        engine.setVocabulary(primedVocabulary(settings.vocabulary))
+        val sentVocabulary = settingsInUse?.vocabulary ?: settings.vocabulary
+        engine.setVocabulary(primedVocabulary(sentVocabulary))
         if (runID != run) return abandon(earlyFan)
         engine.setPhoneModelCheck { phoneModelCanCover() }
         currentEngine = engine
+        val newestVocabulary = settingsInUse?.vocabulary
+        if (newestVocabulary != null && newestVocabulary != sentVocabulary) {
+            engine.setVocabulary(primedVocabulary(newestVocabulary))
+            if (runID != run) return abandon(earlyFan)
+        }
 
         phase = PipelinePhase.StartingAudio
         val fan: FlowAudioFanOut

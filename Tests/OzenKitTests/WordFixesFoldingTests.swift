@@ -35,6 +35,8 @@ struct WordFixesFoldingTests {
     func endingsStayApart() {
         #expect(WordFixes.normalized([fix("علي", "A"), fix("على", "B")]).count == 2)
         #expect(HebrewText.normalize("على") == HebrewText.normalize("علي"))
+        #expect(WordFixes.normalized([fix("مدرسة", "A"), fix("مدرسه", "B")]).count == 2)
+        #expect(HebrewText.normalize("مدرسة") == HebrewText.normalize("مدرسه"))
     }
 
     @Test("a fix and an alert word fold hamza and dotless i the same way")

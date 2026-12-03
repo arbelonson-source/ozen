@@ -1762,8 +1762,8 @@ class CaptionSession(
     }
 
     private fun renamePerson(from: String, to: String) {
-        settings.change { current -> current.speakerProfiles = current.speakerProfiles.map { if (it.name == from) it.copy(name = to) else it } }
-        changeWords { words -> if (from in words) words.map { if (it == from) to else it } else words }
+        lists.renamePerson(from, to)
+        wordsPush.words()
         pipeline.renameSpeakers(from, to)
         speakerLabelsChanged()
         conversations.renameSpeaker(from, to)

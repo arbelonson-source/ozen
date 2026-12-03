@@ -429,7 +429,8 @@ private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Soun
 private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
     SectionHeader(tr("תצוגה", "Display"))
     var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
-    val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble(), LocalDensity.current.fontScale)
+    val density = LocalDensity.current
+    val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
     val lockScreenBlocked = lockScreenNotificationsBlocked()

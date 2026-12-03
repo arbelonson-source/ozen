@@ -107,4 +107,31 @@ class WordsPushOrderTest {
         assertEquals(listOf(listOf(WordFix("dona", "Dana"))), fixes)
         assertTrue(words.isEmpty(), "the stalled vocabulary send is still waiting")
     }
+
+    @Test
+    fun `a vocabulary send that never finishes does not hold back a newer list past the send limit`() {
+        val stalled = mutableListOf<List<String>>()
+        var arrivals = 0
+        val bounded = WordsPush(
+            scope,
+            holder,
+            setVocabulary = { terms ->
+                if (arrivals++ == 0) kotlinx.coroutines.awaitCancellation()
+                stalled.add(terms)
+            },
+            setFixes = {},
+            sendLimitMillis = 1_000,
+        )
+        holder.change { it.vocabulary = listOf("Dana") }
+        bounded.words()
+        dispatcher.scheduler.runCurrent()
+        holder.change { it.vocabulary = listOf("Noa", "Dana") }
+        bounded.words()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(emptyList(), stalled)
+
+        dispatcher.scheduler.advanceTimeBy(1_001)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf(listOf("Noa", "Dana")), stalled)
+    }
 }

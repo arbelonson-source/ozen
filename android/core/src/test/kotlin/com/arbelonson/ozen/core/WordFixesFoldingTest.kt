@@ -32,6 +32,8 @@ class WordFixesFoldingTest {
     @Test fun theAlefMaqsuraAndTaMarbutaStayApartInAFixButFoldForAnAlert() {
         assertEquals(2, WordFixes.normalized(listOf(fix("علي", "A"), fix("على", "B"))).size)
         assertEquals(HebrewText.normalize("علي"), HebrewText.normalize("على"))
+        assertEquals(2, WordFixes.normalized(listOf(fix("مدرسة", "A"), fix("مدرسه", "B"))).size)
+        assertEquals(HebrewText.normalize("مدرسة"), HebrewText.normalize("مدرسه"))
     }
 
     @Test fun aFixAndAnAlertWordFoldHamzaAndDotlessITheSameWay() {

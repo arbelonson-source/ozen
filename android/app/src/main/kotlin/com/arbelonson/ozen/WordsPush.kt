@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 class WordsPush(
     private val scope: CoroutineScope,
@@ -13,6 +14,7 @@ class WordsPush(
     private val setVocabulary: suspend (List<String>) -> Unit,
     private val setFixes: suspend (List<WordFix>) -> Unit,
     private val setAlerts: (List<KeywordAlert>) -> Unit = {},
+    private val sendLimitMillis: Long = 10_000,
 ) {
     private val oneVocabularyAtATime = Mutex()
     private val oneStateChangeAtATime = Mutex()
@@ -33,6 +35,6 @@ class WordsPush(
     }
 
     private suspend fun pushVocabulary() {
-        oneVocabularyAtATime.withLock { setVocabulary(settings.current.value.vocabulary) }
+        oneVocabularyAtATime.withLock { withTimeoutOrNull(sendLimitMillis) { setVocabulary(settings.current.value.vocabulary) } }
     }
 }

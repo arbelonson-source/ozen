@@ -1017,7 +1017,8 @@ private fun CaptionScreen(
     // final size is saved.
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
-    val drawnSize = DrawnCaptionSize.label(pinchedSize, LocalDensity.current.fontScale)
+    val density = LocalDensity.current
+    val drawnSize = DrawnCaptionSize.label(pinchedSize) { with(density) { it.sp.toDp().value.toDouble() } }
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
     // them by identity, and a fresh copy at every word or clock tick drew
