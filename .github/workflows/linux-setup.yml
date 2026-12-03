@@ -7,6 +7,9 @@ on:
       - server/download_models.py
       - server/wait_ready.py
       - scripts/test-linux-setup.sh
+      - scripts/stamp-home-setup.sh
+      - scripts/test-stamp-home-setup.sh
+      - server/Ozen-Home-Setup.cmd
       - .github/workflows/linux-setup.yml
   workflow_dispatch:
 
@@ -22,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck server/setup.sh scripts/test-linux-setup.sh
+        run: shellcheck server/setup.sh scripts/test-linux-setup.sh scripts/stamp-home-setup.sh scripts/test-stamp-home-setup.sh
       - name: Run setup.sh with a stub graphics card (no downloads, no service start)
         run: bash scripts/test-linux-setup.sh
+      - name: The release stamps its tag and zip hash into the setup file
+        run: bash scripts/test-stamp-home-setup.sh
