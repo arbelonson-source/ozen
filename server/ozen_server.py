@@ -325,6 +325,7 @@ class Transcriber:
     device = "cuda"
     warmed = frozenset()
     final_failures = 0
+    final_failures_before_exit = 10
     stuck = None
     stuck_watch = None
     hang_marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last-hang-restart")
@@ -375,6 +376,10 @@ class Transcriber:
                     log.warning("a finished-line pass failed (%s); finishing lines with the live model until "
                                 "it works again", error)
                 ran = False
+                if self.final_failures >= self.final_failures_before_exit:
+                    log.critical("%d finished-line passes failed in a row; exiting to restart", self.final_failures)
+                    logging.shutdown()
+                    os._exit(3)
                 # The failed pass's frames hold its encoder output on the
                 # card, and the live model needs that room.
                 traceback.clear_frames(error.__traceback__)
