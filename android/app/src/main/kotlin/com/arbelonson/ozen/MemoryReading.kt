@@ -16,6 +16,12 @@ class MemoryReading(
     @Volatile
     private var refreshing = false
 
+    /** The reading, and whether it was taken just now (off the main thread) or is the last one a background read left. */
+    fun kilobytesWithFreshness(): Pair<Long?, Boolean> {
+        val fresh = !onMainThread()
+        return kilobytes() to fresh
+    }
+
     fun kilobytes(): Long? {
         if (!onMainThread()) return read().also { kilobytes = it }
         refresh()

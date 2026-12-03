@@ -1618,7 +1618,11 @@ class CaptionSession(
     /** Heat, Battery Saver and the memory the app holds: all slow captions down with nothing on screen saying so. */
     private fun deviceState(): String {
         val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "${power.currentThermalStatus}" else "-"
-        return "thermal $thermal low power ${power.isPowerSaveMode} memory ${memoryReading.kilobytes()?.let { "${it / 1_024}MB" } ?: "-"}"
+        // On the main thread the value is the last background reading, which
+        // can be older than the event (marked "earlier").
+        val (kilobytes, fresh) = memoryReading.kilobytesWithFreshness()
+        val memory = kilobytes?.let { "${it / 1_024}MB" + if (fresh) "" else " (earlier reading)" } ?: "-"
+        return "thermal $thermal low power ${power.isPowerSaveMode} memory $memory"
     }
 
     private fun utcOffsetAt(at: Double): Int = TimeZone.getDefault().getOffset((at * 1_000).toLong()) / 1_000

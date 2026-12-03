@@ -46,8 +46,8 @@ class PhoneVoiceDeviceTest {
         val askedAt = System.currentTimeMillis()
         assertEquals("the reply was not said", listOf(true, false), said(voice, engineMillis = 60_000))
         val reconnected = reconnectedAt.get()
-        assertTrue("the voice never connected to the speech engine again", reconnected != 0L)
-        assertTrue("the voice took ${reconnected - askedAt} ms to connect to the speech engine again", reconnected - askedAt < 5_000)
+        assertTrue("the voice never asked the speech engine to connect again", reconnected != 0L)
+        assertTrue("the voice took ${reconnected - askedAt} ms to ask the speech engine to connect again", reconnected - askedAt < 5_000)
     }
 
     @Test

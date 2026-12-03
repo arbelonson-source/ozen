@@ -380,18 +380,21 @@ class CaptionStabilizer(
      * began talking before the engine ended the utterance. Returns the two
      * lines, or null when [id] isn't the newest open line.
      */
-    fun split(id: UUID, headText: String, tailID: UUID, tailText: String): Pair<TranscriptSegment, TranscriptSegment>? {
+    fun split(id: UUID, headText: String, tailID: UUID, tailText: String, allowFinished: Boolean = false): Pair<TranscriptSegment, TranscriptSegment>? {
         val index = lastIndexOf(id)
-        if (index < 0 || index != stored.size - 1 || stored[index].isSettled) return null
+        if (index < 0 || index != stored.size - 1) return null
+        val finished = stored[index].isSettled
+        if (finished && !allowFinished) return null
         val line = stored[index]
         val head = line.copy(text = headText, isCommitted = true, isProvisionalCommit = false)
-        val tail = line.copy(id = tailID, text = tailText, speakerClusterID = null, isCommitted = false, isProvisionalCommit = false)
+        // A line the engine already finished is cut into two finished lines.
+        val tail = line.copy(id = tailID, text = tailText, speakerClusterID = null, isCommitted = finished, isProvisionalCommit = false)
         stored[index] = head
         stored.add(tail)
         provisionalCommits.remove(id)
         liveAgreements.remove(id)
         openIndices.remove(index)
-        openIndices.add(index + 1)
+        if (!finished) openIndices.add(index + 1)
         return head to tail
     }
 

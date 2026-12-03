@@ -451,17 +451,20 @@ class CaptionPipelineSpeakerSplitTest {
         val earlier = UUID.randomUUID()
         val id = UUID.randomUUID()
 
+        val earlierReply = UUID.randomUUID()
         engine.say(earlier, "hello there")
         audio.window(voiceA)
         engine.say(earlier, "hello there", final = true)
+        engine.say(earlierReply, "hi")
         audio.window(voiceB)
+        engine.say(earlierReply, "hi", final = true)
         engine.say(id, "are you coming tonight")
         audio.window(voiceA)
         engine.say(id, "are you coming tonight yes sure")
         audio.window(voiceB)
         engine.say(id, "are you coming tonight yes sure", final = true)
 
-        assertEquals(listOf("hello there", "are you coming tonight", "yes sure"), pipeline.segments.map { it.text })
+        assertEquals(listOf("hello there", "hi", "are you coming tonight", "yes sure"), pipeline.segments.map { it.text })
     }
 
     @Test
@@ -497,9 +500,10 @@ class CaptionPipelineSpeakerSplitTest {
         delay(200.milliseconds)
         engine.say(id, "are you coming tonight yes sure please")
         audio.window(-0.5f)
-        engine.say(id, "are you coming tonight yes sure please", final = true)
 
         assertEquals(listOf("hello there", "are you coming tonight yes sure please"), pipeline.segments.map { it.text })
+        engine.say(id, "are you coming tonight yes sure please", final = true)
+        assertEquals("hello there", pipeline.segments.first().text)
     }
 
     @Test
@@ -537,6 +541,7 @@ class CaptionPipelineSpeakerSplitTest {
         audio.window(voiceB)
         engine.say(first, "I was going to tell you that the wait stop that is")
         audio.window(voiceB)
+        assertEquals(listOf("I was going to tell you that the", "wait stop that is"), pipeline.segments.map { it.text })
         pipeline.clearTranscript()
         repeat(70) { n ->
             val other = UUID.randomUUID()
@@ -547,6 +552,8 @@ class CaptionPipelineSpeakerSplitTest {
             engine.say(other, "number $n is here and then more")
             audio.window(if (n % 2 == 0) voiceB else voiceA)
         }
+        assertTrue(pipeline.segments.size >= 140, pipeline.segments.size.toString())
+        assertTrue(pipeline.segments.any { !it.isCommitted })
         engine.say(first, "I was going to tell you that the wait stop that is wrong", final = true)
 
         val shown = pipeline.segments.joinToString(" ") { it.text }
@@ -687,5 +694,183 @@ class CaptionPipelineSpeakerSplitTest {
         assertEquals(listOf("are you coming tonight", "yes I will"), lines.map { it.text })
         val voice = pipeline.nameSpeaker(lines[1], "Bob", onlyThisLine = true)
         assertEquals(listOf(0f, 1f, 0f), voice?.toList())
+    }
+
+    @Test
+    fun `a final that is the first to carry a known second voice's reply splits it off`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val earlier = UUID.randomUUID()
+        val id = UUID.randomUUID()
+
+        val earlierReply = UUID.randomUUID()
+        engine.say(earlier, "hello there")
+        audio.window(voiceA)
+        engine.say(earlier, "hello there", final = true)
+        engine.say(earlierReply, "hi")
+        audio.window(voiceB)
+        engine.say(earlierReply, "hi", final = true)
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes sure", final = true)
+
+        assertEquals(listOf("hello there", "hi", "are you coming tonight", "yes sure"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `speech that ends before enough of the window is speech keeps collecting`() = runTest {
+        val sizes = ArrayList<Int>()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { FakeEngine() },
+            now = { 1_000.0 },
+            embedder = object : SpeakerEmbedding {
+                override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? {
+                    sizes.add(samples.size)
+                    return floatArrayOf(1f, 0f, 0f)
+                }
+            },
+        )
+        pipeline.start(AppSettings.default)
+
+        audio.push(FloatArray(6_400))
+        audio.push(FloatArray(6_400) { 0.5f })
+        audio.push(FloatArray(4_800))
+        delay(200.milliseconds)
+        assertEquals(emptyList(), sizes)
+        audio.push(FloatArray(6_400) { 0.5f })
+        audio.push(FloatArray(4_800))
+        delay(200.milliseconds)
+
+        assertEquals(listOf(24_000), sizes)
+    }
+
+    @Test
+    fun `a line that took a voice heard before its words came keeps it past one stray window`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        audio.window(voiceA)
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceB)
+        engine.say(id, "are you coming tonight yes")
+        audio.window(voiceA)
+        engine.say(id, "are you coming tonight yes", final = true)
+
+        val lines = pipeline.segments
+        assertEquals(1, lines.size)
+        assertEquals(pipeline.speakerClusters.minOf { it.id }, lines[0].speakerClusterID)
+    }
+
+    @Test
+    fun `a revision with the same number of words still cuts where the first person stopped`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "I can not go")
+        audio.window(voiceA)
+        engine.say(id, "I cannot go yes")
+        audio.window(voiceB)
+        engine.say(id, "I cannot go yes")
+        audio.window(voiceB)
+        engine.say(id, "I cannot go yes", final = true)
+
+        assertEquals(listOf("I cannot go", "yes"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a revision that adds a word to the first person's part does not put it on the second`() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+
+        engine.say(id, "are you coming tonight")
+        audio.window(voiceA)
+        audio.window(voiceB)
+        engine.say(id, "are you still coming tonight")
+        engine.say(id, "are you still coming tonight")
+        audio.window(voiceB)
+        assertEquals(listOf("are you still coming tonight"), pipeline.segments.map { it.text })
+        engine.say(id, "are you still coming tonight yes I will")
+        engine.say(id, "are you still coming tonight yes I will")
+
+        assertEquals(listOf("are you still coming tonight", "yes I will"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a keyword moves with its words when a saved fix changed the number of words`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(audio = audio, engineFactory = { engine }, now = { 1_000.0 })
+        val hits = ArrayList<KeywordHit>()
+        pipeline.onKeywordHits = { fresh, _ -> hits.addAll(fresh) }
+        pipeline.start(
+            AppSettings.default.apply {
+                keywordAlerts = listOf(KeywordAlert(phrase = "medicine"))
+                wordFixes = listOf(WordFix("can not", "cannot"))
+            },
+        )
+        val id = UUID.randomUUID()
+
+        engine.say(id, "can not go")
+        audio.window(voiceA)
+        engine.say(id, "can not go medicine now")
+        engine.say(id, "can not go medicine now")
+        audio.window(voiceB)
+        audio.window(voiceB)
+
+        val lines = pipeline.segments
+        assertEquals(listOf("cannot go", "medicine now"), lines.map { it.text })
+        assertEquals(setOf(lines[1].id), pipeline.keywordHits.map { it.segmentID }.toSet())
+        assertEquals(1, hits.size)
+    }
+
+    private class HoldThirdEmbedder : SpeakerEmbedding {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? {
+            if (calls.incrementAndGet() == 3) latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            return FakeEmbedder().embed(samples, sampleRate)
+        }
+    }
+
+    @Test
+    fun `an engine final that arrives while the second window is still measured does not keep the reply on the first line`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val embedder = HoldThirdEmbedder()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            embedder = embedder,
+            recovery = AutoRecoveryPolicy.disabled(),
+            now = { 1_000.0 },
+            embedderContext = kotlinx.coroutines.Dispatchers.Default,
+        )
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        try {
+            engine.say(id, "are you coming tonight")
+            audio.push(FloatArray(24_000) { voiceA })
+            assertTrue(eventuallyInRealTime { embedder.calls.get() >= 1 })
+            engine.say(id, "are you coming tonight yes I will")
+            audio.push(FloatArray(24_000) { voiceB })
+            assertTrue(eventuallyInRealTime { embedder.calls.get() >= 2 })
+            engine.say(id, "are you coming tonight yes I will")
+            audio.push(FloatArray(24_000) { voiceB })
+            assertTrue(eventuallyInRealTime { embedder.calls.get() >= 3 })
+            engine.say(id, "are you coming tonight yes I will", final = true)
+        } finally {
+            embedder.latch.countDown()
+        }
+
+        assertTrue(eventuallyInRealTime { pipeline.segments.size == 2 })
+        assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+        assertTrue(pipeline.segments.all { it.isCommitted })
+        pipeline.stop()
     }
 }

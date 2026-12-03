@@ -681,9 +681,25 @@ class CaptionPipeline(
         var suspectPrefix: List<String> = emptyList()
         var confirmedCluster: Int? = null
         var confirmedStart = 0
+
+        /** One window of another voice already known: a reply the end of the line will split off. */
+        fun knownReplyPending(): Boolean {
+            val cluster = suspectCluster ?: return false
+            return suspectKnown && cluster != speaker && (suspectStart ?: 0) > 0 && suspectEmbedding != null
+        }
     }
 
     private val lineVoices = HashMap<UUID, LineVoice>()
+
+    /** A line's voice record; one that already took a speaker (heard before its words came) starts with that voice. */
+    private fun voiceFor(line: UUID): LineVoice = lineVoices.getOrPut(line) {
+        LineVoice(line).also { voice ->
+            utteranceClusterAssignments[line]?.let {
+                voice.speaker = it
+                voice.windows[it] = 1
+            }
+        }
+    }
 
     /**
      * After a line was split, the engine keeps sending the whole sentence
@@ -2565,7 +2581,8 @@ class CaptionPipeline(
             // cut there, before the final is handled as usual. The update carries
             // the text with replayed words already removed, as the final does.
             val line = lineSplits[incoming.utteranceID]?.target ?: incoming.utteranceID
-            if (lineVoices[line]?.confirmedCluster != null) {
+            val waiting = lineVoices[line]
+            if (waiting != null && (waiting.confirmedCluster != null || waiting.knownReplyPending())) {
                 // Twice: a line shows new words once two updates agree on them.
                 repeat(2) { handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false)) }
             }
@@ -2586,6 +2603,7 @@ class CaptionPipeline(
             if (incoming.isFinal) {
                 lineSplits.remove(incoming.utteranceID)
                 lineSplitOwners.remove(route.target)
+                utteranceFirstHeard.remove(route.target)
             }
             val aligned = wordsAfterOrNull(cleaned, route.spoken)
             val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
@@ -2732,7 +2750,8 @@ class CaptionPipeline(
                 if (isSpeech) silentSamples = 0 else silentSamples += chunk.size
                 // Speech that stopped also closes a window, so a reply shorter
                 // than one window still gets its voice before the engine ends it.
-                val partialReady = speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES && silentSamples >= PARTIAL_WINDOW_SILENCE_SAMPLES
+                val partialReady = speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES && silentSamples >= PARTIAL_WINDOW_SILENCE_SAMPLES &&
+                    speechSamples.toDouble() / buffer.size.toDouble() >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
                 if (buffer.size < windowSamples && !partialReady) return@collect
                 silentSamples = 0
                 val window = buffer.toFloatArray()
@@ -2743,7 +2762,7 @@ class CaptionPipeline(
                 var prefixBefore: List<String> = emptyList()
                 if (openLine != null) {
                     if (lineVoices.size > 64) lineVoices.keys.retainAll(setOf(openLine.id))
-                    val lineVoice = lineVoices.getOrPut(openLine.id) { LineVoice(openLine.id) }
+                    val lineVoice = voiceFor(openLine.id)
                     wordsBefore = lineVoice.boundaryWords
                     prefixBefore = lineVoice.boundaryText
                     lineVoice.boundaryText = comparableWords(incomingText[openLine.id] ?: openLine.text)
@@ -2856,7 +2875,7 @@ class CaptionPipeline(
         openedByPair: Boolean,
         doubtful: Boolean,
     ) {
-        val voice = lineVoices.getOrPut(line) { LineVoice(line) }
+        val voice = voiceFor(line)
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
         if (line in correctedUtterances) {
             giveVoice(embedding, cluster, line)
@@ -2985,7 +3004,6 @@ class CaptionPipeline(
         val shown = stabilizer.line(line) ?: return false
         val engineText = incomingText[line]
         val engineWords = wordList(engineText ?: shown.text)
-        if (engineWords.size <= start) return false
         // The cut follows the words the first person had said, lined up with
         // the line's words now (a revised "can not" / "cannot" moves the
         // count), not the count heard then.
@@ -2995,9 +3013,13 @@ class CaptionPipeline(
             val current = engineWords.joinToString(" ")
             val aligned = wordsAfterOrNull(current, prefix)
             val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)
-            cut = if (rest != null) engineWords.size - wordList(rest).size else start
-            if (cut <= 0 || cut >= engineWords.size) cut = start
+            // Aligned to the end of the line: the first person's words are all
+            // there is yet; wait for more.
+            if (rest == null) return false
+            cut = engineWords.size - wordList(rest).size
+            if (cut <= 0) cut = start
         }
+        if (cut >= engineWords.size) return false
         // The line shows the engine's words after the saved fixes, which can
         // add or remove words: the cut is counted in the engine's words.
         val fixes = settingsInUse?.wordFixes.orEmpty()
@@ -3015,7 +3037,11 @@ class CaptionPipeline(
             shownWords.take(shownCut).joinToString(" "),
             tailID,
             shownWords.drop(shownCut).joinToString(" "),
+            allowFinished = true,
         ) ?: return false
+        // The engine's final may have come while the second voice was still being
+        // measured: both parts are then finished and nothing more is routed.
+        val alreadyFinished = shown.isSettled
         val spoken = (lineSplits[engineID]?.spoken ?: emptyList()) + sent.take(cut)
         if (lineSplits.size > MAX_SPLIT_ROUTES) {
             // Only routes whose later line is settled can no longer be written to.
@@ -3024,12 +3050,15 @@ class CaptionPipeline(
             val over = lineSplits.filter { (id, route) -> id != engineID && stabilizer.line(route.target)?.isSettled == true }.keys
             over.forEach { lineSplitOwners.remove(lineSplits.remove(it)?.target) }
         }
-        lineSplits[engineID] = LineSplit(tailID, spoken)
         lineSplitOwners.remove(line)
-        lineSplitOwners[tailID] = engineID
+        if (!alreadyFinished) {
+            lineSplits[engineID] = LineSplit(tailID, spoken)
+            lineSplitOwners[tailID] = engineID
+            utteranceFirstHeard[engineID]?.let { utteranceFirstHeard[tailID] = it }
+            if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
+        }
         if (splitSuccessors.size > 32) splitSuccessors.clear()
         splitSuccessors[line] = tailID
-        if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
         // The first part keeps the speaker shown on screen, which the voice
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
@@ -3037,14 +3066,15 @@ class CaptionPipeline(
         upsert(keptHead)
         noteFinished(keptHead, shown)
         upsert(tail)
+        if (alreadyFinished) noteFinished(tail, null)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.
         val alreadyAlerted = ArrayList<KeywordMatch>()
         keywordHits = keywordHits.map { hit ->
-            if (hit.segmentID != line || hit.match.wordIndex < cut) {
+            if (hit.segmentID != line || hit.match.wordIndex < shownCut) {
                 hit
             } else {
-                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - cut)
+                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - shownCut)
                 alreadyAlerted.add(moved)
                 hit.copy(segmentID = tailID, match = moved)
             }
