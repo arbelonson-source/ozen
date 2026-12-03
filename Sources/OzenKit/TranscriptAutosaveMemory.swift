@@ -16,8 +16,20 @@ final class TranscriptFolderEdits: @unchecked Sendable {
         return (epoch, counts[key] ?? 0)
     }
 
+    static let trackedLimit = 512
+
+    var trackedKeys: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts.count
+    }
+
     func bump(_ key: String) {
         lock.lock()
+        if counts.count >= Self.trackedLimit, counts[key] == nil {
+            epoch += 1
+            counts.removeAll()
+        }
         counts[key, default: 0] += 1
         lock.unlock()
     }
@@ -181,11 +193,24 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 final class TranscriptEncodedLines: @unchecked Sendable {
     private static let emptyLines = Data(#""segments":[]"#.utf8)
 
+    static let keptOutputLimit = 32 * 1024 * 1024
+
     private let lock = NSLock()
+    private let outputLimit: Int
     private var conversation: UUID?
     private var lines: [UUID: (line: SavedSegment, data: Data)] = [:]
     private var count = 0
     private var output: (id: UUID, data: Data)?
+
+    init(outputLimit: Int = TranscriptEncodedLines.keptOutputLimit) {
+        self.outputLimit = outputLimit
+    }
+
+    var heldOutputBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return output?.data.count ?? 0
+    }
 
     /// What the last `encode` produced, if it was this conversation.
     func lastOutput(of id: UUID) -> Data? {
@@ -217,7 +242,7 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let data = try encodeLocked(record)
-        output = (record.id, data)
+        output = data.count <= outputLimit ? (record.id, data) : nil
         return data
     }
 

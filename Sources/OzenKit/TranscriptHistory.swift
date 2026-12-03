@@ -601,6 +601,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// write, to let a test land another writer in that gap.
     var betweenPatchReadAndWrite: (@Sendable () -> Void)?
 
+    /// Test-only: runs at each step of a patched save ("copied", "patched",
+    /// "verified"); throwing there stands in for a failure at that step.
+    var patchStepHook: (@Sendable (String) throws -> Void)?
+
     /// How many conversations' last saves are remembered (see `save`).
     static let rememberedConversations = 8
     /// The longest an open conversation's History caches wait between
@@ -740,6 +744,10 @@ public struct TranscriptHistoryStore: Sendable {
 
     static let patchFloor = 64 * 1024
 
+    private func patchURL(for url: URL) -> URL {
+        url.appendingPathExtension("patch")
+    }
+
     private func patch(_ url: URL, from old: Data, to new: Data) -> Int? {
         let common = old.withUnsafeBytes { a in
             new.withUnsafeBytes { b in
@@ -749,23 +757,44 @@ public struct TranscriptHistoryStore: Sendable {
                 return index
             }
         }
-        let temporary = url.appendingPathExtension("patch")
+        let temporary = patchURL(for: url)
         let manager = FileManager.default
         try? manager.removeItem(at: temporary)
         do {
             try manager.copyItem(at: url, to: temporary)
+            try patchStepHook?("copied")
             let handle = try FileHandle(forWritingTo: temporary)
             defer { try? handle.close() }
+            guard try handle.seekToEnd() >= UInt64(common) else { throw CocoaError(.fileWriteUnknown) }
             try handle.seek(toOffset: UInt64(common))
             try handle.write(contentsOf: new[(new.startIndex + common)...])
             try handle.truncate(atOffset: UInt64(new.count))
             try handle.synchronize()
+            try patchStepHook?("patched")
             if let attributes = privateFileAttributes { try? manager.setAttributes(attributes, ofItemAtPath: temporary.path) }
+            guard try Data(contentsOf: temporary, options: .alwaysMapped) == new else { throw CocoaError(.fileWriteUnknown) }
+            try patchStepHook?("verified")
             guard moveOverFile(temporary.path, url.path) else { throw CocoaError(.fileWriteUnknown) }
             return new.count - common
         } catch {
             try? manager.removeItem(at: temporary)
             return nil
+        }
+    }
+
+    /// A patched save that a crash cut short leaves its copy beside the
+    /// conversation: a whole conversation's words, never a record. Nothing
+    /// reads it, and anything that deletes conversations or lists them
+    /// removes it. The folder's lock must be held, so a patch in progress
+    /// is never taken for a leftover.
+    private func removeLeftoverPatches(of id: UUID? = nil) {
+        let manager = FileManager.default
+        if let id {
+            try? manager.removeItem(at: patchURL(for: fileURL(for: id)))
+            return
+        }
+        for name in (try? manager.contentsOfDirectory(atPath: directoryURL.path)) ?? [] where name.hasSuffix(".json.patch") {
+            try? manager.removeItem(at: directoryURL.appendingPathComponent(name))
         }
     }
 
@@ -856,6 +885,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
+        sweepLeftoverPatch(of: id)
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
         return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
     }
@@ -866,6 +896,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// that the line is gone, and the conversation open there stays on
     /// screen. Nil when there is no such file, or it is damaged for good.
     public func loadThrowing(id: UUID) throws -> TranscriptSessionRecord? {
+        sweepLeftoverPatch(of: id)
         let data: Data
         do {
             data = try Data(contentsOf: fileURL(for: id))
@@ -875,8 +906,18 @@ public struct TranscriptHistoryStore: Sendable {
         return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
     }
 
+    private func sweepLeftoverPatch(of id: UUID) {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        removeLeftoverPatches(of: id)
+    }
+
     /// The conversation files in the directory, without reading them.
     private func recordFiles() -> [URL] {
+        if lock.try() {
+            removeLeftoverPatches()
+            lock.unlock()
+        }
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.contentModificationDateKey]
@@ -1389,6 +1430,7 @@ public struct TranscriptHistoryStore: Sendable {
         defer { lock.unlock() }
         let url = fileURL(for: id)
         memory.forget(url)
+        removeLeftoverPatches(of: id)
         encodedLines.forget(id)
         searchLines.forget(id)
         try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
@@ -1406,6 +1448,7 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forgetAll()
         encodedLines.forget()
         searchLines.forget()
+        removeLeftoverPatches()
         for url in recordFiles() {
             try FileManager.default.removeItem(at: url)
         }
