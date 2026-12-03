@@ -138,7 +138,9 @@ jobs:
           Expect (-not (Test-Path 'C:\ozen-ci-none')) 'no card: installs nothing'
 
           $goodLog = $env:OZEN_SETUP_LOG
-          $env:OZEN_SETUP_LOG = Join-Path $goodLog 'cannot\be\made.log'
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $env:OZEN_SETUP_LOG = 'Q:\no-such-drive\setup.log'
           $r = Run 'A log that cannot be written' 'C:\ozen-ci-log'
           Expect ($r.Code -eq 0) 'unwritable log: setup still exits 0'
           Expect ($r.Out -match 'Could not save the setup log') 'unwritable log: says the log could not be saved'

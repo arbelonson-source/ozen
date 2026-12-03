@@ -54,7 +54,17 @@ run_case() {
 
 mkdir -p "$work/good/home"
 prep_leftover() { mkdir -p "$1/ozen/venv"; }
-prep_complete() { mkdir -p "$1/ozen/venv"; touch "$1/ozen/.setup-complete"; }
+prep_complete() {
+    mkdir -p "$1/ozen/venv/bin"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$1/ozen/venv/bin/python"
+    chmod +x "$1/ozen/venv/bin/python"
+    touch "$1/ozen/.setup-complete"
+}
+prep_marker_only() { mkdir -p "$1/ozen"; touch "$1/ozen/.setup-complete"; }
+prep_broken_python() {
+    prep_complete "$1"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$1/ozen/venv/bin/python"
+}
 run_case good 0 "Found NVIDIA Test Card with 11.0 GB" 11264 7.5 100
 grep -q 'Step 5 of 5' "$work/good.out" || { echo "FAIL good: no step messages"; fails=$((fails + 1)); }
 [[ -s "$work/good/ozen/setup.log" ]] || { echo "FAIL good: no setup log"; fails=$((fails + 1)); }
@@ -76,6 +86,8 @@ run_case nocap 1 "compute capability" 11264 "" 100
 SAME_DISK=1 run_case lowdisk-same-disk-small-card 1 "needs about 7 GB of free space" 6144 7.5 6
 PREP=prep_leftover run_case leftover-venv 1 "needs about 5 GB of free space for" 11264 7.5 3
 PREP=prep_complete run_case complete-venv 0 "already installed here" 11264 7.5 1
+PREP=prep_marker_only run_case marker-without-venv 1 "needs about 5 GB of free space for" 11264 7.5 1
+PREP=prep_broken_python run_case marker-with-broken-python 1 "needs about 5 GB of free space for" 11264 7.5 1
 run_case cpu 0 "graphics card is not checked" none 0 100 --cpu
 run_case cpu-lowdisk 1 "needs about 2 GB of free space for" none 0 1 --cpu
 run_case badflag 2 "Unknown option" 11264 7.5 100 --nope

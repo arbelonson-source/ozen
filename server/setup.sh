@@ -96,9 +96,9 @@ existing_parent() {
 }
 df_field() { df -Pk "$(existing_parent "$1")" | awk -v f="$2" 'NR == 2 { print $f }'; }
 
-# Finished only if the parts import (an older install has no marker file).
+# Finished only if the install's own Python runs and the parts import; the
+# marker file alone is not trusted (the folder may have been damaged since).
 install_complete() {
-    [[ -f "$home_dir/.setup-complete" ]] && return 0
     [[ -x "$home_dir/venv/bin/python" ]] || return 1
     if [[ $cpu == 1 ]]; then
         "$home_dir/venv/bin/python" -c 'import faster_whisper' 2>/dev/null
