@@ -30,6 +30,7 @@ import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.tr
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -165,7 +166,7 @@ class ScreenReaderCardsDeviceTest {
     @Test
     fun theStartRefusedBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
         show { StartRefusedBanner() }
-        compose.onNodeWithText("Captions stopped")
+        compose.onNodeWithText(tr("הכתוביות נעצרו", "Captions stopped"))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
