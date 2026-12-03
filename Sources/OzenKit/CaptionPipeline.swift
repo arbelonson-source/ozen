@@ -349,6 +349,7 @@ public final class CaptionPipeline {
     private let engineFactory: @MainActor (AppSettings) -> any TranscriptionEngine
     /// The engine of the current run, so vocabulary edits reach it live.
     private var currentEngine: (any TranscriptionEngine)?
+    private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
@@ -838,6 +839,7 @@ public final class CaptionPipeline {
         guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
         currentEngine = engine
+        currentEngineKey = engineCacheKey(settings)
 
         phase = .startingAudio
         let fan: AudioFanOut
@@ -1013,19 +1015,32 @@ public final class CaptionPipeline {
     /// instead would lose the conversation already on screen. Only while
     /// captions are running does it stay, and while `pausedForSpeech`: the
     /// phone saying a reply holds them for a phrase, and loading the model
-    /// again then would miss the first words of the answer.
+    /// again then would miss the first words of the answer. Running, any
+    /// other engine kept beside the one in use (a second loaded model, say
+    /// the phone's while the cloud captions) goes without a pause in the
+    /// captions (`MemoryRelief`).
     public func handleMemoryWarning(footprintBytes: Int64? = nil, pausedForSpeech: Bool = false) {
         logEvent(.memoryWarning(footprintMegabytes: footprintBytes.map { Int($0 / StorageSpaceGate.bytesPerMegabyte) }))
+        let stopped: Bool
         switch phase {
         case .idle:
-            engineCache.removeAll()
+            stopped = true
         case .paused where !pausedForSpeech:
-            engineCache.removeAll()
+            stopped = true
         case .failed where scheduledRetry == nil:
-            engineCache.removeAll()
+            stopped = true
         default:
-            break
+            stopped = false
         }
+        var inUse: Set<String> = []
+        if !stopped {
+            guard phase == .listening, let key = currentEngineKey, !isPreparingEngine else { return }
+            inUse.insert(key)
+            if waitingModelTask != nil || waitingModelReady, let covered = coveredSettings { inUse.insert(engineCacheKey(covered)) }
+        }
+        let relief = MemoryRelief.plan(cachedEngines: Array(engineCache.keys), inUse: inUse, captionsRunning: !stopped)
+        relief.enginesToDrop.forEach { engineCache[$0] = nil }
+        if let note = relief.journalNote { logEvent(.note(note)) }
     }
 
     /// `releasingAudio` is for a pause the person asked for: nothing listens
@@ -4140,6 +4155,7 @@ public final class CaptionPipeline {
         runID = UUID()
         stats.soundDetectionRunning = false
         currentEngine = nil
+        currentEngineKey = nil
         recentSpeechCluster = nil
         splitRoutes = [:]
         splitSuccessors = [:]
