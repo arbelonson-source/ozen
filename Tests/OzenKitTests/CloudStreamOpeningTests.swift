@@ -72,14 +72,19 @@ struct CloudStreamOpeningTests {
     func settingsNeverTaken() async {
         let socket = UnopenedSocket()
         let dialer = UnopenedDialer(socket)
-        let engine = SonioxEngine(connector: dialer, handshakeSeconds: 0.2, apiKey: { "sx-test" })
+        let clock = HandClock()
+        let engine = SonioxEngine(connector: dialer, handshakeSeconds: 0.2, openingTimer: clock.timer, apiKey: { "sx-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let began = ContinuousClock.now
-        let giveUp = deadline { await socket.close() }
-        let heard = await listen(engine, audio)
+        let fallbackFired = Flag()
+        let giveUp = deadline { fallbackFired.set(); await socket.close() }
+        let listening = Task { await listen(engine, audio) }
+        let watching = await waitUntil(within: 30) { clock.waiting == 1 }
+        clock.advance(bySeconds: 0.2)
+        let heard = await listening.value
         giveUp.cancel()
-        #expect(ContinuousClock.now - began < .seconds(10))
+        #expect(watching)
+        #expect(!fallbackFired.isSet)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await socket.isClosed)
         microphone.finish()
@@ -88,14 +93,19 @@ struct CloudStreamOpeningTests {
     @Test("Speechmatics taking the settings and never saying it has started ends the stream as no internet within the opening time", .timeLimit(.minutes(1)))
     func neverStarted() async {
         let socket = StreamSocket(endsAudio: { $0.contains("EndOfStream") })
-        let engine = SpeechmaticsEngine(connector: StreamDialer(socket), handshakeSeconds: 0.2, apiKey: { "sm-test" })
+        let clock = HandClock()
+        let engine = SpeechmaticsEngine(connector: StreamDialer(socket), handshakeSeconds: 0.2, openingTimer: clock.timer, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let began = ContinuousClock.now
-        let giveUp = deadline { await socket.drop() }
-        let heard = await listen(engine, audio)
+        let fallbackFired = Flag()
+        let giveUp = deadline { fallbackFired.set(); await socket.drop() }
+        let listening = Task { await listen(engine, audio) }
+        let watching = await waitUntil(within: 30) { clock.waiting == 1 }
+        clock.advance(bySeconds: 0.2)
+        let heard = await listening.value
         giveUp.cancel()
-        #expect(ContinuousClock.now - began < .seconds(10))
+        #expect(watching)
+        #expect(!fallbackFired.isSet)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await socket.isClosed)
         #expect(await socket.sentChunks == 0)
@@ -140,11 +150,11 @@ struct CloudStreamOpeningTests {
         let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 4, openingTimer: broken, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let began = ContinuousClock.now
-        let giveUp = deadline { await socket.close() }
+        let fallbackFired = Flag()
+        let giveUp = deadline { fallbackFired.set(); await socket.close() }
         let heard = await listen(engine, audio)
         giveUp.cancel()
-        #expect(ContinuousClock.now - began < .seconds(10))
+        #expect(!fallbackFired.isSet)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await socket.isClosed)
         microphone.finish()
@@ -152,17 +162,22 @@ struct CloudStreamOpeningTests {
 
     @Test("a start heard before the opening time ends still releases the audio, and the connection is left open past that time", .timeLimit(.minutes(1)))
     func startHeardInTime() async {
-        let socket = ScriptedSocket(sendDelay: .milliseconds(300), endsReceiveOnClose: true)
-        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 1, apiKey: { "sm-test" })
+        let clock = HandClock()
+        let socket = ScriptedSocket(sendDelay: .zero, holdsSend: true, endsReceiveOnClose: true)
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([socket]), handshakeSeconds: 1, openingTimer: clock.timer, apiKey: { "sm-test" })
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
         let giveUp = deadline { await socket.close() }
         let listening = Task { await listen(engine, audio) }
-        try? await Task.sleep(for: .milliseconds(500))
+        _ = await waitUntil(within: 30) { await !socket.attemptedTexts.isEmpty && clock.waiting == 1 }
+        clock.advance(bySeconds: 0.3)
+        await socket.releaseSend()
+        clock.advance(bySeconds: 0.2)
         await socket.deliver(started)
-        let sent = await waitUntil(within: 5) { await socket.sentChunks > 0 }
-        try? await Task.sleep(for: .milliseconds(1_200))
-        let closedEarly = await socket.isClosed
+        let sent = await waitUntil(within: 30) { await socket.sentChunks > 0 }
+        clock.advance(bySeconds: 1.2)
+        _ = await waitUntil(within: 30) { clock.waiting == 0 }
+        let closedEarly = await waitUntil(within: 0.3) { await socket.isClosed }
         giveUp.cancel()
         listening.cancel()
         _ = await listening.value
@@ -175,24 +190,27 @@ struct CloudStreamOpeningTests {
     func staleStartFromStoppedStream() async {
         let old = ScriptedSocket(sendDelay: .zero, endsReceiveOnClose: false)
         let next = ScriptedSocket(sendDelay: .zero, endsReceiveOnClose: true)
-        let engine = SpeechmaticsEngine(connector: ScriptedDialer([old, next]), handshakeSeconds: 1, apiKey: { "sm-test" })
+        let clock = HandClock()
+        let engine = SpeechmaticsEngine(connector: ScriptedDialer([old, next]), handshakeSeconds: 1, openingTimer: clock.timer, apiKey: { "sm-test" })
         let (firstAudio, firstMicrophone) = AsyncStream<[Float]>.makeStream()
         let first = Task { await listen(engine, firstAudio) }
-        let opened = await waitUntil(within: 5) { await !old.attemptedTexts.isEmpty }
+        let opened = await waitUntil(within: 30) { await !old.attemptedTexts.isEmpty }
         first.cancel()
         _ = await first.value
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         speech(microphone, seconds: 1)
-        let began = ContinuousClock.now
-        let giveUp = deadline { await next.close() }
+        let fallbackFired = Flag()
+        let giveUp = deadline { fallbackFired.set(); await next.close() }
         let second = Task { await listen(engine, audio) }
-        let reopened = await waitUntil(within: 5) { await !next.attemptedTexts.isEmpty }
+        let reopened = await waitUntil(within: 30) { await !next.attemptedTexts.isEmpty && clock.waiting == 2 }
         await old.deliver(started)
+        try? await Task.sleep(for: .milliseconds(300))
+        clock.advance(bySeconds: 1)
         let heard = await second.value
         giveUp.cancel()
         #expect(opened)
         #expect(reopened)
-        #expect(ContinuousClock.now - began < .seconds(5))
+        #expect(!fallbackFired.isSet)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await next.isClosed)
         microphone.finish()
@@ -296,7 +314,7 @@ private final class HandClock: @unchecked Sendable {
 
     var waiting: Int { lock.withLock { sleepers.count } }
 
-    var timer: CloudStreamEngine<SpeechmaticsSpeech>.OpeningTimer {
+    var timer: @Sendable (_ seconds: Double) -> @Sendable () async throws -> Void {
         { [self] seconds in
             let until = lock.withLock { now } + seconds
             return { [self] in try await wait(until: until) }
