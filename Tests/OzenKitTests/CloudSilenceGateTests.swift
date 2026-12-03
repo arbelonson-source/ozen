@@ -1,0 +1,65 @@
+import Testing
+@testable import OzenKit
+
+@Suite("Cloud silence gate")
+struct CloudSilenceGateTests {
+    private let chunk = 800
+
+    private func feed(_ pieces: inout CloudAudioFrames, seconds: Double, level: Float) -> [[Float]] {
+        let count = Int(seconds * Double(CloudSpeechEngine.sampleRate) / Double(chunk))
+        var sent: [[Float]] = []
+        for index in 0..<count {
+            let samples = (0..<chunk).map { level == 0 ? Float(0) : (($0 + index * chunk) % 2 == 0 ? level : -level) }
+            sent += pieces.add(samples)
+        }
+        return sent
+    }
+
+    private func total(_ sent: [[Float]]) -> Int { sent.reduce(0) { $0 + $1.count } }
+
+    @Test("a minute of silence sends almost nothing")
+    func silence() {
+        var pieces = CloudAudioFrames()
+        let sent = feed(&pieces, seconds: 60, level: 0.0005)
+        #expect(Double(total(sent)) < 0.03 * 60 * Double(CloudSpeechEngine.sampleRate))
+        #expect(!sent.isEmpty)
+    }
+
+    @Test("speech after a long silence arrives whole with a short lead-in")
+    func leadIn() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        let sent = feed(&pieces, seconds: 1, level: 0.2)
+        let loud = sent.flatMap { $0 }.filter { $0 != 0 }.count
+        #expect(loud == CloudSpeechEngine.sampleRate)
+        let lead = total(sent) - loud
+        #expect(lead >= CloudSpeechEngine.sampleRate * 3 / 10)
+        #expect(lead <= CloudSpeechEngine.sampleRate * 2)
+    }
+
+    @Test("the audio after the speech keeps going long enough for the service to end the sentence")
+    func hangover() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 1, level: 0.2)
+        let after = feed(&pieces, seconds: 10, level: 0)
+        #expect(total(after) >= 2 * CloudSpeechEngine.sampleRate)
+        #expect(total(after) < 5 * CloudSpeechEngine.sampleRate)
+    }
+
+    @Test("a pause between two sentences does not clip the second one")
+    func secondSentence() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 1, level: 0.2)
+        _ = feed(&pieces, seconds: 8, level: 0)
+        let second = feed(&pieces, seconds: 1, level: 0.2)
+        #expect(second.flatMap { $0 }.filter { $0 != 0 }.count == CloudSpeechEngine.sampleRate)
+    }
+
+    @Test("a quiet end of the conversation drops the silent rest")
+    func quietEnd() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        _ = pieces.add([Float](repeating: 0, count: 300))
+        #expect(pieces.finish() == nil)
+    }
+}

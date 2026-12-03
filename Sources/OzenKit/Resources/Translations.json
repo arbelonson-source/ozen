@@ -1224,7 +1224,10 @@
   "Merge": "አዋህድ",
   "No voice reads this writing, so the text can’t be played aloud.": "ይህን ጽሑፍ የሚያነብ ድምጽ ስለሌለ ጽሑፉን ጮኽ ብሎ ማጫወት አይቻልም።",
   "This phone doesn’t have enough memory for this model": "ይህ ስልክ ለዚህ ሞዴል በቂ ማህደረ ትውስታ የለውም",
-  "Tap to choose a lighter model": "ቀለል ያለ ሞዴል ለመምረጥ ይንኩ"
+  "Tap to choose a lighter model": "ቀለል ያለ ሞዴል ለመምረጥ ይንኩ",
+  "Can’t make a secure connection": "አስተማማኝ ግንኙነት መፍጠር አልተቻለም",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ከደመና አገልግሎቱ ጋር አስተማማኝ ግንኙነት መፍጠር አልቻለም። አውታረ መረቡ መግባትን ሊጠይቅ ወይም ሊያግደው ይችላል። Ozenን ከፍተው እንደገና ይሞክሩ፣ ወይም ወደ ሌላ አውታረ መረብ ይቀይሩ።",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "አውታረ መረቡ መግባትን ሊጠይቅ ወይም አገልግሎቱን ሊያግድ ይችላል · እንደገና ለመሞከር ይንኩ"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2451,7 +2454,10 @@
   "Merge": "دمج",
   "No voice reads this writing, so the text can’t be played aloud.": "لا يوجد صوت يقرأ هذه الكتابة، لذا لا يمكن تشغيل النص بصوت عالٍ.",
   "This phone doesn’t have enough memory for this model": "لا توجد في هذا الهاتف ذاكرة كافية لهذا النموذج",
-  "Tap to choose a lighter model": "المسوا لاختيار نموذج أخف"
+  "Tap to choose a lighter model": "المسوا لاختيار نموذج أخف",
+  "Can’t make a secure connection": "تعذّر إنشاء اتصال آمن",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "تعذّر على Ozen إنشاء اتصال آمن بالخدمة السحابية. قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجبها. افتحوا Ozen وحاولوا مرة أخرى، أو انتقلوا إلى شبكة أخرى.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجب الخدمة · المسوا للمحاولة مرة أخرى"
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3678,7 +3684,10 @@
   "Merge": "合并",
   "No voice reads this writing, so the text can’t be played aloud.": "没有可朗读这种文字的语音，因此无法朗读该文本。",
   "This phone doesn’t have enough memory for this model": "这部手机的内存不足以运行此模型",
-  "Tap to choose a lighter model": "点按选择更轻量的模型"
+  "Tap to choose a lighter model": "点按选择更轻量的模型",
+  "Can’t make a secure connection": "无法建立安全连接",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen 无法与云服务建立安全连接。网络可能需要登录，或者屏蔽了该服务。请打开 Ozen 重试，或切换到其他网络。",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "网络可能需要登录，或屏蔽了该服务 · 点按重试"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4905,7 +4914,10 @@
   "Merge": "Fusionner",
   "No voice reads this writing, so the text can’t be played aloud.": "Aucune voix ne lit cette écriture, le texte ne peut donc pas être lu à voix haute.",
   "This phone doesn’t have enough memory for this model": "Ce téléphone n’a pas assez de mémoire pour ce modèle",
-  "Tap to choose a lighter model": "Touchez pour choisir un modèle plus léger"
+  "Tap to choose a lighter model": "Touchez pour choisir un modèle plus léger",
+  "Can’t make a secure connection": "Impossible d’établir une connexion sécurisée",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ne parvient pas à établir une connexion sécurisée avec le service cloud. Le réseau demande peut-être une connexion ou bloque le service. Ouvrez Ozen et réessayez, ou changez de réseau.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Le réseau demande peut-être une connexion ou bloque le service · Touchez pour réessayer"
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6132,7 +6144,10 @@
   "Merge": "Zusammenführen",
   "No voice reads this writing, so the text can’t be played aloud.": "Keine Stimme liest diese Schrift, deshalb kann der Text nicht vorgelesen werden.",
   "This phone doesn’t have enough memory for this model": "Dieses Telefon hat nicht genug Arbeitsspeicher für dieses Modell",
-  "Tap to choose a lighter model": "Tippen, um ein leichteres Modell zu wählen"
+  "Tap to choose a lighter model": "Tippen, um ein leichteres Modell zu wählen",
+  "Can’t make a secure connection": "Sichere Verbindung nicht möglich",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen kann keine sichere Verbindung zum Cloud-Dienst herstellen. Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst. Öffnen Sie Ozen und versuchen Sie es erneut, oder wechseln Sie das Netzwerk.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst · Tippen, um es erneut zu versuchen"
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7359,7 +7374,10 @@
   "Merge": "मिलाएं",
   "No voice reads this writing, so the text can’t be played aloud.": "इस लिपि को पढ़ने वाली कोई आवाज़ नहीं है, इसलिए यह टेक्स्ट बोलकर नहीं सुनाया जा सकता।",
   "This phone doesn’t have enough memory for this model": "इस फ़ोन में इस मॉडल के लिए पर्याप्त मेमोरी नहीं है",
-  "Tap to choose a lighter model": "हल्का मॉडल चुनने के लिए टैप करें"
+  "Tap to choose a lighter model": "हल्का मॉडल चुनने के लिए टैप करें",
+  "Can’t make a secure connection": "सुरक्षित कनेक्शन नहीं बन पा रहा",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen क्लाउड सेवा से सुरक्षित कनेक्शन नहीं बना पा रहा। हो सकता है नेटवर्क पर साइन-इन करना पड़े, या वह सेवा को रोक रहा हो। Ozen खोलकर फिर कोशिश करें, या किसी दूसरे नेटवर्क पर जाएँ।",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "हो सकता है नेटवर्क पर साइन-इन करना पड़े या वह सेवा को रोक रहा हो · फिर कोशिश करने के लिए टैप करें"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8586,7 +8604,10 @@
   "Merge": "Unir",
   "No voice reads this writing, so the text can’t be played aloud.": "Nenhuma voz lê esta escrita, por isso o texto não pode ser lido em voz alta.",
   "This phone doesn’t have enough memory for this model": "Este telemóvel não tem memória suficiente para este modelo",
-  "Tap to choose a lighter model": "Toque para escolher um modelo mais leve"
+  "Tap to choose a lighter model": "Toque para escolher um modelo mais leve",
+  "Can’t make a secure connection": "Não foi possível criar uma conexão segura",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "O Ozen não consegue criar uma conexão segura com o serviço na nuvem. A rede pode exigir um login ou estar bloqueando o serviço. Abra o Ozen e tente de novo, ou mude para outra rede.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "A rede pode exigir um login ou estar bloqueando o serviço · Toque para tentar de novo"
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9813,7 +9834,10 @@
   "Merge": "Объединить",
   "No voice reads this writing, so the text can’t be played aloud.": "Нет голоса, который читает это письмо, поэтому текст нельзя озвучить.",
   "This phone doesn’t have enough memory for this model": "На этом телефоне недостаточно памяти для этой модели",
-  "Tap to choose a lighter model": "Нажмите, чтобы выбрать модель полегче"
+  "Tap to choose a lighter model": "Нажмите, чтобы выбрать модель полегче",
+  "Can’t make a secure connection": "Не удаётся установить защищённое соединение",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не может установить защищённое соединение с облачным сервисом. Возможно, сети нужен вход или она блокирует сервис. Откройте Ozen и попробуйте снова или переключитесь на другую сеть.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Возможно, сети нужен вход или она блокирует сервис · Нажмите, чтобы повторить"
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11040,7 +11064,10 @@
   "Merge": "Combinar",
   "No voice reads this writing, so the text can’t be played aloud.": "Ninguna voz lee esta escritura, así que el texto no se puede leer en voz alta.",
   "This phone doesn’t have enough memory for this model": "Este teléfono no tiene suficiente memoria para este modelo",
-  "Tap to choose a lighter model": "Toca para elegir un modelo más ligero"
+  "Tap to choose a lighter model": "Toca para elegir un modelo más ligero",
+  "Can’t make a secure connection": "No se puede crear una conexión segura",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen no puede crear una conexión segura con el servicio en la nube. Puede que la red pida iniciar sesión o esté bloqueando el servicio. Abre Ozen y vuelve a intentarlo, o cambia a otra red.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Puede que la red pida iniciar sesión o bloquee el servicio · Toca para volver a intentarlo"
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12267,6 +12294,9 @@
   "Merge": "Об’єднати",
   "No voice reads this writing, so the text can’t be played aloud.": "Немає голосу, який читає це письмо, тому текст не можна озвучити.",
   "This phone doesn’t have enough memory for this model": "На цьому телефоні недостатньо пам’яті для цієї моделі",
-  "Tap to choose a lighter model": "Натисніть, щоб вибрати легшу модель"
+  "Tap to choose a lighter model": "Натисніть, щоб вибрати легшу модель",
+  "Can’t make a secure connection": "Не вдається встановити захищене з’єднання",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не може встановити захищене з’єднання з хмарним сервісом. Можливо, мережі потрібен вхід або вона блокує сервіс. Відкрийте Ozen і спробуйте ще раз або перейдіть на іншу мережу.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Можливо, мережі потрібен вхід або вона блокує сервіс · Торкніться, щоб повторити"
  }
 }

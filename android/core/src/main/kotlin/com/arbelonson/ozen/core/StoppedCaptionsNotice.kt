@@ -464,6 +464,10 @@ class StoppedCaptionsNotice {
                         "התמלול בענן לא זמין כרגע. פתחו את אוזן כדי להמשיך.",
                         "Cloud transcription isn’t available right now. Open Ozen to continue.",
                     )
+                    why == EngineUnavailability.Kind.NoInternet && failure.engineUnavailability?.cloudSecureLinkFailed == true -> tr(
+                        "אי אפשר ליצור חיבור מאובטח לשירות התמלול. ייתכן שהרשת דורשת התחברות או חוסמת אותו. פתחו את אוזן ונסו שוב, או עברו לרשת אחרת.",
+                        "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.",
+                    )
                     why == EngineUnavailability.Kind.NoInternet -> tr(
                         "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",
                         "There’s no internet, and cloud transcription needs it. Open Ozen and try again, or ask whoever set up the phone to switch to the phone’s own speech recognition.",

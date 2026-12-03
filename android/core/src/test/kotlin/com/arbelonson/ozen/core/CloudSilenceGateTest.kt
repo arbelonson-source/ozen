@@ -1,0 +1,67 @@
+package com.arbelonson.ozen.core
+
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class CloudSilenceGateTest {
+    private val chunk = 800
+
+    private fun feed(pieces: CloudAudioFrames, seconds: Double, level: Float, from: Int = 0): List<FloatArray> {
+        val count = (seconds * CloudSpeechEngine.SAMPLE_RATE / chunk).toInt()
+        val sent = ArrayList<FloatArray>()
+        for (index in 0 until count) {
+            sent += pieces.add(FloatArray(chunk) { if (level == 0f) 0f else level * (if ((from + index * chunk + it) % 2 == 0) 1f else -1f) })
+        }
+        return sent
+    }
+
+    private fun samples(sent: List<FloatArray>) = sent.sumOf { it.size }
+
+    @Test
+    fun `a minute of silence sends almost nothing`() {
+        val pieces = CloudAudioFrames()
+        val sent = feed(pieces, 60.0, 0.0005f)
+        assertTrue(samples(sent) < 0.03 * 60 * CloudSpeechEngine.SAMPLE_RATE, "sent ${samples(sent)} samples")
+        assertTrue(sent.isNotEmpty())
+    }
+
+    @Test
+    fun `speech after a long silence arrives whole with a short lead-in`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        val sent = feed(pieces, 1.0, 0.2f)
+        val loud = sent.flatMap { it.toList() }.filter { it != 0f }
+        assertEquals(CloudSpeechEngine.SAMPLE_RATE, loud.size)
+        val leadIn = samples(sent) - loud.size
+        assertTrue(leadIn >= CloudSpeechEngine.SAMPLE_RATE * 3 / 10, "lead-in $leadIn")
+        assertTrue(leadIn <= CloudSpeechEngine.SAMPLE_RATE * 2, "lead-in $leadIn")
+    }
+
+    @Test
+    fun `the audio after the speech keeps going long enough for the service to end the sentence`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 1.0, 0.2f)
+        val after = feed(pieces, 10.0, 0.0f)
+        assertTrue(samples(after) >= 2 * CloudSpeechEngine.SAMPLE_RATE)
+        assertTrue(samples(after) < 5 * CloudSpeechEngine.SAMPLE_RATE)
+    }
+
+    @Test
+    fun `a pause between two sentences does not clip the second one`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 1.0, 0.2f)
+        feed(pieces, 8.0, 0.0f)
+        val second = feed(pieces, 1.0, 0.2f)
+        assertEquals(CloudSpeechEngine.SAMPLE_RATE, second.flatMap { it.toList() }.count { it != 0f })
+    }
+
+    @Test
+    fun `a quiet end of the conversation drops the silent rest`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        pieces.add(FloatArray(300))
+        assertContentEquals(null, pieces.finish())
+    }
+}

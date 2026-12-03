@@ -1,15 +1,24 @@
 struct CloudAudioFrames {
     static let shortest = CloudSpeechEngine.sampleRate / 20
     static let longest = CloudSpeechEngine.sampleRate
+    static let loudness: Float = 0.003
+    static let leadIn = CloudSpeechEngine.sampleRate * 4 / 10
+    static let hangover = CloudSpeechEngine.sampleRate * 2
+    static let keepAlive = CloudSpeechEngine.sampleRate * 5
 
     private var held: [Float] = []
+    private var leadInPieces: [[Float]] = []
+    private var leadInSamples = 0
+    private var open = false
+    private var quietSamples = 0
+    private var unsentSamples = 0
 
     mutating func add(_ samples: [Float]) -> [[Float]] {
         held += samples
         var frames: [[Float]] = []
         while held.count >= Self.shortest {
             let size = min(held.count, Self.longest)
-            frames.append(Array(held.prefix(size)))
+            gate(Array(held.prefix(size)), into: &frames)
             held.removeFirst(size)
         }
         return frames
@@ -17,7 +26,53 @@ struct CloudAudioFrames {
 
     mutating func finish() -> [Float]? {
         guard !held.isEmpty else { return nil }
-        defer { held = [] }
+        let worthSending = open || Self.isLoud(held)
+        defer {
+            held = []
+            leadInPieces = []
+            leadInSamples = 0
+        }
+        guard worthSending else { return nil }
         return held + [Float](repeating: 0, count: max(0, Self.shortest - held.count))
+    }
+
+    private mutating func gate(_ piece: [Float], into frames: inout [[Float]]) {
+        if Self.isLoud(piece) {
+            frames += leadInPieces
+            leadInPieces = []
+            leadInSamples = 0
+            frames.append(piece)
+            open = true
+            quietSamples = 0
+            unsentSamples = 0
+            return
+        }
+        if open {
+            frames.append(piece)
+            quietSamples += piece.count
+            if quietSamples >= Self.hangover {
+                open = false
+                unsentSamples = 0
+            }
+            return
+        }
+        unsentSamples += piece.count
+        if unsentSamples >= Self.keepAlive {
+            frames.append(piece)
+            unsentSamples = 0
+            return
+        }
+        leadInPieces.append(piece)
+        leadInSamples += piece.count
+        while leadInPieces.count > 1, leadInSamples - leadInPieces[0].count >= Self.leadIn {
+            leadInSamples -= leadInPieces.removeFirst().count
+        }
+    }
+
+    private static func isLoud(_ samples: [Float]) -> Bool {
+        guard !samples.isEmpty else { return false }
+        var sum: Float = 0
+        for sample in samples { sum += sample * sample }
+        return (sum / Float(samples.count)).squareRoot() >= loudness
     }
 }

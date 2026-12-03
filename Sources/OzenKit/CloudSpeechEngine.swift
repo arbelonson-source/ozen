@@ -105,7 +105,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         do {
             response = try await http.send(provider.keyCheckRequest(apiKey: key))
         } catch {
-            return .unavailable(CloudSpeechError.offline.unavailability)
+            return .unavailable(CloudSpeechError.classifying(error).unavailability)
         }
         guard provider.acceptsKeyCheck(response) else {
             return .unavailable(provider.failure(from: response).unavailability)
@@ -362,7 +362,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             response = try await http.send(request)
         } catch {
             if error is CancellationError || Task.isCancelled { throw CancellationError() }
-            throw (error as? URLError)?.code == .timedOut ? CloudSpeechError.timedOut : CloudSpeechError.offline
+            throw CloudSpeechError.classifying(error)
         }
         return CloudSpeech.turns(in: try provider.transcript(from: response), filter: filter)
             .filter { !(echo?.isEcho($0) ?? false) }

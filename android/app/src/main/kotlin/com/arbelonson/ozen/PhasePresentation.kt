@@ -34,6 +34,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CloudKeyCheck
 import com.arbelonson.ozen.core.CloudSpeechError
 import com.arbelonson.ozen.core.cloudKeyWasRejected
+import com.arbelonson.ozen.core.cloudSecureLinkFailed
 import com.arbelonson.ozen.core.cloudTimedOut
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.CaptionProblemText
@@ -713,7 +714,15 @@ class PhasePresentation private constructor(
                     action = Action.OpenEngineSettings,
                 )
 
-                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudTimedOut) {
+                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudSecureLinkFailed) {
+                    PhasePresentation(
+                        title = tr("אי אפשר ליצור חיבור מאובטח", "Can’t make a secure connection"),
+                        detail = tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"),
+                        systemImage = "lock.slash",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
+                    )
+                } else if (engineFailure.cloudTimedOut) {
                     PhasePresentation(
                         title = CaptionProblemText.temporarilyUnavailable(engine),
                         detail = tr("הקישו כדי לנסות שוב", "Tap to try again"),
