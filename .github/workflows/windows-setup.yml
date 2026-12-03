@@ -1,0 +1,130 @@
+name: Windows setup
+
+on:
+  pull_request:
+    paths:
+      - server/setup-windows.ps1
+      - server/Ozen-Home-Setup.cmd
+      - .github/workflows/windows-setup.yml
+  workflow_dispatch:
+
+concurrency:
+  group: windows-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Home-computer setup on Windows (no card, no model download)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Analyze the scripts
+        shell: powershell
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -Repository PSGallery
+          $found = Invoke-ScriptAnalyzer -Path server\setup-windows.ps1 -Severity Error
+          $found | Format-List
+          if ($found) { throw 'PSScriptAnalyzer reports errors' }
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\server\setup-windows.ps1", [ref]$null, [ref]$parseErrors)
+          if ($parseErrors) { $parseErrors | Format-List; throw 'setup-windows.ps1 does not parse' }
+      - name: Put a fake nvidia-smi first on PATH
+        shell: powershell
+        run: |
+          $stub = Join-Path $env:RUNNER_TEMP 'fake-smi'
+          New-Item -ItemType Directory $stub | Out-Null
+          @(
+            '@echo off'
+            'if "%OZEN_STUB_NO_CARD%"=="1" exit /b 9'
+            'echo %* | findstr /c:"compute_cap" >nul'
+            'if errorlevel 1 goto name'
+            'echo %OZEN_STUB_CAP%'
+            'exit /b 0'
+            ':name'
+            'echo %OZEN_STUB_NAME%, %OZEN_STUB_MIB%'
+            'exit /b 0'
+          ) | Set-Content -Encoding ascii (Join-Path $stub 'nvidia-smi.cmd')
+          $stub | Out-File -Append -Encoding ascii $env:GITHUB_PATH
+      - name: Run the setup for each kind of computer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OZEN_SETUP_DRY_RUN = '1'
+          $script = (Resolve-Path server\setup-windows.ps1).Path
+          $failures = @()
+
+          function Run([string]$label, [string]$dir) {
+              $ErrorActionPreference = 'Continue'
+              Write-Host "=== $label"
+              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet -Dir $dir 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              Write-Host $out
+              [pscustomobject]@{ Code = $code; Out = $out }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+
+          # A big card: both models.
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $big = 'C:\ozen-ci-big'
+          $r = Run 'RTX 2080 Ti, 11 GB' $big
+          Expect ($r.Code -eq 0) 'big card: setup exits 0'
+          foreach ($f in 'run.cmd', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+              Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
+          }
+          Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
+          $run = Get-Content -Raw (Join-Path $big 'run.cmd')
+          Expect ($run -match 'ozen_server\.py"\s+--final-model ivrit-ai/whisper-large-v3-ct2') 'big card: run.cmd uses the accurate model'
+          Expect ($run -match 'HF_HOME=') 'big card: run.cmd sets HF_HOME'
+          Expect ($run -match '>> "[^"]*server\.log" 2>&1') 'big card: run.cmd writes server.log'
+          Expect ($r.Out -match 'Set up in ') 'big card: prints where it set up'
+          Expect ($r.Out -match 'Pairing code: \S+') 'big card: prints the pairing code'
+          Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the phone'
+          Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the encrypted link'
+          Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk')) 'big card: pairing shortcut'
+          $code1 = Get-Content -Raw (Join-Path $big 'pairing-code')
+
+          $r = Run 'Second run keeps the pairing code' $big
+          Expect ($r.Code -eq 0) 'second run: exits 0'
+          Expect ((Get-Content -Raw (Join-Path $big 'pairing-code')) -eq $code1) 'second run: pairing code unchanged'
+
+          # A 6 GB card: the fast model only.
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '7.5'
+          $small = 'C:\ozen-ci-small'
+          $r = Run 'RTX 2060, 6 GB' $small
+          Expect ($r.Code -eq 0) 'small card: setup exits 0'
+          $run = Get-Content -Raw (Join-Path $small 'run.cmd')
+          Expect ($run -notmatch 'final-model') 'small card: run.cmd has no accurate model'
+
+          # Computers that must be turned away before anything is installed.
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce GTX 1060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '6.1'
+          $r = Run 'GTX 1060 (too old)' 'C:\ozen-ci-old'
+          Expect ($r.Code -eq 1) 'old card: exits 1'
+          Expect ($r.Out -match 'too old') 'old card: says it is too old'
+          Expect (-not (Test-Path 'C:\ozen-ci-old')) 'old card: installs nothing'
+
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce GTX 1650'; $env:OZEN_STUB_MIB = '4096'; $env:OZEN_STUB_CAP = '7.5'
+          $r = Run '4 GB card (too small)' 'C:\ozen-ci-tiny'
+          Expect ($r.Code -eq 1) 'tiny card: exits 1'
+          Expect ($r.Out -match 'too small') 'tiny card: says it is too small'
+          Expect (-not (Test-Path 'C:\ozen-ci-tiny')) 'tiny card: installs nothing'
+
+          $env:OZEN_STUB_NO_CARD = '1'
+          $r = Run 'No card at all' 'C:\ozen-ci-none'
+          Expect ($r.Code -eq 1) 'no card: exits 1'
+          Expect ($r.Out -match 'no NVIDIA graphics card') 'no card: says so'
+          Expect (-not (Test-Path 'C:\ozen-ci-none')) 'no card: installs nothing'
+
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+      - name: The launcher file stays a plain batch file
+        shell: powershell
+        run: |
+          $text = Get-Content -Raw server\Ozen-Home-Setup.cmd
+          if ($text -notmatch 'setup-windows\.ps1') { throw 'launcher no longer runs setup-windows.ps1' }
+          if ($text -notmatch "`r`n") { Write-Warning 'launcher has LF line endings' }
