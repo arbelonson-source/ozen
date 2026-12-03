@@ -64,9 +64,14 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
     val add = {
         if (canAdd) {
             val added = draft
-            onChange { VocabularyHints.adding(added, it) }
-            ScreenReader.saidAdded(context, draft.trim())
-            draft = ""
+            val watched = WatchedEdit<String> { VocabularyHints.adding(added, it) }
+            onChange(watched::apply)
+            if (watched.accepted == false) {
+                ScreenReader.said(context, tr("הרשימה מלאה. מחקו מילה כדי להוסיף אחרת.", "The list is full. Delete a word to add another."))
+            } else {
+                ScreenReader.saidAdded(context, draft.trim())
+                draft = ""
+            }
         }
     }
     val typing = remember { FocusRequester() }

@@ -14,22 +14,25 @@ class WordsPush(
     private val setFixes: suspend (List<WordFix>) -> Unit,
     private val setAlerts: (List<KeywordAlert>) -> Unit = {},
 ) {
-    private val oneAtATime = Mutex()
+    private val oneVocabularyAtATime = Mutex()
+    private val oneStateChangeAtATime = Mutex()
 
     fun words() {
-        scope.launch { oneAtATime.withLock { setVocabulary(settings.current.value.vocabulary) } }
+        scope.launch { pushVocabulary() }
     }
 
     fun alerts() {
         scope.launch {
-            oneAtATime.withLock {
-                setAlerts(settings.current.value.keywordAlerts)
-                setVocabulary(settings.current.value.vocabulary)
-            }
+            oneStateChangeAtATime.withLock { setAlerts(settings.current.value.keywordAlerts) }
+            pushVocabulary()
         }
     }
 
     fun fixes() {
-        scope.launch { oneAtATime.withLock { setFixes(settings.current.value.wordFixes) } }
+        scope.launch { oneStateChangeAtATime.withLock { setFixes(settings.current.value.wordFixes) } }
+    }
+
+    private suspend fun pushVocabulary() {
+        oneVocabularyAtATime.withLock { setVocabulary(settings.current.value.vocabulary) }
     }
 }

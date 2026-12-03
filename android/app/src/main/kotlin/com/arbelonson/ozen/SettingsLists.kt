@@ -29,7 +29,10 @@ class SettingsLists(private val settings: SettingsHolder) {
 
     fun setAlerts(alerts: List<KeywordAlert>) = editAlerts { alerts }
 
-    fun addAlert(phrase: String) = editAlerts { ImportantWords.adding(phrase, it) }
+    fun addAlert(phrase: String): List<KeywordAlert> {
+        val id = java.util.UUID.randomUUID()
+        return editAlerts { ImportantWords.adding(phrase, it, id) }
+    }
 
     fun saveWordFix(fix: WordFix, everyTime: Boolean): SavedFix {
         val word = fix.written.trim()

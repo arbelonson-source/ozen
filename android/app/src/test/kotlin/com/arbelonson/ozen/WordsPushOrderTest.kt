@@ -1,112 +1,110 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.WordFix
+import java.io.File
 import java.nio.file.Files
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.test.StandardTestDispatcher
 
 class WordsPushOrderTest {
     private val folder = Files.createTempDirectory("ozen-words-push").toFile()
-    private val holder = SettingsHolder(SettingsStore(java.io.File(folder, "ozen-settings.json")))
-    private val job = Job()
-    private val scope = CoroutineScope(Dispatchers.Default + job)
+    private val holder = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
+    private val dispatcher = StandardTestDispatcher()
+    private val scope = CoroutineScope(dispatcher)
+    private val gate = CompletableDeferred<Unit>()
+    private val fixGate = CompletableDeferred<Unit>()
+    private val words = mutableListOf<List<String>>()
+    private val fixes = mutableListOf<List<WordFix>>()
+    private val alerts = mutableListOf<List<KeywordAlert>>()
+    private var wordArrivals = 0
+    private var fixArrivals = 0
+    private var holdFirstFix = false
+    private val push = WordsPush(
+        scope,
+        holder,
+        setVocabulary = { terms ->
+            if (wordArrivals++ == 0) gate.await()
+            words.add(terms)
+        },
+        setFixes = { kept ->
+            if (holdFirstFix && fixArrivals++ == 0) fixGate.await()
+            fixes.add(kept)
+        },
+        setAlerts = { alerts.add(it) },
+    )
 
     @AfterTest
     fun clean() {
-        job.cancel()
         folder.deleteRecursively()
     }
 
     @Test
-    fun `two word changes whose pushes finish in reverse order leave the newest list in the pipeline`() {
-        val pushed = CopyOnWriteArrayList<List<String>>()
-        val arrivals = AtomicInteger()
-        val firstStarted = CountDownLatch(1)
-        val releaseFirst = CountDownLatch(1)
-        val push = WordsPush(scope, holder, setVocabulary = { terms ->
-            if (arrivals.getAndIncrement() == 0) {
-                firstStarted.countDown()
-                releaseFirst.await(10, TimeUnit.SECONDS)
-            }
-            pushed.add(terms)
-        }, setFixes = {})
-
+    fun `two word changes whose pushes would finish in reverse order leave the newest list in the pipeline`() {
         holder.change { it.vocabulary = listOf("Dana") }
         push.words()
-        assertTrue(firstStarted.await(10, TimeUnit.SECONDS))
+        dispatcher.scheduler.runCurrent()
         holder.change { it.vocabulary = listOf("Noa", "Dana") }
         push.words()
-        releaseFirst.countDown()
-        waitFor { pushed.size == 2 }
+        dispatcher.scheduler.runCurrent()
+        gate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
 
-        assertEquals(listOf("Noa", "Dana"), pushed.last())
+        assertEquals(listOf("Noa", "Dana"), words.last())
     }
 
     @Test
-    fun `two word fix changes whose pushes finish in reverse order leave the newest list in the pipeline`() {
-        val pushed = CopyOnWriteArrayList<List<WordFix>>()
-        val arrivals = AtomicInteger()
-        val firstStarted = CountDownLatch(1)
-        val releaseFirst = CountDownLatch(1)
-        val push = WordsPush(scope, holder, setVocabulary = {}, setFixes = { fixes ->
-            if (arrivals.getAndIncrement() == 0) {
-                firstStarted.countDown()
-                releaseFirst.await(10, TimeUnit.SECONDS)
-            }
-            pushed.add(fixes)
-        })
-
+    fun `two word fix changes whose pushes would finish in reverse order leave the newest list in the pipeline`() {
+        holdFirstFix = true
         holder.change { it.wordFixes = listOf(WordFix("dona", "Dana")) }
         push.fixes()
-        assertTrue(firstStarted.await(10, TimeUnit.SECONDS))
+        dispatcher.scheduler.runCurrent()
         holder.change { it.wordFixes = listOf(WordFix("nome", "Noam"), WordFix("dona", "Dana")) }
         push.fixes()
-        releaseFirst.countDown()
-        waitFor { pushed.size == 2 }
+        dispatcher.scheduler.runCurrent()
+        fixGate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
 
-        assertEquals(listOf(WordFix("nome", "Noam"), WordFix("dona", "Dana")), pushed.last())
+        assertEquals(listOf(WordFix("nome", "Noam"), WordFix("dona", "Dana")), fixes.last())
     }
 
     @Test
     fun `an alert change that pushes the vocabulary while a word is added leaves the newest words in the pipeline`() {
-        val pushed = CopyOnWriteArrayList<List<String>>()
-        val arrivals = AtomicInteger()
-        val firstStarted = CountDownLatch(1)
-        val releaseFirst = CountDownLatch(1)
-        val push = WordsPush(scope, holder, setVocabulary = { terms ->
-            if (arrivals.getAndIncrement() == 0) {
-                firstStarted.countDown()
-                releaseFirst.await(10, TimeUnit.SECONDS)
-            }
-            pushed.add(terms)
-        }, setFixes = {})
-
         holder.change { it.vocabulary = listOf("Dana") }
         push.alerts()
-        assertTrue(firstStarted.await(10, TimeUnit.SECONDS))
+        dispatcher.scheduler.runCurrent()
         holder.change { it.vocabulary = listOf("Noa", "Dana") }
         push.words()
-        releaseFirst.countDown()
-        waitFor { pushed.size == 2 }
+        dispatcher.scheduler.runCurrent()
+        gate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
 
-        assertEquals(listOf("Noa", "Dana"), pushed.last())
+        assertEquals(listOf("Noa", "Dana"), words.last())
     }
 
-    private fun waitFor(done: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!done()) {
-            assertTrue(System.nanoTime() < deadline, "both pushes finished")
-            Thread.sleep(5)
+    @Test
+    fun `alerts and word fixes are applied while a vocabulary send is stalled`() {
+        holder.change { it.vocabulary = listOf("Dana") }
+        push.words()
+        dispatcher.scheduler.runCurrent()
+        holder.change {
+            it.keywordAlerts = listOf(KeywordAlert(phrase = "Dana", isEnabled = false))
+            it.wordFixes = listOf(WordFix("dona", "Dana"))
         }
+        push.alerts()
+        push.fixes()
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(listOf(listOf(KeywordAlert(id = holder.current.value.keywordAlerts.single().id, phrase = "Dana", isEnabled = false))), alerts)
+        assertEquals(listOf(listOf(WordFix("dona", "Dana"))), fixes)
+        assertTrue(words.isEmpty(), "the stalled vocabulary send is still waiting")
     }
 }

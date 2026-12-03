@@ -81,7 +81,8 @@ internal fun ImportantWordsScreen(
         if (!typedWordIsOn && AlertSuggestions.canBeFound(draft)) {
             val phrase = draft.trim()
             val typed = draft
-            onChange { ImportantWords.adding(typed, it) }
+            val id = UUID.randomUUID()
+            onChange { ImportantWords.adding(typed, it, id) }
             draft = ""
             if (phrase.isNotEmpty()) ScreenReader.saidAdded(context, shown(phrase))
         }
@@ -161,7 +162,10 @@ internal fun ImportantWordsScreen(
                         SettingRow(
                             tr("הוספה: %1", "Add: %1", listOf(AlertSuggestions.label(word, Localization.language))),
                             icon = Icons.Rounded.Add,
-                            onClick = { onChange { ImportantWords.adding(word, it) } },
+                            onClick = {
+                                val id = UUID.randomUUID()
+                                onChange { ImportantWords.adding(word, it, id) }
+                            },
                         )
                     }
                 }
