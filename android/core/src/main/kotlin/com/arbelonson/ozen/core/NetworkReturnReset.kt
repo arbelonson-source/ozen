@@ -1,0 +1,23 @@
+package com.arbelonson.ozen.core
+
+class NetworkReturnReset(private val minimumGapSeconds: Double = 600.0) {
+    private var lastResetAt: Double? = null
+    private var progressed = false
+
+    fun noteProgress() {
+        progressed = true
+    }
+
+    fun allows(now: Double): Boolean {
+        val last = lastResetAt
+        if (last != null && !progressed && now - last < minimumGapSeconds) return false
+        lastResetAt = now
+        progressed = false
+        return true
+    }
+
+    fun clear() {
+        lastResetAt = null
+        progressed = false
+    }
+}

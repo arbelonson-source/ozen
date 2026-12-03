@@ -249,6 +249,27 @@ class CaptionPipelineDownloadNetworkTest {
     }
 
     @Test
+    fun `network flaps during a failing download do not start it again each time`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val (pipeline, engine) = makeNetworkPipeline(network = network, recovery = AutoRecoveryPolicy())
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, pipeline.phase.failure?.engineUnavailability?.kind)
+
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        repeat(5) {
+            network.change(NetworkConditions.offline)
+            network.change(NetworkConditions.wifi)
+            delay(50.milliseconds)
+        }
+        assertEquals(afterFirstReturn, engine.prepareCount)
+    }
+
+    @Test
     fun `a download that failed offline starts again when the connection comes back`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.offline)
         val (pipeline, _) = makeNetworkPipeline(network = network)

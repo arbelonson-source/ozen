@@ -81,6 +81,7 @@ class CaptionPipeline(
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(old)
+            if (value.isListening) networkReturnReset.clear()
             if (old.preparationProgress != null && value.preparationProgress != null) {
                 onPreparationProgress?.invoke(value)
                 return
@@ -3246,6 +3247,7 @@ class CaptionPipeline(
             downloadSecondsRemaining = null
             return
         }
+        networkReturnReset.noteProgress()
         downloadEstimator.record(fraction, time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         if (downloadSecondsRemaining == null) return
@@ -4040,9 +4042,15 @@ class CaptionPipeline(
             if (conditions.isConnected) retryWait.nudge()
             return
         }
+        if (isDownloadWait(kind) && !networkReturnReset.allows(now())) return
         recovery.reset()
         startNetworkRetry()
     }
+
+    private val networkReturnReset = NetworkReturnReset()
+
+    private fun isDownloadWait(kind: EngineUnavailability.Kind) =
+        kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.ModelDownloadFailed
 
     private val allowsCellularDownload: Boolean
         get() = (settingsInUse?.allowCellularModelDownload ?: false) || cellularDownloadApproved
