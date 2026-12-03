@@ -41,7 +41,7 @@ class NetworkReturnResetTest {
         val gate = NetworkReturnReset()
         assertTrue(gate.allows(clock.seconds))
         clock.seconds += 30.0
-        gate.noteProgress()
+        gate.noteDownload(0.3)
         assertTrue(gate.allows(clock.seconds))
         clock.seconds += 30.0
         assertFalse(gate.allows(clock.seconds))
@@ -55,5 +55,22 @@ class NetworkReturnResetTest {
         gate.clear()
         clock.seconds += 10.0
         assertTrue(gate.allows(clock.seconds))
+    }
+
+    @Test
+    fun `a download report that has not advanced is not progress`() {
+        val clock = FakeClock()
+        val gate = NetworkReturnReset()
+        assertTrue(gate.allows(clock.seconds))
+        gate.noteDownload(0.0)
+        clock.seconds += 30.0
+        assertFalse(gate.allows(clock.seconds))
+        gate.noteDownload(0.2)
+        gate.noteDownload(0.2)
+        clock.seconds += 30.0
+        assertTrue(gate.allows(clock.seconds))
+        gate.noteDownload(0.2)
+        clock.seconds += 30.0
+        assertFalse(gate.allows(clock.seconds))
     }
 }

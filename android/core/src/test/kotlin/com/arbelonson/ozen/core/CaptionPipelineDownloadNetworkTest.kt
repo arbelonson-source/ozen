@@ -18,6 +18,7 @@ private fun TestScope.makeNetworkPipeline(
     pendingDownload: Int? = 626,
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy.disabled(),
     soundDetector: FakeSoundDetector? = null,
+    now: () -> Double = { virtualNow() },
 ): Pair<CaptionPipeline, FakeEngine> {
     val engine = FakeEngine()
     engine.pendingDownload = pendingDownload
@@ -28,6 +29,7 @@ private fun TestScope.makeNetworkPipeline(
         soundDetector = soundDetector,
         recovery = recovery,
         network = network,
+        now = now,
     )
     pipeline.networkFirstReportWaitSeconds = 0.3
     return pipeline to engine
@@ -266,6 +268,25 @@ class CaptionPipelineDownloadNetworkTest {
             network.change(NetworkConditions.wifi)
             delay(50.milliseconds)
         }
+        assertEquals(afterFirstReturn, engine.prepareCount)
+    }
+
+    @Test
+    fun `a jump of the phone's clock does not end the wait between restarts`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        var jump = 0.0
+        val (pipeline, engine) = makeNetworkPipeline(network = network, recovery = AutoRecoveryPolicy(), now = { virtualNow() + jump })
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        jump = 3_600.0
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(50.milliseconds)
         assertEquals(afterFirstReturn, engine.prepareCount)
     }
 

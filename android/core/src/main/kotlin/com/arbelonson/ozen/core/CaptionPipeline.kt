@@ -8,6 +8,7 @@ import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.log10
+import kotlin.time.DurationUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -3247,7 +3248,7 @@ class CaptionPipeline(
             downloadSecondsRemaining = null
             return
         }
-        networkReturnReset.noteProgress()
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction, time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         if (downloadSecondsRemaining == null) return
@@ -4042,12 +4043,13 @@ class CaptionPipeline(
             if (conditions.isConnected) retryWait.nudge()
             return
         }
-        if (isDownloadWait(kind) && !networkReturnReset.allows(now())) return
+        if (isDownloadWait(kind) && !networkReturnReset.allows(returnClock.elapsedNow().toDouble(DurationUnit.SECONDS))) return
         recovery.reset()
         startNetworkRetry()
     }
 
     private val networkReturnReset = NetworkReturnReset()
+    private val returnClock = timeSource.markNow()
 
     private fun isDownloadWait(kind: EngineUnavailability.Kind) =
         kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.ModelDownloadFailed
