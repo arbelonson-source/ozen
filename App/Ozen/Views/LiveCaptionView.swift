@@ -817,9 +817,13 @@ struct LiveCaptionView: View {
     /// the end out of view for a moment; that used to stop the captions
     /// following part way.
     private func unpinIfReadingBack() {
-        guard isPinnedToBottom, userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1 else { return }
+        guard isPinnedToBottom, scrolledByTheReaderJustNow else { return }
         lineCountWhenUnpinned = viewModel.segments.count
         withAnimation { isPinnedToBottom = false }
+    }
+
+    private var scrolledByTheReaderJustNow: Bool {
+        userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1
     }
 
     private var transcriptLineSpacing: CGFloat {
@@ -872,7 +876,14 @@ struct LiveCaptionView: View {
                     Color.clear
                         .frame(height: 1)
                         .id("bottom-sentinel")
-                        .onAppear { withAnimation { isPinnedToBottom = true } }
+                        // The stack is rebuilt when the transcript grows past
+                        // the whole-list limit, and the new sentinel appears
+                        // by itself: only her own scroll back to the end
+                        // pins again then, not that.
+                        .onAppear {
+                            guard isPinnedToBottom || scrolledByTheReaderJustNow else { return }
+                            withAnimation { isPinnedToBottom = true }
+                        }
                         .onDisappear { unpinIfReadingBack() }
                         // A short transcript is built whole, so the sentinel
                         // never leaves and onDisappear never comes; before
@@ -1112,7 +1123,7 @@ struct LiveCaptionView: View {
         .accessibilityLabel(tr("מכאן, מה שנאמר כשהאפליקציה לא הייתה על המסך: %1", "From here, what was said while the app wasn’t on the screen: %1", args: ["\(ConversationStats.linesText(lineCount))"]))
         // Seen only once it is inside the view: the list builds it
         // before it is, and the jump must stay until she reaches it.
-        .onShownInViewport(height: transcriptViewportHeight) { viewModel.acknowledgeAwayLines() }
+        .onShownInViewport(height: max(0, transcriptViewportHeight - reservedBottomSpace)) { viewModel.acknowledgeAwayLines() }
     }
 
     /// Back at the newest line after a while away, a way up to where the

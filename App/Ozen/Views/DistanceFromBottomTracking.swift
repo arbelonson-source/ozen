@@ -9,7 +9,7 @@ extension View {
 
 private struct BottomEdge: Equatable {
     let distance: CGFloat
-    let visibleBottom: CGFloat
+    let offset: CGFloat
 }
 
 private struct DistanceFromBottomTracking: ViewModifier {
@@ -18,9 +18,9 @@ private struct DistanceFromBottomTracking: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollGeometryChange(for: BottomEdge.self) { geometry in
-                BottomEdge(distance: geometry.contentSize.height - geometry.visibleRect.maxY, visibleBottom: geometry.visibleRect.maxY)
+                BottomEdge(distance: geometry.contentSize.height - geometry.visibleRect.maxY, offset: geometry.contentOffset.y)
             } action: { old, new in
-                action(new.distance, CaptionLayout.movedUp(oldVisibleBottom: Double(old.visibleBottom), newVisibleBottom: Double(new.visibleBottom)))
+                action(new.distance, CaptionLayout.movedUp(oldOffset: Double(old.offset), newOffset: Double(new.offset)))
             }
         } else {
             content
@@ -59,7 +59,7 @@ private struct EndEdgeTracking: ViewModifier {
             content.background(
                 GeometryReader { geometry in
                     Color.clear.onChange(of: geometry.frame(in: .named(transcriptViewportSpace)).maxY) { old, new in
-                        action(new - height, CaptionLayout.movedUp(oldVisibleBottom: -Double(old), newVisibleBottom: -Double(new)))
+                        action(new - height, CaptionLayout.movedUp(oldOffset: -Double(old), newOffset: -Double(new)))
                     }
                 }
             )

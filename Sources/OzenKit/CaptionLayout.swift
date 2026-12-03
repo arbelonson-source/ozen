@@ -263,11 +263,11 @@ extension CaptionLayout {
         lineCount <= wholeTranscriptLineLimit
     }
 
-    /// Whether the view moved up between two observations. Any step counts,
+    /// Whether the content offset moved up between two observations. Any step counts,
     /// however small: slow scrolling arrives as many tiny steps, and
     /// dropping each one below a tolerance lost the whole scroll.
-    public static func movedUp(oldVisibleBottom: Double, newVisibleBottom: Double) -> Bool {
-        newVisibleBottom < oldVisibleBottom
+    public static func movedUp(oldOffset: Double, newOffset: Double) -> Bool {
+        newOffset < oldOffset
     }
 
     /// Whether any part of something at `top`...`bottom`, in the scroll

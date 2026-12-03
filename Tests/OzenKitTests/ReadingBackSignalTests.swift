@@ -5,17 +5,17 @@ import Testing
 struct ReadingBackSignalTests {
     @Test("slow scrolling up in small steps still counts at each step")
     func slowScrollCounts() {
-        #expect(CaptionLayout.movedUp(oldVisibleBottom: 500, newVisibleBottom: 499.75))
+        #expect(CaptionLayout.movedUp(oldOffset: 500, newOffset: 499.75))
     }
 
     @Test("a view that has not moved is not a move")
     func stationary() {
-        #expect(!CaptionLayout.movedUp(oldVisibleBottom: 500, newVisibleBottom: 500))
+        #expect(!CaptionLayout.movedUp(oldOffset: 500, newOffset: 500))
     }
 
     @Test("scrolling down is not a move up")
     func down() {
-        #expect(!CaptionLayout.movedUp(oldVisibleBottom: 500, newVisibleBottom: 520))
+        #expect(!CaptionLayout.movedUp(oldOffset: 500, newOffset: 520))
     }
 
     @Test("a line is on the screen while any part of it is inside the view")

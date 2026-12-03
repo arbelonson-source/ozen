@@ -35,9 +35,17 @@ struct BannerStripTests {
         #expect(screen - strip - bar >= 2 * font * 1.6 + 24)
     }
 
-    @Test("turned sideways with no room for both, the banners still keep a quarter of the screen")
-    func landscapeKeepsAFloor() {
-        let strip = BannerStrip.height(banners: 600, screen: 375, controlBar: 206, fontSize: 64)
+    @Test("turned sideways with no room for two lines, the banners keep the rest after one full caption line")
+    func landscapeKeepsOneLine() {
+        let screen = 375.0, bar = 206.0, font = 64.0
+        let strip = BannerStrip.height(banners: 600, screen: screen, controlBar: bar, fontSize: font)
+        #expect(screen - strip - bar >= 24 + font * 1.6 - 0.001)
+        #expect(strip > 0)
+    }
+
+    @Test("turned sideways at usual text the banners still keep a quarter of the screen")
+    func landscapeUsualTextKeepsAFloor() {
+        let strip = BannerStrip.height(banners: 600, screen: 375, controlBar: 206, fontSize: 30)
         #expect(strip == 375 * 0.25)
     }
 

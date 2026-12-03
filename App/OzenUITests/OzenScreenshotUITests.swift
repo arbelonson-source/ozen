@@ -2188,12 +2188,12 @@ final class OzenScreenshotUITests: XCTestCase {
             let frame = app.windows.firstMatch.frame
             return frame.width > frame.height
         }
-        // The iPhone Duo stays upright when asked to turn (run 46254711127,
-        // its "landscape" pictures are upright); the checks below then run
-        // on the screen as it is.
-        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 10) != .completed {
-            print("say sheet: this phone stayed upright when asked to turn")
-        }
+        // The iPhone Duo stays upright when asked to turn (run 46254711127):
+        // there the landscape part is skipped by name, never passed upright.
+        try XCTSkipUnless(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 10) == .completed,
+            "say sheet: this phone stayed upright when asked to turn, so there is no landscape to check"
+        )
         let play = app.buttons["השמעה"].firstMatch
         reach(play, startUp: false)
         capture(app, name: "type-to-speak-accessibility-text-landscape")
