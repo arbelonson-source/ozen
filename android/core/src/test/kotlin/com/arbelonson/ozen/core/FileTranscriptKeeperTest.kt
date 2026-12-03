@@ -62,6 +62,24 @@ class FileTranscriptKeeperTest {
     }
 
     @Test
+    fun aKeptFileThatCannotBeReadKeepsTheMarkerSoALaterLaunchCanMarkItCutShort() {
+        val first = keeper()
+        first.linesSoFar(said(6))
+        val file = history.listFiles()!!.single { it.extension == "json" }
+        val bytes = file.readBytes()
+        file.delete()
+        file.mkdir()
+        val second = FileTranscriptKeeper(store, marker, historyOn = { saving }, now = { clock })
+        assertNull(second.recoverInterrupted())
+        assertTrue(marker.exists(), "an unreadable file is not a missing one")
+        file.delete()
+        file.writeBytes(bytes)
+        assertNotNull(second.recoverInterrupted())
+        assertTrue(store.load(first.id)!!.cutShort)
+        assertFalse(marker.exists())
+    }
+
+    @Test
     fun aNormalFinishLeavesExactlyOneConversationAndNothingToRecover() {
         val keeper = keeper()
         keeper.linesSoFar(said(5))
