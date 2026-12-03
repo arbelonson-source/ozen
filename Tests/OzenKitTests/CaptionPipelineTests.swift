@@ -3631,6 +3631,32 @@ struct CaptionPipelineNamingLineTests {
         #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
     }
 
+    @Test("a short interjection that never opened a line does not name the next speaker's line", .timeLimit(.minutes(1)))
+    func interjectionVoiceIsNotGivenToTheNextSpeakersLine() async {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let embedder = GatedEmbedder()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 1 })
+        engine.emit(token(UUID(), "שלום מה נשמע"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 2 })
+        embedder.release()
+        #expect(await eventually { pipeline.speakerClusters.count == 2 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 3 })
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 3 && pipeline.segments[0].speakerClusterID != nil })
+
+        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dana")
+
+        #expect(print == [0, 1, 0])
+    }
+
     @Test("a voice an open line claimed is not passed on to the next line")
     func openLineKeepsItsOwnVoice() async {
         let engine = FakeEngine()

@@ -441,6 +441,7 @@ public final class CaptionPipeline {
         var confirmed: (cluster: Int, startWords: Int)?
         var suspectEmbedding: [Float]?
         var suspectKnown = false
+        var claimedLate = false
     }
     private var lineVoices: [UUID: LineVoice] = [:]
     /// Where the rest of a line goes once a second speaker split it: every
@@ -2487,6 +2488,7 @@ public final class CaptionPipeline {
                 if let openedLine = lineOpenedAfter(lastBefore) {
                     hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
                          line: openedLine.id, wordsBefore: 0, prefixBefore: [])
+                    lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
@@ -2545,6 +2547,16 @@ public final class CaptionPipeline {
     /// goes to a new line for the second (`splitLine`).
     private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
         var voice = lineVoices[line] ?? LineVoice()
+        if voice.claimedLate {
+            voice.claimedLate = false
+            if let heard = voice.speaker, heard != c, !doubtful, !correctedUtterances.contains(line) {
+                voice.speaker = c
+                voice.windows = [c: 1]
+                lineVoices[line] = voice
+                give(embedding, clusterID: c, toLine: line)
+                return
+            }
+        }
         voice.windows[c, default: 0] += 1
         if correctedUtterances.contains(line) {
             lineVoices[line] = voice
