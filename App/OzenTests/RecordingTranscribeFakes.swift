@@ -108,6 +108,22 @@ final class RecordingAwakeFake: ScreenAwakeHolding {
     func release() { releases += 1 }
 }
 
+@MainActor
+final class RecordingBackgroundFake: BackgroundWorkHolding {
+    private(set) var begins = 0
+    private(set) var ends = 0
+    private var expire: (@MainActor () -> Void)?
+
+    func begin(onExpire: @escaping @MainActor () -> Void) {
+        begins += 1
+        expire = onExpire
+    }
+
+    func end() { ends += 1 }
+
+    func timeRunsOut() { expire?() }
+}
+
 actor RecordingTestGate {
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []

@@ -24,10 +24,11 @@ struct TranscribeRecordingModelTests {
         host: RecordingHostFake,
         transcriber: RecordingTranscriberFake = RecordingTranscriberFake(),
         awake: RecordingAwakeFake = RecordingAwakeFake(),
+        background: RecordingBackgroundFake = RecordingBackgroundFake(),
         cleanups: CleanupCount = CleanupCount()
     ) -> TranscribeRecordingModel {
         let file = RecordingFile(url: URL(fileURLWithPath: "/tmp/Voice 12.m4a"), displayName: "Voice 12.m4a", cleanups: [{ cleanups.add() }])
-        return TranscribeRecordingModel(file: file, host: host, transcriber: transcriber, awake: awake)
+        return TranscribeRecordingModel(file: file, host: host, transcriber: transcriber, awake: awake, background: background)
     }
 
     private func ready(_ model: TranscribeRecordingModel) -> FileTranscription.Ready? {
@@ -316,6 +317,82 @@ struct TranscribeRecordingModelTests {
         #expect(ready(screen) != nil)
         #expect(host.saved.isEmpty)
         #expect(awake.releases >= 1)
+        await screen.close()
+    }
+
+    @Test("the run asks iOS for background time when it starts and lets it go when it ends")
+    func backgroundTimeHeldForTheRun() async throws {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in .finished(lines: [first], endMissing: false) }, background: background)
+        await screen.load()
+        #expect(background.begins == 0)
+        screen.start()
+        #expect(background.begins == 1)
+        await screen.runFinished()
+        #expect(background.ends >= 1)
+        await screen.close()
+    }
+
+    @Test("when background time runs out, the lines so far are saved as cut short and the time is let go at once")
+    func backgroundTimeRunsOut() async throws {
+        let lines = [first, second]
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, report in
+            report(.init(stage: .transcribing, fraction: 0.5, lines: lines))
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        for _ in 0..<200 {
+            if case .working(let working) = screen.state, !working.lines.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let endsBefore = background.ends
+        background.timeRunsOut()
+        #expect(background.ends > endsBefore)
+        guard case .done(let done) = screen.state else {
+            Issue.record("expected the text so far to be shown, got \(screen.state)")
+            return
+        }
+        #expect(done.lines == lines)
+        #expect(done.endMissing)
+        #expect(host.saved.count == 1)
+        #expect(host.saved.first?.cutShort == true)
+        await screen.runFinished()
+        guard case .done = screen.state else {
+            Issue.record("the run ending must leave the saved text on screen")
+            return
+        }
+        #expect(host.saved.count == 1)
+        await screen.close()
+    }
+
+    @Test("when background time runs out before any line, the screen goes back to the start and keeps nothing")
+    func backgroundTimeRunsOutEarly() async throws {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        background.timeRunsOut()
+        await screen.runFinished()
+        #expect(ready(screen) != nil)
+        #expect(host.saved.isEmpty)
         await screen.close()
     }
 
