@@ -14,7 +14,7 @@ internal object NotificationChannelNames {
     fun refresh(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         refresh(
-            listOf(AlertNotifier.alertsChannel(), AlertNotifier.alarmChannel(), ListeningService.listeningChannel(), ModelDownloadService.downloadChannel()),
+            listOf(AlertNotifier.alertsChannel(), AlertNotifier.alarmChannel(), ListeningService.listeningChannel(), ModelDownloadService.downloadChannel(), TranscribeKeepAliveService.channel()),
             { it.id },
             { manager.getNotificationChannel(it) != null },
             manager::createNotificationChannel,
