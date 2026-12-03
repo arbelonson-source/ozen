@@ -61,17 +61,66 @@ struct SettingsStoreUnreadableTests {
         let store = SettingsStore(fileURL: url)
         var session = store.load()
         session.speechRate = 0.5
-        session.vocabulary.append("Avi")
+        session.vocabulary.insert("Avi", at: 0)
         try? store.save(session)
         try unlock(url)
         try store.save(session)
 
         let back = SettingsStore(fileURL: url).load()
         #expect(back.speakerProfiles.map(\.name) == ["Dana"])
-        #expect(back.vocabulary == ["Noa", "Avi"])
+        #expect(back.vocabulary == ["Avi", "Noa"])
         #expect(back.wordFixes == [WordFix(heard: "dona", written: "Dana")])
         #expect(back.hasCompletedOnboarding)
         #expect(back.speechRate == 0.5)
+    }
+
+    @Test("a name added while the file couldn't be read stays first, so the cloud's first 100 still include it")
+    func addedNameStaysFirst() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        var saved = personal()
+        saved.vocabulary = (1...120).map { "Name\($0)" }
+        try SettingsStore(fileURL: url).save(saved)
+        try lock(url)
+
+        let store = SettingsStore(fileURL: url)
+        var session = store.load()
+        session.vocabulary.insert("Avi", at: 0)
+        try? store.save(session)
+        try unlock(url)
+        try store.save(session)
+
+        let back = SettingsStore(fileURL: url).load()
+        #expect(back.vocabulary.first == "Avi")
+        #expect(back.vocabulary.count == 121)
+        #expect(Array(back.vocabulary.dropFirst()) == saved.vocabulary)
+    }
+
+    @Test("a name added again while the file couldn't be read moves to the front, even spelled in another case, and is not listed twice")
+    func nameAddedAgainMovesToFront() throws {
+        for again in ["Name110", "name110"] {
+            let dir = try folder()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appendingPathComponent("ozen-settings.json")
+            var saved = personal()
+            saved.vocabulary = (1...120).map { "Name\($0)" }
+            try SettingsStore(fileURL: url).save(saved)
+            try lock(url)
+
+            let store = SettingsStore(fileURL: url)
+            var session = store.load()
+            session.vocabulary.insert(again, at: 0)
+            try? store.save(session)
+            try unlock(url)
+            try store.save(session)
+
+            let back = SettingsStore(fileURL: url).load()
+            #expect(back.vocabulary.first == again)
+            #expect(back.vocabulary.count == 120)
+            #expect(back.vocabulary.filter { $0.lowercased() == "name110" }.count == 1)
+            #expect(Array(back.vocabulary.dropFirst()) == saved.vocabulary.filter { $0 != "Name110" })
+        }
     }
 
     @Test("later changes in that session still reach the file, removals and changes back included")
