@@ -297,7 +297,7 @@ On a Windows computer, open PowerShell as administrator in the folder with
 the setup files and run:
 
 ```
-.\setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
 ```
 
 It shows what it will remove and asks first. It stops and removes the
@@ -319,7 +319,9 @@ stops and removes the service, and deletes the `~/ozen-server` folder (the
 server, its pairing code, its certificate and any reports a phone sent). If you
 installed into another folder by setting `OZEN_HOME`, use the same setting
 when you uninstall. Add `--remove-models` to delete the speech models Ozen
-downloaded; without it they stay, and the message says how much space they take.
+downloaded; without it they stay, and the message says how much space they take. The uninstall finds
+the models from the cache setting saved in `run.sh` (`HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`); if you
+changed it since setup, repeat the same setting when you run the uninstall.
 
 To do the same steps by hand: stop and disable the service, delete its service
 file and the `~/ozen-server` folder, then let systemd forget the service:
@@ -338,7 +340,7 @@ in, undo the last setup command too (the uninstall leaves it alone):
 sudo loginctl disable-linger "$USER"
 ```
 
-The speech models live in `~/.cache/huggingface/hub`, in folders whose names
+Unless you set another cache folder, the speech models live in `~/.cache/huggingface/hub`, in folders whose names
 start with `models--`. Delete the ones Ozen used only if nothing else uses
 them. If you added a firewall rule for the phone, remove it as well, for example
 `sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp` (and

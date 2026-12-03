@@ -190,6 +190,7 @@ jobs:
           Expect ($r.Out -match 'Removed:') 'uninstall: says what was removed'
           Expect ($r.Out -match 'Left alone:') 'uninstall: says what was left alone'
           Expect ($r.Out -match '-RemoveModels') 'uninstall: says how to remove the models'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-RemoveModels -Dir 'C:\\ozen-ci-un'") 'uninstall: the hint for the models names the folder'
           Expect ((RuleCount) -eq 0) 'uninstall: both firewall rules are gone'
           Expect (-not (Test-Path $shortcut)) 'uninstall: the pairing shortcut is gone'
           Expect (-not (Test-Path (Join-Path $dir 'run.cmd')) -and -not (Test-Path (Join-Path $dir 'venv')) -and -not (Test-Path (Join-Path $dir 'pairing-code'))) 'uninstall: the install files are gone'
@@ -211,6 +212,28 @@ jobs:
           $r = Run 'uninstall' @('-Dir', $dir, '-Uninstall', '-Yes')
           Expect ($r.Code -eq 0) 'plain uninstall: exits 0'
           Expect (-not (Test-Path $dir) -and (RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'plain uninstall: folder, rules and shortcut are gone'
+
+          $venvOnly = 'C:\ozen-ci-venv'
+          New-Item -ItemType Directory (Join-Path $venvOnly 'venv\Scripts') | Out-Null
+          Set-Content (Join-Path $venvOnly 'app.py') 'print(1)'
+          $r = Run 'a folder that only has a venv is not Ozen' @('-Dir', $venvOnly, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 1) 'venv only: exits 1'
+          Expect ((Test-Path (Join-Path $venvOnly 'app.py')) -and (Test-Path (Join-Path $venvOnly 'venv\Scripts'))) 'venv only: nothing was removed'
+
+          $literal = 'C:\ozen-ci-w[1]'
+          $lookalike = 'C:\ozen-ci-w1'
+          [IO.Directory]::CreateDirectory($literal) | Out-Null
+          [IO.File]::WriteAllText("$literal\run.cmd", '@echo off')
+          [IO.Directory]::CreateDirectory($lookalike) | Out-Null
+          [IO.File]::WriteAllText("$lookalike\worker.py", 'import time; time.sleep(600)')
+          $worker = Start-Process python -ArgumentList "$lookalike\worker.py" -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $r = Run 'a folder name with brackets' @('-Dir', $literal, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'brackets: exits 0'
+          Expect (-not [IO.Directory]::Exists($literal)) 'brackets: the folder with brackets is gone'
+          Expect (-not $worker.HasExited) 'brackets: the other folder''s program was not stopped'
+          Expect ([IO.File]::Exists("$lookalike\worker.py")) 'brackets: the other folder is untouched'
+          Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
 
           $stranger = 'C:\ozen-ci-stranger'
           New-Item -ItemType Directory $stranger | Out-Null

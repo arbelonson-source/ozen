@@ -71,7 +71,7 @@ the first time) keeps starting it that way without asking again. The log is
 In PowerShell as administrator, from the folder with the setup files:
 
 ```
-.\setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
 ```
 
 It lists what it will remove and asks first (add `-Yes` to skip the question).
@@ -82,7 +82,9 @@ It refuses any folder that is not an Ozen install, and touches nothing else.
 Running it again is safe: it says there is nothing left to remove.
 
 The speech models (in `C:\ozen\hf`, usually several GB) are kept, and the
-message says how much space they take. Add `-RemoveModels` to remove them too.
+message says how much space they take and the exact command to remove them too (add
+`-RemoveModels`; if you used another folder, also `-Dir` with it). A folder is only removed if it holds
+Ozen's `run.cmd` or `ozen_server.py`.
 Tailscale is left installed, because other programs may use it: to remove it,
 run `tailscale funnel reset`, then uninstall Tailscale in Settings, Apps. On the
 phone, Settings → Home computer → delete the code; captions go back to the
@@ -206,7 +208,9 @@ Running it again is safe.
 
 The speech models in the Hugging Face cache (`~/.cache/huggingface/hub`) are
 kept, because other programs may use them; the message says how many GB they
-take. Add `--remove-models` to delete the ones Ozen downloaded. The start-at-boot
+take. Add `--remove-models` to delete the ones Ozen downloaded; the uninstall reads the cache setting (`HF_HOME`,
+`HF_HUB_CACHE`) from `run.sh`, and if you changed it since setup, give the same setting again. A cache inside the
+install folder is kept too (only the rest of the folder is removed) unless you add `--remove-models`. The start-at-boot
 setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
 added yourself are also left alone.
 

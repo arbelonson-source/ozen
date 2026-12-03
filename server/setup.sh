@@ -33,8 +33,8 @@ fi
 # Removes what this script created: the service, the install folder and,
 # only when asked, the speech models Ozen downloaded. Safe to run twice.
 uninstall_ozen() {
-    local target real_home unit hub answer name marker has_marker=0
-    local models_kb=0 models_gb
+    local target real_home unit hub answer name marker has_marker=0 child holder="" other=0 var line
+    local models_kb=0 models_gb has_unit=0 has_target=0 state
     local -a found_models=() removed=()
     target="$(realpath -m -- "$home_dir")"
     real_home="$(realpath -m -- "$HOME")"
@@ -47,33 +47,53 @@ uninstall_ozen() {
         return 1
     fi
     if [[ -d "$target" ]]; then
+        has_target=1
+        for child in "$target"/* "$target"/.[!.]*; do
+            [[ -e "$child" ]] || continue
+            if [[ -z "$holder" && -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
+                holder="$(basename "$child")"
+            else
+                other=1
+            fi
+        done
         for marker in ozen_server.py run.sh pairing-code .setup-complete; do
             [[ -e "$target/$marker" ]] && has_marker=1
         done
-        if (( ! has_marker )); then
+        if (( ! has_marker )) && { [[ -z "$holder" ]] || (( other )); }; then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
         fi
     fi
     unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
-    local has_unit=0
     if [[ -f "$unit" ]] && grep -q '^Description=Ozen ' "$unit"; then has_unit=1; fi
+    for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
+        if [[ -z "${!var:-}" && -f "$target/run.sh" ]]; then
+            line="$(grep -m1 "^export $var=" "$target/run.sh" || true)"
+            [[ -n "$line" ]] && eval "$line"
+        fi
+    done
     hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}}"
     hub="${hub:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface/hub}"
     for name in models--ivrit-ai--whisper-large-v3-turbo-ct2 models--ivrit-ai--whisper-large-v3-ct2 models--mobiuslabsgmbh--faster-whisper-large-v3-turbo; do
-        [[ -d "$hub/$name" ]] && found_models+=("$hub/$name")
+        if [[ -d "$hub/$name" && "$(realpath -m -- "$hub/$name")" != "$target"/* ]]; then found_models+=("$hub/$name"); fi
     done
     if (( ${#found_models[@]} > 0 )); then
         models_kb="$(du -sk -- "${found_models[@]}" | awk '{ s += $1 } END { print s + 0 }')"
     fi
     models_gb="$(awk -v k="$models_kb" 'BEGIN { printf "%.1f", k / 1048576 }')"
-    local models_left_alone=0
+    local holder_gb=0
+    if [[ -n "$holder" ]]; then
+        holder_gb="$(du -sk -- "$target/$holder" | awk '{ printf "%.1f", $1 / 1048576 }')"
+    fi
+    local models_left_alone=0 anything=0
     if (( ${#found_models[@]} > 0 && ! remove_models )); then models_left_alone=1; fi
-    local anything=0
-    (( has_unit )) || [[ -d "$target" ]] && anything=1
-    (( remove_models && ${#found_models[@]} > 0 )) && anything=1
+    if (( has_unit )) || { (( has_target )) && { [[ -z "$holder" ]] || (( other )) || (( remove_models )); }; }; then anything=1; fi
+    if (( remove_models && ${#found_models[@]} > 0 )); then anything=1; fi
     if (( ! anything )); then
         echo "Ozen is not installed here ($target), so there is nothing to remove."
+        if [[ -n "$holder" ]]; then
+            echo "The speech models in $target/$holder were left alone ($holder_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
+        fi
         if (( models_left_alone )); then
             echo "The speech models in $hub were left alone ($models_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
         fi
@@ -81,7 +101,13 @@ uninstall_ozen() {
     fi
     echo "This removes Ozen from this computer:"
     (( has_unit )) && echo "  - the background service (stopped, disabled, and $unit deleted)"
-    [[ -d "$target" ]] && echo "  - the folder $target (the server, its pairing code and certificate, reports a phone sent)"
+    if (( has_target )); then
+        if [[ -n "$holder" ]] && (( ! remove_models )); then
+            echo "  - the folder $target, except its speech models in $target/$holder ($holder_gb GB, kept)"
+        else
+            echo "  - the folder $target (the server, its pairing code and certificate, reports a phone sent)"
+        fi
+    fi
     (( remove_models && ${#found_models[@]} > 0 )) && echo "  - the speech models Ozen downloaded, in $hub ($models_gb GB)"
     if (( ! assume_yes )); then
         if [[ ! -t 0 ]]; then
@@ -95,18 +121,26 @@ uninstall_ozen() {
         fi
     fi
     if (( has_unit )); then
-        if [[ "${OZEN_SETUP_DRY_RUN:-0}" != 1 ]]; then
-            systemctl --user disable --now ozen-server.service 2>/dev/null || true
+        if ! systemctl --user disable --now ozen-server.service; then
+            state="$(systemctl --user is-active ozen-server.service 2>/dev/null || true)"
+            if [[ "$state" != "inactive" && "$state" != "failed" && "$state" != "unknown" ]]; then
+                echo "Could not stop the Ozen service (systemd did not answer or refused). Nothing was removed; fix that, or log in to this account's session, and run the uninstall again." >&2
+                return 1
+            fi
         fi
         rm -f -- "$unit"
-        if [[ "${OZEN_SETUP_DRY_RUN:-0}" != 1 ]]; then
-            systemctl --user daemon-reload 2>/dev/null || true
-        fi
+        systemctl --user daemon-reload 2>/dev/null || true
         removed+=("the background service ($unit)")
     fi
-    if [[ -d "$target" ]]; then
-        rm -r -- "$target"
-        removed+=("the folder $target")
+    if (( has_target )); then
+        if [[ -n "$holder" ]] && (( ! remove_models )); then
+            find "$target" -mindepth 1 -maxdepth 1 ! -name "$holder" -exec rm -r -- {} +
+            removed+=("the folder $target, except its speech models ($target/$holder)")
+        else
+            rm -r -- "$target"
+            removed+=("the folder $target")
+            if [[ -n "$holder" ]]; then removed+=("the speech models that were in it ($holder_gb GB freed)"); fi
+        fi
     fi
     if (( remove_models && ${#found_models[@]} > 0 )); then
         rm -r -- "${found_models[@]}"
@@ -118,6 +152,9 @@ uninstall_ozen() {
     echo "Left alone:"
     if (( models_left_alone )); then
         echo "  - the speech models in $hub ($models_gb GB), which other programs may use. Removing them frees $models_gb GB: run bash setup.sh --uninstall --remove-models"
+    fi
+    if [[ -n "$holder" ]] && (( ! remove_models )); then
+        echo "  - the speech models in $target/$holder ($holder_gb GB). Removing them frees $holder_gb GB: run bash setup.sh --uninstall --remove-models"
     fi
     echo "  - the start-at-boot setting for your account (to undo it, if nothing else needs it: sudo loginctl disable-linger \"\$USER\")"
     echo "  - any firewall rule you added yourself (this setup adds none)"

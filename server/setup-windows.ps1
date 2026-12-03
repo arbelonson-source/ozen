@@ -84,11 +84,11 @@ function Uninstall-Ozen {
     }
     $folderExists = Test-Path -LiteralPath $full
     if ($folderExists) {
-        $looksLikeOzen = @('run.cmd', 'ozen_server.py', 'pairing-code', 'venv') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
+        $looksLikeOzen = @('run.cmd', 'ozen_server.py') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
         $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'hf' }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf'))
         if ($onlyModelsLeft) { $looksLikeOzen = @('hf') }
         if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
-            Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd, ozen_server.py or pairing-code in it). Nothing was removed."
+            Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd or ozen_server.py in it). Nothing was removed."
             return 1
         }
     }
@@ -128,10 +128,16 @@ function Uninstall-Ozen {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
     if ($folderExists) {
+        $literal = [WildcardPattern]::Escape($full)
         Get-CimInstance Win32_Process -Filter "name='python.exe' or name='pythonw.exe' or name='cmd.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -like "*$full\*" } |
+            Where-Object { $_.CommandLine -like "*$literal\*" } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep 1
+        $hasModels = Test-Path -LiteralPath $models
+        if ($hasModels) {
+            $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            $modelsGB = [math]::Round($bytes / 1GB, 1)
+        }
     }
     foreach ($r in $ruleNames) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
     if ($hasShortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
@@ -147,12 +153,13 @@ function Uninstall-Ozen {
         Write-Host "Could not remove everything in $full (a file is still in use). Restart the computer and run -Uninstall again."
         return 1
     }
+    $fullQuoted = $full -replace "'", "''"
     $summary = "Removed:`n"
     $summary += ($removed | ForEach-Object { "  - $_" }) -join "`n"
     if ($hasModels -and $RemoveModels) { $summary += "`n  - the speech models ($modelsGB GB freed)" }
     $summary += "`n`nLeft alone:`n"
     if ($hasModels -and -not $RemoveModels) {
-        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run setup-windows.ps1 -Uninstall -RemoveModels to remove them too.`n"
+        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
     }
     $summary += "  - Tailscale, if it was installed for the away-from-home address: remove it in Settings, Apps, and run 'tailscale funnel reset' first.`n"
     $summary += "  - the setup log $setupLog`n"
