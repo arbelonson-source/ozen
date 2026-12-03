@@ -29,7 +29,7 @@ class HomeServerTest {
         val launcher = repositoryFile("server/${HomeServer.SETUP_FILE_NAME}").readText(Charsets.UTF_8)
         assertEquals(HomeServer.SETUP_FILE_NAME, HomeServer.setupDownload.path.substringAfterLast('/'))
         assertEquals("https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd", HomeServer.setupDownload.toString())
-        assertTrue(release.contains("cp server/${HomeServer.SETUP_FILE_NAME} ."))
+        assertTrue(release.contains("bash scripts/stamp-home-setup.sh server/${HomeServer.SETUP_FILE_NAME} \"\$TAG\" ozen-home-server.zip ${HomeServer.SETUP_FILE_NAME}"))
         assertTrue(release.contains("gh release create \"\$TAG\" Ozen.ipa ozen-home-server.zip ${HomeServer.SETUP_FILE_NAME}"))
         assertTrue(release.contains("zip -q ../ozen-home-server.zip") && release.contains("setup-windows.ps1"))
         assertTrue(launcher.contains("/releases/latest/download/ozen-home-server.zip"))
