@@ -218,7 +218,7 @@ check un-direct-remove-models-folder-gone test ! -e "$d/ozen"
 run_case un-eval 0 "Set up in" 11264 7.5 100
 d="$work/un-eval"
 rm -f "$d/ozen/.cache-paths"
-printf '#!/usr/bin/env bash\nexport HF_HOME=$(touch "%s/canary")\n' "$d" > "$d/ozen/run.sh"
+printf '#!/usr/bin/env bash\nexport HF_HOME=%s(touch "%s/canary")\n' '$' "$d" > "$d/ozen/run.sh"
 UN_HF="" uninst "$d" --uninstall --yes; st=$?
 check un-eval-exits-0 test "$st" = 0
 check un-eval-runs-no-code test ! -e "$d/canary"
