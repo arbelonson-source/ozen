@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class NumberEmphasisEveryLanguageTest {
@@ -27,7 +28,8 @@ class NumberEmphasisEveryLanguageTest {
 
     @Test
     fun `every language the app has is in the table`() {
-        val codes = sentences.map { it.first }.toSet()
-        assertTrue(UILanguage.entries.size == codes.size, "table has ${codes.size} languages, the app has ${UILanguage.entries.size}")
+        val inTable = sentences.map { it.first }.toSet()
+        val inApp = UILanguage.entries.map { it.languageCode }.toSet()
+        assertEquals(inApp, inTable, "only in the app: ${inApp - inTable}, only in the table: ${inTable - inApp}")
     }
 }
