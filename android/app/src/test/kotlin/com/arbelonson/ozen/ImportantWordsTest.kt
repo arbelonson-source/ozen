@@ -45,4 +45,14 @@ class ImportantWordsTest {
         assertEquals(listOf("Shira", "Grandma", "Mom", "Medicine", "Doctor"), ImportantWords.suggestions(listOf("Shira"), emptyList(), UILanguage.English))
         assertEquals(listOf("Mom", "Medicine", "Doctor"), ImportantWords.suggestions(emptyList(), listOf(KeywordAlert(phrase = "grandma")), UILanguage.English))
     }
+
+    @Test
+    fun `an add applied twice, as when a save replays it, makes the same alert so a delete by its id still finds it`() {
+        val id = java.util.UUID.randomUUID()
+        val once = ImportantWords.adding("Dana", emptyList(), id)
+        val replayed = ImportantWords.adding("Dana", emptyList(), id)
+
+        assertEquals(once, replayed)
+        assertEquals(emptyList(), ImportantWords.removing(id, replayed))
+    }
 }

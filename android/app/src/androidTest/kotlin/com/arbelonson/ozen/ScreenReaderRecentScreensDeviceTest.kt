@@ -81,7 +81,7 @@ class ScreenReaderRecentScreensDeviceTest {
     fun anImportantWordAddedIsSaidToTheScreenReaderOnceAndTheAlreadyListedNoteIsPolite() {
         var alerts by mutableStateOf(emptyList<KeywordAlert>())
         show {
-            ImportantWordsScreen(alerts, emptyList(), "en", UILanguage.English, emptyList(), onChange = { alerts = it }, onClose = {})
+            ImportantWordsScreen(alerts, emptyList(), "en", UILanguage.English, emptyList(), onChange = { edit -> alerts = edit(alerts) }, onClose = {})
         }
         compose.onNodeWithText("A word or name, e.g., grandma").performTextInput("medicine")
         compose.onNodeWithContentDescription("Add").performClick()
@@ -97,7 +97,7 @@ class ScreenReaderRecentScreensDeviceTest {
     @Test
     fun aWordAddedOnTheNamesAndWordsScreenIsSaidToTheScreenReaderOnce() {
         var words by mutableStateOf(emptyList<String>())
-        show { WordsScreen(words, emptyList(), onChange = { words = it }, wordFixes = emptyList(), onWordFixes = {}, onClose = {}) }
+        show { WordsScreen(words, emptyList(), onChange = { edit -> words = edit(words) }, wordFixes = emptyList(), onWordFixes = {}, onClose = {}) }
         compose.onNodeWithText("Name or word").performTextInput("Rachel")
         compose.onNodeWithText("Add").performClick()
         compose.waitUntil(5_000) { words == listOf("Rachel") }

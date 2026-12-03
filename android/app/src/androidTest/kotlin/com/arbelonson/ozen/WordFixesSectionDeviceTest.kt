@@ -32,7 +32,7 @@ class WordFixesSectionDeviceTest {
     fun aGreyAddFixSaysWhyAndTheReasonGoesOnceTheFixCanBeAdded() {
         var fixes by mutableStateOf(emptyList<WordFix>())
         compose.runOnUiThread {
-            compose.activity.setContent { Column { WordFixesSection(fixes) { fixes = it } } }
+            compose.activity.setContent { Column { WordFixesSection(fixes) { edit -> fixes = edit(fixes) } } }
         }
         box("Heard").performTextInput("nasa")
         box("Written").performTextInput("NASA")
