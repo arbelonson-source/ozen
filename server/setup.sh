@@ -32,11 +32,33 @@ fi
 
 # Removes what this script created: the service, the install folder and,
 # only when asked, the speech models Ozen downloaded. Safe to run twice.
+# The server started by this setup without --service: its launcher's id is
+# kept in server.pid, and counts as ours only while that process is run.sh
+# of this folder.
+ours_running() {
+    local pid
+    [[ -f "$1/server.pid" ]] || return 1
+    pid="$(cat "$1/server.pid" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qF -- "$1/run.sh"
+}
+stop_ours() {
+    local pid waited=0
+    pid="$(cat "$1/server.pid")"
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    while ours_running "$1" && (( waited < 100 )); do sleep 0.1; waited=$((waited + 1)); done
+    if ours_running "$1"; then
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        sleep 1
+    fi
+    ! ours_running "$1"
+}
+
 uninstall_ozen() {
-    local target real_home unit hub answer name marker has_marker=0 child holder="" other=0 var line
+    local target real_home unit hub answer name marker has_marker=0 child other=0 var line
     local models_kb=0 models_gb has_unit=0 has_target=0 state
-    local -a found_models=() removed=() direct=() keep_paths=() find_keep=()
-    local models_where="" keep_path
+    local -a found_models=() removed=() holders=() direct=() keep_paths=()
+    local models_where="" keep_path ours key value
     target="$(realpath -m -- "$home_dir")"
     real_home="$(realpath -m -- "$HOME")"
     if [[ "$target" == "/" || "$target" == "$real_home" || "$real_home" == "$target"/* ]]; then
@@ -51,32 +73,49 @@ uninstall_ozen() {
         has_target=1
         for child in "$target"/* "$target"/.[!.]*; do
             [[ -e "$child" ]] || continue
-            if [[ -d "$child" && "${child##*/}" == models--* ]]; then
+            if [[ "${child##*/}" == .ozen-install ]]; then
+                continue
+            elif [[ -d "$child" && "${child##*/}" == models--* ]]; then
                 direct+=("$child")
-            elif [[ -z "$holder" && -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
-                holder="$(basename "$child")"
+            elif [[ -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
+                holders+=("$child")
             else
                 other=1
             fi
         done
-        [[ -n "$holder" ]] && keep_paths+=("$target/$holder")
-        keep_paths+=("${direct[@]}")
-        if [[ -n "$holder" ]]; then models_where="$target/$holder"; elif (( ${#direct[@]} > 0 )); then models_where="$target"; fi
-        for marker in ozen_server.py run.sh pairing-code .setup-complete; do
+        keep_paths=("${holders[@]}" "${direct[@]}")
+        if (( ${#holders[@]} == 1 && ${#direct[@]} == 0 )); then models_where="${holders[0]}"; elif (( ${#keep_paths[@]} > 0 )); then models_where="$target"; fi
+        for marker in ozen_server.py run.sh pairing-code .setup-complete .ozen-install; do
             [[ -e "$target/$marker" ]] && has_marker=1
         done
-        if (( ! has_marker )) && { (( ${#keep_paths[@]} == 0 )) || (( other )); }; then
+        if (( ! has_marker )); then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
         fi
     fi
     unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
     if [[ -f "$unit" ]] && grep -q '^Description=Ozen ' "$unit"; then has_unit=1; fi
+    # The cache settings are read as plain data, never run: from the file
+    # setup wrote for this, or from run.sh when its value is a plain path.
     for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
-        if [[ -z "${!var:-}" && -f "$target/run.sh" ]]; then
+        [[ -z "${!var:-}" ]] || continue
+        value=""
+        if [[ -f "$target/.cache-paths" ]]; then
+            while IFS='=' read -r key ours; do
+                [[ "$key" == "$var" ]] && value="$ours"
+            done < "$target/.cache-paths"
+        elif [[ -f "$target/run.sh" ]]; then
             line="$(grep -m1 "^export $var=" "$target/run.sh" || true)"
-            [[ -n "$line" ]] && eval "$line"
+            line="${line#export "$var"=}"
+            if [[ -n "$line" ]]; then
+                if [[ "$line" =~ ^[A-Za-z0-9_./+-]+$ ]]; then
+                    value="$line"
+                else
+                    echo "Could not read the $var setting saved in $target/run.sh safely. If you set it when you ran setup, repeat the same setting (for example $var=/your/folder bash setup.sh --uninstall) to find the models." >&2
+                fi
+            fi
         fi
+        [[ -n "$value" ]] && printf -v "$var" '%s' "$value"
     done
     hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}}"
     hub="${hub:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface/hub}"
@@ -126,6 +165,14 @@ uninstall_ozen() {
             return 0
         fi
     fi
+    if (( has_target )) && ours_running "$target"; then
+        if ! stop_ours "$target"; then
+            echo "Could not stop the Ozen server that is running from $target. Nothing was removed; stop it (its launcher is process $(cat "$target/server.pid")) and run the uninstall again." >&2
+            return 1
+        fi
+        rm -f -- "$target/server.pid"
+        removed+=("the running server (stopped)")
+    fi
     if (( has_unit )); then
         if ! systemctl --user disable --now ozen-server.service; then
             state="$(systemctl --user is-active ozen-server.service 2>/dev/null || true)"
@@ -140,8 +187,16 @@ uninstall_ozen() {
     fi
     if (( has_target )); then
         if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
-            for keep_path in "${keep_paths[@]}"; do find_keep+=(! -path "$keep_path"); done
-            find "$target" -mindepth 1 -maxdepth 1 "${find_keep[@]}" -exec rm -r -- {} +
+            for child in "$target"/* "$target"/.[!.]*; do
+                [[ -e "$child" || -L "$child" ]] || continue
+                keep_path=0
+                for ours in "${keep_paths[@]}"; do
+                    [[ "$child" == "$ours" ]] && keep_path=1
+                done
+                [[ "${child##*/}" == .ozen-install ]] && keep_path=1
+                (( keep_path )) || rm -r -- "$child"
+            done
+            : > "$target/.ozen-install"
             removed+=("the folder $target, except its speech models ($models_where)")
         else
             rm -r -- "$target"
@@ -342,6 +397,10 @@ cache_exports=""
 for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
     [[ -n "${!var:-}" ]] && cache_exports+="export $var=$(printf '%q' "${!var}")"$'\n'
 done
+(umask 077; : > "$home_dir/.cache-paths")
+for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
+    [[ -n "${!var:-}" ]] && printf '%s=%s\n' "$var" "${!var}" >> "$home_dir/.cache-paths"
+done
 cat > "$home_dir/run.sh" <<RUN
 #!/usr/bin/env bash
 set -euo pipefail
@@ -408,12 +467,20 @@ if [[ $dry == 1 ]]; then
 else
     ready() { "$home_dir/venv/bin/python" "$home_dir/wait_ready.py" "$code_file" 8765 "$1"; }
     if [[ $service == 0 ]]; then
-        if ready 3 >/dev/null 2>&1; then
-            echo "A server was already answering here, so it was left running."
-        else
-            (umask 077; touch "$home_dir/server.log")
-            setsid nohup "$home_dir/run.sh" >> "$home_dir/server.log" 2>&1 < /dev/null &
+        if ours_running "$home_dir"; then
+            echo "Stopping the server this setup started earlier, to start it again with the new settings."
+            if ! stop_ours "$home_dir"; then
+                echo "Could not stop the earlier server (process $(cat "$home_dir/server.pid")). Stop it, then run this setup again." >&2
+                exit 1
+            fi
+        elif ready 3 >/dev/null 2>&1; then
+            echo "Something else is already answering on port 8765, a server this setup did not start (or an older one), so it was left running and this install was not started." >&2
+            echo "Stop that server, then run this setup again." >&2
+            exit 1
         fi
+        (umask 077; touch "$home_dir/server.log")
+        setsid nohup "$home_dir/run.sh" >> "$home_dir/server.log" 2>&1 < /dev/null &
+        echo "$!" > "$home_dir/server.pid"
     fi
     if ready 300; then
         echo "The server answers: captions from this computer work."

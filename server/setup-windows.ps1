@@ -99,10 +99,21 @@ function Uninstall-Ozen {
         $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
         $modelsGB = [math]::Round($bytes / 1GB, 1)
     }
-    $ruleNames = @('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue }
+    # The task, the shortcut and the firewall rules are found by name, so each
+    # is touched only if it belongs to the folder asked about; an install in
+    # another folder keeps its own.
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        $taskText = (@($task.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' '
+        if ($taskText.IndexOf($full + '\', [StringComparison]::OrdinalIgnoreCase) -lt 0) { $task = $null }
+    }
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
     $hasShortcut = Test-Path -LiteralPath $shortcut
+    if ($hasShortcut) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        if (("$($link.TargetPath) $($link.Arguments)").IndexOf($full + '\', [StringComparison]::OrdinalIgnoreCase) -lt 0) { $hasShortcut = $false }
+    }
+    $ruleNames = if ($folderExists -or $task) { @('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue } } else { @() }
     if (-not ($folderExists -or $ruleNames -or $task -or $hasShortcut)) {
         Write-Host "Ozen is not installed here ($full), so there is nothing to remove."
         return 0
@@ -123,16 +134,24 @@ function Uninstall-Ozen {
             return 0
         }
     }
+    $literal = [WildcardPattern]::Escape($full)
+    $workers = { @(Get-CimInstance Win32_Process -Filter "name='python.exe' or name='pythonw.exe' or name='cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$literal\*" }) }
     if ($task) {
         Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    }
+    if ($folderExists -or $task) {
+        foreach ($w in (& $workers)) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+        $waited = 0
+        while ($waited -lt 10 -and (((& $workers).Count -gt 0) -or ($task -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running'))) { Start-Sleep 1; $waited++ }
+        if (((& $workers).Count -gt 0) -or ($task -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running')) {
+            Write-Host "Could not stop the Ozen server that is running from $full. Nothing was removed; close it (or restart the computer) and run -Uninstall again."
+            return 1
+        }
+    }
+    if ($task) {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
     if ($folderExists) {
-        $literal = [WildcardPattern]::Escape($full)
-        Get-CimInstance Win32_Process -Filter "name='python.exe' or name='pythonw.exe' or name='cmd.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -like "*$literal\*" } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-Sleep 1
         $hasModels = Test-Path -LiteralPath $models
         if ($hasModels) {
             $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum

@@ -132,7 +132,7 @@ check() { # check NAME CONDITION-COMMAND...
 uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
     local d="$1"; shift
     env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
-        HF_HOME="${UN_HF:-$d/hf}" HF_HUB_CACHE="${UN_HUB:-}" STUB_SYSTEMCTL_FAIL="${STUB_SYSTEMCTL_FAIL:-0}" STUB_UNIT_STATE="${STUB_UNIT_STATE:-inactive}" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
+        HF_HOME="${UN_HF-$d/hf}" HF_HUB_CACHE="${UN_HUB:-}" STUB_SYSTEMCTL_FAIL="${STUB_SYSTEMCTL_FAIL:-0}" STUB_UNIT_STATE="${STUB_UNIT_STATE:-inactive}" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
 }
 out_has() { grep -qF -- "$1" "$work/uninst.out"; }
 
@@ -214,6 +214,67 @@ check un-direct-says-kept out_has "kept"
 UN_HUB="$d/ozen" uninst "$d" --uninstall --yes --remove-models; st=$?
 check un-direct-remove-models-exits-0 test "$st" = 0
 check un-direct-remove-models-folder-gone test ! -e "$d/ozen"
+
+run_case un-eval 0 "Set up in" 11264 7.5 100
+d="$work/un-eval"
+rm -f "$d/ozen/.cache-paths"
+printf '#!/usr/bin/env bash\nexport HF_HOME=$(touch "%s/canary")\n' "$d" > "$d/ozen/run.sh"
+UN_HF="" uninst "$d" --uninstall --yes; st=$?
+check un-eval-exits-0 test "$st" = 0
+check un-eval-runs-no-code test ! -e "$d/canary"
+check un-eval-says-so out_has "safely"
+
+mkdir -p "$work/un-stranger/home/ozen/models--someone--else"
+echo model > "$work/un-stranger/home/ozen/models--someone--else/blob"
+UN_HUB="$work/un-stranger/home/ozen" UN_HOME="$work/un-stranger/home/ozen" uninst "$work/un-stranger" --uninstall --yes --remove-models; st=$?
+check un-stranger-refused test "$st" = 1
+check un-stranger-kept test -f "$work/un-stranger/home/ozen/models--someone--else/blob"
+
+OZEN_SUB='ozen[1]' run_case un-bracket 0 "Set up in" 11264 7.5 100
+d="$work/un-bracket"
+mkdir -p "$d/ozen[1]/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+echo model > "$d/ozen[1]/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HOME="$d/ozen[1]" UN_HUB="$d/ozen[1]" uninst "$d" --uninstall --yes; st=$?
+check un-bracket-exits-0 test "$st" = 0
+check un-bracket-models-kept test -f "$d/ozen[1]/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+check un-bracket-marker-written test -f "$d/ozen[1]/.ozen-install"
+UN_HOME="$d/ozen[1]" UN_HUB="$d/ozen[1]" uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-bracket-remove-models-exits-0 test "$st" = 0
+check un-bracket-folder-gone test ! -e "$d/ozen[1]"
+
+run_case un-two 0 "Set up in" 11264 7.5 100
+d="$work/un-two"
+mkdir -p "$d/ozen/cache-a/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2" "$d/ozen/cache-b/models--ivrit-ai--whisper-large-v3-ct2"
+echo a > "$d/ozen/cache-a/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+echo b > "$d/ozen/cache-b/models--ivrit-ai--whisper-large-v3-ct2/blob"
+UN_HF="$d/ozen/cache-a" uninst "$d" --uninstall --yes; st=$?
+check un-two-exits-0 test "$st" = 0
+check un-two-first-kept test -f "$d/ozen/cache-a/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+check un-two-second-kept test -f "$d/ozen/cache-b/models--ivrit-ai--whisper-large-v3-ct2/blob"
+
+run_case un-proc 0 "Set up in" 11264 7.5 100
+d="$work/un-proc"
+printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
+chmod +x "$d/ozen/run.sh"
+setsid "$d/ozen/run.sh" > /dev/null 2>&1 < /dev/null &
+echo "$!" > "$d/ozen/server.pid"
+sleep 1
+launcher="$(cat "$d/ozen/server.pid")"
+check un-proc-running test -d "/proc/$launcher"
+UN_HF="$d/hf" uninst "$d" --uninstall --yes; st=$?
+check un-proc-exits-0 test "$st" = 0
+check un-proc-stopped test ! -d "/proc/$launcher"
+check un-proc-folder-gone test ! -e "$d/ozen"
+
+run_case un-proc-other 0 "Set up in" 11264 7.5 100
+d="$work/un-proc-other"
+setsid sleep 300 > /dev/null 2>&1 < /dev/null &
+other_pid=$!
+echo "$other_pid" > "$d/ozen/server.pid"
+UN_HF="$d/hf" uninst "$d" --uninstall --yes; st=$?
+check un-proc-other-exits-0 test "$st" = 0
+check un-proc-other-not-killed test -d "/proc/$other_pid"
+kill "$other_pid" 2>/dev/null || true
 
 mkdir -p "$work/un-bad/home" "$work/un-bad/stranger"
 echo precious > "$work/un-bad/stranger/notes.txt"

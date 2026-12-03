@@ -320,11 +320,15 @@ server, its pairing code, its certificate and any reports a phone sent). If you
 installed into another folder by setting `OZEN_HOME`, use the same setting
 when you uninstall. Add `--remove-models` to delete the speech models Ozen
 downloaded; without it they stay, and the message says how much space they take. The uninstall finds
-the models from the cache setting saved in `run.sh` (`HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`); if you
+the models from the cache setting saved at setup (`HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`); if you
 changed it since setup, repeat the same setting when you run the uninstall.
 
-To do the same steps by hand: stop and disable the service, delete its service
-file and the `~/ozen-server` folder, then let systemd forget the service:
+To do the same steps by hand: stop and disable the service (and stop the
+server if you started it without `--service`), delete its service file and the
+`~/ozen-server` folder, then let systemd forget the service. Note that `rm -r
+~/ozen-server` also deletes any speech-model cache you put inside that folder
+(the uninstall command keeps it unless you add `--remove-models`): move it out
+first if other programs use it.
 
 ```
 systemctl --user disable --now ozen-server

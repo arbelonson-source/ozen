@@ -8,9 +8,22 @@ import websockets
 USAGE = "usage: python wait_ready.py CODE_FILE [PORT [SECONDS]]"
 
 
+def direct_connection(url):
+    # No proxy for the local server, or the pairing code would go through
+    # one. Only websockets 15 and later have the option; older ones use none.
+    options = {"open_timeout": 5, "max_size": 2**22}
+    try:
+        newer = int(websockets.__version__.split(".")[0]) >= 15
+    except ValueError:
+        newer = False
+    if newer:
+        options["proxy"] = None
+    return websockets.connect(url, **options)
+
+
 async def answers(port, code):
     try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}", open_timeout=5, max_size=2**22) as ws:
+        async with direct_connection(f"ws://127.0.0.1:{port}") as ws:
             await ws.send(json.dumps({"type": "hello", "version": 1, "token": code, "language": "he", "vocabulary": []}))
             reply = json.loads(await asyncio.wait_for(ws.recv(), 10))
             return reply.get("type") == "ready"

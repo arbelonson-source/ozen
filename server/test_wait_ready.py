@@ -26,6 +26,26 @@ async def serve(port, code, seen):
     return await websockets.serve(handler, "127.0.0.1", port)
 
 
+class DirectConnection(unittest.TestCase):
+    def connect_options(self, version):
+        seen = {}
+        real_connect, real_version = websockets.connect, websockets.__version__
+        websockets.connect = lambda url, **options: seen.update(options)
+        websockets.__version__ = version
+        try:
+            W.direct_connection("ws://127.0.0.1:1")
+        finally:
+            websockets.connect, websockets.__version__ = real_connect, real_version
+        return seen
+
+    def test_the_probe_bypasses_a_configured_proxy_where_that_is_supported(self):
+        self.assertIn("proxy", self.connect_options("15.0.1"))
+        self.assertIsNone(self.connect_options("15.0.1")["proxy"])
+
+    def test_older_websockets_get_no_proxy_option(self):
+        self.assertNotIn("proxy", self.connect_options("12.0"))
+
+
 class WaitReady(unittest.TestCase):
     def test_a_server_that_answers_ready_to_the_code_counts(self):
         async def go():

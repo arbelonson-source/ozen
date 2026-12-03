@@ -204,6 +204,11 @@ jobs:
           Expect ($r.Code -eq 0) 'no answer: exits 0'
           Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'no answer: nothing was removed'
 
+          $r = Run 'uninstall asked about a different folder' @('-Dir', 'C:\ozen-ci-elsewhere', '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'other folder: exits 0'
+          Expect ($r.Out -match 'nothing to remove') 'other folder: says there is nothing to remove'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'other folder: the install in the first folder keeps its rules and shortcut'
+
           New-Item -ItemType Directory (Join-Path $dir 'hf\hub\models--ivrit-ai--x') | Out-Null
           Set-Content (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob') 'model'
           $r = Run 'uninstall -Yes keeps the models' @('-Dir', $dir, '-Uninstall', '-Yes')
