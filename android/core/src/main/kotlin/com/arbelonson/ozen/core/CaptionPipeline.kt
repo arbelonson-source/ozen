@@ -1336,7 +1336,7 @@ class CaptionPipeline(
      * phone saying a reply holds them for a phrase, and loading the model
      * again then would miss the first words of the answer.
      */
-    fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false) {
+    fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
         val notRunning = when {
@@ -1345,9 +1345,12 @@ class CaptionPipeline(
             current is PipelinePhase.Failed && scheduledRetry == null -> true
             else -> false
         }
-        if (notRunning) {
-            dropEngines()
-            releaseVoiceModel()
+        MemoryTrimPlan.actions(severity, captionsRunning = !notRunning).forEach {
+            when (it) {
+                MemoryTrimAction.DropEngines -> dropEngines()
+                MemoryTrimAction.ReleaseVoiceModel -> releaseVoiceModel()
+                MemoryTrimAction.ReleaseWaitingModel -> if (waitingModelReady) endWaitingModel()
+            }
         }
     }
 

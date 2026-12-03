@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.MemorySeverity
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -1042,8 +1043,8 @@ class CaptionSession(
     }
 
     /** Android says memory is short; [outOfSight] when no screen of the app is showing, and the app is next in line to be ended. */
-    fun memoryShort(footprintBytes: Long, outOfSight: Boolean = false) {
-        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase)
+    fun memoryShort(footprintBytes: Long, outOfSight: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
+        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase, severity = severity)
         if (outOfSight) settings.waitForWrites()
         conversations.memoryShort(outOfSight)
     }
