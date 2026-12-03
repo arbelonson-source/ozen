@@ -257,4 +257,35 @@ class SmokeAlarmPatternTest {
     fun `an alarm that keeps sounding is heard again after it was heard`() {
         assertTrue(heardAt(repeated(6, beeps(3))).size >= 2)
     }
+
+    private fun held(pattern: SmokeAlarmPattern): Int {
+        fun field(owner: Any, name: String) = owner.javaClass.getDeclaredField(name).also { it.isAccessible = true }.get(owner)
+        var total = (field(pattern, "sounds") as List<*>).size
+        for (run in listOf("beepRun", "toneRun", "lowRun")) total += (field(field(pattern, run)!!, "bins") as IntArray).size
+        return total
+    }
+
+    @Test
+    fun `hours of one steady tone keep what is held small and the alarm is still heard after it`() {
+        val pattern = SmokeAlarmPattern()
+        val second = tone(3_100.0, 1.0)
+        val before = held(pattern)
+        repeat(3 * 3_600) { assertFalse(pattern.add(second)) }
+        assertEquals(before, held(pattern))
+        pattern.add(FloatArray(0))
+        assertEquals(before, held(pattern))
+        val alarm = repeated(6, beeps(3))
+        assertTrue(alarm.toList().chunked(1_600).any { pattern.add(it.toFloatArray()) })
+    }
+
+    @Test
+    fun `hours of one steady tone that stops and starts again keep what is held small`() {
+        val pattern = SmokeAlarmPattern()
+        val second = tone(3_100.0, 1.0)
+        val before = held(pattern)
+        repeat(3 * 3_600) { assertFalse(pattern.add(second)) }
+        pattern.add(quiet(2.0))
+        assertTrue(held(pattern) <= before + 2)
+        assertTrue(repeated(6, beeps(3)).toList().chunked(1_600).any { pattern.add(it.toFloatArray()) })
+    }
 }
