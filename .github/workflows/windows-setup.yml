@@ -64,6 +64,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:OZEN_SETUP_DRY_RUN = '1'
+          $env:OZEN_SETUP_LOG = Join-Path $env:RUNNER_TEMP 'setup.log'
           $script = (Resolve-Path server\setup-windows.ps1).Path
           $failures = @()
 
@@ -100,6 +101,10 @@ jobs:
           Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the encrypted link'
           Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk')) 'big card: pairing shortcut'
           $code1 = Get-Content -Raw (Join-Path $big 'pairing-code')
+          Expect (Test-Path $env:OZEN_SETUP_LOG) 'big card: setup.log was written'
+          $log = Get-Content -Raw $env:OZEN_SETUP_LOG
+          Expect ($log -match 'Step 6 of 6') 'big card: setup.log has the steps'
+          Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
 
           $r = Run 'Second run keeps the pairing code' $big
           Expect ($r.Code -eq 0) 'second run: exits 0'
@@ -132,6 +137,16 @@ jobs:
           Expect ($r.Out -match 'no NVIDIA graphics card') 'no card: says so'
           Expect (-not (Test-Path 'C:\ozen-ci-none')) 'no card: installs nothing'
 
+          $goodLog = $env:OZEN_SETUP_LOG
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $env:OZEN_SETUP_LOG = 'Q:\no-such-drive\setup.log'
+          $r = Run 'A log that cannot be written' 'C:\ozen-ci-log'
+          Expect ($r.Code -eq 0) 'unwritable log: setup still exits 0'
+          Expect ($r.Out -match 'Could not save the setup log') 'unwritable log: says the log could not be saved'
+          Expect (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'ozen-setup.log')) 'unwritable log: a fallback log was written'
+          $env:OZEN_SETUP_LOG = $goodLog
+
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
           exit 0
       - name: The launcher file stays a plain batch file
@@ -139,4 +154,5 @@ jobs:
         run: |
           $text = Get-Content -Raw server\Ozen-Home-Setup.cmd
           if ($text -notmatch 'setup-windows\.ps1') { throw 'launcher no longer runs setup-windows.ps1' }
+          if ($text -notmatch 'OZEN_SETUP_LOG') { throw 'launcher no longer honours OZEN_SETUP_LOG' }
           if ($text -notmatch "`r`n") { Write-Warning 'launcher has LF line endings' }

@@ -89,7 +89,16 @@ bash setup.sh
 
 `setup.sh` installs everything into `~/ozen-server`, makes a pairing code
 once, prints it, and makes the QR page `pairing.html`. Scan it as in step 4.
-To start the server with the computer, the
+Before it downloads anything it checks the NVIDIA card (6 GB of memory, a
+GTX 16-series or RTX 20-series or newer) and the free disk space, and says in
+plain words if the computer can't do it; `bash setup.sh --cpu` uses the
+processor instead. What it did is saved in `~/ozen-server/setup.log`.
+
+To start the server with the computer, run `bash setup.sh --service`: it
+installs a user service, turns on `loginctl enable-linger` (so it starts at
+boot, before anyone signs in) and restarts itself if it stops. Running it again
+updates the files, keeps the pairing code and restarts the service. By hand,
+the
 [server README](../server/README.md#starting-with-the-computer) gives a small
 service file and these commands (the last line makes it start at boot,
 before anyone signs in):
@@ -266,7 +275,10 @@ usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 ## Keeping it updated
 
 To update the server, run the setup again: double-click
-`Ozen-Home-Setup.cmd` again, or run `bash setup.sh` again on Linux. This
+`Ozen-Home-Setup.cmd` again (it downloads the newest files). On Linux, first
+get the newer files (update your copy of the Ozen folder, for example with
+`git pull`), then run `bash setup.sh` again: it installs what is in the folder
+it runs from. This
 updates the server and keeps the pairing code, so the phone does not need
 to be paired again. On Linux, restart the service afterwards.
 
