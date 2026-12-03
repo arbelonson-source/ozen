@@ -290,4 +290,15 @@ class DiagnosticsReportTest {
             assertEquals("—", DiagnosticsReport.retry(null, now = 1_000.0))
         }
     }
+
+    @Test
+    fun `recent app exits are listed before the events, and a phone with none adds nothing`() {
+        val exit = "11-15 00:13 low memory importance: cached pss 117 MB rss 292 MB"
+        val lines = DiagnosticsReport.text(facts().copy(recentExits = listOf(exit))).lines()
+        val at = lines.indexOf("recent app exits (newest first):")
+        assertTrue(at > 0)
+        assertEquals(exit, lines[at + 1])
+        assertEquals("events (oldest first):", lines[at + 2])
+        assertTrue(DiagnosticsReport.text(facts()).lines().none { it.startsWith("recent app exits") })
+    }
 }
