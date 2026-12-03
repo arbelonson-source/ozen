@@ -16,7 +16,12 @@ $setupLog = if ($env:OZEN_SETUP_LOG) { $env:OZEN_SETUP_LOG } else { Join-Path $e
 try {
     New-Item -Force -ItemType Directory (Split-Path -Parent $setupLog) | Out-Null
     Start-Transcript -Path $setupLog -Append | Out-Null
-} catch { }
+} catch {
+    $failed = $_.Exception.Message
+    $setupLog = Join-Path ([IO.Path]::GetTempPath()) 'ozen-setup.log'
+    Write-Host "Could not save the setup log ($failed). Trying $setupLog instead."
+    try { Start-Transcript -Path $setupLog -Append | Out-Null } catch { Write-Host "Could not save a setup log there either: $($_.Exception.Message)" }
+}
 trap {
     Write-Host ''
     Write-Host "Setting up stopped: $($_.Exception.Message)"

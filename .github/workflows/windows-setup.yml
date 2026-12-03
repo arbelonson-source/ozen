@@ -137,6 +137,14 @@ jobs:
           Expect ($r.Out -match 'no NVIDIA graphics card') 'no card: says so'
           Expect (-not (Test-Path 'C:\ozen-ci-none')) 'no card: installs nothing'
 
+          $goodLog = $env:OZEN_SETUP_LOG
+          $env:OZEN_SETUP_LOG = Join-Path $goodLog 'cannot\be\made.log'
+          $r = Run 'A log that cannot be written' 'C:\ozen-ci-log'
+          Expect ($r.Code -eq 0) 'unwritable log: setup still exits 0'
+          Expect ($r.Out -match 'Could not save the setup log') 'unwritable log: says the log could not be saved'
+          Expect (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'ozen-setup.log')) 'unwritable log: a fallback log was written'
+          $env:OZEN_SETUP_LOG = $goodLog
+
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
           exit 0
       - name: The launcher file stays a plain batch file
@@ -144,4 +152,5 @@ jobs:
         run: |
           $text = Get-Content -Raw server\Ozen-Home-Setup.cmd
           if ($text -notmatch 'setup-windows\.ps1') { throw 'launcher no longer runs setup-windows.ps1' }
+          if ($text -notmatch 'OZEN_SETUP_LOG') { throw 'launcher no longer honours OZEN_SETUP_LOG' }
           if ($text -notmatch "`r`n") { Write-Warning 'launcher has LF line endings' }

@@ -38,10 +38,10 @@ run_case() {
     make_stubs "$d/bin" "$mib" "$cap" "$free"
     local out status=0 hf="$d/hf"
     [[ -n "${SAME_DISK:-}" ]] && hf="$d/cachedir"
-    mkdir -p "$hf"
+    mkdir -p "$hf" "$d/hf"
     [[ -n "${PREP:-}" ]] && "$PREP" "$d"
-    out="$(env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG_HOME="$d/cfg" \
-        HF_HOME="$hf" STUB_CACHE_FREE_GB="${CACHE_FREE_GB:-}" OZEN_SETUP_DRY_RUN=1 bash "${SETUP:-$root/server/setup.sh}" "$@" 2>&1)" || status=$?
+    out="$(env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/${OZEN_SUB:-ozen}" XDG_CONFIG_HOME="$d/cfg" \
+        HF_HOME="$hf" HF_HUB_CACHE="${HUB_CACHE_SUB:+$d/$HUB_CACHE_SUB}" STUB_CACHE_FREE_GB="${CACHE_FREE_GB:-}" OZEN_SETUP_DRY_RUN=1 bash "${SETUP:-$root/server/setup.sh}" "$@" 2>&1)" || status=$?
     echo "$out" > "$d.out"
     if [[ $status != "$want" ]] || ! grep -qF -- "$text" <<<"$out"; then
         echo "FAIL $name: exit $status (want $want), wanted text: $text"
@@ -68,8 +68,11 @@ run_case small 1 "too small for Ozen" 4096 7.5 100
 run_case old 1 "too old for Ozen" 11264 6.1 100
 run_case nocard 1 "--cpu" none 0 100
 run_case lowdisk 1 "needs about 5 GB of free space for" 11264 7.5 3
-CACHE_FREE_GB=3 run_case lowcache 1 "speech models in" 11264 7.5 100
-SAME_DISK=1 run_case lowdisk-same-disk 1 "needs about 12 GB of free space" 11264 7.5 10
+CACHE_FREE_GB=1 run_case lowcache 1 "speech models in" 11264 7.5 100
+SAME_DISK=1 run_case lowdisk-same-disk 1 "needs about 7 GB of free space" 11264 7.5 6
+SAME_DISK=1 run_case bigcard-8gb-free 0 "Enough free space for the 7 GB" 11264 7.5 8
+SAME_DISK=1 HUB_CACHE_SUB=hf CACHE_FREE_GB=1 run_case hub-cache-other-disk 1 "speech models in" 11264 7.5 100
+run_case nocap 1 "compute capability" 11264 "" 100
 SAME_DISK=1 run_case lowdisk-same-disk-small-card 1 "needs about 7 GB of free space" 6144 7.5 6
 PREP=prep_leftover run_case leftover-venv 1 "needs about 5 GB of free space for" 11264 7.5 3
 PREP=prep_complete run_case complete-venv 0 "already installed here" 11264 7.5 1
@@ -80,7 +83,10 @@ run_case badflag 2 "Unknown option" 11264 7.5 100 --nope
 # --service: unit written, pairing code kept on a re-run, files updated.
 run_case svc 0 "ozen-server.service" 11264 7.5 100 --service
 unit="$work/svc/cfg/systemd/user/ozen-server.service"
-grep -q "^ExecStart=$work/svc/ozen/run.sh$" "$unit" || { echo "FAIL svc: ExecStart"; fails=$((fails + 1)); }
+grep -q "^export HF_HOME=" "$work/svc/ozen/run.sh" || { echo "FAIL svc: run.sh does not keep the model folder setting"; fails=$((fails + 1)); }
+OZEN_SUB="oz en" run_case svc-space 0 "ozen-server.service" 11264 7.5 100 --service
+grep -qF "ExecStart=\"$work/svc-space/oz en/run.sh\"" "$work/svc-space/cfg/systemd/user/ozen-server.service" || { echo "FAIL svc-space: ExecStart not quoted"; fails=$((fails + 1)); }
+grep -qF "ExecStart=\"$work/svc/ozen/run.sh\"" "$unit" || { echo "FAIL svc: ExecStart"; fails=$((fails + 1)); }
 grep -q '^Restart=always$' "$unit" || { echo "FAIL svc: Restart"; fails=$((fails + 1)); }
 grep -q '^WantedBy=default.target$' "$unit" || { echo "FAIL svc: WantedBy"; fails=$((fails + 1)); }
 code1="$(cat "$work/svc/ozen/pairing-code")"

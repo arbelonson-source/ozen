@@ -46,7 +46,6 @@ refuse() {
     exit 1
 }
 
-accurate=0
 if [[ $cpu == 0 ]]; then
     step "1 of 5" "checking the graphics card"
     gpu_name=""
@@ -65,7 +64,11 @@ if [[ $cpu == 0 ]]; then
     fi
     gpu_gb="$(awk -v m="$gpu_mib" 'BEGIN { printf "%.1f", m / 1024 }')"
     cap_line="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 || true)"
-    if [[ "$cap_line" =~ ^[[:space:]]*([0-9]+)\.([0-9]+) ]] && (( BASH_REMATCH[1] < 7 )); then
+    if [[ ! "$cap_line" =~ ^[[:space:]]*([0-9]+)\.([0-9]+) ]]; then
+        refuse "This computer's graphics card ($gpu_name) did not say which generation it is (its driver gave no compute capability), so setup can't tell if it is new enough for Ozen." \
+            "Update the NVIDIA driver, restart, and run this setup again. To use the processor instead (slower), run: ./setup.sh --cpu"
+    fi
+    if (( BASH_REMATCH[1] < 7 )); then
         refuse "This computer's graphics card ($gpu_name) is too old for Ozen: it needs an NVIDIA GTX 16-series or RTX 20-series card or newer." \
             "To use the processor instead (slower), run: ./setup.sh --cpu"
     fi
@@ -73,10 +76,9 @@ if [[ $cpu == 0 ]]; then
         refuse "This computer's graphics card ($gpu_name, $gpu_gb GB) is too small for Ozen: it needs at least 6 GB." \
             "To use the processor instead (slower), run: ./setup.sh --cpu"
     fi
-    (( gpu_mib >= 7680 )) && accurate=1
     echo "Found $gpu_name with $gpu_gb GB."
     venv_gb=5
-    models_gb=$(( accurate ? 7 : 2 ))
+    models_gb=2
 else
     step "1 of 5" "using the processor (--cpu), so the graphics card is not checked"
     venv_gb=2
@@ -85,7 +87,7 @@ fi
 
 # The Python parts go into the install folder, the models into the Hugging
 # Face cache, which can be on another disk.
-cache_dir="${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}}"
+cache_dir="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}}}"
 
 existing_parent() {
     local p="$1"
@@ -167,11 +169,15 @@ if [[ $cpu == 1 ]]; then
 else
     defaults=""
 fi
+cache_exports=""
+for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
+    [[ -n "${!var:-}" ]] && cache_exports+="export $var=$(printf '%q' "${!var}")"$'\n'
+done
 cat > "$home_dir/run.sh" <<RUN
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$home_dir"
-if [[ $cpu == 0 ]]; then
+${cache_exports}if [[ $cpu == 0 ]]; then
     export LD_LIBRARY_PATH="\$(venv/bin/python -c 'import nvidia.cublas.lib, nvidia.cudnn.lib; print(list(nvidia.cublas.lib.__path__)[0] + ":" + list(nvidia.cudnn.lib.__path__)[0])'):\${LD_LIBRARY_PATH:-}"
 fi
 export OZEN_TOKEN="\$(cat pairing-code)"
@@ -186,6 +192,14 @@ RUN
 chmod 700 "$home_dir/run.sh"
 
 step "5 of 5" "finishing"
+# systemd reads quotes, backslashes and % in a command line.
+unit_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//%/%%}"
+    printf '"%s"' "$v"
+}
 if [[ $service == 1 ]]; then
     unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$unit_dir"
@@ -196,7 +210,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$home_dir/run.sh
+ExecStart=$(unit_quote "$home_dir/run.sh")
 Restart=always
 RestartSec=5
 

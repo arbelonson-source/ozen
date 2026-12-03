@@ -275,7 +275,10 @@ usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 ## Keeping it updated
 
 To update the server, run the setup again: double-click
-`Ozen-Home-Setup.cmd` again, or run `bash setup.sh` again on Linux. This
+`Ozen-Home-Setup.cmd` again (it downloads the newest files). On Linux, first
+get the newer files (update your copy of the Ozen folder, for example with
+`git pull`), then run `bash setup.sh` again: it installs what is in the folder
+it runs from. This
 updates the server and keeps the pairing code, so the phone does not need
 to be paired again. On Linux, restart the service afterwards.
 

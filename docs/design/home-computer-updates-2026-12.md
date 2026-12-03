@@ -23,15 +23,19 @@ home computer silently stays old for months.
 - `server/link_status.py` and `pairing.py` only handle the pairing page and the
   "encrypted link problem" note. Neither says what release is running.
 - The zip is built by `.github/workflows/release.yml` (one `zip` line) and
-  holds six Python files, `requirements.txt` and `setup-windows.ps1`.
+  holds five Python files (`ozen_server.py`, `pairing.py`, `lan_tls.py`,
+  `link_status.py`, `try_server.py`), `requirements.txt` and `setup-windows.ps1`.
   `setup.sh` is not in it.
 
 ## Option A: the phone says "run the setup again"
 
 **Server.** Add `"server": "<release tag>"` to the `ready` answer (and show it
 on the pairing page). `release.yml` stamps the tag into a small
-`server/VERSION` file before zipping; a source checkout reports `dev`. About
-10 lines in `ozen_server.py`, plus the zip line.
+`server/VERSION` file before zipping. A Linux install comes from a checkout, so
+`setup.sh` writes `VERSION` itself from `git describe --tags --always` of that
+checkout (and `dev` only when there is no git history); otherwise every Linux
+install would report the same value and the phone could not tell an old one
+from a current one. About 10 lines in `ozen_server.py`, plus the zip line.
 
 **Phones.** Both apps read the new field (missing = very old server) and
 compare it with the newest server version the app knows (a constant bumped when
@@ -42,8 +46,18 @@ Help link to the same page the pairing page uses. It must be readable by
 VoiceOver and TalkBack and not repeat itself on every reconnect. New strings
 go into the existing language files (he, ar, ru, fr, es, pt and the rest).
 
-**Setup scripts.** None needed, apart from the version stamp. Re-running setup
-already keeps the pairing code (`pairing-code` is reused).
+**Setup scripts.** Both scripts must copy the stamp: `setup-windows.ps1` copies
+only five named files into `C:\ozen`, so `VERSION` is added to that list, and
+`setup.sh` copies it with the others. Re-running setup already keeps the
+pairing code (`pairing-code` is reused).
+
+**Linux needs one more step.** `setup.sh` copies the server files from the
+folder it runs in and does not fetch anything, so running it again from an old
+checkout installs the old server again. The notice on Linux must say to update
+the checkout first (`git pull`, or download the new release), then run
+`bash setup.sh`. `docs/home-computer.md` ("Keeping it updated") gets the same
+step. On Windows the launcher downloads the newest zip each time, so "run the
+setup again" is enough.
 
 **Risks.** Low. Nothing is downloaded or replaced without a person. Cost: the
 person must act, and a helper may not be around. A banner nobody can act on is
@@ -71,7 +85,7 @@ zip install at all.
 zip in the same release proves only that the download was not damaged. Anyone
 who can replace the zip can replace the hash. Real protection needs either a
 signature checked against a public key built into the first install (new key
-management, a signing step in `release.yml`) or the `.cmd` pin from Q54 (that
+management, a signing step in `release.yml`) or the `.cmd` pin from Q54 (queue item Q54: pin the SHA-256 of the Python installer, and have `release.yml` stamp the release tag and the zip's SHA-256 into `Ozen-Home-Setup.cmd` so it fetches that exact zip and refuses a mismatch; that
 pins the first install only, not later updates). So B is safe only with
 signing; the SHA-256 alone is not enough.
 

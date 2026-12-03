@@ -9,14 +9,16 @@ if errorlevel 1 (
     exit /b
 )
 echo Ozen: setting up this computer to write captions for the phone. Please wait...
-echo Everything is also saved in %USERPROFILE%\Ozen\setup.log
+set "OZEN_LOG=%USERPROFILE%\Ozen\setup.log"
+if defined OZEN_SETUP_LOG set "OZEN_LOG=%OZEN_SETUP_LOG%"
+echo Everything is also saved in %OZEN_LOG%
 echo.
 echo Downloading the setup files...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop';" ^
   "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12;" ^
   "$ProgressPreference='SilentlyContinue';" ^
-  "$log=Join-Path $env:USERPROFILE 'Ozen\setup.log'; New-Item -Force -ItemType Directory (Split-Path -Parent $log) | Out-Null;" ^
+  "$log=if ($env:OZEN_SETUP_LOG) { $env:OZEN_SETUP_LOG } else { Join-Path $env:USERPROFILE 'Ozen\setup.log' }; New-Item -Force -ItemType Directory (Split-Path -Parent $log) | Out-Null;" ^
   "$d=Join-Path $env:TEMP 'ozen-setup';" ^
   "try {" ^
   "Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory $d | Out-Null;" ^
@@ -27,7 +29,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "& (Join-Path $d 'setup-windows.ps1')"
 if errorlevel 1 (
     echo.
-    echo Setting up did not finish. Please send the file %USERPROFILE%\Ozen\setup.log
+    echo Setting up did not finish. Please send the file %OZEN_LOG%
     echo to whoever gave you Ozen. A photo of this window helps too.
     pause
 )
