@@ -3,7 +3,11 @@ param(
     [string]$TaskName = 'Ozen server',
     # Skips every question (and the away-from-home setup), for a re-run
     # that only updates the server, and for testing.
-    [switch]$Quiet
+    [switch]$Quiet,
+    # Removes what this script set up (asks first unless -Yes). The speech models stay unless -RemoveModels.
+    [switch]$Uninstall,
+    [switch]$Yes,
+    [switch]$RemoveModels
 )
 $ErrorActionPreference = 'Stop'
 # Set only by the CI check of this script (.github/workflows/windows-setup.yml): no downloads of Python or the speech libraries, no service start.
@@ -31,7 +35,7 @@ trap {
 }
 function Step([int]$n, [string]$text) {
     Write-Host ''
-    Write-Host "Step $n of 6: $text"
+    Write-Host "Step $n of 8: $text"
 }
 # PowerShell's own progress bar makes big downloads many times slower.
 function Download([string]$url, [string]$file, [string]$what) {
@@ -63,6 +67,130 @@ function Tell([string]$text, [string]$icon = 'Information') {
 function Ask([string]$text) {
     if ($Quiet) { return $false }
     [System.Windows.Forms.MessageBox]::Show($dialogOwner, $text, 'Ozen', 'YesNo', 'Question') -eq 'Yes'
+}
+
+# Removes what this script created. Only the install folder and the named
+# items below are touched; the models are kept unless -RemoveModels is given.
+function Uninstall-Ozen {
+    $resolved = [IO.Path]::GetFullPath($Dir)
+    $isRoot = $resolved -eq [IO.Path]::GetPathRoot($resolved)
+    $full = $resolved.TrimEnd('\')
+    $protected = @($env:SystemDrive, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP, $env:HOME) |
+        Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') }
+    $holdsProtected = $protected | Where-Object { $_ -eq $full -or $_.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) }
+    if ($isRoot -or $holdsProtected) {
+        Write-Host "Refusing to remove ${Dir}: it is a Windows or personal folder, not an Ozen folder. Nothing was removed."
+        return 1
+    }
+    $folderExists = Test-Path -LiteralPath $full
+    if ($folderExists) {
+        $looksLikeOzen = @('run.cmd', 'ozen_server.py') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
+        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('hf', '.ozen-install') }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf')) -and (Test-Path -LiteralPath (Join-Path $full '.ozen-install'))
+        if ($onlyModelsLeft) { $looksLikeOzen = @('.ozen-install') }
+        if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
+            Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd or ozen_server.py in it). Nothing was removed."
+            return 1
+        }
+    }
+    $models = Join-Path $full 'hf'
+    $hasModels = $folderExists -and (Test-Path -LiteralPath $models)
+    $modelsGB = 0
+    if ($hasModels) {
+        $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        $modelsGB = [math]::Round($bytes / 1GB, 1)
+    }
+    # The task, the shortcut and the firewall rules are found by name, so each
+    # is touched only if it belongs to the folder asked about; an install in
+    # another folder keeps its own.
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        $taskText = (@($task.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' '
+        if ($taskText.IndexOf($full + '\', [StringComparison]::OrdinalIgnoreCase) -lt 0) { $task = $null }
+    }
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
+    $hasShortcut = Test-Path -LiteralPath $shortcut
+    if ($hasShortcut) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        if (("$($link.TargetPath) $($link.Arguments)").IndexOf($full + '\', [StringComparison]::OrdinalIgnoreCase) -lt 0) { $hasShortcut = $false }
+    }
+    $ruleNames = if ($folderExists -or $task) { @('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue } } else { @() }
+    if (-not ($folderExists -or $ruleNames -or $task -or $hasShortcut)) {
+        Write-Host "Ozen is not installed here ($full), so there is nothing to remove."
+        return 0
+    }
+    $plan = @()
+    if ($task) { $plan += "the startup task '$TaskName' (stopped, then removed)" }
+    foreach ($r in $ruleNames) { $plan += "the firewall rule '$r'" }
+    if ($hasShortcut) { $plan += "the Start menu shortcut 'Ozen - pair a phone'" }
+    if ($folderExists) {
+        $plan += $(if ($hasModels -and -not $RemoveModels) { "the folder $full, except its speech models (the 'hf' folder)" } else { "the folder $full" })
+    }
+    Write-Host 'This removes Ozen from this computer:'
+    $plan | ForEach-Object { Write-Host "  - $_" }
+    if ($hasModels -and $RemoveModels) { Write-Host "  - the speech models in $models ($modelsGB GB)" }
+    if (-not $Yes) {
+        if (-not (Ask ("This removes Ozen from this computer:`n`n- " + ($plan -join "`n- ") + "`n`nRemove it?"))) {
+            Write-Host 'Nothing was removed.'
+            return 0
+        }
+    }
+    $literal = [WildcardPattern]::Escape($full)
+    $workers = { @(Get-CimInstance Win32_Process -Filter "name='python.exe' or name='pythonw.exe' or name='cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$literal\*" }) }
+    if ($task) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    }
+    if ($folderExists -or $task) {
+        foreach ($w in (& $workers)) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+        $waited = 0
+        while ($waited -lt 10 -and (((& $workers).Count -gt 0) -or ($task -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running'))) { Start-Sleep 1; $waited++ }
+        if (((& $workers).Count -gt 0) -or ($task -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running')) {
+            Write-Host "Could not stop the Ozen server that is running from $full. Nothing was removed; close it (or restart the computer) and run -Uninstall again."
+            return 1
+        }
+    }
+    if ($task) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if ($folderExists) {
+        $hasModels = Test-Path -LiteralPath $models
+        if ($hasModels) {
+            $bytes = (Get-ChildItem -LiteralPath $models -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            $modelsGB = [math]::Round($bytes / 1GB, 1)
+        }
+    }
+    foreach ($r in $ruleNames) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
+    if ($hasShortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
+    if ($folderExists) {
+        if ($hasModels -and -not $RemoveModels) {
+            Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -ne 'hf' } | Remove-Item -Recurse -Force
+            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value 'Ozen was installed here; only the speech models (hf) were kept. Remove this folder with -Uninstall -RemoveModels.'
+        } else {
+            Remove-Item -LiteralPath $full -Recurse -Force
+        }
+    }
+    $removed = @($plan)
+    if ($folderExists -and (Test-Path -LiteralPath $full) -and -not ($hasModels -and -not $RemoveModels)) {
+        Write-Host "Could not remove everything in $full (a file is still in use). Restart the computer and run -Uninstall again."
+        return 1
+    }
+    $fullQuoted = $full -replace "'", "''"
+    $summary = "Removed:`n"
+    $summary += ($removed | ForEach-Object { "  - $_" }) -join "`n"
+    if ($hasModels -and $RemoveModels) { $summary += "`n  - the speech models ($modelsGB GB freed)" }
+    $summary += "`n`nLeft alone:`n"
+    if ($hasModels -and -not $RemoveModels) {
+        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
+    }
+    $summary += "  - Tailscale, if it was installed for the away-from-home address: remove it in Settings, Apps, and run 'tailscale funnel reset' first.`n"
+    $summary += "  - the setup log $setupLog`n"
+    $summary += "`nOn the phone: Settings, Home computer, Delete code."
+    Tell $summary | Out-Host
+    return 0
+}
+if ($Uninstall) {
+    $uninstallCode = [int](@(Uninstall-Ozen) | Select-Object -Last 1)
+    try { Stop-Transcript | Out-Null } catch { }
+    exit $uninstallCode
 }
 
 Step 1 'checking this computer (graphics card and free space)...'
@@ -135,12 +263,19 @@ if (-not $Quiet) {
 New-Item -Force -ItemType Directory $Dir | Out-Null
 icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
+# SHA-256 of python-3.12.10-amd64.exe, as published by python.org (listed in the file's .spdx.json beside it).
+$pythonInstallerSha256 = '67B5635E80EA51072B87941312D00EC8927C4DB9BA18938F7AD2D27B328B95FB'
 $python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }
 Step 2 'getting Python (about 25 MB)...'
 if (Test-Path $python) { Write-Host 'Python is already here.' }
 if (-not (Test-Path $python)) {
     $installer = Join-Path $Dir 'python-installer.exe'
     Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' $installer 'Python'
+    $pythonHash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+    if ($pythonHash -ne $pythonInstallerSha256) {
+        Remove-Item -Force $installer -ErrorAction SilentlyContinue
+        throw 'the Python file that was downloaded is not the one Python publishes, so it was deleted and not run. Please try again; if this keeps happening, send the setup log to whoever gave you Ozen.'
+    }
     Write-Host 'Installing Python...'
     $setup = Start-Process -Wait -PassThru $installer -ArgumentList '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'Shortcuts=0', "TargetDir=$Dir\python"
     Remove-Item $installer
@@ -164,8 +299,24 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 Write-Host 'The parts are installed.'
-Step 4 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py') $Dir -Force
+Step 4 "downloading the speech model$(if ($accurate) { 's' }) (about $(if ($accurate) { '3' } else { '1.5' }) GB, 2-15 minutes; each line is one model being downloaded)..."
+if ($dryRun) {
+    Write-Host 'DRY RUN: the speech model is not downloaded'
+} else {
+    $env:HF_HOME = Join-Path $Dir 'hf'
+    $modelArgs = if ($accurate) { @('--accurate') } else { @() }
+    RunLogged { & $venvPython (Join-Path $here 'download_models.py') @modelArgs }
+    if ($LASTEXITCODE -ne 0) {
+        Tell ("Downloading the speech model didn't finish. Usually the disk is full or the internet dropped.`
+`
+" +
+            "Free some space or check the internet, then run this setup again; it carries on where it stopped. The phone keeps writing captions by itself.") 'Warning'
+        exit 1
+    }
+    Write-Host 'The speech model is downloaded.'
+}
+Step 5 'setting up the server to start with Windows...'
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py') $Dir -Force
 
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {
@@ -261,8 +412,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
 }
 }
 
-Write-Host 'The server is running.'
-Step 5 'away-from-home address (optional)...'
+Step 6 'away-from-home address (optional)...'
 # Away from home the phone needs an address it can reach from anywhere.
 # Tailscale Funnel gives the computer one with a real certificate; only
 # the pairing code lets anyone use it. It needs a free Tailscale account,
@@ -324,7 +474,7 @@ if (-not $awayReady -and (Ask ("Should the phone also get captions from this com
 }
 if ($awayReady) { $pairArgs = @() }
 
-Step 6 'making the page that pairs the phone...'
+Step 7 'making the page that pairs the phone...'
 $pairingPage = Join-Path $Dir 'pairing.html'
 & $venvPython (Join-Path $Dir 'pairing.py') --code-file $codeFile --out $pairingPage --no-open @pairArgs | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not make the pairing page' }
@@ -339,6 +489,26 @@ $link.Arguments = (@("`"$(Join-Path $Dir 'pairing.py')`"", '--code-file', "`"$co
 $link.WorkingDirectory = $Dir
 $link.Save()
 
+Step 8 'starting the server and waiting until it answers (the first start loads the speech model, up to 5 minutes)...'
+if ($dryRun) {
+    Write-Host 'DRY RUN: the server is not started and not waited for'
+} else {
+    RunLogged { & $venvPython (Join-Path $Dir 'wait_ready.py') $codeFile $ServerPort 300 }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ''
+        Write-Host 'The server did not answer within 5 minutes, so captions from this computer are not working yet.'
+        Write-Host 'The last lines of its log:'
+        $serverLog = Join-Path $Dir 'server.log'
+        if (Test-Path $serverLog) { Get-Content $serverLog -Tail 15 | ForEach-Object { Write-Host "$_" } } else { Write-Host '(there is no server log yet)' }
+        Write-Host ''
+        Write-Host "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $setupLog"
+        Write-Host "Server log: $serverLog"
+        try { Stop-Transcript | Out-Null } catch { }
+        exit 1
+    }
+    Write-Host 'The server answers: captions from this computer work.'
+}
+
 Write-Host ''
 Write-Host "Done. Set up in $Dir. The server starts with Windows and restarts itself if it stops."
 Write-Host "Setup log (send this file if anything went wrong): $setupLog"
@@ -348,7 +518,7 @@ try { Stop-Transcript | Out-Null } catch { }
 Write-Output "Pairing code: $(Get-Content $codeFile)"
 Write-Output ('Server log: ' + (Join-Path $Dir 'server.log'))
 if (-not $Quiet) {
-    Tell ("Done. The first start downloads the speech model, so give it about 10 minutes before the first captions.`n`n" +
+    Tell ("Done. The server is running and answering, so captions from this computer work.`n`n" +
         "Now a page with a square code opens. On the iPhone, open the Camera, point it at the code, tap the Ozen link and confirm.`n`n" +
         "To show the code again later: Start menu, 'Ozen - pair a phone'.")
     Start-Process $pairingPage
