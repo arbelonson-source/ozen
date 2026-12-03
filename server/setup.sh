@@ -23,7 +23,13 @@ fi
 
 mkdir -p "$home_dir"
 log="$home_dir/setup.log"
+(umask 077; touch "$log")
+chmod 600 "$log"
+# The log gets everything except the pairing code and link, which go only to
+# the terminal (descriptor 3) so the log can be sent to someone for help.
+exec 3>&1
 exec > >(tee -a "$log") 2>&1
+trap 'status=$?; [[ $status == 0 ]] || echo "Setting up stopped. Please send this file to whoever gave you Ozen: $log"' EXIT
 echo "== Ozen setup, $(date) =="
 
 step() { echo; echo "Step $1: $2"; }
@@ -65,23 +71,59 @@ if [[ $cpu == 0 ]]; then
     fi
     (( gpu_mib >= 7680 )) && accurate=1
     echo "Found $gpu_name with $gpu_gb GB."
-    needed_gb=$(( accurate ? 12 : 7 ))
+    venv_gb=5
+    models_gb=$(( accurate ? 7 : 2 ))
 else
     step "1 of 5" "using the processor (--cpu), so the graphics card is not checked"
-    needed_gb=5
+    venv_gb=2
+    models_gb=3
 fi
 
-step "2 of 5" "checking free disk space"
-if [[ ! -d "$home_dir/venv" ]]; then
-    free_kb="$(df -Pk "$home_dir" | awk 'NR == 2 { print $4 }')"
-    free_gb="$(awk -v k="$free_kb" 'BEGIN { printf "%.1f", k / 1048576 }')"
-    if (( free_kb < needed_gb * 1048576 )); then
-        refuse "Ozen needs about $needed_gb GB of free space for $home_dir, and there is $free_gb GB." \
-            "Free some space (remove files you don't need) and run this setup again."
+# The Python parts go into the install folder, the models into the Hugging
+# Face cache, which can be on another disk.
+cache_dir="${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}}"
+
+existing_parent() {
+    local p="$1"
+    while [[ ! -d "$p" && "$p" != "/" ]]; do p="$(dirname "$p")"; done
+    echo "$p"
+}
+df_field() { df -Pk "$(existing_parent "$1")" | awk -v f="$2" 'NR == 2 { print $f }'; }
+
+# Finished only if the parts import (an older install has no marker file).
+install_complete() {
+    [[ -f "$home_dir/.setup-complete" ]] && return 0
+    [[ -x "$home_dir/venv/bin/python" ]] || return 1
+    if [[ $cpu == 1 ]]; then
+        "$home_dir/venv/bin/python" -c 'import faster_whisper' 2>/dev/null
+    else
+        "$home_dir/venv/bin/python" -c 'import faster_whisper, nvidia.cublas.lib, nvidia.cudnn.lib' 2>/dev/null
     fi
-    echo "$free_gb GB free, Ozen needs about $needed_gb GB."
-else
+}
+
+needed_gb=$(( venv_gb + models_gb ))
+step "2 of 5" "checking free disk space"
+if install_complete; then
     echo "Ozen is already installed here; only updating it."
+else
+    home_free_kb="$(df_field "$home_dir" 4)"
+    cache_free_kb="$(df_field "$cache_dir" 4)"
+    if [[ "$(df_field "$home_dir" 6)" == "$(df_field "$cache_dir" 6)" ]]; then
+        if (( home_free_kb < needed_gb * 1048576 )); then
+            refuse "Ozen needs about $needed_gb GB of free space for $home_dir, and there is $(awk -v k="$home_free_kb" 'BEGIN { printf "%.1f", k / 1048576 }') GB." \
+                "Free some space (remove files you don't need) and run this setup again."
+        fi
+    else
+        if (( home_free_kb < venv_gb * 1048576 )); then
+            refuse "Ozen needs about $venv_gb GB of free space for $home_dir, and there is $(awk -v k="$home_free_kb" 'BEGIN { printf "%.1f", k / 1048576 }') GB." \
+                "Free some space (remove files you don't need) and run this setup again."
+        fi
+        if (( cache_free_kb < models_gb * 1048576 )); then
+            refuse "Ozen needs about $models_gb GB of free space for its speech models in $cache_dir, and there is $(awk -v k="$cache_free_kb" 'BEGIN { printf "%.1f", k / 1048576 }') GB." \
+                "Free some space on that disk (or set HF_HOME to a disk with room) and run this setup again."
+        fi
+    fi
+    echo "Enough free space for the $needed_gb GB Ozen needs."
 fi
 
 install_failed() {
@@ -99,11 +141,12 @@ else
     python3 -m venv "$home_dir/venv" || install_failed
     {
         "$home_dir/venv/bin/pip" install --quiet --upgrade pip &&
-        "$home_dir/venv/bin/pip" install --quiet -r "$here/requirements.txt" &&
+        "$home_dir/venv/bin/pip" install --progress-bar off -r "$here/requirements.txt" &&
         if [[ $cpu == 0 ]]; then
-            "$home_dir/venv/bin/pip" install --quiet nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
+            "$home_dir/venv/bin/pip" install --progress-bar off nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
         fi
     } || install_failed
+    touch "$home_dir/.setup-complete"
     token_python="$home_dir/venv/bin/python"
 fi
 cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$home_dir/"
@@ -179,9 +222,9 @@ if [[ $service == 1 ]]; then
 else
     echo "Start it:      $home_dir/run.sh   (or run this setup again with --service to start it at boot)"
 fi
-echo "Pairing code:  $(cat "$code_file")"
-echo "(the phone needs this code: Settings, Transcription engine, Home computer)"
-echo "Setup log:     $log"
+echo "Setup log:     $log (send it if anything went wrong)"
+echo "Pairing code:  $(cat "$code_file")" >&3
+echo "(the phone needs this code: Settings, Transcription engine, Home computer)" >&3
 if [[ $dry == 0 ]]; then
-    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open || true
+    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 || true
 fi

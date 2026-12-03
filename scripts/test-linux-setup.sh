@@ -23,7 +23,10 @@ STUB
     cat > "$dir/df" <<STUB
 #!/usr/bin/env bash
 echo "Filesystem 1024-blocks Used Available Capacity Mounted"
-echo "/dev/x 99999999 1 $((free_gb * 1048576)) 1% /"
+case "\${*: -1}" in
+    */hf*) echo "/dev/y 99999999 1 \$((\${STUB_CACHE_FREE_GB:-$free_gb} * 1048576)) 1% /hfdisk" ;;
+    *) echo "/dev/x 99999999 1 $((free_gb * 1048576)) 1% /" ;;
+esac
 STUB
     chmod +x "$dir/df"
 }
@@ -33,9 +36,12 @@ run_case() {
     local name="$1" want="$2" text="$3" mib="$4" cap="$5" free="$6"; shift 6
     local d="$work/$name"
     make_stubs "$d/bin" "$mib" "$cap" "$free"
-    local out status=0
+    local out status=0 hf="$d/hf"
+    [[ -n "${SAME_DISK:-}" ]] && hf="$d/cachedir"
+    mkdir -p "$hf"
+    [[ -n "${PREP:-}" ]] && eval "$PREP"
     out="$(env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG_HOME="$d/cfg" \
-        OZEN_SETUP_DRY_RUN=1 bash "${SETUP:-$root/server/setup.sh}" "$@" 2>&1)" || status=$?
+        HF_HOME="$hf" STUB_CACHE_FREE_GB="${CACHE_FREE_GB:-}" OZEN_SETUP_DRY_RUN=1 bash "${SETUP:-$root/server/setup.sh}" "$@" 2>&1)" || status=$?
     echo "$out" > "$d.out"
     if [[ $status != "$want" ]] || ! grep -qF -- "$text" <<<"$out"; then
         echo "FAIL $name: exit $status (want $want), wanted text: $text"
@@ -50,15 +56,23 @@ mkdir -p "$work/good/home"
 run_case good 0 "Found NVIDIA Test Card with 11.0 GB" 11264 7.5 100
 grep -q 'Step 5 of 5' "$work/good.out" || { echo "FAIL good: no step messages"; fails=$((fails + 1)); }
 [[ -s "$work/good/ozen/setup.log" ]] || { echo "FAIL good: no setup log"; fails=$((fails + 1)); }
+[[ "$(stat -c %a "$work/good/ozen/setup.log")" == 600 ]] || { echo "FAIL good: setup.log is not mode 600"; fails=$((fails + 1)); }
+good_code="$(cat "$work/good/ozen/pairing-code")"
+grep -qF "$good_code" "$work/good.out" || { echo "FAIL good: terminal did not show the pairing code"; fails=$((fails + 1)); }
+! grep -qF "$good_code" "$work/good/ozen/setup.log" || { echo "FAIL good: pairing code is in setup.log"; fails=$((fails + 1)); }
 [[ -x "$work/good/ozen/run.sh" ]] || { echo "FAIL good: no run.sh"; fails=$((fails + 1)); }
 [[ ! -e "$work/good/cfg/systemd/user/ozen-server.service" ]] || { echo "FAIL good: unit written without --service"; fails=$((fails + 1)); }
 run_case small 1 "too small for Ozen" 4096 7.5 100
 run_case old 1 "too old for Ozen" 11264 6.1 100
 run_case nocard 1 "--cpu" none 0 100
-run_case lowdisk 1 "needs about 12 GB of free space" 11264 7.5 3
-run_case lowdisk-small-card 1 "needs about 7 GB of free space" 6144 7.5 3
+run_case lowdisk 1 "needs about 5 GB of free space for" 11264 7.5 3
+CACHE_FREE_GB=3 run_case lowcache 1 "speech models in" 11264 7.5 100
+SAME_DISK=1 run_case lowdisk-same-disk 1 "needs about 12 GB of free space" 11264 7.5 10
+SAME_DISK=1 run_case lowdisk-same-disk-small-card 1 "needs about 7 GB of free space" 6144 7.5 6
+PREP='mkdir -p "$d/ozen/venv"' run_case leftover-venv 1 "needs about 5 GB of free space for" 11264 7.5 3
+PREP='mkdir -p "$d/ozen/venv"; touch "$d/ozen/.setup-complete"' run_case complete-venv 0 "already installed here" 11264 7.5 1
 run_case cpu 0 "graphics card is not checked" none 0 100 --cpu
-run_case cpu-lowdisk 1 "needs about 5 GB of free space" none 0 2 --cpu
+run_case cpu-lowdisk 1 "needs about 2 GB of free space for" none 0 1 --cpu
 run_case badflag 2 "Unknown option" 11264 7.5 100 --nope
 
 # --service: unit written, pairing code kept on a re-run, files updated.
