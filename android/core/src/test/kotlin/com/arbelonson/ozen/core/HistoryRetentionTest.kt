@@ -107,6 +107,28 @@ class HistoryRetentionTest {
     }
 
     @Test
+    fun `a later save without a title keeps the file-name title as automatic, from memory and from disk`() {
+        val directory = File(System.getProperty("java.io.tmpdir"), "ozen-retention-${UUID.randomUUID()}")
+        try {
+            val store = TranscriptHistoryStore(directory)
+            val fromMemory = conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, title = "IMG_1", titleIsAutomatic = true)
+            val fromDisk = conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, title = "IMG_2", titleIsAutomatic = true)
+            store.save(fromMemory)
+            TranscriptHistoryStore(directory).save(fromDisk)
+            store.save(conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, id = fromMemory.id))
+            store.save(conversation(startedDaysAgo = 40.0, endedDaysAgo = 40.0, id = fromDisk.id))
+
+            for (id in listOf(fromMemory.id, fromDisk.id)) {
+                assertEquals(true, store.load(id)?.titleIsAutomatic)
+                assertFalse(store.listSummaries().first { it.id == id }.isKeptByChoice)
+            }
+            assertEquals(2, store.deleteConversations(inactiveBefore = NOW - 30 * DAY))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `the automatic-title mark is written only when set, so a record without it reads as named and older builds ignore it`() {
         val automatic = conversation(startedDaysAgo = 1.0, endedDaysAgo = 1.0, title = "IMG_1", titleIsAutomatic = true)
         val named = conversation(startedDaysAgo = 1.0, endedDaysAgo = 1.0, title = "שם")

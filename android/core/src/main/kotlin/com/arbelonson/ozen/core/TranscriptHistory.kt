@@ -771,7 +771,7 @@ class TranscriptHistoryStore(
         var toSave = record
         val remembered = remembered(record.id, file)
         if (remembered != null) {
-            if (toSave.title == null) toSave = toSave.copy(title = remembered.title)
+            if (toSave.title == null) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
             val engine = remembered.engine
             if (engine != null) {
                 toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode, utcOffsetSeconds = remembered.utcOffsetSeconds, timeZoneId = remembered.timeZoneId)
@@ -783,8 +783,13 @@ class TranscriptHistoryStore(
                     // A save that skipped the caches leaves the summary older than
                     // the conversation, so the next save can't trust it: the name
                     // is then read from the conversation file itself.
-                    val title = cachedSummary(file)?.title ?: lenientHistory { savedTitle(data) }
-                    toSave = toSave.copy(title = title)
+                    val cached = cachedSummary(file)
+                    if (cached != null) {
+                        toSave = toSave.copy(title = cached.title, titleIsAutomatic = cached.titleIsAutomatic)
+                    } else {
+                        val saved = lenientHistory { savedTitle(data) }
+                        toSave = toSave.copy(title = saved?.first, titleIsAutomatic = saved?.second ?: false)
+                    }
                 }
                 // What wrote a conversation is what its first save said, within
                 // seconds of its first lines. Later saves (the stop after an engine
@@ -894,6 +899,7 @@ class TranscriptHistoryStore(
 
     private class Remembered(
         val title: String?,
+        val titleIsAutomatic: Boolean,
         val engine: TranscriptionEngineKind?,
         val modelVariant: String?,
         val inputName: String?,
@@ -922,7 +928,7 @@ class TranscriptHistoryStore(
     private fun remember(saved: TranscriptSessionRecord, file: File) = synchronized(memory) {
         val modifiedAt = file.lastModified()
         if (modifiedAt == 0L) return@synchronized
-        memory[saved.id] = Remembered(saved.title, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, saved.utcOffsetSeconds, saved.timeZoneId, modifiedAt, file.length(), shared.version(saved.id))
+        memory[saved.id] = Remembered(saved.title, saved.titleIsAutomatic, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, saved.utcOffsetSeconds, saved.timeZoneId, modifiedAt, file.length(), shared.version(saved.id))
     }
 
     private fun forget(id: UUID) = synchronized(memory) {
@@ -941,8 +947,11 @@ class TranscriptHistoryStore(
 
     private class SavedSource(val engine: TranscriptionEngineKind?, val modelVariant: String?, val inputName: String?, val languageCode: String?, val utcOffsetSeconds: Int?, val timeZoneId: String?)
 
-    private fun savedTitle(data: ByteArray): String? =
-        parseHistoryBytes(data).asHistoryObject().optional("title")?.asHistoryString()
+    private fun savedTitle(data: ByteArray): Pair<String?, Boolean> {
+        val container = parseHistoryBytes(data).asHistoryObject()
+        val automatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false
+        return container.optional("title")?.asHistoryString() to automatic
+    }
 
     private fun savedSource(data: ByteArray): SavedSource {
         val container = parseHistoryBytes(data).asHistoryObject()

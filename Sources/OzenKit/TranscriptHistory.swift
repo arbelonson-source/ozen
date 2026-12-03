@@ -741,7 +741,10 @@ public struct TranscriptHistoryStore: Sendable {
     private func keepingSavedDetails(of record: TranscriptSessionRecord, at url: URL) throws -> TranscriptSessionRecord {
         var record = record
         if let remembered = memory.remembered(url) {
-            if record.title == nil { record.title = remembered.title }
+            if record.title == nil {
+                record.title = remembered.title
+                record.titleIsAutomatic = remembered.titleIsAutomatic
+            }
             record.engine = remembered.engine
             record.modelVariant = remembered.modelVariant
             record.inputName = remembered.inputName
@@ -753,8 +756,13 @@ public struct TranscriptHistoryStore: Sendable {
                 // A save that skipped the caches leaves the summary older than
                 // the conversation, so the next save can't trust it: the name
                 // is then read from the conversation file itself.
-                record.title = cachedSummary(forRecordFile: url)?.title
-                    ?? (try? JSONDecoder().decode(SavedTitle.self, from: data))?.title
+                if let summary = cachedSummary(forRecordFile: url) {
+                    record.title = summary.title
+                    record.titleIsAutomatic = summary.titleIsAutomatic
+                } else if let saved = try? JSONDecoder().decode(SavedTitle.self, from: data) {
+                    record.title = saved.title
+                    record.titleIsAutomatic = saved.titleIsAutomatic ?? false
+                }
             }
             // What wrote a conversation is what its first save said, within
             // seconds of its first lines. Later saves (the stop after an engine
@@ -790,6 +798,7 @@ public struct TranscriptHistoryStore: Sendable {
 
     private struct SavedTitle: Decodable {
         let title: String?
+        let titleIsAutomatic: Bool?
     }
 
     private struct SavedSource: Decodable {

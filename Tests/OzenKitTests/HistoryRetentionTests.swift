@@ -93,6 +93,24 @@ struct HistoryRetentionTests {
         #expect(Set(store.listSummaries().map(\.id)) == [renamed.id, named.id])
     }
 
+    @Test("a later save without a title keeps the file-name title as automatic, from memory and from disk")
+    func titlelessSaveKeepsTheMark() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fromMemory = conversation(startedDaysAgo: 40, endedDaysAgo: 40, title: "IMG_1", titleIsAutomatic: true)
+        let fromDisk = conversation(startedDaysAgo: 40, endedDaysAgo: 40, title: "IMG_2", titleIsAutomatic: true)
+        try store.save(fromMemory)
+        try TranscriptHistoryStore(directoryURL: dir).save(fromDisk)
+        try store.save(conversation(startedDaysAgo: 40, endedDaysAgo: 40, id: fromMemory.id))
+        try store.save(conversation(startedDaysAgo: 40, endedDaysAgo: 40, id: fromDisk.id))
+
+        for id in [fromMemory.id, fromDisk.id] {
+            #expect(store.load(id: id)?.titleIsAutomatic == true)
+            #expect(store.listSummaries().first { $0.id == id }?.isKeptByChoice == false)
+        }
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day) == 2)
+    }
+
     @Test("a record saved before the automatic-title mark existed reads as named, and an unreadable mark reads as none")
     func recordWithoutTheMarkReadsAsNamed() throws {
         let (store, dir) = makeStore()
