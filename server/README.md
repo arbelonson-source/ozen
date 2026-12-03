@@ -68,20 +68,25 @@ the first time) keeps starting it that way without asking again. The log is
 
 ### Removing it
 
-In PowerShell as administrator:
+In PowerShell as administrator, from the folder with the setup files:
 
 ```
-Unregister-ScheduledTask -TaskName 'Ozen server' -Confirm:$false
-Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -like '*C:\ozen\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Remove-NetFirewallRule -DisplayName 'Ozen server'
-Remove-NetFirewallRule -DisplayName 'Ozen server (encrypted)'
-Remove-Item -Recurse -Force C:\ozen
+.\setup-windows.ps1 -Uninstall
 ```
 
-Then delete "Ozen - pair a phone" from the Start menu, and uninstall
-Tailscale from Settings → Apps if it was only there for Ozen. On the phone,
-Settings → Home computer → delete the code; captions go back to the phone's
-own model.
+It lists what it will remove and asks first (add `-Yes` to skip the question).
+It stops and removes the startup task, removes the two firewall rules (`Ozen
+server` and `Ozen server (encrypted)`), the Start menu shortcut "Ozen - pair a
+phone" and the install folder (`C:\ozen`, or the folder you gave with `-Dir`).
+It refuses any folder that is not an Ozen install, and touches nothing else.
+Running it again is safe: it says there is nothing left to remove.
+
+The speech models (in `C:\ozen\hf`, usually several GB) are kept, and the
+message says how much space they take. Add `-RemoveModels` to remove them too.
+Tailscale is left installed, because other programs may use it: to remove it,
+run `tailscale funnel reset`, then uninstall Tailscale in Settings, Apps. On the
+phone, Settings → Home computer → delete the code; captions go back to the
+phone's own model.
 
 ## Running it on Linux
 
@@ -186,6 +191,24 @@ sudo loginctl enable-linger "$USER"
 
 The last line starts it at boot, before anyone signs in. Its log:
 `journalctl --user -u ozen-server`.
+
+### Removing it on Linux
+
+```
+bash setup.sh --uninstall
+```
+
+It lists what it will remove and asks first (add `--yes` to skip the question):
+the systemd user service (stopped, disabled, its file deleted) and the install
+folder (`~/ozen-server`, or the one in `OZEN_HOME`). It refuses a folder that
+is not an Ozen install, such as your home folder, and touches nothing else.
+Running it again is safe.
+
+The speech models in the Hugging Face cache (`~/.cache/huggingface/hub`) are
+kept, because other programs may use them; the message says how many GB they
+take. Add `--remove-models` to delete the ones Ozen downloaded. The start-at-boot
+setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
+added yourself are also left alone.
 
 ## Pairing the phone
 

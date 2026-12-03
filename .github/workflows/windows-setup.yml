@@ -149,6 +149,81 @@ jobs:
 
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
           exit 0
+      - name: Uninstall removes what setup created, and only that
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OZEN_SETUP_DRY_RUN = '1'
+          $env:OZEN_SETUP_LOG = Join-Path $env:RUNNER_TEMP 'uninstall.log'
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $script = (Resolve-Path server\setup-windows.ps1).Path
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
+          $failures = @()
+
+          function Run([string]$label, [string[]]$arguments) {
+              $ErrorActionPreference = 'Continue'
+              Write-Host "=== $label"
+              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet @arguments 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              Write-Host $out
+              [pscustomobject]@{ Code = $code; Out = $out }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+          function RuleCount { (@('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue } | Measure-Object).Count }
+
+          $dir = 'C:\ozen-ci-un'
+          $r = Run 'setup before uninstall' @('-Dir', $dir)
+          Expect ($r.Code -eq 0) 'setup exits 0'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'setup made the folder, two firewall rules and the shortcut'
+
+          $r = Run 'uninstall without -Yes (nobody to answer)' @('-Dir', $dir, '-Uninstall')
+          Expect ($r.Code -eq 0) 'no answer: exits 0'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'no answer: nothing was removed'
+
+          New-Item -ItemType Directory (Join-Path $dir 'hf\hub\models--ivrit-ai--x') | Out-Null
+          Set-Content (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob') 'model'
+          $r = Run 'uninstall -Yes keeps the models' @('-Dir', $dir, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'uninstall: exits 0'
+          Expect ($r.Out -match 'Removed:') 'uninstall: says what was removed'
+          Expect ($r.Out -match 'Left alone:') 'uninstall: says what was left alone'
+          Expect ($r.Out -match '-RemoveModels') 'uninstall: says how to remove the models'
+          Expect ((RuleCount) -eq 0) 'uninstall: both firewall rules are gone'
+          Expect (-not (Test-Path $shortcut)) 'uninstall: the pairing shortcut is gone'
+          Expect (-not (Test-Path (Join-Path $dir 'run.cmd')) -and -not (Test-Path (Join-Path $dir 'venv')) -and -not (Test-Path (Join-Path $dir 'pairing-code'))) 'uninstall: the install files are gone'
+          Expect (Test-Path (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob')) 'uninstall: the models are kept'
+
+          $r = Run 'uninstall again' @('-Dir', $dir, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'second run: exits 0'
+          Expect (Test-Path (Join-Path $dir 'hf')) 'second run: the models are still kept'
+
+          $r = Run 'uninstall -RemoveModels' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
+          Expect ($r.Code -eq 0) 'remove models: exits 0'
+          Expect (-not (Test-Path $dir)) 'remove models: the folder is gone'
+          $r = Run 'uninstall once more' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
+          Expect ($r.Code -eq 0) 'third run: exits 0'
+          Expect ($r.Out -match 'nothing to remove') 'third run: says there is nothing to remove'
+
+          $r = Run 'setup, then uninstall with no models' @('-Dir', $dir)
+          Expect ($r.Code -eq 0) 'setup again: exits 0'
+          $r = Run 'uninstall' @('-Dir', $dir, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'plain uninstall: exits 0'
+          Expect (-not (Test-Path $dir) -and (RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'plain uninstall: folder, rules and shortcut are gone'
+
+          $stranger = 'C:\ozen-ci-stranger'
+          New-Item -ItemType Directory $stranger | Out-Null
+          Set-Content (Join-Path $stranger 'notes.txt') 'precious'
+          foreach ($bad in 'C:\', 'C:\Windows', 'C:\Users', $env:USERPROFILE, $env:RUNNER_TEMP, $stranger) {
+              $r = Run "refuse $bad" @('-Dir', $bad, '-Uninstall', '-Yes', '-RemoveModels')
+              Expect ($r.Code -eq 1) "refused: $bad exits 1"
+              Expect ($r.Out -match 'Refusing to remove') "refused: $bad says so"
+          }
+          Expect ((Test-Path (Join-Path $stranger 'notes.txt')) -and (Test-Path 'C:\Windows\System32') -and (Test-Path $env:USERPROFILE)) 'refused: nothing outside the install folder was touched'
+
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+          exit 0
       - name: The launcher file stays a plain batch file
         shell: powershell
         run: |

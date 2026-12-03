@@ -109,6 +109,61 @@ grep -qF "Pairing code:  $code1" "$work/rerun.out" || { echo "FAIL rerun: printe
 [[ "$(cat "$d/ozen/pairing-code")" == "$code1" ]] || { echo "FAIL rerun: pairing code changed"; fails=$((fails + 1)); }
 cmp -s "$root/server/ozen_server.py" "$d/ozen/ozen_server.py" || { echo "FAIL rerun: server file not updated"; fails=$((fails + 1)); }
 
+check() { # check NAME CONDITION-COMMAND...
+    local name="$1"; shift
+    "$@" || { echo "FAIL $name"; fails=$((fails + 1)); return 0; }
+    echo "ok   $name"
+}
+uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
+    local d="$1"; shift
+    env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
+        HF_HOME="$d/hf" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
+}
+out_has() { grep -qF -- "$1" "$work/uninst.out"; }
+
+run_case un-setup 0 "ozen-server.service" 11264 7.5 100 --service
+d="$work/un-setup"
+mkdir -p "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2" "$d/hf/hub/models--someone--else-model" "$d/cfg/systemd/user"
+head -c 2000000 /dev/zero > "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+echo keep > "$d/hf/hub/models--someone--else-model/blob"
+printf '[Unit]\nDescription=Somebody else\n' > "$d/cfg/systemd/user/other.service"
+uninst "$d" --uninstall; st=$?
+check un-needs-yes-without-keyboard test "$st" = 1
+check un-needs-yes-keeps-folder test -d "$d/ozen"
+check un-needs-yes-says-so out_has "Run again with --yes"
+uninst "$d" --uninstall --yes; st=$?
+check un-exits-0 test "$st" = 0
+check un-folder-gone test ! -e "$d/ozen"
+check un-unit-gone test ! -e "$d/cfg/systemd/user/ozen-server.service"
+check un-other-unit-kept test -f "$d/cfg/systemd/user/other.service"
+check un-says-removed out_has "Removed:"
+check un-says-left-alone out_has "Left alone:"
+check un-models-kept test -d "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+check un-models-hint out_has "--remove-models"
+uninst "$d" --uninstall --yes; st=$?
+check un-second-run-exits-0 test "$st" = 0
+check un-second-run-says-nothing out_has "nothing to remove"
+uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-models-flag-exits-0 test "$st" = 0
+check un-models-removed test ! -e "$d/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
+check un-other-model-kept test -f "$d/hf/hub/models--someone--else-model/blob"
+uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-models-second-run-exits-0 test "$st" = 0
+
+mkdir -p "$work/un-bad/home" "$work/un-bad/stranger"
+echo precious > "$work/un-bad/stranger/notes.txt"
+for bad in "$work/un-bad/home" "/" "$work/un-bad" "$work/un-bad/stranger"; do
+    UN_HOME="$bad" uninst "$work/un-bad" --uninstall --yes; st=$?
+    check "un-refuses-$bad" test "$st" = 1
+    check "un-refuses-$bad-says-so" out_has "Refusing to remove"
+done
+check un-refused-home-intact test -d "$work/un-bad/home"
+check un-refused-stranger-intact test -f "$work/un-bad/stranger/notes.txt"
+uninst "$work/un-bad" --yes; st=$?
+check un-yes-alone-refused test "$st" = 2
+uninst "$work/un-bad" --uninstall --cpu; st=$?
+check un-with-cpu-refused test "$st" = 2
+
 rm -rf "$work"
 if (( fails > 0 )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"

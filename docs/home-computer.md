@@ -293,15 +293,36 @@ On the phone, in the **Home computer** (ha-machshev ba-bayit) section, tap
 phone's own speech recognition until the QR code is scanned again. You can
 also pick another engine under **Transcription engine** (manoa timlul).
 
-On a Windows computer, the [server README](../server/README.md#removing-it)
-lists the commands that remove the startup task, the two firewall rules and the
-`C:\ozen` folder (run in PowerShell as administrator). Then delete "Ozen -
-pair a phone" from the Start menu, and uninstall Tailscale from Windows
-Settings, under Apps, if it was only there for Ozen.
+On a Windows computer, open PowerShell as administrator in the folder with
+the setup files and run:
 
-On Linux, stop and disable the service, delete its service file and the
-`~/ozen-server` folder (the server, its pairing code, its certificate and any
-reports a phone sent), then let systemd forget the service:
+```
+.\setup-windows.ps1 -Uninstall
+```
+
+It shows what it will remove and asks first. It stops and removes the
+startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and
+the `C:\ozen` folder, and nothing else; if you run it a second time it says
+there is nothing left. The speech models (several GB) stay unless you add
+`-RemoveModels`; the message says how much space they take. Tailscale also
+stays, because other programs may use it. Uninstall it from Windows Settings,
+under Apps, if it was only there for Ozen (run `tailscale funnel reset` first).
+
+On Linux, run this in the folder with the setup files:
+
+```
+bash setup.sh --uninstall
+```
+
+It shows what it will remove and asks first (`--yes` skips the question). It
+stops and removes the service, and deletes the `~/ozen-server` folder (the
+server, its pairing code, its certificate and any reports a phone sent). If you
+installed into another folder by setting `OZEN_HOME`, use the same setting
+when you uninstall. Add `--remove-models` to delete the speech models Ozen
+downloaded; without it they stay, and the message says how much space they take.
+
+To do the same steps by hand: stop and disable the service, delete its service
+file and the `~/ozen-server` folder, then let systemd forget the service:
 
 ```
 systemctl --user disable --now ozen-server
@@ -310,20 +331,15 @@ rm -r ~/ozen-server
 systemctl --user daemon-reload
 ```
 
-If you installed the server into another folder by setting `OZEN_HOME`,
-delete that folder instead of `~/ozen-server`.
-
 If nothing else on the computer needs to start at boot before anyone signs
-in, undo the last setup command too:
+in, undo the last setup command too (the uninstall leaves it alone):
 
 ```
 sudo loginctl disable-linger "$USER"
 ```
 
-The speech models stay in `~/.cache/huggingface/hub`, in folders whose names
-start with `models--`. Delete the ones Ozen used, if nothing else uses them:
-`models--ivrit-ai--...` for the Hebrew models, and the general Whisper Turbo
-if a phone was set to another language. If you added a firewall rule for the
-phone, remove it as well, for example
+The speech models live in `~/.cache/huggingface/hub`, in folders whose names
+start with `models--`. Delete the ones Ozen used only if nothing else uses
+them. If you added a firewall rule for the phone, remove it as well, for example
 `sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp` (and
 the same for port 8766).
