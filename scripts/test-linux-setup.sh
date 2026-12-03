@@ -66,7 +66,14 @@ prep_broken_python() {
     printf '#!/usr/bin/env bash\nexit 1\n' > "$1/ozen/venv/bin/python"
 }
 run_case good 0 "Found NVIDIA Test Card with 11.0 GB" 11264 7.5 100
-grep -q 'Step 5 of 5' "$work/good.out" || { echo "FAIL good: no step messages"; fails=$((fails + 1)); }
+grep -q 'Step 7 of 7' "$work/good.out" || { echo "FAIL good: no step messages"; fails=$((fails + 1)); }
+line_of() { grep -nF -- "$1" "$work/good.out" | head -n 1 | cut -d: -f1; }
+dl="$(line_of 'DRY RUN: the speech model is not downloaded')"
+wt="$(line_of 'DRY RUN: the server is not started and not waited for')"
+pc="$(line_of "Pairing code:  $(cat "$work/good/ozen/pairing-code")")"
+[[ -n "$dl" && -n "$wt" && -n "$pc" ]] || { echo "FAIL good: the model download, the server wait and the pairing code are not all shown"; fails=$((fails + 1)); }
+(( ${dl:-1} < ${wt:-0} && ${wt:-1} < ${pc:-0} )) || { echo "FAIL good: order is not model download, server wait, pairing code"; fails=$((fails + 1)); }
+grep -qF 'DRY RUN: the speech model' "$work/good/ozen/setup.log" || { echo "FAIL good: setup.log lacks the model step"; fails=$((fails + 1)); }
 [[ -s "$work/good/ozen/setup.log" ]] || { echo "FAIL good: no setup log"; fails=$((fails + 1)); }
 [[ "$(stat -c %a "$work/good/ozen/setup.log")" == 600 ]] || { echo "FAIL good: setup.log is not mode 600"; fails=$((fails + 1)); }
 good_code="$(cat "$work/good/ozen/pairing-code")"
