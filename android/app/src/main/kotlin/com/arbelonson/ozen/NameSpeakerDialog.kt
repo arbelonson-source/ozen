@@ -129,7 +129,7 @@ internal fun NameSpeakerDialog(
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
                     savedNames.forEach { saved ->
-                        val chosen = name.trim() == saved
+                        val chosen = SavedPersonMerge.isSamePerson(name, saved)
                         FilterChip(
                             selected = chosen,
                             onClick = { name = saved },
