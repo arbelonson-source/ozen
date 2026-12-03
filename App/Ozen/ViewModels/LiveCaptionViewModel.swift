@@ -1666,6 +1666,7 @@ public final class LiveCaptionViewModel {
         settings.usePairing(pairing)
         settings.engine = .homeServer
         persist()
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(status: backupModelStatus)
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1722,6 +1723,9 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    /// Set when a new pairing leaves the phone without its own model and
+    /// one could be downloaded now: the app asks once whether to fetch it.
+    public var backupOfferedAfterPairing = false
     /// The model that download is fetching: another can be picked in
     /// Models meanwhile, and the progress must stay on the right row.
     public private(set) var backupModelVariant: String?

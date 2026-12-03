@@ -56,6 +56,9 @@ object BackupModel {
         return status is BackupModelStatus.Missing || status == BackupModelStatus.Failed || status == BackupModelStatus.WaitingForWiFi
     }
 
+    fun shouldOfferAfterPairing(status: BackupModelStatus): Boolean =
+        status is BackupModelStatus.Missing || status == BackupModelStatus.Failed
+
     fun canStart(status: BackupModelStatus): Boolean =
         status is BackupModelStatus.Missing || status == BackupModelStatus.Failed
 }

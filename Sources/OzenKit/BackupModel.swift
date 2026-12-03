@@ -39,6 +39,13 @@ public enum BackupModel {
         }
     }
 
+    public static func shouldOfferAfterPairing(status: BackupModelStatus) -> Bool {
+        switch status {
+        case .missing, .failed: return true
+        default: return false
+        }
+    }
+
     /// `overCellular`: the person asked for this one download over cellular
     /// data, past a wait for Wi-Fi, without allowing every model download
     /// there.
