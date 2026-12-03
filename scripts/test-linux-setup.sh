@@ -132,7 +132,7 @@ check() { # check NAME CONDITION-COMMAND...
 uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
     local d="$1"; shift
     env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
-        HF_HOME="${UN_HF:-$d/hf}" STUB_SYSTEMCTL_FAIL="${STUB_SYSTEMCTL_FAIL:-0}" STUB_UNIT_STATE="${STUB_UNIT_STATE:-inactive}" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
+        HF_HOME="${UN_HF:-$d/hf}" HF_HUB_CACHE="${UN_HUB:-}" STUB_SYSTEMCTL_FAIL="${STUB_SYSTEMCTL_FAIL:-0}" STUB_UNIT_STATE="${STUB_UNIT_STATE:-inactive}" OZEN_SETUP_DRY_RUN=1 bash "$root/server/setup.sh" "$@" < /dev/null > "$work/uninst.out" 2>&1
 }
 out_has() { grep -qF -- "$1" "$work/uninst.out"; }
 
@@ -201,6 +201,19 @@ mkdir -p "$d/ozen/hf/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2"
 UN_HF="$d/ozen/hf" uninst "$d" --uninstall --yes --remove-models; st=$?
 check un-inside-first-remove-models-exits-0 test "$st" = 0
 check un-inside-first-remove-models-gone test ! -e "$d/ozen"
+
+run_case un-direct 0 "Set up in" 11264 7.5 100
+d="$work/un-direct"
+mkdir -p "$d/ozen/models--ivrit-ai--whisper-large-v3-turbo-ct2/snapshots"
+head -c 1000000 /dev/zero > "$d/ozen/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HUB="$d/ozen" uninst "$d" --uninstall --yes; st=$?
+check un-direct-exits-0 test "$st" = 0
+check un-direct-models-kept test -f "$d/ozen/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+check un-direct-install-files-gone test ! -e "$d/ozen/run.sh" -a ! -e "$d/ozen/pairing-code" -a ! -e "$d/ozen/venv"
+check un-direct-says-kept out_has "kept"
+UN_HUB="$d/ozen" uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-direct-remove-models-exits-0 test "$st" = 0
+check un-direct-remove-models-folder-gone test ! -e "$d/ozen"
 
 mkdir -p "$work/un-bad/home" "$work/un-bad/stranger"
 echo precious > "$work/un-bad/stranger/notes.txt"

@@ -11,6 +11,7 @@ on:
       - server/download_models.py
       - server/wait_ready.py
       - server/Ozen-Home-Setup.cmd
+      - .github/workflows/release.yml
       - .github/workflows/windows-setup.yml
   workflow_dispatch:
 
@@ -155,6 +156,18 @@ jobs:
           Expect (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'ozen-setup.log')) 'unwritable log: a fallback log was written'
           $env:OZEN_SETUP_LOG = $goodLog
 
+          $zipLine = (Select-String -Path .github\workflows\release.yml -Pattern 'zip -q \.\./ozen-home-server\.zip' | Select-Object -First 1).Line
+          $zipFiles = ($zipLine -replace '^.*ozen-home-server\.zip\s+', '' -replace '\)\s*$', '') -split '\s+' | Where-Object { $_ }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'unpacked-zip'
+          New-Item -ItemType Directory $unpacked | Out-Null
+          foreach ($f in $zipFiles) { Copy-Item (Join-Path 'server' $f) $unpacked }
+          $env:OZEN_SETUP_LOG = $goodLog
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $unpacked 'setup-windows.ps1') -Quiet -Dir 'C:\ozen-ci-zip' 2>&1 | Out-String
+          Write-Host $out
+          Expect ($LASTEXITCODE -eq 0) 'the files release.yml zips are enough: setup run from the unpacked folder exits 0'
+          Expect (Test-Path 'C:\ozen-ci-zip\wait_ready.py') 'unpacked zip: setup copied wait_ready.py'
+          Expect (Test-Path 'C:\ozen-ci-zip\download_models.py') 'unpacked zip: setup copied download_models.py'
+
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
           exit 0
       - name: Uninstall removes what setup created, and only that
@@ -207,6 +220,7 @@ jobs:
           $r = Run 'uninstall again' @('-Dir', $dir, '-Uninstall', '-Yes')
           Expect ($r.Code -eq 0) 'second run: exits 0'
           Expect (Test-Path (Join-Path $dir 'hf')) 'second run: the models are still kept'
+          Expect (Test-Path (Join-Path $dir '.ozen-install')) 'second run: the marker of the models-only folder is kept'
 
           $r = Run 'uninstall -RemoveModels' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
           Expect ($r.Code -eq 0) 'remove models: exits 0'
@@ -220,6 +234,13 @@ jobs:
           $r = Run 'uninstall' @('-Dir', $dir, '-Uninstall', '-Yes')
           Expect ($r.Code -eq 0) 'plain uninstall: exits 0'
           Expect (-not (Test-Path $dir) -and (RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'plain uninstall: folder, rules and shortcut are gone'
+
+          $bareHf = 'C:\ozen-ci-barehf'
+          New-Item -ItemType Directory (Join-Path $bareHf 'hf\hub\models--someone--else') | Out-Null
+          Set-Content (Join-Path $bareHf 'hf\hub\models--someone--else\blob') 'model'
+          $r = Run 'a folder with only an hf folder is not Ozen' @('-Dir', $bareHf, '-Uninstall', '-Yes', '-RemoveModels')
+          Expect ($r.Code -eq 1) 'bare hf: exits 1'
+          Expect (Test-Path (Join-Path $bareHf 'hf\hub\models--someone--else\blob')) 'bare hf: nothing was removed'
 
           $venvOnly = 'C:\ozen-ci-venv'
           New-Item -ItemType Directory (Join-Path $venvOnly 'venv\Scripts') | Out-Null

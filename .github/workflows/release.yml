@@ -189,7 +189,7 @@ jobs:
           # The home computer's setup: one file to double-click, which
           # fetches the server from this release's own zip, checked
           # against the zip's SHA-256 stamped into the published copy.
-          (cd server && zip -q ../ozen-home-server.zip ozen_server.py pairing.py lan_tls.py link_status.py try_server.py requirements.txt setup-windows.ps1)
+          (cd server && zip -q ../ozen-home-server.zip ozen_server.py pairing.py lan_tls.py link_status.py try_server.py download_models.py wait_ready.py requirements.txt setup-windows.ps1)
           bash scripts/stamp-home-setup.sh server/Ozen-Home-Setup.cmd "$TAG" ozen-home-server.zip Ozen-Home-Setup.cmd
           gh release create "$TAG" Ozen.ipa ozen-home-server.zip Ozen-Home-Setup.cmd Ozen.apk \
             --target "${{ github.sha }}" \

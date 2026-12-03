@@ -85,8 +85,8 @@ function Uninstall-Ozen {
     $folderExists = Test-Path -LiteralPath $full
     if ($folderExists) {
         $looksLikeOzen = @('run.cmd', 'ozen_server.py') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
-        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'hf' }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf'))
-        if ($onlyModelsLeft) { $looksLikeOzen = @('hf') }
+        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('hf', '.ozen-install') }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf')) -and (Test-Path -LiteralPath (Join-Path $full '.ozen-install'))
+        if ($onlyModelsLeft) { $looksLikeOzen = @('.ozen-install') }
         if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
             Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd or ozen_server.py in it). Nothing was removed."
             return 1
@@ -144,6 +144,7 @@ function Uninstall-Ozen {
     if ($folderExists) {
         if ($hasModels -and -not $RemoveModels) {
             Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -ne 'hf' } | Remove-Item -Recurse -Force
+            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value 'Ozen was installed here; only the speech models (hf) were kept. Remove this folder with -Uninstall -RemoveModels.'
         } else {
             Remove-Item -LiteralPath $full -Recurse -Force
         }

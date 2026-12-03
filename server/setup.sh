@@ -35,7 +35,8 @@ fi
 uninstall_ozen() {
     local target real_home unit hub answer name marker has_marker=0 child holder="" other=0 var line
     local models_kb=0 models_gb has_unit=0 has_target=0 state
-    local -a found_models=() removed=()
+    local -a found_models=() removed=() direct=() keep_paths=() find_keep=()
+    local models_where="" keep_path
     target="$(realpath -m -- "$home_dir")"
     real_home="$(realpath -m -- "$HOME")"
     if [[ "$target" == "/" || "$target" == "$real_home" || "$real_home" == "$target"/* ]]; then
@@ -50,16 +51,21 @@ uninstall_ozen() {
         has_target=1
         for child in "$target"/* "$target"/.[!.]*; do
             [[ -e "$child" ]] || continue
-            if [[ -z "$holder" && -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
+            if [[ -d "$child" && "${child##*/}" == models--* ]]; then
+                direct+=("$child")
+            elif [[ -z "$holder" && -d "$child" ]] && { compgen -G "$child/hub/models--*" >/dev/null || compgen -G "$child/models--*" >/dev/null; }; then
                 holder="$(basename "$child")"
             else
                 other=1
             fi
         done
+        [[ -n "$holder" ]] && keep_paths+=("$target/$holder")
+        keep_paths+=("${direct[@]}")
+        if [[ -n "$holder" ]]; then models_where="$target/$holder"; elif (( ${#direct[@]} > 0 )); then models_where="$target"; fi
         for marker in ozen_server.py run.sh pairing-code .setup-complete; do
             [[ -e "$target/$marker" ]] && has_marker=1
         done
-        if (( ! has_marker )) && { [[ -z "$holder" ]] || (( other )); }; then
+        if (( ! has_marker )) && { (( ${#keep_paths[@]} == 0 )) || (( other )); }; then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
         fi
@@ -82,17 +88,17 @@ uninstall_ozen() {
     fi
     models_gb="$(awk -v k="$models_kb" 'BEGIN { printf "%.1f", k / 1048576 }')"
     local holder_gb=0
-    if [[ -n "$holder" ]]; then
-        holder_gb="$(du -sk -- "$target/$holder" | awk '{ printf "%.1f", $1 / 1048576 }')"
+    if (( ${#keep_paths[@]} > 0 )); then
+        holder_gb="$(du -sk -- "${keep_paths[@]}" | awk '{ s += $1 } END { printf "%.1f", s / 1048576 }')"
     fi
     local models_left_alone=0 anything=0
     if (( ${#found_models[@]} > 0 && ! remove_models )); then models_left_alone=1; fi
-    if (( has_unit )) || { (( has_target )) && { [[ -z "$holder" ]] || (( other )) || (( remove_models )); }; }; then anything=1; fi
+    if (( has_unit )) || { (( has_target )) && { (( ${#keep_paths[@]} == 0 )) || (( other )) || (( remove_models )); }; }; then anything=1; fi
     if (( remove_models && ${#found_models[@]} > 0 )); then anything=1; fi
     if (( ! anything )); then
         echo "Ozen is not installed here ($target), so there is nothing to remove."
-        if [[ -n "$holder" ]]; then
-            echo "The speech models in $target/$holder were left alone ($holder_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
+        if (( ${#keep_paths[@]} > 0 )); then
+            echo "The speech models in $models_where were left alone ($holder_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
         fi
         if (( models_left_alone )); then
             echo "The speech models in $hub were left alone ($models_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
@@ -102,8 +108,8 @@ uninstall_ozen() {
     echo "This removes Ozen from this computer:"
     (( has_unit )) && echo "  - the background service (stopped, disabled, and $unit deleted)"
     if (( has_target )); then
-        if [[ -n "$holder" ]] && (( ! remove_models )); then
-            echo "  - the folder $target, except its speech models in $target/$holder ($holder_gb GB, kept)"
+        if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+            echo "  - the folder $target, except its speech models in $models_where ($holder_gb GB, kept)"
         else
             echo "  - the folder $target (the server, its pairing code and certificate, reports a phone sent)"
         fi
@@ -133,13 +139,14 @@ uninstall_ozen() {
         removed+=("the background service ($unit)")
     fi
     if (( has_target )); then
-        if [[ -n "$holder" ]] && (( ! remove_models )); then
-            find "$target" -mindepth 1 -maxdepth 1 ! -name "$holder" -exec rm -r -- {} +
-            removed+=("the folder $target, except its speech models ($target/$holder)")
+        if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+            for keep_path in "${keep_paths[@]}"; do find_keep+=(! -path "$keep_path"); done
+            find "$target" -mindepth 1 -maxdepth 1 "${find_keep[@]}" -exec rm -r -- {} +
+            removed+=("the folder $target, except its speech models ($models_where)")
         else
             rm -r -- "$target"
             removed+=("the folder $target")
-            if [[ -n "$holder" ]]; then removed+=("the speech models that were in it ($holder_gb GB freed)"); fi
+            if (( ${#keep_paths[@]} > 0 )); then removed+=("the speech models that were in it ($holder_gb GB freed)"); fi
         fi
     fi
     if (( remove_models && ${#found_models[@]} > 0 )); then
@@ -153,8 +160,8 @@ uninstall_ozen() {
     if (( models_left_alone )); then
         echo "  - the speech models in $hub ($models_gb GB), which other programs may use. Removing them frees $models_gb GB: run bash setup.sh --uninstall --remove-models"
     fi
-    if [[ -n "$holder" ]] && (( ! remove_models )); then
-        echo "  - the speech models in $target/$holder ($holder_gb GB). Removing them frees $holder_gb GB: run bash setup.sh --uninstall --remove-models"
+    if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+        echo "  - the speech models in $models_where ($holder_gb GB). Removing them frees $holder_gb GB: run bash setup.sh --uninstall --remove-models"
     fi
     echo "  - the start-at-boot setting for your account (to undo it, if nothing else needs it: sudo loginctl disable-linger \"\$USER\")"
     echo "  - any firewall rule you added yourself (this setup adds none)"
