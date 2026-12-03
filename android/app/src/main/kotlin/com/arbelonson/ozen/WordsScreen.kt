@@ -64,7 +64,7 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
     val add = {
         if (canAdd) {
             val added = draft
-            onChange { listOf(added) + it }
+            onChange { VocabularyHints.adding(added, it) }
             ScreenReader.saidAdded(context, draft.trim())
             draft = ""
         }

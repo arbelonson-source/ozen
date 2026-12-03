@@ -175,7 +175,7 @@ class CaptionSession(
     }
 
     private val lists = SettingsLists(settings)
-    private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) })
+    private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) }, { pipeline.setKeywordAlerts(it, reprime = false) })
     private val voiceScorer by lazy { SileroVoiceScorer.fromAssets(context) }
     private var interruptedBySystem = false
 
@@ -1657,7 +1657,8 @@ class CaptionSession(
     }
 
     fun addAlert(phrase: String) {
-        pipeline.setKeywordAlerts(lists.addAlert(phrase))
+        lists.addAlert(phrase)
+        wordsPush.alerts()
     }
 
     fun dismissNameAlertOffer() = settings.change { it.nameAlertOfferDismissed = true }
@@ -1681,11 +1682,13 @@ class CaptionSession(
 
     /** The words that buzz when said; a running engine listens for them from the next line. */
     fun setImportantWords(alerts: List<KeywordAlert>) {
-        pipeline.setKeywordAlerts(lists.setAlerts(alerts))
+        lists.setAlerts(alerts)
+        wordsPush.alerts()
     }
 
     fun changeImportantWords(edit: (List<KeywordAlert>) -> List<KeywordAlert>) {
-        pipeline.setKeywordAlerts(lists.changeAlerts(edit))
+        lists.changeAlerts(edit)
+        wordsPush.alerts()
     }
 
     /** Which sounds alert, and from how faint; a running pipeline judges the next sound by them. */

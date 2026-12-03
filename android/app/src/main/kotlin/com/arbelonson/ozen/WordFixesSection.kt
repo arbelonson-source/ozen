@@ -50,7 +50,7 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
         OutlinedTextField(heard, { heard = it }, label = { Text(tr("מה שנשמע", "Heard")) }, singleLine = true, modifier = Modifier.weight(1f))
         OutlinedTextField(written, { written = it }, label = { Text(tr("מה שייכתב", "Written")) }, singleLine = true, modifier = Modifier.weight(1f))
     }
-    TonalButton(tr("הוספת תיקון", "Add fix"), onClick = { val fix = WordFix(heard, written); onChange { WordFixes.adding(fix, it) }; heard = ""; written = "" }, enabled = canAdd)
+    TonalButton(tr("הוספת תיקון", "Add fix"), onClick = { val fix = WordFix(heard, written); onChange { WordFixes.addingIfRoom(fix, it) }; heard = ""; written = "" }, enabled = canAdd)
     WordFixes.refusalNote(WordFixes.refusal(WordFix(heard, written), fixes))?.let {
         Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }

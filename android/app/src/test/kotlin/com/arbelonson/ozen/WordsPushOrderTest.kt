@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,10 +30,11 @@ class WordsPushOrderTest {
     @Test
     fun `two word changes whose pushes finish in reverse order leave the newest list in the pipeline`() {
         val pushed = CopyOnWriteArrayList<List<String>>()
+        val arrivals = AtomicInteger()
         val firstStarted = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val push = WordsPush(scope, holder, setVocabulary = { terms ->
-            if (pushed.isEmpty()) {
+            if (arrivals.getAndIncrement() == 0) {
                 firstStarted.countDown()
                 releaseFirst.await(10, TimeUnit.SECONDS)
             }
@@ -53,10 +55,11 @@ class WordsPushOrderTest {
     @Test
     fun `two word fix changes whose pushes finish in reverse order leave the newest list in the pipeline`() {
         val pushed = CopyOnWriteArrayList<List<WordFix>>()
+        val arrivals = AtomicInteger()
         val firstStarted = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val push = WordsPush(scope, holder, setVocabulary = {}, setFixes = { fixes ->
-            if (pushed.isEmpty()) {
+            if (arrivals.getAndIncrement() == 0) {
                 firstStarted.countDown()
                 releaseFirst.await(10, TimeUnit.SECONDS)
             }
@@ -72,6 +75,31 @@ class WordsPushOrderTest {
         waitFor { pushed.size == 2 }
 
         assertEquals(listOf(WordFix("nome", "Noam"), WordFix("dona", "Dana")), pushed.last())
+    }
+
+    @Test
+    fun `an alert change that pushes the vocabulary while a word is added leaves the newest words in the pipeline`() {
+        val pushed = CopyOnWriteArrayList<List<String>>()
+        val arrivals = AtomicInteger()
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val push = WordsPush(scope, holder, setVocabulary = { terms ->
+            if (arrivals.getAndIncrement() == 0) {
+                firstStarted.countDown()
+                releaseFirst.await(10, TimeUnit.SECONDS)
+            }
+            pushed.add(terms)
+        }, setFixes = {})
+
+        holder.change { it.vocabulary = listOf("Dana") }
+        push.alerts()
+        assertTrue(firstStarted.await(10, TimeUnit.SECONDS))
+        holder.change { it.vocabulary = listOf("Noa", "Dana") }
+        push.words()
+        releaseFirst.countDown()
+        waitFor { pushed.size == 2 }
+
+        assertEquals(listOf("Noa", "Dana"), pushed.last())
     }
 
     private fun waitFor(done: () -> Boolean) {

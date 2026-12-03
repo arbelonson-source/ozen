@@ -558,6 +558,8 @@ object WordFixes {
     }
 
     /** Puts [fix] first; a fix whose written form is the word being corrected now writes the new form. */
+    fun addingIfRoom(fix: WordFix, to: List<WordFix>): List<WordFix> = if (canAdd(fix, to)) adding(fix, to) else to
+
     fun adding(fix: WordFix, to: List<WordFix>): List<WordFix> {
         val moved = keyOf(fix.heard)
         val carried = to.map { old -> if (keyOf(old.written) == moved) WordFix(old.heard, fix.written) else old }
