@@ -58,6 +58,8 @@ import com.arbelonson.ozen.core.OnDeviceWhisperEngine
 import com.arbelonson.ozen.core.ModelDownloadGate
 import com.arbelonson.ozen.core.ModelFitWatch
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.ProcessExit
+import com.arbelonson.ozen.core.ProcessExitReport
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneSound
@@ -393,6 +395,16 @@ class CaptionSession(
             val last = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
             if (last == null) "no exit reason recorded" else "last exit: ${exitReasonName(last.reason)}"
         }.getOrDefault("exit reason could not be read")
+    }
+
+    private fun recentExits(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return runCatching {
+            val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, ProcessExitReport.limit).map {
+                ProcessExit(exitReasonName(it.reason), importanceName(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
+            }
+            ProcessExitReport.lines(exits, utcOffsetAt(System.currentTimeMillis() / 1_000.0))
+        }.getOrDefault(emptyList())
     }
 
     internal fun checkLoadMarker() {
@@ -1547,6 +1559,7 @@ class CaptionSession(
             coveringForCloud = pipeline.isCoveringForCloud,
             lockScreenAllowed = ListeningService.shown(context),
             lockScreenShowing = ListeningService.showingOnLockScreen,
+            recentExits = recentExits(),
         )
     }
 
@@ -2230,6 +2243,14 @@ private class HeatListener(private var last: Int, var changed: ((Int) -> Unit)?)
         if (status != last) changed?.invoke(status)
         last = status
     }
+}
+
+private fun importanceName(importance: Int): String = when {
+    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "foreground"
+    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "visible"
+    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE -> "service"
+    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "cached"
+    else -> "gone"
 }
 
 private fun exitReasonName(reason: Int): String =
