@@ -1034,7 +1034,8 @@ public final class CaptionPipeline {
         }
         var inUse: Set<String> = []
         if !stopped {
-            guard phase == .listening, let key = currentEngineKey, !isPreparingEngine else { return }
+            guard phase == .listening || phase == .paused, !isPreparingEngine else { return }
+            guard let key = currentEngineKey ?? activeSettings.map({ engineCacheKey($0) }) else { return }
             inUse.insert(key)
             if waitingModelTask != nil || waitingModelReady, let covered = coveredSettings { inUse.insert(engineCacheKey(covered)) }
         }

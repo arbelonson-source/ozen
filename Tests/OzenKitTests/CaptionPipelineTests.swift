@@ -1576,6 +1576,38 @@ struct CaptionPipelineLifecycleTests {
         pipeline.stop()
     }
 
+    @Test("a memory warning while captions wait out the phone's own voice lets go of a spare engine but keeps the one they resume with")
+    func memoryWarningWhileHeldForSpeechLetsGoOfSpareEngine() async {
+        let built = BuiltEngines()
+        final class Made { var cloud: FakeEngine? }
+        let made = Made()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                built.add(engine)
+                if settings.engine == .cloud { made.cloud = engine }
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        #expect(await made.cloud?.askPhoneModelCheck() == true)
+        #expect(built.aliveCount == 2)
+        pipeline.pause()
+
+        pipeline.handleMemoryWarning(pausedForSpeech: true)
+
+        #expect(await eventually { built.aliveCount == 1 })
+        await pipeline.resume()
+        #expect(pipeline.phase == .listening)
+        #expect(built.count == 2)
+        pipeline.stop()
+    }
+
     @Test("a memory warning while paused lets go of the engine too; resuming builds it again rather than risk iOS ending the app")
     func memoryWarningWhilePausedReleasesEngine() async {
         let built = BuiltEngines()

@@ -50,10 +50,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
     ///
     /// So with the phone locked on iOS 27 the model runs on the processor:
     /// slower, but captions and alert words keep coming. Locking moves it
-    /// at once, as Neural Engine work may fail from then on; coming back
-    /// moves it only after the app has stayed on screen a while
-    /// (`InferencePlacementPlan.foregroundSettleSeconds`), since every move
-    /// loads the model again and a glance at the phone shouldn't cost two.
+    /// before the next pass (`settlePlacement`), as Neural Engine work may
+    /// fail from then on; coming back moves it only after the app has
+    /// stayed on screen a while (`InferencePlacementPlan.foregroundSettleSeconds`),
+    /// since every move loads the model again and a glance at the phone
+    /// shouldn't cost two.
     private var loadedPlacement: InferencePlacement = .neuralEngine
     private var placementPlan = InferencePlacementPlan(osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
     private var placementMoves = 0
