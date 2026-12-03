@@ -250,6 +250,24 @@ UN_HF="" uninst "$d" --uninstall --yes --remove-models; st=$?
 check un-nested-remove-models-exits-0 test "$st" = 0
 check un-nested-remove-models-folder-gone test ! -e "$d/ozen"
 
+run_case un-marker-fail 0 "Set up in" 11264 7.5 100
+d="$work/un-marker-fail"
+mkdir -p "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2" "$d/ozen/.ozen-install.new"
+echo model > "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+printf 'cache\n' > "$d/ozen/.ozen-install"
+UN_HF="$d/ozen/cache/nested" uninst "$d" --uninstall --yes; st=$?
+check un-marker-fail-exits-1 test "$st" = 1
+check un-marker-fail-keeps-install-files test -f "$d/ozen/run.sh" -a -f "$d/ozen/pairing-code"
+check un-marker-fail-keeps-old-marker test "$(cat "$d/ozen/.ozen-install")" = cache
+check un-marker-fail-says-so out_has "Nothing was removed"
+
+mkdir -p "$work/un-empty-marker/home/ozen/models--someone--else"
+echo model > "$work/un-empty-marker/home/ozen/models--someone--else/blob"
+: > "$work/un-empty-marker/home/ozen/.ozen-install"
+UN_HUB="$work/un-empty-marker/home/ozen" UN_HOME="$work/un-empty-marker/home/ozen" uninst "$work/un-empty-marker" --uninstall --yes --remove-models; st=$?
+check un-empty-marker-refused test "$st" = 1
+check un-empty-marker-kept test -f "$work/un-empty-marker/home/ozen/models--someone--else/blob"
+
 mkdir -p "$work/un-stranger/home/ozen/models--someone--else"
 echo model > "$work/un-stranger/home/ozen/models--someone--else/blob"
 UN_HUB="$work/un-stranger/home/ozen" UN_HOME="$work/un-stranger/home/ozen" uninst "$work/un-stranger" --uninstall --yes --remove-models; st=$?

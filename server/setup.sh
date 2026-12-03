@@ -141,9 +141,10 @@ uninstall_ozen() {
             (( keep_path )) || other=1
         done
         if (( ${#holders[@]} == 1 && ${#direct[@]} == 0 )); then models_where="${holders[0]}"; elif (( ${#keep_paths[@]} > 0 )); then models_where="$target"; fi
-        for marker in ozen_server.py run.sh pairing-code .setup-complete .ozen-install; do
+        for marker in ozen_server.py run.sh pairing-code .setup-complete; do
             [[ -e "$target/$marker" ]] && has_marker=1
         done
+        [[ -s "$target/.ozen-install" ]] && has_marker=1
         if (( ! has_marker )); then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
@@ -199,6 +200,14 @@ uninstall_ozen() {
             return 0
         fi
     fi
+    if (( has_target && ${#keep_paths[@]} > 0 && ! remove_models )); then
+        marker="$target/.ozen-install.new"
+        if ! { for ours in "${keep_paths[@]}"; do printf '%s\n' "${ours##*/}"; done > "$marker" && mv -f -- "$marker" "$target/.ozen-install"; }; then
+            rm -f -- "$marker" 2>/dev/null || true
+            echo "Could not save the list of kept speech models in $target. Nothing was removed; make sure the folder is writable and has free space, then run the uninstall again." >&2
+            return 1
+        fi
+    fi
     if (( has_target )) && ours_running "$target"; then
         if ! stop_ours "$target"; then
             echo "Could not stop the Ozen server that is running from $target. Nothing was removed; stop it (its launcher is process $(cat "$target/server.pid")) and run the uninstall again." >&2
@@ -230,7 +239,6 @@ uninstall_ozen() {
                 [[ "${child##*/}" == .ozen-install ]] && keep_path=1
                 (( keep_path )) || rm -r -- "$child"
             done
-            for ours in "${keep_paths[@]}"; do printf '%s\n' "${ours##*/}"; done > "$target/.ozen-install"
             removed+=("the folder $target, except its speech models ($models_where)")
         else
             rm -r -- "$target"
