@@ -26,9 +26,32 @@ public final class PathNetworkMonitor: NetworkMonitoring {
     }
 
     nonisolated private static func route(of path: NWPath) -> String {
-        let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
-        let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
-        return "\(interfaces)|\(gateways)"
+        let names = path.availableInterfaces.map(\.name)
+        return NetworkRoute.describe(
+            interfaces: names,
+            gateways: path.gateways.map { "\($0)" },
+            addresses: localAddresses(of: Set(names))
+        )
+    }
+
+    nonisolated private static func localAddresses(of names: Set<String>) -> [String] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
+        defer { freeifaddrs(list) }
+        var found: [String] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            let name = String(cString: entry.pointee.ifa_name)
+            guard names.contains(name), let address = entry.pointee.ifa_addr else { continue }
+            let family = Int32(address.pointee.sa_family)
+            guard family == AF_INET || family == AF_INET6 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let size = socklen_t(address.pointee.sa_len)
+            guard getnameinfo(address, size, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            found.append("\(name)=\(String(cString: host))")
+        }
+        return found
     }
 
     private func update(_ conditions: NetworkConditions, route: String) {

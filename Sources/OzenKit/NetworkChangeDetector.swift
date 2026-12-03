@@ -11,3 +11,9 @@ public struct NetworkChangeDetector: Sendable {
         return !same
     }
 }
+
+public enum NetworkRoute {
+    public static func describe(interfaces: [String], gateways: [String], addresses: [String]) -> String {
+        [interfaces, gateways, addresses].map { $0.sorted().joined(separator: ",") }.joined(separator: "|")
+    }
+}

@@ -34,3 +34,20 @@ struct NetworkChangeDetectorTests {
         #expect(reports([(.wifi, "en0|10.0.0.1"), (.offline, ""), (.wifi, "en0|10.0.0.1")]) == [true, true, true])
     }
 }
+
+@Suite("Network route")
+struct NetworkRouteTests {
+    @Test("the same interface and gateway with another local address is another route")
+    func otherAddress() {
+        let first = NetworkRoute.describe(interfaces: ["en0"], gateways: ["192.168.1.1"], addresses: ["192.168.1.20"])
+        let second = NetworkRoute.describe(interfaces: ["en0"], gateways: ["192.168.1.1"], addresses: ["192.168.1.77"])
+        #expect(first != second)
+    }
+
+    @Test("the order the system lists things in does not matter")
+    func order() {
+        let first = NetworkRoute.describe(interfaces: ["en0", "pdp_ip0"], gateways: ["b", "a"], addresses: ["y", "x"])
+        let second = NetworkRoute.describe(interfaces: ["pdp_ip0", "en0"], gateways: ["a", "b"], addresses: ["x", "y"])
+        #expect(first == second)
+    }
+}
