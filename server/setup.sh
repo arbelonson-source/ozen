@@ -29,7 +29,11 @@ chmod 600 "$log"
 # the terminal (descriptor 3) so the log can be sent to someone for help.
 exec 3>&1
 exec > >(tee -a "$log") 2>&1
-trap 'status=$?; [[ $status == 0 ]] || echo "Setting up stopped. Please send this file to whoever gave you Ozen: $log"' EXIT
+on_exit() {
+    local status=$?
+    [[ $status == 0 ]] || echo "Setting up stopped. Please send this file to whoever gave you Ozen: $log"
+}
+trap on_exit EXIT
 echo "== Ozen setup, $(date) =="
 
 step() { echo; echo "Step $1: $2"; }

@@ -39,7 +39,7 @@ run_case() {
     local out status=0 hf="$d/hf"
     [[ -n "${SAME_DISK:-}" ]] && hf="$d/cachedir"
     mkdir -p "$hf"
-    [[ -n "${PREP:-}" ]] && eval "$PREP"
+    [[ -n "${PREP:-}" ]] && "$PREP" "$d"
     out="$(env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG_HOME="$d/cfg" \
         HF_HOME="$hf" STUB_CACHE_FREE_GB="${CACHE_FREE_GB:-}" OZEN_SETUP_DRY_RUN=1 bash "${SETUP:-$root/server/setup.sh}" "$@" 2>&1)" || status=$?
     echo "$out" > "$d.out"
@@ -53,6 +53,8 @@ run_case() {
 }
 
 mkdir -p "$work/good/home"
+prep_leftover() { mkdir -p "$1/ozen/venv"; }
+prep_complete() { mkdir -p "$1/ozen/venv"; touch "$1/ozen/.setup-complete"; }
 run_case good 0 "Found NVIDIA Test Card with 11.0 GB" 11264 7.5 100
 grep -q 'Step 5 of 5' "$work/good.out" || { echo "FAIL good: no step messages"; fails=$((fails + 1)); }
 [[ -s "$work/good/ozen/setup.log" ]] || { echo "FAIL good: no setup log"; fails=$((fails + 1)); }
@@ -69,8 +71,8 @@ run_case lowdisk 1 "needs about 5 GB of free space for" 11264 7.5 3
 CACHE_FREE_GB=3 run_case lowcache 1 "speech models in" 11264 7.5 100
 SAME_DISK=1 run_case lowdisk-same-disk 1 "needs about 12 GB of free space" 11264 7.5 10
 SAME_DISK=1 run_case lowdisk-same-disk-small-card 1 "needs about 7 GB of free space" 6144 7.5 6
-PREP='mkdir -p "$d/ozen/venv"' run_case leftover-venv 1 "needs about 5 GB of free space for" 11264 7.5 3
-PREP='mkdir -p "$d/ozen/venv"; touch "$d/ozen/.setup-complete"' run_case complete-venv 0 "already installed here" 11264 7.5 1
+PREP=prep_leftover run_case leftover-venv 1 "needs about 5 GB of free space for" 11264 7.5 3
+PREP=prep_complete run_case complete-venv 0 "already installed here" 11264 7.5 1
 run_case cpu 0 "graphics card is not checked" none 0 100 --cpu
 run_case cpu-lowdisk 1 "needs about 2 GB of free space for" none 0 1 --cpu
 run_case badflag 2 "Unknown option" 11264 7.5 100 --nope
