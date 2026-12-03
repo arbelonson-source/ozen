@@ -12,12 +12,20 @@ if ! python3 -c 'import venv, ensurepip' 2>/dev/null; then
 fi
 
 mkdir -p "$home_dir"
+log_file="$home_dir/setup.log"
+exec 3>&1
+exec > >(tee -a "$log_file") 2>&1
+trap 'status=$?; [[ $status == 0 ]] || echo "Setting up stopped. Please send this file to whoever gave you Ozen: $log_file"' EXIT
+
+echo "Step 1 of 4: making the folder for Ozen's parts in $home_dir..."
 python3 -m venv "$home_dir/venv"
+echo "Step 2 of 4: downloading and installing the parts Ozen needs (this is the long step, 5-20 minutes)..."
 "$home_dir/venv/bin/pip" install --quiet --upgrade pip
-"$home_dir/venv/bin/pip" install --quiet -r "$here/requirements.txt"
+"$home_dir/venv/bin/pip" install --progress-bar off -r "$here/requirements.txt"
 if [[ $cpu == 0 ]]; then
-    "$home_dir/venv/bin/pip" install --quiet nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
+    "$home_dir/venv/bin/pip" install --progress-bar off nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
 fi
+echo "Step 3 of 4: copying the server and making the start script..."
 cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$home_dir/"
 
 code_file="$home_dir/pairing-code"
@@ -49,9 +57,11 @@ done
 EOF
 chmod 700 "$home_dir/run.sh"
 
+echo "Step 4 of 4: making the pairing page..."
 echo
 echo "Set up in $home_dir"
 echo "Start it:      $home_dir/run.sh"
-echo "Pairing code:  $(cat "$code_file")"
-echo "(the phone needs this code: Settings, Transcription engine, Home computer)"
-"$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open || true
+echo "Setup log:     $log_file (send it if anything went wrong)"
+echo "Pairing code:  $(cat "$code_file")" >&3
+echo "(the phone needs this code: Settings, Transcription engine, Home computer)" >&3
+"$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 || true

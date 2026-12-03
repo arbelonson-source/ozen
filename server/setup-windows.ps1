@@ -7,6 +7,37 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Everything printed here is also saved, so a person can send this file
+# when something goes wrong. The launcher writes to the same file.
+$setupLog = if ($env:OZEN_SETUP_LOG) { $env:OZEN_SETUP_LOG } else { Join-Path $env:USERPROFILE 'Ozen\setup.log' }
+try {
+    New-Item -Force -ItemType Directory (Split-Path -Parent $setupLog) | Out-Null
+    Start-Transcript -Path $setupLog -Append | Out-Null
+} catch { }
+trap {
+    Write-Host ''
+    Write-Host "Setting up stopped: $($_.Exception.Message)"
+    Write-Host "Where: $($_.InvocationInfo.PositionMessage)"
+    Write-Host "Please send this file to whoever gave you Ozen: $setupLog"
+    break
+}
+function Step([int]$n, [string]$text) {
+    Write-Host ''
+    Write-Host "Step $n of 6: $text"
+}
+# PowerShell's own progress bar makes big downloads many times slower.
+function Download([string]$url, [string]$file, [string]$what) {
+    $old = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try { Invoke-WebRequest -UseBasicParsing $url -OutFile $file } finally { $ProgressPreference = $old }
+    Write-Host ("Downloaded $what ({0:N0} MB)." -f ((Get-Item $file).Length / 1MB))
+}
+# Runs a program, shows its output and also saves it (errors included) in the log.
+function RunLogged([scriptblock]$command) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $command 2>&1 | ForEach-Object { "$_" } | Out-Host } finally { $ErrorActionPreference = $old }
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Windows.Forms
 
@@ -15,7 +46,9 @@ Add-Type -AssemblyName System.Windows.Forms
 $dialogOwner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
 
 function Tell([string]$text, [string]$icon = 'Information') {
+    if ($icon -eq 'Warning') { $text += "`n`nLog file, to send to whoever gave you Ozen: $setupLog" }
     if ($Quiet) { Write-Output $text; return }
+    Write-Host $text
     [System.Windows.Forms.MessageBox]::Show($dialogOwner, $text, 'Ozen', 'OK', $icon) | Out-Null
 }
 
@@ -24,6 +57,7 @@ function Ask([string]$text) {
     [System.Windows.Forms.MessageBox]::Show($dialogOwner, $text, 'Ozen', 'YesNo', 'Question') -eq 'Yes'
 }
 
+Step 1 'checking this computer (graphics card and free space)...'
 # The graphics card decides everything else: without an NVIDIA card the
 # server can't run at all, and with a small one the second, more accurate
 # model for finished lines doesn't fit next to the fast one (the two hold
@@ -94,9 +128,12 @@ New-Item -Force -ItemType Directory $Dir | Out-Null
 icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
 $python = Join-Path $Dir 'python\python.exe'
+Step 2 'getting Python (about 25 MB)...'
+if (Test-Path $python) { Write-Host 'Python is already here.' }
 if (-not (Test-Path $python)) {
     $installer = Join-Path $Dir 'python-installer.exe'
-    Invoke-WebRequest -UseBasicParsing 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $installer
+    Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' $installer 'Python'
+    Write-Host 'Installing Python...'
     $setup = Start-Process -Wait -PassThru $installer -ArgumentList '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'Shortcuts=0', "TargetDir=$Dir\python"
     Remove-Item $installer
     if ($setup.ExitCode -ne 0 -or -not (Test-Path $python)) { throw "installing Python failed (code $($setup.ExitCode))" }
@@ -104,9 +141,11 @@ if (-not (Test-Path $python)) {
 
 $venvPython = Join-Path $Dir 'venv\Scripts\python.exe'
 $ServerPort = 8765
-if (-not (Test-Path $venvPython)) { & $python -m venv (Join-Path $Dir 'venv') }
-& $venvPython -m pip install --quiet --upgrade pip
-& $venvPython -m pip install --quiet -r (Join-Path $here 'requirements.txt') nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*'
+Step 3 "downloading and installing the parts Ozen needs (about $(if ($accurate) { '5' } else { '2' }) GB, this is the long step, 5-20 minutes)..."
+Write-Host 'Each line below is one part being downloaded, with its size. It is not stuck while a line stays on screen.'
+if (-not (Test-Path $venvPython)) { RunLogged { & $python -m venv (Join-Path $Dir 'venv') } }
+RunLogged { & $venvPython -m pip install --quiet --upgrade pip }
+RunLogged { & $venvPython -m pip install --progress-bar off -r (Join-Path $here 'requirements.txt') nvidia-cublas-cu12 'nvidia-cudnn-cu12==9.*' }
 # A re-run after a setup closed halfway finds the venv already there and
 # skips the space check above, so a full disk shows up only here.
 if ($LASTEXITCODE -ne 0) {
@@ -115,6 +154,8 @@ if ($LASTEXITCODE -ne 0) {
         "Free some space or check the internet, then run this setup again. The phone keeps writing captions by itself.") 'Warning'
     exit 1
 }
+Write-Host 'The parts are installed.'
+Step 4 'setting up the server to start with Windows...'
 Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py') $Dir -Force
 
 $codeFile = Join-Path $Dir 'pairing-code'
@@ -209,6 +250,8 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
         "Windows wouldn't let it start before anyone signs in, so after a restart someone has to sign in (or turn on automatic sign-in) for the phone to get captions from it.") 'Warning'
 }
 
+Write-Host 'The server is running.'
+Step 5 'away-from-home address (optional)...'
 # Away from home the phone needs an address it can reach from anywhere.
 # Tailscale Funnel gives the computer one with a real certificate; only
 # the pairing code lets anyone use it. It needs a free Tailscale account,
@@ -270,8 +313,9 @@ if (-not $awayReady -and (Ask ("Should the phone also get captions from this com
 }
 if ($awayReady) { $pairArgs = @() }
 
+Step 6 'making the page that pairs the phone...'
 $pairingPage = Join-Path $Dir 'pairing.html'
-& $venvPython (Join-Path $Dir 'pairing.py') --code-file $codeFile --out $pairingPage --no-open @pairArgs
+& $venvPython (Join-Path $Dir 'pairing.py') --code-file $codeFile --out $pairingPage --no-open @pairArgs | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not make the pairing page' }
 
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
@@ -284,10 +328,14 @@ $link.Arguments = (@("`"$(Join-Path $Dir 'pairing.py')`"", '--code-file', "`"$co
 $link.WorkingDirectory = $Dir
 $link.Save()
 
-Write-Output ''
-Write-Output "Set up in $Dir. The server starts with Windows and restarts itself if it stops."
+Write-Host ''
+Write-Host "Done. Set up in $Dir. The server starts with Windows and restarts itself if it stops."
+Write-Host "Setup log (send this file if anything went wrong): $setupLog"
+# The log is closed before the pairing code is shown, so a log that is sent
+# to someone never contains it.
+try { Stop-Transcript | Out-Null } catch { }
 Write-Output "Pairing code: $(Get-Content $codeFile)"
-Write-Output ('Log: ' + (Join-Path $Dir 'server.log'))
+Write-Output ('Server log: ' + (Join-Path $Dir 'server.log'))
 if (-not $Quiet) {
     Tell ("Done. The first start downloads the speech model, so give it about 10 minutes before the first captions.`n`n" +
         "Now a page with a square code opens. On the iPhone, open the Camera, point it at the code, tap the Ozen link and confirm.`n`n" +
