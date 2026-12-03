@@ -187,7 +187,7 @@ class HomeServerReplayTest {
     fun `a final that comes long after its speech does not move the replay start forward`() = runTest {
         val rig = rig()
         rig.captions.start(homeSettings())
-        rig.audio.push(FloatArray(1_600))
+        rig.audio.push(FloatArray(1_600) { i -> if (i % 2 == 0) 0.2f else -0.2f })
         assertTrue(eventually { rig.captions.stats.audioSecondsReceived >= 0.05 })
         val id = UUID.randomUUID()
         rig.home.emit(line("hello", id, isFinal = false))
@@ -201,7 +201,7 @@ class HomeServerReplayTest {
 
         val heard = rig.phone.samplesSeen
         val live = heard.indexOfFirst { it == 0.5f }
-        assertEquals(128_000, heard.take(live).count { abs(it) == 0.2f })
+        assertEquals(129_600, heard.take(live).count { abs(it) == 0.2f })
     }
 
     @Test
@@ -218,5 +218,25 @@ class HomeServerReplayTest {
 
         assertTrue(rig.phone.samplesSeen.isEmpty())
         assertEquals(PipelinePhase.Idle, rig.captions.phase)
+    }
+
+    @Test
+    fun `a final that finishes a line whose split waits for words does not bring the replayed words back`() = runTest {
+        val rig = takenOverAfter("good morning")
+        val id = UUID.randomUUID()
+        suspend fun window(sign: Float) {
+            rig.audio.push(FloatArray(24_000) { i -> if (i % 2 == 0) sign * 0.2f else -sign * 0.2f })
+            delay(200)
+        }
+
+        rig.phone.emit(line("good morning how are", id, isFinal = false))
+        assertTrue(eventually { rig.captions.segments.size == 2 })
+        window(1f)
+        window(-1f)
+        window(-1f)
+        rig.phone.emit(line("good morning how are fine thanks", id))
+        assertTrue(eventually { rig.captions.segments.size == 3 })
+
+        assertEquals(listOf("good morning", "how are", "fine thanks"), rig.lines())
     }
 }

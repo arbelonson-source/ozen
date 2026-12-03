@@ -101,7 +101,11 @@ class FileTranscriptKeeper(
             marker.delete()
             return null
         }
-        val record = kept?.let { runCatching { store.load(it) }.getOrNull() }
+        val record = try {
+            kept?.let { store.loadThrowing(it) }
+        } catch (_: java.io.IOException) {
+            return null
+        }
         if (record == null || record.endedAt != null) {
             marker.delete()
             return null

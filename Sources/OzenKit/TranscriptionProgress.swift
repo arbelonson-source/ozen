@@ -3,6 +3,7 @@ import Foundation
 public enum TranscriptionProgress {
     private static let leastElapsedSeconds = 5.0
     private static let leastDoneSeconds = 3.0
+    private static let leastWorkPerAudioSecond = 0.1
 
     public static func fraction(doneSeconds: Double, totalSeconds: Double?) -> Double? {
         guard let totalSeconds, totalSeconds > 0, doneSeconds.isFinite else { return nil }
@@ -18,7 +19,8 @@ public enum TranscriptionProgress {
         guard let totalSeconds, totalSeconds > 0 else { return nil }
         if doneSeconds >= totalSeconds { return 0 }
         guard elapsedSeconds >= leastElapsedSeconds, doneSeconds >= leastDoneSeconds else { return nil }
-        return elapsedSeconds * (totalSeconds - doneSeconds) / doneSeconds
+        let left = totalSeconds - doneSeconds
+        return max(elapsedSeconds * left / doneSeconds, left * leastWorkPerAudioSecond)
     }
 
     public static func timeLeftText(_ seconds: Double) -> String {

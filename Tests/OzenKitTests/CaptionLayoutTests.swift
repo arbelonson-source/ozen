@@ -4,6 +4,11 @@ import Testing
 
 @Suite("CaptionLayout")
 struct CaptionLayoutTests {
+    @Test("a tablet column is 800 points wide, the same as on Android")
+    func tabletWidth() {
+        #expect(CaptionLayout.tabletMaxWidth == 800)
+    }
+
     @Test("a short line is left exactly as it is")
     func shortLine() {
         #expect(CaptionLayout.readableText("מה שלומך? טוב.") == "מה שלומך? טוב.")
@@ -330,5 +335,14 @@ struct CaptionPipelineLongRunTests {
         #expect(CaptionLayout.displayText("קחי 5 מיליליטר בבוקר", languageCode: "he").contains("5" + nb + "מיליליטר"))
         #expect(CaptionLayout.displayText("קחי 2 ליטר מים", languageCode: "he").contains("2" + nb + "ליטר"))
         #expect(CaptionLayout.displayText("קחי 5 מיליליטרים", languageCode: "he").contains("5 מיליליטרים"))
+    }
+
+    @Test("a short transcript is drawn whole, a long one lazily")
+    func shortTranscriptsAreDrawnWhole() {
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 0))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 4))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit))
+        #expect(!CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit + 1))
+        #expect(CaptionLayout.wholeTranscriptLineLimit < CaptionLayout.onScreenLineLimit)
     }
 }

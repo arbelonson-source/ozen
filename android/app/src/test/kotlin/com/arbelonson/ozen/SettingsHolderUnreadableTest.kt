@@ -41,12 +41,12 @@ class SettingsHolderUnreadableTest {
         assertTrue(holder.settingsUnreadable.value)
 
         assertTrue(file.setReadable(true, true))
-        holder.change { it.vocabulary = it.vocabulary + "Avi" }
+        holder.change { it.vocabulary = listOf("Avi") + it.vocabulary }
         holder.waitForWrites()
         assertFalse(holder.saveFailed.value)
         assertFalse(holder.settingsUnreadable.value)
         val back = SettingsStore(file).load()
-        assertEquals(listOf("Noa", "Avi"), back.vocabulary)
+        assertEquals(listOf("Avi", "Noa"), back.vocabulary)
         assertEquals(0.5f, back.speechRate)
     }
 

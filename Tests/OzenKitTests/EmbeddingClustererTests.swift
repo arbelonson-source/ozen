@@ -517,4 +517,23 @@ struct EmbeddingClustererDoubtfulTests {
         #expect(voices.map { clusterer.displayName(forClusterID: $0) } != before)
         #expect(Array(before[1...2]) == [before[0], "Dana"])
     }
+
+    @Test("a window that opens a voice at the active limit says so even though the count stays the same")
+    func openingAtTheLimitIsReported() {
+        var clusterer = EmbeddingClusterer()
+        let dimensions = EmbeddingClusterer.activeUnnamedLimit + 2
+        func voice(_ index: Int) -> [Float] {
+            (0..<dimensions).map { $0 == index ? 1 : 0 }
+        }
+        for index in 0..<EmbeddingClusterer.activeUnnamedLimit {
+            clusterer.assign(embedding: voice(index))
+            #expect(clusterer.lastWindowOpened)
+        }
+        clusterer.assign(embedding: voice(0))
+        #expect(!clusterer.lastWindowOpened)
+        let before = clusterer.clusters.count
+        clusterer.assign(embedding: voice(EmbeddingClusterer.activeUnnamedLimit))
+        #expect(clusterer.clusters.count == before)
+        #expect(clusterer.lastWindowOpened)
+    }
 }

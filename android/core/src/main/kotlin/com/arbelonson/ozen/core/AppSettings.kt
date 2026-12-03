@@ -1057,17 +1057,32 @@ private fun settingsJson(settings: AppSettings): JsonObject = Json.parseToJsonEl
  * sounds) are merged by entry: entries [mine] added join the file's,
  * entries it removed leave them, and the file's other entries stay. The
  * iPhone merges by the same rules (`SettingsJSON` in AppSettings.swift).
+ * The names list (`vocabulary`) is newest first and cloud recognition reads
+ * its first 100, so names [mine] added go in front of the file's, and one added again moves
+ * to the front instead of staying where the file had it.
  */
-private fun mergedSettingsJson(base: JsonElement?, mine: JsonElement?, theirs: JsonElement?): JsonElement? {
+private fun settingsListKey(item: JsonElement): String? = item.settingsString()?.let { VocabularyHints.dedupKey(it) }
+
+private fun mergedSettingsJson(
+    base: JsonElement?,
+    mine: JsonElement?,
+    theirs: JsonElement?,
+    addedFirst: Boolean = false,
+): JsonElement? {
     if (mine == base) return theirs
     if (base is JsonObject && mine is JsonObject && theirs is JsonObject) {
         val fields = (base.keys + mine.keys + theirs.keys).mapNotNull { key ->
-            mergedSettingsJson(base[key], mine[key], theirs[key])?.let { key to it }
+            mergedSettingsJson(base[key], mine[key], theirs[key], key == "vocabulary")?.let { key to it }
         }
         return JsonObject(fields.toMap())
     }
     if (base is JsonArray && mine is JsonArray && theirs is JsonArray) {
         val kept = theirs.filter { it in mine || it !in base }
+        if (addedFirst) {
+            val added = mine.filter { it !in base }
+            val addedKeys = added.mapNotNull { settingsListKey(it) }.toSet()
+            return JsonArray(added + kept.filter { settingsListKey(it).let { key -> key == null || key !in addedKeys } })
+        }
         return JsonArray(kept + mine.filter { it !in base && it !in theirs })
     }
     return mine

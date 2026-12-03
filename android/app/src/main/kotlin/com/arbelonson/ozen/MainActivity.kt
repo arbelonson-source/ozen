@@ -1622,7 +1622,7 @@ private fun ShowButtonsButton(onTap: () -> Unit) {
 private fun OnTabletWidth(capped: Boolean, content: @Composable () -> Unit) {
     if (capped) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content() }
+            Box(Modifier.widthIn(max = com.arbelonson.ozen.core.CaptionLayout.TABLET_MAX_WIDTH.dp).fillMaxSize()) { content() }
         }
     } else {
         content()

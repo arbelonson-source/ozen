@@ -76,6 +76,11 @@ class FileTranscriber(
     internal val busyNotice = BusyNotice()
     internal val replacement = ShareReplacement<Uri>()
 
+    private val keepAlive = RunKeepAlive(
+        start = { TranscribeKeepAliveService.start(context) },
+        stop = { TranscribeKeepAliveService.stop(context) },
+    )
+
     private val interrupted = MutableStateFlow<String?>(null)
 
     /** Set once at launch when a recording was cut short by the app being ended; the screen says so and clears it. */
@@ -93,7 +98,7 @@ class FileTranscriber(
     @Volatile private var madeLines: List<TranscribedLine> = emptyList()
 
     init {
-        scope.launch { shown.collect { busyNotice.follow(it); replacement.follow(it)?.let(::openShared) } }
+        scope.launch { shown.collect { busyNotice.follow(it); keepAlive.follow(it); replacement.follow(it)?.let(::openShared) } }
         scope.launch(Dispatchers.IO) {
             captions.fileKeeper.recoverInterrupted()?.let { interrupted.value = it.name ?: tr("הקלטה", "Recording") }
         }

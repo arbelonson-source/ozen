@@ -314,6 +314,56 @@ public struct CaptionStabilizer: Sendable {
         return segments[index]
     }
 
+    /// Ends the line `id` after its first `wordCount` words and starts a
+    /// new open line `newID` with the rest, for a line in which a second
+    /// person began talking. Only the newest line can be split (new lines go
+    /// at the end), and only while it is still being written. Nil when the
+    /// line can't be cut there: not the newest, finished, or no words on
+    /// one side.
+    @discardableResult
+    public mutating func split(id: UUID, afterWords wordCount: Int, newID: UUID) -> (kept: TranscriptSegment, rest: TranscriptSegment)? {
+        guard wordCount > 0, let index = indexByID[id], index == segments.count - 1,
+              !segments[index].isSettled else { return nil }
+        let text = segments[index].text
+        var seen = 0
+        var inWord = false
+        var cut: String.Index?
+        for position in text.indices {
+            let isSpace = text[position].isWhitespace
+            if isSpace, inWord {
+                seen += 1
+                inWord = false
+                if seen == wordCount { cut = position; break }
+            } else if !isSpace {
+                inWord = true
+            }
+        }
+        guard let cut else { return nil }
+        let kept = String(text[..<cut])
+        let rest = String(text[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Self.isBlank(kept), !rest.isEmpty else { return nil }
+        segments[index].text = kept
+        segments[index].isCommitted = true
+        segments[index].isProvisionalCommit = false
+        openIndices.remove(index)
+        liveAgreements[id] = nil
+        provisionalCommits.remove(id)
+        let tail = TranscriptSegment(
+            id: newID,
+            text: rest,
+            isCommitted: false,
+            speakerClusterID: nil,
+            startTimestamp: segments[index].lastUpdateTimestamp,
+            lastUpdateTimestamp: segments[index].lastUpdateTimestamp,
+            confidence: segments[index].confidence,
+            scoredBy: segments[index].scoredBy
+        )
+        indexByID[newID] = segments.count
+        segments.append(tail)
+        openIndices.insert(segments.count - 1)
+        return (segments[index], tail)
+    }
+
     /// Call periodically (e.g. once per incoming audio chunk) with the
     /// current stream time. Returns whichever segments just became
     /// committed as a result, so a caller can react (stop animating them)
