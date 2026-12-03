@@ -85,6 +85,8 @@ function Uninstall-Ozen {
     $folderExists = Test-Path -LiteralPath $full
     if ($folderExists) {
         $looksLikeOzen = @('run.cmd', 'ozen_server.py', 'pairing-code', 'venv') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
+        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'hf' }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf'))
+        if ($onlyModelsLeft) { $looksLikeOzen = @('hf') }
         if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
             Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd, ozen_server.py or pairing-code in it). Nothing was removed."
             return 1
