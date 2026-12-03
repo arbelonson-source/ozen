@@ -46,6 +46,15 @@ struct TranscriptionProgressTests {
         #expect(TranscriptionProgress.secondsLeft(elapsedSeconds: 30, doneSeconds: 30, totalSeconds: nil) == nil)
     }
 
+    @Test("a silent first third does not make the time left read far too low")
+    func silentStartKeepsAFloor() throws {
+        let early = try #require(TranscriptionProgress.secondsLeft(elapsedSeconds: 10, doneSeconds: 600, totalSeconds: 1_800))
+        #expect(early >= 120)
+        let later = try #require(TranscriptionProgress.secondsLeft(elapsedSeconds: 400, doneSeconds: 900, totalSeconds: 1_800))
+        #expect(abs(later - 400) < 1e-9)
+        #expect(later / early <= 4)
+    }
+
     @Test("nothing is left once everything is heard")
     func allHeard() {
         #expect(TranscriptionProgress.secondsLeft(elapsedSeconds: 50, doneSeconds: 240, totalSeconds: 240) == 0)
