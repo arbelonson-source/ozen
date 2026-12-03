@@ -64,6 +64,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:OZEN_SETUP_DRY_RUN = '1'
+          $env:OZEN_SETUP_LOG = Join-Path $env:RUNNER_TEMP 'setup.log'
           $script = (Resolve-Path server\setup-windows.ps1).Path
           $failures = @()
 
@@ -100,6 +101,10 @@ jobs:
           Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the encrypted link'
           Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk')) 'big card: pairing shortcut'
           $code1 = Get-Content -Raw (Join-Path $big 'pairing-code')
+          Expect (Test-Path $env:OZEN_SETUP_LOG) 'big card: setup.log was written'
+          $log = Get-Content -Raw $env:OZEN_SETUP_LOG
+          Expect ($log -match 'Step 6 of 6') 'big card: setup.log has the steps'
+          Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
 
           $r = Run 'Second run keeps the pairing code' $big
           Expect ($r.Code -eq 0) 'second run: exits 0'
