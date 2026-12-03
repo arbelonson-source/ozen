@@ -41,6 +41,7 @@ final class TranscribeRecordingModel {
     private let host: any RecordingTranscribeHost
     private let transcriber: any RecordingTranscribing
     private let awake: any ScreenAwakeHolding
+    private let background: any BackgroundWorkHolding
     private let now: @MainActor () -> Date
     private let onSaved: @MainActor () -> Void
     private let keeper: FileTranscriptKeeper
@@ -48,6 +49,8 @@ final class TranscribeRecordingModel {
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var holdsCaptions = false
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var expired = false
+    @ObservationIgnored private var activeRun: (ready: FileTranscription.Ready, model: WhisperModelOption)?
     @ObservationIgnored private var stopInFlight = false
     @ObservationIgnored private var language: UILanguage
     @ObservationIgnored private var chosenVariant: String?
@@ -58,6 +61,7 @@ final class TranscribeRecordingModel {
         host: any RecordingTranscribeHost,
         transcriber: any RecordingTranscribing = DeviceRecordingTranscriber(),
         awake: any ScreenAwakeHolding = DeviceScreenAwake(),
+        background: any BackgroundWorkHolding = DeviceBackgroundWork(),
         now: @escaping @MainActor () -> Date = { Date() },
         onSaved: @escaping @MainActor () -> Void = {}
     ) {
@@ -65,6 +69,7 @@ final class TranscribeRecordingModel {
         self.host = host
         self.transcriber = transcriber
         self.awake = awake
+        self.background = background
         self.now = now
         self.onSaved = onSaved
         keeper = FileTranscriptKeeper(
@@ -181,11 +186,31 @@ final class TranscribeRecordingModel {
         let model = ready.model ?? ready.toDownload
         state = .working(.init(name: ready.name, language: ready.language, model: model, stage: ready.model == nil ? .downloading : .loading))
         awake.hold()
+        expired = false
+        activeRun = (ready, model)
+        background.begin { [weak self] in self?.backgroundTimeRanOut() }
         running = Task { [weak self] in await self?.run(ready, model: model) }
     }
 
     func stop() {
         running?.cancel()
+    }
+
+    /// iOS lets a locked or left app finish its work only for a short while.
+    /// When that ends, the lines made so far are saved as a cut-short
+    /// recording right here, because the assertion must be let go before this
+    /// returns; the run's own ending then leaves the settled screen alone.
+    private func backgroundTimeRanOut() {
+        defer { background.end() }
+        guard case .working(let working) = state, let active = activeRun, !expired else { return }
+        expired = true
+        running?.cancel()
+        if working.lines.isEmpty {
+            keeper.discard()
+            state = .ready(makeReady())
+        } else {
+            finish(active.ready, model: active.model, lines: working.lines, endMissing: true)
+        }
     }
 
     func runFinished() async {
@@ -202,6 +227,7 @@ final class TranscribeRecordingModel {
         await run?.value
         running = nil
         awake.release()
+        background.end()
         letCaptionsGo()
         if !stopInFlight {
             await comeBack()
@@ -266,17 +292,20 @@ final class TranscribeRecordingModel {
             }
         }
         awake.release()
-        switch result {
-        case .finished(let lines, let endMissing):
-            finish(ready, model: model, lines: lines, endMissing: endMissing)
-        case .stoppedPartway(let lines, let problem):
-            finish(ready, model: model, lines: lines, endMissing: false, stoppedBy: problem)
-        case .failed(let problem):
-            keeper.discard()
-            state = .failed(name: ready.name, problem: problem)
-        case .cancelled:
-            keeper.discard()
-            state = .ready(makeReady())
+        background.end()
+        if !expired {
+            switch result {
+            case .finished(let lines, let endMissing):
+                finish(ready, model: model, lines: lines, endMissing: endMissing)
+            case .stoppedPartway(let lines, let problem):
+                finish(ready, model: model, lines: lines, endMissing: false, stoppedBy: problem)
+            case .failed(let problem):
+                keeper.discard()
+                state = .failed(name: ready.name, problem: problem)
+            case .cancelled:
+                keeper.discard()
+                state = .ready(makeReady())
+            }
         }
         // Captions come back when the text is done, fails or is stopped, not
         // only when the screen closes. The speech model of the run is let go
