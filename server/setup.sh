@@ -123,6 +123,15 @@ uninstall_ozen() {
             (( keep_path )) && continue
             if [[ -n "$(find "$ours" -maxdepth 5 -type d -name 'models--*' -print -quit)" ]]; then holders+=("$ours"); fi
         done
+        if [[ -f "$target/.ozen-install" ]]; then
+            while IFS= read -r key; do
+                [[ -n "$key" && "$key" != */* && "$key" != models--* && -d "$target/$key" ]] || continue
+                value="$target/$key"
+                keep_path=0
+                for child in "${holders[@]}"; do [[ "$child" == "$value" ]] && keep_path=1; done
+                (( keep_path )) || holders+=("$value")
+            done < "$target/.ozen-install"
+        fi
         keep_paths=("${holders[@]}" "${direct[@]}")
         for child in "$target"/* "$target"/.[!.]*; do
             [[ -e "$child" || -L "$child" ]] || continue
@@ -221,7 +230,7 @@ uninstall_ozen() {
                 [[ "${child##*/}" == .ozen-install ]] && keep_path=1
                 (( keep_path )) || rm -r -- "$child"
             done
-            : > "$target/.ozen-install"
+            for ours in "${keep_paths[@]}"; do printf '%s\n' "${ours##*/}"; done > "$target/.ozen-install"
             removed+=("the folder $target, except its speech models ($models_where)")
         else
             rm -r -- "$target"

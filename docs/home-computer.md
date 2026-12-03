@@ -316,7 +316,7 @@ bash setup.sh --uninstall
 
 It shows what it will remove and asks first (`--yes` skips the question). It
 stops and removes the service, and deletes the `~/ozen-server` folder (the
-server, its pairing code, its certificate and any reports a phone sent). If the speech-model cache is inside that folder, the uninstall removes everything else in it but keeps the folder and the cache (unless you add `--remove-models`). If you
+server, its pairing code, its certificate and any reports a phone sent). If the speech-model cache is inside that folder, the uninstall removes the other files in the install folder but keeps the cache and the folder that holds it, whole (for example `cache/` with everything in it), unless you add `--remove-models`. If you
 installed into another folder by setting `OZEN_HOME`, use the same setting
 when you uninstall. Add `--remove-models` to delete the speech models Ozen
 downloaded; without it they stay, and the message says how much space they take. The uninstall finds

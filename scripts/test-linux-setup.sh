@@ -243,6 +243,12 @@ UN_HF="$d/ozen/cache/nested" uninst "$d" --uninstall --yes; st=$?
 check un-nested-exits-0 test "$st" = 0
 check un-nested-models-kept test -f "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
 check un-nested-install-files-gone test ! -e "$d/ozen/run.sh" -a ! -e "$d/ozen/venv"
+UN_HF="" uninst "$d" --uninstall --yes; st=$?
+check un-nested-second-exits-0 test "$st" = 0
+check un-nested-second-models-kept test -f "$d/ozen/cache/nested/hub/models--ivrit-ai--whisper-large-v3-turbo-ct2/blob"
+UN_HF="" uninst "$d" --uninstall --yes --remove-models; st=$?
+check un-nested-remove-models-exits-0 test "$st" = 0
+check un-nested-remove-models-folder-gone test ! -e "$d/ozen"
 
 mkdir -p "$work/un-stranger/home/ozen/models--someone--else"
 echo model > "$work/un-stranger/home/ozen/models--someone--else/blob"
