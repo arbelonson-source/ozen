@@ -397,7 +397,7 @@ struct TranscribeRecordingModelTests {
         screen.start()
         for _ in 0..<400 where !flags.started { try? await Task.sleep(for: .milliseconds(5)) }
         flags.set("go")
-        for _ in 0..<400 where !flags.reported { Thread.sleep(forTimeInterval: 0.005) }
+        for _ in 0..<400 where !flags.reported { usleep(5_000) }
         #expect(flags.reported)
         background.timeRunsOut()
         guard case .done(let done) = screen.state else {
