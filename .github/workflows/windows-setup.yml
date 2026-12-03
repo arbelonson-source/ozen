@@ -177,7 +177,9 @@ jobs:
               Remove-Item $ran -ErrorAction SilentlyContinue
               $env:OZEN_SETUP_LOG = Join-Path $work "$name.log"
               $env:OZEN_TEST_ZIP = $zip
+              $ErrorActionPreference = 'Continue'
               $out = & cmd /c "`"$cmd`" < nul" 2>&1 | Out-String
+              $ErrorActionPreference = 'Stop'
               Write-Host "=== $name`n$out"
               [pscustomobject]@{ Out = $out; Ran = (Test-Path $ran); Log = (Get-Content -Raw $env:OZEN_SETUP_LOG -ErrorAction SilentlyContinue) }
           }
