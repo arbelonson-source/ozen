@@ -29,7 +29,7 @@ final class DeviceScreenAwake: ScreenAwakeHolding {
 /// Every line the run has reported so far, set the moment it is reported;
 /// the screen applies a report a moment later, and an expiring background
 /// task must not miss the lines in between.
-final class ReportedLines: @unchecked Sendable {
+nonisolated final class ReportedLines: @unchecked Sendable {
     private let lock = NSLock()
     private var value: [TranscribedLine] = []
 

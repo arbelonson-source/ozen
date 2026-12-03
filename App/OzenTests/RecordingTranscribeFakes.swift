@@ -124,7 +124,7 @@ final class RecordingBackgroundFake: BackgroundWorkHolding {
     func timeRunsOut() { expire?() }
 }
 
-final class RecordingStepFlags: @unchecked Sendable {
+nonisolated final class RecordingStepFlags: @unchecked Sendable {
     private let lock = NSLock()
     private var values = Set<String>()
 
