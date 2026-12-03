@@ -203,13 +203,15 @@ struct CloudStreamOpeningTests {
         let giveUp = deadline { fallbackFired.set(); await next.close() }
         let second = Task { await listen(engine, audio) }
         let reopened = await waitUntil(within: 30) { await !next.attemptedTexts.isEmpty && clock.waiting == 2 }
+        let framesBefore = await old.framesReturned
         await old.deliver(started)
-        try? await Task.sleep(for: .milliseconds(300))
+        let processed = await waitUntil(within: 30) { await old.framesReturned > framesBefore }
         clock.advance(bySeconds: 1)
         let heard = await second.value
         giveUp.cancel()
         #expect(opened)
         #expect(reopened)
+        #expect(processed)
         #expect(!fallbackFired.isSet)
         #expect(heard.error as? CloudSpeechError == .offline)
         #expect(await next.isClosed)
@@ -228,6 +230,7 @@ private actor ScriptedSocket: HomeServerSocket {
     private(set) var isClosed = false
     private(set) var attemptedTexts: [String] = []
     private(set) var sentChunks = 0
+    private(set) var framesReturned = 0
     private var queue: [String] = []
     private var waiters: [CheckedContinuation<String, Error>] = []
 
@@ -265,9 +268,11 @@ private actor ScriptedSocket: HomeServerSocket {
     }
 
     func receive() async throws -> String {
-        if !queue.isEmpty { return queue.removeFirst() }
+        if !queue.isEmpty { framesReturned += 1; return queue.removeFirst() }
         if isClosed && endsReceiveOnClose { throw StreamGone() }
-        return try await withCheckedThrowingContinuation { waiters.append($0) }
+        let frame = try await withCheckedThrowingContinuation { waiters.append($0) }
+        framesReturned += 1
+        return frame
     }
 
     func ping() async throws {

@@ -57,7 +57,7 @@ class ListeningService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REPOST) {
             if (!running || finished) {
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
             putBack()

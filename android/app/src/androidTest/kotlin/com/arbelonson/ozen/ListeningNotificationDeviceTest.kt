@@ -105,6 +105,10 @@ class ListeningNotificationDeviceTest {
         listOf(true, false).forEach { public ->
             val shown = ListeningService.notification(context, content, public = public)
             assertNotNull(shown.deleteIntent)
+            val repost = Intent(context, ListeningService::class.java).setAction(ListeningService.ACTION_REPOST)
+            val same = PendingIntent.getService(context, 2, repost, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            assertNotNull(same)
+            assertEquals(same, shown.deleteIntent)
         }
     }
 }
