@@ -98,4 +98,13 @@ class ListeningNotificationDeviceTest {
         assertCarriesOnlyTheStopButton(ListeningService.notification(context, content, public = true))
         assertCarriesOnlyTheStopButton(ListeningService.notification(context, content, public = false))
     }
+
+    @Test
+    fun swipingTheNotificationAwayOnAndroid14SendsTheServiceAMessageToPutItBack() {
+        val content = LockScreenCaptionContent(lines = emptyList(), status = "Listening", ageNote = null)
+        listOf(true, false).forEach { public ->
+            val shown = ListeningService.notification(context, content, public = public)
+            assertNotNull(shown.deleteIntent)
+        }
+    }
 }
