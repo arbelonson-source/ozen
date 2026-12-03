@@ -135,12 +135,19 @@ if (-not $Quiet) {
 New-Item -Force -ItemType Directory $Dir | Out-Null
 icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
+# SHA-256 of python-3.12.10-amd64.exe, as published by python.org (listed in the file's .spdx.json beside it).
+$pythonInstallerSha256 = '67B5635E80EA51072B87941312D00EC8927C4DB9BA18938F7AD2D27B328B95FB'
 $python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }
 Step 2 'getting Python (about 25 MB)...'
 if (Test-Path $python) { Write-Host 'Python is already here.' }
 if (-not (Test-Path $python)) {
     $installer = Join-Path $Dir 'python-installer.exe'
     Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' $installer 'Python'
+    $pythonHash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+    if ($pythonHash -ne $pythonInstallerSha256) {
+        Remove-Item -Force $installer -ErrorAction SilentlyContinue
+        throw 'the Python file that was downloaded is not the one Python publishes, so it was deleted and not run. Please try again; if this keeps happening, send the setup log to whoever gave you Ozen.'
+    }
     Write-Host 'Installing Python...'
     $setup = Start-Process -Wait -PassThru $installer -ArgumentList '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'Shortcuts=0', "TargetDir=$Dir\python"
     Remove-Item $installer

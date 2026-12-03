@@ -156,3 +156,52 @@ jobs:
           if ($text -notmatch 'setup-windows\.ps1') { throw 'launcher no longer runs setup-windows.ps1' }
           if ($text -notmatch 'OZEN_SETUP_LOG') { throw 'launcher no longer honours OZEN_SETUP_LOG' }
           if ($text -notmatch "`r`n") { Write-Warning 'launcher has LF line endings' }
+      - name: The launcher refuses a zip that does not match its stamped hash
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'launcher-test'
+          New-Item -ItemType Directory $work | Out-Null
+          $src = Join-Path $work 'src'
+          New-Item -ItemType Directory $src | Out-Null
+          Set-Content -Encoding ascii (Join-Path $src 'setup-windows.ps1') "Set-Content (Join-Path `$env:TEMP 'ozen-launcher-ran.txt') 'ran'"
+          $zip = Join-Path $work 'ozen-home-server.zip'
+          Compress-Archive (Join-Path $src 'setup-windows.ps1') $zip
+          $good = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          $ran = Join-Path $env:TEMP 'ozen-launcher-ran.txt'
+          $failures = @()
+          function Launch([string]$name, [string]$hash) {
+              $text = (Get-Content -Raw server\Ozen-Home-Setup.cmd) -replace 'set "OZEN_RELEASE_TAG="', 'set "OZEN_RELEASE_TAG=v0.0.0"' -replace 'set "OZEN_ZIP_SHA256="', "set `"OZEN_ZIP_SHA256=$hash`""
+              $cmd = Join-Path $work "$name.cmd"
+              [IO.File]::WriteAllText($cmd, $text, [Text.Encoding]::ASCII)
+              Remove-Item $ran -ErrorAction SilentlyContinue
+              $env:OZEN_SETUP_LOG = Join-Path $work "$name.log"
+              $env:OZEN_TEST_ZIP = $zip
+              $out = & cmd /c "`"$cmd`" < nul" 2>&1 | Out-String
+              Write-Host "=== $name`n$out"
+              [pscustomobject]@{ Out = $out; Ran = (Test-Path $ran); Log = (Get-Content -Raw $env:OZEN_SETUP_LOG -ErrorAction SilentlyContinue) }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+          $r = Launch 'right-hash' $good
+          Expect $r.Ran 'right hash: the setup ran'
+          $r = Launch 'wrong-hash' ('0' * 64)
+          Expect (-not $r.Ran) 'wrong hash: the setup did not run'
+          Expect ($r.Log -match 'not the ones published for this version') 'wrong hash: the log says why in plain words'
+          Expect ($r.Out -match 'Setting up did not finish') 'wrong hash: the window says setting up did not finish'
+          $r = Launch 'unstamped' ''
+          Expect $r.Ran 'no hash stamped (repository copy): the setup still runs'
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+      - name: The pinned Python installer hash matches the real installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = Get-Content -Raw server\setup-windows.ps1
+          if ($text -notmatch "\`$pythonInstallerSha256 = '([0-9A-F]{64})'") { throw 'no pinned Python installer hash in setup-windows.ps1' }
+          $pinned = $Matches[1]
+          if ($text -notmatch "Download '(https://www\.python\.org/ftp/python/[^']+\.exe)' \`$installer") { throw 'Python installer download line not found' }
+          $file = Join-Path $env:RUNNER_TEMP 'python-installer.exe'
+          Invoke-WebRequest -UseBasicParsing $Matches[1] -OutFile $file
+          $got = (Get-FileHash -Algorithm SHA256 $file).Hash
+          if ($got -ne $pinned) { throw "pinned hash $pinned is not the downloaded installer's hash $got" }
