@@ -179,6 +179,17 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var decodeProgressGate: PrepareGate?
     private(set) var streamsStarted = 0
 
+    func setPhoneModelCheck(_ check: @escaping @Sendable () async -> Bool) async {
+        lock.withLock { phoneModelCheck = check }
+    }
+
+    func askPhoneModelCheck() async -> Bool? {
+        let check = lock.withLock { phoneModelCheck }
+        return await check?()
+    }
+
+    private var phoneModelCheck: (@Sendable () async -> Bool)?
+
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         lock.withLock { decodeReport = report }
         await decodeProgressGate?.wait()
@@ -1531,6 +1542,70 @@ struct CaptionPipelineLifecycleTests {
         #expect(pipeline.phase == .listening)
         #expect(built.count == 1)
         #expect(built.aliveCount == 1)
+    }
+
+    @Test("a memory warning while captions run lets go of a spare engine beside the one in use, and the captions carry on")
+    func memoryWarningWhileRunningLetsGoOfSpareEngine() async {
+        let built = BuiltEngines()
+        final class Made { var cloud: FakeEngine? }
+        let made = Made()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                built.add(engine)
+                if settings.engine == .cloud { made.cloud = engine }
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        #expect(await made.cloud?.askPhoneModelCheck() == true)
+        #expect(built.count == 2)
+        #expect(built.aliveCount == 2)
+
+        pipeline.handleMemoryWarning(footprintBytes: 900_000_000)
+
+        #expect(await eventually { built.aliveCount == 1 })
+        #expect(pipeline.phase == .listening)
+        #expect(made.cloud?.streamsStarted == 1)
+        #expect(pipeline.eventLog.events.contains { $0.kind == .note("memory warning: let go of 1 spare engine, captions carry on") })
+        pipeline.stop()
+    }
+
+    @Test("a memory warning while captions wait out the phone's own voice lets go of a spare engine but keeps the one they resume with")
+    func memoryWarningWhileHeldForSpeechLetsGoOfSpareEngine() async {
+        let built = BuiltEngines()
+        final class Made { var cloud: FakeEngine? }
+        let made = Made()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                built.add(engine)
+                if settings.engine == .cloud { made.cloud = engine }
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        #expect(await made.cloud?.askPhoneModelCheck() == true)
+        #expect(built.aliveCount == 2)
+        pipeline.pause()
+
+        pipeline.handleMemoryWarning(pausedForSpeech: true)
+
+        #expect(await eventually { built.aliveCount == 1 })
+        await pipeline.resume()
+        #expect(pipeline.phase == .listening)
+        #expect(built.count == 2)
+        pipeline.stop()
     }
 
     @Test("a memory warning while paused lets go of the engine too; resuming builds it again rather than risk iOS ending the app")

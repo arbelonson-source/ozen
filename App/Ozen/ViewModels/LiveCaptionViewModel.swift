@@ -3159,6 +3159,7 @@ public final class LiveCaptionViewModel {
     /// is written now, not lost with the app.
     public func handleMemoryWarning(footprintBytes: Int64?) {
         pipeline.handleMemoryWarning(footprintBytes: footprintBytes, pausedForSpeech: speechPause.isHoldingCaptions && !isInterruptedBySystem)
+        URLCache.shared.removeAllCachedResponses()
         persistHistory(ended: false)
     }
 }
