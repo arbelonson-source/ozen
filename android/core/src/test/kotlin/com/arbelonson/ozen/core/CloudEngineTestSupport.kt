@@ -101,6 +101,8 @@ internal class StreamSocket(
 ) : HomeServerSocket {
     private val lock = Any()
     private val answersPings = answersPings
+    private var framesHeld = false
+    private var unsettled = false
     private val refusal: SocketRefused? = refusing?.let { SocketRefused(it) }
     private val heldSends = ArrayList<CompletableDeferred<Unit>>()
     private val sentTextList = ArrayList<String>()
@@ -125,6 +127,20 @@ internal class StreamSocket(
     val pings: Int get() = synchronized(lock) { pingCount }
     val heldAudio: Int get() = synchronized(lock) { heldSends.size }
 
+    override val framesWaiting: Boolean get() = synchronized(lock) { queue.isNotEmpty() || unsettled }
+
+    fun holdFrames() {
+        synchronized(lock) { framesHeld = true }
+    }
+
+    fun releaseFrames() {
+        val waiter = synchronized(lock) {
+            framesHeld = false
+            if (queue.isNotEmpty() && waiters.isNotEmpty()) waiters.removeAt(0) else null
+        }
+        waiter?.complete(synchronized(lock) { unsettled = true; queue.removeFirst() })
+    }
+
     fun releaseAudio() {
         val held = synchronized(lock) {
             val copy = heldSends.toList()
@@ -136,7 +152,7 @@ internal class StreamSocket(
 
     fun deliver(frame: String) {
         val waiter = synchronized(lock) {
-            if (waiters.isEmpty()) {
+            if (waiters.isEmpty() || framesHeld) {
                 queue.addLast(frame)
                 null
             } else {
@@ -201,8 +217,12 @@ internal class StreamSocket(
     override suspend fun receive(): String {
         val waiter = CompletableDeferred<String>()
         synchronized(lock) {
+            unsettled = false
             if (refusal != null) throw refusal
-            if (queue.isNotEmpty()) return queue.removeFirst()
+            if (queue.isNotEmpty() && !framesHeld) {
+                unsettled = true
+                return queue.removeFirst()
+            }
             if (closed) throw closedWith
             waiters.add(waiter)
         }

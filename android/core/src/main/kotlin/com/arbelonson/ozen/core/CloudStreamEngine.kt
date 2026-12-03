@@ -240,7 +240,7 @@ class CloudStreamEngine(
             audio.collect { chunk ->
                 ensureActive()
                 for (piece in pieces.add(chunk)) {
-                    if (!maySend(piece.size, current)) {
+                    if (!maySend(socket, piece.size, current)) {
                         withContext(NonCancellable) { socket.close() }
                         throw CancellationException("stalled")
                     }
@@ -398,12 +398,14 @@ class CloudStreamEngine(
     /**
      * False closes the connection: it is no longer the current one, or
      * the service has left `stallSeconds` of audio unconfirmed and has
-     * also sent no frame of any kind for `QUIET_SECONDS`. A live
+     * also sent no frame of any kind for `QUIET_SECONDS`. A frame that
+     * arrived and is still waiting to be read is not silence. A live
      * connection keeps sending something while it works through audio,
-     * words in it or not, so one that is merely slow is waited for. A service that confirms nothing says nothing through music
-     * or a quiet room alike, so its silence is never taken for a stall.
+     * words in it or not, so one that is merely slow is waited for. A
+     * service that confirms nothing says nothing through music or a
+     * quiet room alike, so its silence is never taken for a stall.
      */
-    private suspend fun maySend(samples: Int, current: Int): Boolean {
+    private suspend fun maySend(socket: HomeServerSocket, samples: Int, current: Int): Boolean {
         while (true) {
             val verdict = synchronized(lock) {
                 when {
@@ -414,7 +416,7 @@ class CloudStreamEngine(
                         unconfirmedSamples += samples
                         Verdict.Send
                     }
-                    (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds -> {
+                    !socket.framesWaiting && (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds -> {
                         stalled = true
                         Verdict.Stop
                     }

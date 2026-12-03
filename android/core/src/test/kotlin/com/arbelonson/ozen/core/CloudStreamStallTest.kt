@@ -7,6 +7,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -72,6 +73,25 @@ class CloudStreamStallTest {
         }
         val heard = listen(speechmatics(StreamDialer(socket)), microphone.flow)
         alive.join()
+        assertNull(heard.error)
+        assertEquals(150, socket.sentChunks)
+    }
+
+    @Test
+    fun `a confirmation already queued on a live Speechmatics connection when the stall time of audio and the quiet time have gone out keeps the stream open`() = runTest(timeout = 1.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
+        val microphone = AudioFeed()
+        microphone.add(silence(15.0))
+        microphone.finish()
+        val reading = launch {
+            assertTrue(waitUntil { socket.sentChunks >= 120 })
+            socket.holdFrames()
+            socket.deliver("""{"message":"AudioAdded","seq_no":150}""")
+            delay(3.seconds)
+            socket.releaseFrames()
+        }
+        val heard = listen(speechmatics(StreamDialer(socket)), microphone.flow)
+        reading.join()
         assertNull(heard.error)
         assertEquals(150, socket.sentChunks)
     }
