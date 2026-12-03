@@ -640,8 +640,9 @@ models: 1.6 GB for Turbo and 3.1 GB for large-v3 at 16 bits, the rest the
 work space of five-way beam search over 30-second windows and NVIDIA's
 libraries. The Windows setup checks the card and the free space before
 it downloads anything, and adds the full model on a card with 8 GB or
-more. On Linux `server/setup.sh` checks neither, and the full model is
-added by hand (see `server/README.md`).
+more. On Linux `server/setup.sh` makes the same two checks (and
+`--service` starts it at boot), but the full model is added by hand (see
+`server/README.md`).
 
 Measured on rented cards (2026-09-27, the server's exact work on the same
 100 Hebrew sentences: the full model with beam 5 for each finished
