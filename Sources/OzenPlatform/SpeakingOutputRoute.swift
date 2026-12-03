@@ -28,7 +28,7 @@ public enum SpeakingOutputRoute {
         try? session.setCategory(
             .playAndRecord,
             mode: .default,
-            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
         )
     }
 
