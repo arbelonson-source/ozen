@@ -101,3 +101,34 @@ struct CallStackFramesTests {
         #expect(CallStackFrames.top(fromJSON: Data("nope".utf8)) == [])
     }
 }
+
+@Suite("CallStackFramesDocumented")
+struct CallStackFramesDocumentedTests {
+    private let wrapped = """
+    {"callStackTree":{"callStackPerThread":true,"callStacks":[
+      {"threadAttributed":true,"callStackRootFrames":[{"binaryName":"dyld","offsetIntoBinaryTextSegment":1,"subFrames":[
+        {"binaryName":"A","offsetIntoBinaryTextSegment":2,"subFrames":[
+          {"binaryName":"B","offsetIntoBinaryTextSegment":3,"subFrames":[
+            {"binaryName":"C","offsetIntoBinaryTextSegment":4,"subFrames":[
+              {"binaryName":"D","offsetIntoBinaryTextSegment":5,"subFrames":[
+                {"binaryName":"E","offsetIntoBinaryTextSegment":6,"subFrames":[
+                  {"binaryName":"Fault","offsetIntoBinaryTextSegment":7,"subFrames":[]}]}]}]}]}]}]}]}
+    ]}}
+    """
+
+    @Test("the documented callStackTree wrapper is read, and the limit keeps the faulting frame and its callers")
+    func wrapperKeepsCrashSite() {
+        let frames = CallStackFrames.top(fromJSON: Data(wrapped.utf8))
+        #expect(frames == ["Fault +0x7", "E +0x6", "D +0x5", "C +0x4", "B +0x3"])
+    }
+
+    @Test("in a sampled tree the busiest branch is followed, not the first")
+    func busiestBranch() {
+        let json = """
+        {"callStackTree":{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"root","offsetIntoBinaryTextSegment":0,"sampleCount":10,"subFrames":[
+          {"binaryName":"light","offsetIntoBinaryTextSegment":1,"sampleCount":1,"subFrames":[]},
+          {"binaryName":"heavy","offsetIntoBinaryTextSegment":2,"sampleCount":9,"subFrames":[]}]}]}]}}
+        """
+        #expect(CallStackFrames.top(fromJSON: Data(json.utf8)) == ["heavy +0x2", "root +0x0"])
+    }
+}
