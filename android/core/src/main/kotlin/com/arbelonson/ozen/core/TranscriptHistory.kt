@@ -261,6 +261,8 @@ data class TranscriptSessionRecord(
         val cutShortNote: String
             get() = tr("התמלול נעצר לפני סוף ההקלטה, ולכן חלק מהטקסט חסר.", "This transcript stops before the end of the recording, so some text is missing.")
 
+        fun hasWords(from: List<TranscriptSegment>): Boolean = from.any { historyTrimmed(it.text).isNotEmpty() }
+
         /**
          * Converts a live in-memory transcript into a saveable record. A
          * segment whose text is empty (an utterance the engine opened but
