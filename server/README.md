@@ -69,9 +69,12 @@ the first time) keeps starting it that way without asking again. The log is
 ### Removing it
 
 In PowerShell as administrator (the setup keeps a copy of its script in the
-install folder; a computer set up with an older version gets it by running
-`Ozen-Home-Setup.cmd` once more; for a folder you gave with `-Dir`, run the
-`setup-windows.ps1` in that folder, which removes the install it sits in):
+install folder; a computer set up with an older version has none there, so run
+`setup-windows.ps1` from the setup files folder with `-Uninstall -Dir C:\ozen`
+instead of `Ozen-Home-Setup.cmd`, which stops before copying it when the
+graphics card is missing, too old, or too small; for a folder you gave with
+`-Dir`, run the `setup-windows.ps1` in that folder, which removes the install it
+sits in):
 
 ```
 powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall

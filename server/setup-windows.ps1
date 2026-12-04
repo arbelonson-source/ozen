@@ -161,10 +161,16 @@ function Uninstall-Ozen {
     }
     foreach ($r in $ruleNames) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
     if ($hasShortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
+    $retainedScript = Join-Path $full 'setup-windows.ps1'
     if ($folderExists) {
         if ($hasModels -and -not $RemoveModels) {
+            if (-not (Test-Path -LiteralPath $retainedScript) -and $PSCommandPath) {
+                Copy-Item -LiteralPath $PSCommandPath -Destination $retainedScript -Force -ErrorAction SilentlyContinue
+            }
+            $scriptKept = Test-Path -LiteralPath $retainedScript
             Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -notin @('hf', 'setup-windows.ps1') } | Remove-Item -Recurse -Force
-            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value 'Ozen was installed here; only the speech models (hf) and this uninstall script were kept. Remove this folder with -Uninstall -RemoveModels.'
+            $keptWhat = if ($scriptKept) { 'only the speech models (hf) and this uninstall script were kept' } else { 'only the speech models (hf) were kept' }
+            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value "Ozen was installed here; $keptWhat. Remove this folder with -Uninstall -RemoveModels."
         } else {
             Remove-Item -LiteralPath $full -Recurse -Force
         }
@@ -180,7 +186,9 @@ function Uninstall-Ozen {
     if ($hasModels -and $RemoveModels) { $summary += "`n  - the speech models ($modelsGB GB freed)" }
     $summary += "`n`nLeft alone:`n"
     if ($hasModels -and -not $RemoveModels) {
-        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File '$fullQuoted\setup-windows.ps1' -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
+        $hintScript = if (Test-Path -LiteralPath $retainedScript) { "$full\setup-windows.ps1" } elseif ($PSCommandPath) { $PSCommandPath } else { "$full\setup-windows.ps1" }
+        $hintQuoted = $hintScript -replace "'", "''"
+        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File '$hintQuoted' -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
     }
     $summary += "  - Tailscale, if it was installed for the away-from-home address: remove it in Settings, Apps, and run 'tailscale funnel reset' first.`n"
     $summary += "  - the setup log $setupLog`n"

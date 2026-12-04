@@ -46,6 +46,7 @@ class ScreenReaderRecentScreensDeviceTest {
     @Before
     fun aScreenReaderThatWritesDownWhatItIsTold() {
         app.settings.change { it.nameAlertOfferDismissed = true }
+        app.settings.waitForWrites()
         compose.waitForIdle()
         ScreenReader.isOn = { true }
         ScreenReader.announce = { _, text -> announced += text }
@@ -53,9 +54,10 @@ class ScreenReaderRecentScreensDeviceTest {
 
     @After
     fun putBack() {
-        app.settings.change { it.nameAlertOfferDismissed = offerDismissedBefore }
         ScreenReader.isOn = readerBefore
         ScreenReader.announce = announceBefore
+        app.settings.change { it.nameAlertOfferDismissed = offerDismissedBefore }
+        assertTrue("the restored setting never reached the disk", app.settings.waitForWrites())
     }
 
     private fun show(content: @androidx.compose.runtime.Composable () -> Unit) {

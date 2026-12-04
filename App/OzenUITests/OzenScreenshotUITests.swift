@@ -665,6 +665,11 @@ final class OzenScreenshotUITests: XCTestCase {
         var last = settings.frame
         for _ in 0..<20 {
             Thread.sleep(forTimeInterval: 0.25)
+            if reveal.exists, reveal.isHittable {
+                reveal.tap()
+                last = CGRect.null
+                continue
+            }
             let now = settings.frame
             if now == last, settings.isHittable { return true }
             last = now

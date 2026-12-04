@@ -281,6 +281,20 @@ jobs:
           Expect (-not (Test-Path $custom)) 'custom folder: uninstall without -Dir removed the folder the script sits in'
           Expect ((RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'custom folder: its rules and shortcut are gone'
 
+          $older = 'C:\ozen-ci-older'
+          $r = Run 'setup for an older install' @('-Dir', $older)
+          Expect ($r.Code -eq 0) 'older install: setup exits 0'
+          Remove-Item (Join-Path $older 'setup-windows.ps1') -Force
+          New-Item -ItemType Directory (Join-Path $older 'hf\hub\models--ivrit-ai--x') | Out-Null
+          Set-Content (Join-Path $older 'hf\hub\models--ivrit-ai--x\blob') 'model'
+          $r = Run 'uninstall an older install (no script in its folder) from the setup files, keeping models' @('-Dir', $older, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'older install: uninstall exits 0'
+          Expect (Test-Path (Join-Path $older 'setup-windows.ps1')) 'older install: the uninstall script is copied beside the kept models'
+          Expect ((Get-Content (Join-Path $older '.ozen-install') -Raw) -match 'uninstall script') 'older install: the marker names the script that is there'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-File 'C:\\ozen-ci-older\\setup-windows\.ps1'") 'older install: the hint names a script that exists'
+          $r = Run 'older install: remove the models with the copied script' @('-Dir', $older, '-Uninstall', '-Yes', '-RemoveModels') (Join-Path $older 'setup-windows.ps1')
+          Expect (-not (Test-Path $older)) 'older install: the copied script removes the rest'
+
           $stranger = 'C:\ozen-ci-stranger'
           New-Item -ItemType Directory $stranger | Out-Null
           Set-Content (Join-Path $stranger 'notes.txt') 'precious'

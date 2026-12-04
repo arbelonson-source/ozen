@@ -55,8 +55,8 @@ STUB
 
 run_setup() {
     local d="$1"; shift
-    env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${HOME_ARG:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" HF_HOME="$d/hf" \
-        STUB_ANSWERS="$d/answers" OZEN_SETUP_DRY_RUN="${DRY:-0}" bash "$root/server/setup.sh" "$@" < /dev/null > "$out_file" 2>&1
+    ( cd "${SETUP_CWD:-.}" && env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${HOME_ARG:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" HF_HOME="$d/hf" \
+        STUB_ANSWERS="$d/answers" OZEN_SETUP_DRY_RUN="${DRY:-0}" bash "$root/server/setup.sh" "$@" < /dev/null > "$out_file" 2>&1 )
 }
 
 d="$work/refused"
@@ -123,6 +123,32 @@ check link-server-running test -d "/proc/$launched"
 DRY=1 HOME_ARG="$d/ozen" run_setup "$d" --uninstall --yes; st=$?
 check link-uninstall-exits-0 test "$st" = 0
 check link-uninstall-stopped-the-server test ! -d "/proc/$launched"
+kill -KILL -- "-$launched" 2>/dev/null || true
+
+rm -rf "$d/other"
+mkdir -p "$d/other" "$d/ozen"
+printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/other/run.sh"
+chmod +x "$d/other/run.sh"
+printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
+chmod +x "$d/ozen/run.sh"
+( cd "$d/other"; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
+sleep 1
+launched="$(cat "$d/ozen/server.pid")"
+check relative-elsewhere-running test -d "/proc/$launched"
+SETUP_CWD="$d/ozen" DRY=1 HOME_ARG="$d/ozen" run_setup "$d" --uninstall --yes; st=$?
+check relative-elsewhere-left-running test -d "/proc/$launched"
+kill -KILL -- "-$launched" 2>/dev/null || true
+
+mkdir -p "$d/ozen"
+printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
+chmod +x "$d/ozen/run.sh"
+( cd "$d/ozen"; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
+sleep 1
+launched="$(cat "$d/ozen/server.pid")"
+check relative-own-running test -d "/proc/$launched"
+SETUP_CWD="$d/other" DRY=1 HOME_ARG="$d/ozen" run_setup "$d" --uninstall --yes; st=$?
+check relative-own-uninstall-exits-0 test "$st" = 0
+check relative-own-stopped test ! -d "/proc/$launched"
 kill -KILL -- "-$launched" 2>/dev/null || true
 
 if (( fails > 0 )); then echo "$fails check(s) failed"; exit 1; fi

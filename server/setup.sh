@@ -41,10 +41,16 @@ ours_running() {
     pid="$(cat "$1/server.pid" 2>/dev/null || true)"
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     [[ -r "/proc/$pid/cmdline" ]] || return 1
-    local arg want
+    local arg want proc_dir
     want="$(realpath -m -- "$1/run.sh")"
+    proc_dir="$(readlink -- "/proc/$pid/cwd" 2>/dev/null || true)"
     while IFS= read -r -d '' arg; do
-        if [[ "${arg##*/}" == run.sh && "$(realpath -m -- "$arg")" == "$want" ]]; then return 0; fi
+        [[ "${arg##*/}" == run.sh ]] || continue
+        if [[ "$arg" != /* ]]; then
+            [[ "$proc_dir" == /* ]] || continue
+            arg="$proc_dir/$arg"
+        fi
+        if [[ "$(realpath -m -- "$arg")" == "$want" ]]; then return 0; fi
     done < "/proc/$pid/cmdline"
     return 1
 }
