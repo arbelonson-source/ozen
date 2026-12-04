@@ -56,4 +56,11 @@ class OneDigitKindTest {
             }
         }
     }
+
+    @Test
+    fun singularFormsUseTheRegionsDigitsToo() {
+        arabicIn("EG") {
+            assertEquals(true to false, kinds(ConversationStats.linesText(1, englishAdjective = "unheardof")))
+        }
+    }
 }

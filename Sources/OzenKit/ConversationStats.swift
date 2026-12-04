@@ -234,7 +234,7 @@ public struct ConversationStats: Sendable, Equatable {
     }
 
     private static func englishSpeakersText(_ count: Int) -> String {
-        count == 1 ? "1 speaker" : "\(NumberText.numeral(count)) speakers"
+        "\(NumberText.numeral(count)) speaker\(count == 1 ? "" : "s")"
     }
 
     /// "one line", "two lines" and "7 lines", with `adjective` after the
@@ -265,7 +265,7 @@ public struct ConversationStats: Sendable, Equatable {
 
     private static func englishLinesText(_ count: Int, adjective: String?) -> String {
         let prefix = adjective.map { $0 + " " } ?? ""
-        return count == 1 ? "1 \(prefix)line" : "\(NumberText.numeral(count)) \(prefix)lines"
+        return "\(NumberText.numeral(count)) \(prefix)line\(count == 1 ? "" : "s")"
     }
 
     public static func wordsText(_ count: Int) -> String {
@@ -319,7 +319,7 @@ public struct ConversationStats: Sendable, Equatable {
     /// voice sample's recording progress.
     public static func secondsText(_ count: Int) -> String {
         switch Localization.language {
-        case .english: return count == 1 ? "1 second" : "\(NumberText.numeral(count)) seconds"
+        case .english: return "\(NumberText.numeral(count)) second\(count == 1 ? "" : "s")"
         case .hebrew: break
         default:
             let language = Localization.language
@@ -350,7 +350,7 @@ public struct ConversationStats: Sendable, Equatable {
 
     private static func spokenHours(_ count: Int) -> String {
         switch Localization.language {
-        case .english: return count == 1 ? "1 hour" : "\(NumberText.numeral(count)) hours"
+        case .english: return "\(NumberText.numeral(count)) hour\(count == 1 ? "" : "s")"
         case .hebrew: return count == 1 ? "שעה אחת" : count == 2 ? "שעתיים" : "\(NumberText.numeral(count)) שעות"
         default: return countedTime(count, unit: .hour, in: Localization.language)
         }
@@ -358,7 +358,7 @@ public struct ConversationStats: Sendable, Equatable {
 
     private static func spokenMinutes(_ count: Int) -> String {
         switch Localization.language {
-        case .english: return count == 1 ? "1 minute" : "\(NumberText.numeral(count)) minutes"
+        case .english: return "\(NumberText.numeral(count)) minute\(count == 1 ? "" : "s")"
         case .hebrew: return count == 1 ? "דקה אחת" : count == 2 ? "שתי דקות" : "\(NumberText.numeral(count)) דקות"
         default: return countedTime(count, unit: .minute, in: Localization.language)
         }
@@ -371,7 +371,7 @@ public struct ConversationStats: Sendable, Equatable {
     private static func englishWordsText(_ count: Int) -> String {
         switch count {
         case 0: return "no words"
-        case 1: return "1 word"
+        case 1: return "\(NumberText.numeral(1)) word"
         default: return "\(NumberText.numeral(count)) words"
         }
     }
