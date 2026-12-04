@@ -63,15 +63,22 @@ class CloudAudioFrames {
     }
 
     private fun isLoud(samples: FloatArray): Boolean {
-        var sum = 0.0
-        for (sample in samples) sum += sample * sample
-        return samples.isNotEmpty() && Math.sqrt(sum / samples.size) >= LOUDNESS
+        var from = 0
+        while (from < samples.size) {
+            val to = minOf(from + WINDOW, samples.size)
+            var sum = 0.0
+            for (index in from until to) sum += samples[index] * samples[index]
+            if (Math.sqrt(sum / (to - from)) >= LOUDNESS) return true
+            from = to
+        }
+        return false
     }
 
     companion object {
         const val SHORTEST = CloudSpeechEngine.SAMPLE_RATE / 20
         const val LONGEST = CloudSpeechEngine.SAMPLE_RATE
         const val LOUDNESS = 0.0005
+        const val WINDOW = CloudSpeechEngine.SAMPLE_RATE / 50
         const val LEAD_IN = CloudSpeechEngine.SAMPLE_RATE * 4 / 10
         const val HANGOVER = CloudSpeechEngine.SAMPLE_RATE * 2
         const val KEEPALIVE = CloudSpeechEngine.SAMPLE_RATE * 5

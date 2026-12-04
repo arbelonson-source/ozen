@@ -43,7 +43,7 @@ struct CloudSilenceGateTests {
         _ = feed(&pieces, seconds: 1, level: 0.2)
         let after = feed(&pieces, seconds: 10, level: 0)
         #expect(total(after) >= 2 * CloudSpeechEngine.sampleRate)
-        #expect(total(after) < 5 * CloudSpeechEngine.sampleRate)
+        #expect(Double(total(after)) < 2.5 * Double(CloudSpeechEngine.sampleRate))
     }
 
     @Test("a pause between two sentences does not clip the second one")
@@ -70,6 +70,16 @@ struct CloudSilenceGateTests {
         _ = feed(&pieces, seconds: 12, level: 0)
         let sent = feed(&pieces, seconds: 1, level: 0.0007)
         #expect(sent.flatMap { $0 }.filter { $0 != 0 }.count == CloudSpeechEngine.sampleRate)
+    }
+
+    @Test("a word inside a second of mostly silence opens the gate")
+    func wordInsideSilence() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        var chunk = [Float](repeating: 0, count: CloudSpeechEngine.sampleRate)
+        for index in 6_000..<8_400 { chunk[index] = index % 2 == 0 ? 0.0012 : -0.0012 }
+        let sent = pieces.add(chunk)
+        #expect(sent.flatMap { $0 }.filter { $0 != 0 }.count == 2_400)
     }
 
     @Test("a quiet end of the conversation drops the silent rest")

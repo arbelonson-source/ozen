@@ -45,7 +45,7 @@ class CloudSilenceGateTest {
         feed(pieces, 1.0, 0.2f)
         val after = feed(pieces, 10.0, 0.0f)
         assertTrue(samples(after) >= 2 * CloudSpeechEngine.SAMPLE_RATE)
-        assertTrue(samples(after) < 5 * CloudSpeechEngine.SAMPLE_RATE)
+        assertTrue(samples(after) < 2.5 * CloudSpeechEngine.SAMPLE_RATE)
     }
 
     @Test
@@ -72,6 +72,16 @@ class CloudSilenceGateTest {
         feed(pieces, 12.0, 0.0f)
         val sent = feed(pieces, 1.0, 0.0007f)
         assertEquals(CloudSpeechEngine.SAMPLE_RATE, sent.flatMap { it.toList() }.count { it != 0f })
+    }
+
+    @Test
+    fun `a word inside a second of mostly silence opens the gate`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        val chunk = FloatArray(CloudSpeechEngine.SAMPLE_RATE)
+        for (index in 6_000 until 8_400) chunk[index] = if (index % 2 == 0) 0.0012f else -0.0012f
+        val sent = pieces.add(chunk)
+        assertEquals(2_400, sent.flatMap { it.toList() }.count { it != 0f })
     }
 
     @Test
