@@ -61,6 +61,26 @@ struct BackupModelTests {
         #expect(!BackupModel.shouldOffer(after: nil, status: .missing(megabytes: 626)))
     }
 
+    @Test("pairing offers the backup once, only where a download could start right now with the person's yes")
+    func offerAfterPairing() {
+        #expect(BackupModel.shouldOfferAfterPairing(status: .missing(megabytes: 626)))
+        #expect(BackupModel.shouldOfferAfterPairing(status: .failed))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .waitingForWiFi))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .offline))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .notEnoughRoom(megabytes: 300)))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .downloading(fraction: 0.2)))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .ready))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .notNeeded))
+    }
+
+    @Test("the offer names the model's size for a retry after a failed download too, never zero")
+    func offerSize() {
+        #expect(BackupModel.sizeToOffer(status: .missing(megabytes: 626), modelMegabytes: 700) == 626)
+        #expect(BackupModel.sizeToOffer(status: .failed, modelMegabytes: 626) == 626)
+        #expect(BackupModel.sizeToOffer(status: .ready, modelMegabytes: 626) == nil)
+        #expect(BackupModel.sizeToOffer(status: .waitingForWiFi, modelMegabytes: 626) == nil)
+    }
+
     @Test("VoiceOver hears the backup start, finish or stop, once each, not every percent")
     func announcedChanges() {
         #expect(BackupModel.announces(.downloading(fraction: 0), after: .missing(megabytes: 626)))

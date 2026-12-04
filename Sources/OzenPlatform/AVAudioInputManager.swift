@@ -81,12 +81,12 @@ public final class AVAudioInputManager: AudioCapturing {
         // `.playAndRecord` rather than `.record` so the type-to-speak
         // feature can play synthesized speech without tearing the session
         // down; `.measurement` turns off the system's voice processing so
-        // Whisper gets the raw signal it was trained on; `.allowBluetooth`
+        // Whisper gets the raw signal it was trained on; `.bluetoothHandsFree`
         // is what makes an AirPods *microphone* (HFP) selectable at all.
         try session.setCategory(
             .playAndRecord,
             mode: .measurement,
-            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
         )
         // iOS silences vibration while an app records, and captions are
         // recording whenever an alert can happen: without this the buzz for
@@ -457,7 +457,7 @@ public final class AVAudioInputManager: AudioCapturing {
             try? session.setCategory(
                 .playAndRecord,
                 mode: .measurement,
-                options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+                options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
             )
         }
         refreshAvailableInputs()

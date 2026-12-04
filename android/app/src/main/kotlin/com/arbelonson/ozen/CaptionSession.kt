@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.media.projection.MediaProjection
 import android.os.BatteryManager
@@ -17,6 +18,7 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.MemorySeverity
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -58,6 +60,8 @@ import com.arbelonson.ozen.core.OnDeviceWhisperEngine
 import com.arbelonson.ozen.core.ModelDownloadGate
 import com.arbelonson.ozen.core.ModelFitWatch
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.ProcessExit
+import com.arbelonson.ozen.core.ProcessExitReport
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneSound
@@ -67,6 +71,7 @@ import com.arbelonson.ozen.core.PreviewDemand
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.RecentConversation
+import com.arbelonson.ozen.core.ReplySettle
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.RetryWait
@@ -74,6 +79,7 @@ import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
 import com.arbelonson.ozen.core.TranscriptHistoryStore
@@ -300,7 +306,9 @@ class CaptionSession(
     private val replies = SpokenReplies(
         voice,
         scope,
-        object : SpokenReplies.Captions {
+        route = { replyRoute() },
+        latencyMillis = { bufferLatencyMillis() },
+        captions = object : SpokenReplies.Captions {
             override val isListening get() = pipeline.phase.isListening
             override val isPaused get() = pipeline.phase == PipelinePhase.Paused
             override val duringCall get() = interruptedBySystem
@@ -394,6 +402,16 @@ class CaptionSession(
             val last = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
             if (last == null) "no exit reason recorded" else "last exit: ${exitReasonName(last.reason)}"
         }.getOrDefault("exit reason could not be read")
+    }
+
+    private fun recentExits(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return runCatching {
+            val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, ProcessExitReport.limit).map {
+                ProcessExit(exitReasonName(it.reason), ProcessExitReport.importance(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
+            }
+            ProcessExitReport.lines(exits) { TimeZone.getDefault().getOffset(it) / 1_000 }
+        }.getOrDefault(emptyList())
     }
 
     internal fun checkLoadMarker() {
@@ -1043,8 +1061,8 @@ class CaptionSession(
     }
 
     /** Android says memory is short; [outOfSight] when no screen of the app is showing, and the app is next in line to be ended. */
-    fun memoryShort(footprintBytes: Long, outOfSight: Boolean = false) {
-        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase)
+    fun memoryShort(footprintBytes: Long, outOfSight: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
+        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase, severity = severity)
         if (outOfSight) settings.waitForWrites()
         conversations.memoryShort(outOfSight)
     }
@@ -1425,6 +1443,21 @@ class CaptionSession(
      * built-in recognizer only ever stands in while that model waits for
      * Wi-Fi, never as the chosen engine.
      */
+    private fun replyRoute(): SpeakingOutput.Kind {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return SpeakingOutput.Kind.PhoneSpeaker
+        return ReplySettle.routeKind(
+            playing = SpeakerChoice.playing(audio)?.map { it.kind },
+            connected = SpeakerChoice.outputs(audio).map { it.kind },
+        )
+    }
+
+    private fun bufferLatencyMillis(): Int? {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return null
+        val frames = audio.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: return null
+        val rate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: return null
+        return if (frames > 0 && rate > 0) (frames * 1_000L / rate).toInt() else null
+    }
+
     private fun chosenSettings(): AppSettings = settings.current.value.let { saved ->
         if (saved.engine == TranscriptionEngineKind.AppleSpeech) saved.copy().apply { engine = TranscriptionEngineKind.WhisperKit } else saved
     }
@@ -1491,15 +1524,23 @@ class CaptionSession(
     @Volatile
     private var lastFreeBytes: Long? = null
 
+    @Volatile
+    private var lastExits: List<String> = emptyList()
+
     private fun journalNow(freeBytes: Long?, forHelper: Boolean = false) = DiagnosticsJournal(
         if (forHelper) journal.helperReportLines(::utcOffsetAt) else journal.reportLines(::utcOffsetAt),
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
+        lastExits,
     )
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it })
+    private fun readExits() {
+        lastExits = recentExits()
+    }
 
-    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }, forHelper = true)
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+
+    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
     override fun diagnostics(journal: DiagnosticsJournal?): DiagnosticsFacts {
         val read = journal ?: journalNow(lastFreeBytes)
@@ -1548,6 +1589,7 @@ class CaptionSession(
             coveringForCloud = pipeline.isCoveringForCloud,
             lockScreenAllowed = ListeningService.shown(context),
             lockScreenShowing = ListeningService.showingOnLockScreen,
+            recentExits = read.exits,
         )
     }
 
@@ -2130,9 +2172,11 @@ class CaptionSession(
         return BackupModel.shouldOffer(unreachable, backupState.value)
     }
 
-    override fun downloadBackup() {
+    override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()
+
+    override fun downloadBackup(): Boolean {
         refreshBackup()
-        if (!BackupModel.canStart(backupState.value)) return
+        if (!BackupModel.canStart(backupState.value)) return false
         val current = settings.current.value
         val language = current.spokenLanguage
         val download = PhoneModelDownloader(modelFile(current), current.phoneModel.source, modelFetcher)
@@ -2172,6 +2216,7 @@ class CaptionSession(
             if (!done && !stoppedForWiFi) backupFailedLanguage = language
             refreshBackup()
         }
+        return true
     }
 
     /** The phone's own model: the chosen one, or the spoken language's recommended one; see `PhoneModelCatalog`. */

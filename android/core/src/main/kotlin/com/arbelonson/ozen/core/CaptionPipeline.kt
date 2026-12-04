@@ -8,6 +8,7 @@ import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.log10
+import kotlin.time.DurationUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -81,6 +82,11 @@ class CaptionPipeline(
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(old)
+            if (value.isListening) {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = null
+            }
             if (old.preparationProgress != null && value.preparationProgress != null) {
                 onPreparationProgress?.invoke(value)
                 return
@@ -675,6 +681,7 @@ class CaptionPipeline(
         var suspectWindows = 0
         var suspectEmbedding: FloatArray? = null
         var suspectKnown = false
+        var claimedLate = false
 
         /** The line's engine words (comparable) when the previous window ended, and those said before the suspect run. */
         var boundaryText: List<String> = emptyList()
@@ -1342,7 +1349,7 @@ class CaptionPipeline(
      * phone saying a reply holds them for a phrase, and loading the model
      * again then would miss the first words of the answer.
      */
-    fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false) {
+    fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
         val notRunning = when {
@@ -1351,9 +1358,12 @@ class CaptionPipeline(
             current is PipelinePhase.Failed && scheduledRetry == null -> true
             else -> false
         }
-        if (notRunning) {
-            dropEngines()
-            releaseVoiceModel()
+        MemoryTrimPlan.actions(severity, captionsRunning = !notRunning).forEach {
+            when (it) {
+                MemoryTrimAction.DropEngines -> dropEngines()
+                MemoryTrimAction.ReleaseVoiceModel -> releaseVoiceModel()
+                MemoryTrimAction.ReleaseWaitingModel -> releaseReadyWaitingModel()
+            }
         }
     }
 
@@ -2820,6 +2830,7 @@ class CaptionPipeline(
                     val openedLine = lineOpenedAfter(lastBefore)
                     if (openedLine != null) {
                         hearOnOpenLine(computed, clusterID, openedLine.id, 0, emptyList(), opened, openedByPair, doubtful)
+                        lineVoices[openedLine.id]?.claimedLate = true
                         recentSpeechCluster = null
                     } else {
                         recentSpeechCluster = RecentSpeechCluster(clusterID, now())
@@ -2883,6 +2894,25 @@ class CaptionPipeline(
         doubtful: Boolean,
     ) {
         val voice = voiceFor(line)
+        if (voice.claimedLate && !doubtful) {
+            voice.claimedLate = false
+            val heard = voice.speaker
+            if (heard != null && heard != cluster && line !in correctedUtterances) {
+                voice.speaker = cluster
+                voice.windows.clear()
+                voice.windows[cluster] = 1
+                voice.suspectStart = null
+                voice.suspectCluster = null
+                voice.suspectWindows = 0
+                voice.suspectEmbedding = null
+                voice.suspectKnown = false
+                voice.suspectPrefix = emptyList()
+                voice.confirmedCluster = null
+                voice.confirmedStart = 0
+                giveVoice(embedding, cluster, line)
+                return
+            }
+        }
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
         if (line in correctedUtterances) {
             giveVoice(embedding, cluster, line)
@@ -3253,6 +3283,7 @@ class CaptionPipeline(
             downloadSecondsRemaining = null
             return
         }
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction, time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         if (downloadSecondsRemaining == null) return
@@ -3946,6 +3977,14 @@ class CaptionPipeline(
         }
     }
 
+    private fun releaseReadyWaitingModel() {
+        if (!waitingModelReady) return
+        val engine = waitingModelEngine?.takeIf { it !== currentEngine }
+        engine?.let { kept -> engineCache.values.removeAll { it === kept } }
+        endWaitingModel()
+        engine?.release()
+    }
+
     private fun endWaitingModel() {
         val job = waitingModelJob
         waitingModelJob = null
@@ -4040,16 +4079,51 @@ class CaptionPipeline(
                 !wasUsable && ModelDownloadGate.canRetryDownload(conditions, allowCellular)
             }
             EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable ->
-                !(previous?.isConnected ?: false) && conditions.isConnected
+                conditions.isConnected && (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
             else -> false
         }
         if (!returned) {
             if (conditions.isConnected) retryWait.nudge()
             return
         }
+        if (isDownloadWait(kind) && !networkReturnReset.allows(returnClockSeconds())) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
     }
+
+    private fun returnClockSeconds() = returnClock.elapsedNow().toDouble(DurationUnit.SECONDS)
+
+    private fun deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        val left = networkReturnReset.waitLeft(returnClockSeconds())
+        deferredNetworkReturn = scope.launch {
+            delay(left.seconds)
+            deferredNetworkReturn = null
+            val kind = phase.failure?.engineUnavailability?.kind ?: return@launch
+            val current = lastNetwork ?: return@launch
+            if (networkRetryTask != null || systemInterrupted || !isDownloadWait(kind)) return@launch
+            if (!ModelDownloadGate.canRetryDownload(current, allowsCellularDownload)) return@launch
+            if (!networkReturnReset.allows(returnClockSeconds())) return@launch
+            recovery.reset()
+            startNetworkRetry()
+        }
+    }
+
+    private var deferredNetworkReturn: Job? = null
+
+    private val networkReturnReset = NetworkReturnReset()
+    private val returnClock = timeSource.markNow()
+
+    private fun isDownloadWait(kind: EngineUnavailability.Kind) =
+        kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.ModelDownloadFailed
+
+    private var settingUpWait = false
+
+    private val asksOnItsOwn: Boolean
+        get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
 
     private val allowsCellularDownload: Boolean
         get() = (settingsInUse?.allowCellularModelDownload ?: false) || cellularDownloadApproved
@@ -4579,7 +4653,9 @@ class CaptionPipeline(
         // Once, not per check: a diagnostics report went from the last
         // quick retry straight to "answers again" a minute later, and a
         // computer that never answered left no sign the phone was waiting.
+        settingUpWait = true
         logEvent(PipelineEvent.Kind.Note("waiting for the home computer, asking it every ${formatG(homeServerWaitSeconds)} s"))
+        settingUpWait = false
         homeServerRecheck = scope.launch {
             // The processor stays up from the first wait until captions
             // start or the wait ends, not only through the waits: each
@@ -5291,6 +5367,7 @@ class CaptionPipeline(
             CloudSpeechError.OutOfCredit -> "outOfCredit"
             CloudSpeechError.RateLimited -> "rateLimited"
             CloudSpeechError.Offline -> "offline"
+            CloudSpeechError.SecureLinkFailed -> "secureLinkFailed"
             is CloudSpeechError.ServerTrouble -> "serverTrouble(status: ${error.status})"
             CloudSpeechError.BadReply -> "badReply"
             else -> error.toString()

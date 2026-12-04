@@ -349,6 +349,7 @@ public final class CaptionPipeline {
     private let engineFactory: @MainActor (AppSettings) -> any TranscriptionEngine
     /// The engine of the current run, so vocabulary edits reach it live.
     private var currentEngine: (any TranscriptionEngine)?
+    private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
@@ -441,6 +442,7 @@ public final class CaptionPipeline {
         var confirmed: (cluster: Int, startWords: Int)?
         var suspectEmbedding: [Float]?
         var suspectKnown = false
+        var claimedLate = false
     }
     private var lineVoices: [UUID: LineVoice] = [:]
     /// Where the rest of a line goes once a second speaker split it: every
@@ -838,6 +840,7 @@ public final class CaptionPipeline {
         guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
         currentEngine = engine
+        currentEngineKey = engineCacheKey(settings)
 
         phase = .startingAudio
         let fan: AudioFanOut
@@ -1013,19 +1016,33 @@ public final class CaptionPipeline {
     /// instead would lose the conversation already on screen. Only while
     /// captions are running does it stay, and while `pausedForSpeech`: the
     /// phone saying a reply holds them for a phrase, and loading the model
-    /// again then would miss the first words of the answer.
+    /// again then would miss the first words of the answer. Running, any
+    /// other engine kept beside the one in use (a second loaded model, say
+    /// the phone's while the cloud captions) goes without a pause in the
+    /// captions (`MemoryRelief`).
     public func handleMemoryWarning(footprintBytes: Int64? = nil, pausedForSpeech: Bool = false) {
         logEvent(.memoryWarning(footprintMegabytes: footprintBytes.map { Int($0 / StorageSpaceGate.bytesPerMegabyte) }))
+        let stopped: Bool
         switch phase {
         case .idle:
-            engineCache.removeAll()
+            stopped = true
         case .paused where !pausedForSpeech:
-            engineCache.removeAll()
+            stopped = true
         case .failed where scheduledRetry == nil:
-            engineCache.removeAll()
+            stopped = true
         default:
-            break
+            stopped = false
         }
+        var inUse: Set<String> = []
+        if !stopped {
+            guard phase == .listening || phase == .paused, !isPreparingEngine else { return }
+            guard let key = currentEngineKey ?? activeSettings.map({ engineCacheKey($0) }) else { return }
+            inUse.insert(key)
+            if waitingModelTask != nil || waitingModelReady, let covered = coveredSettings { inUse.insert(engineCacheKey(covered)) }
+        }
+        let relief = MemoryRelief.plan(cachedEngines: Array(engineCache.keys), inUse: inUse, captionsRunning: !stopped)
+        relief.enginesToDrop.forEach { engineCache[$0] = nil }
+        if let note = relief.journalNote { logEvent(.note(note)) }
     }
 
     /// `releasingAudio` is for a pause the person asked for: nothing listens
@@ -2487,6 +2504,7 @@ public final class CaptionPipeline {
                 if let openedLine = lineOpenedAfter(lastBefore) {
                     hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
                          line: openedLine.id, wordsBefore: 0, prefixBefore: [])
+                    lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
@@ -2545,6 +2563,20 @@ public final class CaptionPipeline {
     /// goes to a new line for the second (`splitLine`).
     private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
         var voice = lineVoices[line] ?? LineVoice()
+        if voice.claimedLate, !doubtful {
+            voice.claimedLate = false
+            if let heard = voice.speaker, heard != c, !correctedUtterances.contains(line) {
+                var fresh = LineVoice()
+                fresh.speaker = c
+                fresh.windows = [c: 1]
+                fresh.boundaryWords = voice.boundaryWords
+                fresh.boundaryText = voice.boundaryText
+                voice = fresh
+                lineVoices[line] = voice
+                give(embedding, clusterID: c, toLine: line)
+                return
+            }
+        }
         voice.windows[c, default: 0] += 1
         if correctedUtterances.contains(line) {
             lineVoices[line] = voice
@@ -3659,7 +3691,7 @@ public final class CaptionPipeline {
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
         case .noInternet, .homeServerUnreachable:
-            returned = !(previous?.isConnected ?? false) && conditions.isConnected
+            returned = conditions.isConnected
         default:
             returned = false
         }
@@ -4140,6 +4172,7 @@ public final class CaptionPipeline {
         runID = UUID()
         stats.soundDetectionRunning = false
         currentEngine = nil
+        currentEngineKey = nil
         recentSpeechCluster = nil
         splitRoutes = [:]
         splitSuccessors = [:]
