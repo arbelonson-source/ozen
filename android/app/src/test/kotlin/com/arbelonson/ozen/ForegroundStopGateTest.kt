@@ -33,4 +33,36 @@ class ForegroundStopGateTest {
         gate.started()
         assertFalse(gate.reachedForeground())
     }
+
+    @Test
+    fun aStopHeldForAnEarlierStartSurvivesALaterStartThatAndroidRefuses() {
+        gate.started()
+        assertFalse(gate.stopNow())
+        val before = gate.started()
+        gate.rejected(before)
+        assertTrue(gate.reachedForeground())
+    }
+
+    @Test
+    fun aStopHeldForAnEarlierStartIsForgottenOnceALaterStartIsAccepted() {
+        gate.started()
+        gate.stopNow()
+        gate.started()
+        assertFalse(gate.reachedForeground())
+        assertFalse(gate.reachedForeground())
+    }
+
+    @Test
+    fun aRefusedStartWithNothingEarlierLeavesTheGateOpen() {
+        gate.rejected(gate.started())
+        assertTrue(gate.stopNow())
+    }
+
+    @Test
+    fun aStopDuringARefusedStartWithNothingEarlierIsNotKept() {
+        val before = gate.started()
+        assertFalse(gate.stopNow())
+        gate.rejected(before)
+        assertFalse(gate.reachedForeground())
+    }
 }

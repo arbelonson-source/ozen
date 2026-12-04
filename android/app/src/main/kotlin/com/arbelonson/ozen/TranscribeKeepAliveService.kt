@@ -66,16 +66,18 @@ class TranscribeKeepAliveService : Service() {
         private val gate = ForegroundStopGate()
 
         /** False when Android refuses to start it from here; the run then goes on without. */
-        fun start(context: Context): Boolean = try {
-            gate.started()
-            context.startForegroundService(Intent(context, TranscribeKeepAliveService::class.java))
-            true
-        } catch (_: IllegalStateException) {
-            gate.reachedForeground()
-            false
-        } catch (_: SecurityException) {
-            gate.reachedForeground()
-            false
+        fun start(context: Context): Boolean {
+            val held = gate.started()
+            return try {
+                context.startForegroundService(Intent(context, TranscribeKeepAliveService::class.java))
+                true
+            } catch (_: IllegalStateException) {
+                gate.rejected(held)
+                false
+            } catch (_: SecurityException) {
+                gate.rejected(held)
+                false
+            }
         }
 
         fun stop(context: Context) {
