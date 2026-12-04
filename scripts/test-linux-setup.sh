@@ -353,7 +353,11 @@ case "$1" in
 esac
 exit 0
 STUB
-printf '#!/usr/bin/env bash\necho "$*" >> "$STUB_SYSTEMCTL_LOG"\nexit 0\n' > "$d/bin/systemctl"
+cat > "$d/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_SYSTEMCTL_LOG"
+exit 0
+STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/loginctl"
 chmod +x "$d/bin/python3" "$d/bin/venv-python" "$d/bin/systemctl" "$d/bin/loginctl"
 mkdir -p "$d/ozen" "$d/home" "$d/cfg"
