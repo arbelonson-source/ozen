@@ -2878,13 +2878,21 @@ class CaptionPipeline(
         doubtful: Boolean,
     ) {
         val voice = voiceFor(line)
-        if (voice.claimedLate) {
+        if (voice.claimedLate && !doubtful) {
             voice.claimedLate = false
             val heard = voice.speaker
-            if (heard != null && heard != cluster && !doubtful && line !in correctedUtterances) {
+            if (heard != null && heard != cluster && line !in correctedUtterances) {
                 voice.speaker = cluster
                 voice.windows.clear()
                 voice.windows[cluster] = 1
+                voice.suspectStart = null
+                voice.suspectCluster = null
+                voice.suspectWindows = 0
+                voice.suspectEmbedding = null
+                voice.suspectKnown = false
+                voice.suspectPrefix = emptyList()
+                voice.confirmedCluster = null
+                voice.confirmedStart = 0
                 giveVoice(embedding, cluster, line)
                 return
             }

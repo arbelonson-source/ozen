@@ -2547,11 +2547,15 @@ public final class CaptionPipeline {
     /// goes to a new line for the second (`splitLine`).
     private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
         var voice = lineVoices[line] ?? LineVoice()
-        if voice.claimedLate {
+        if voice.claimedLate, !doubtful {
             voice.claimedLate = false
-            if let heard = voice.speaker, heard != c, !doubtful, !correctedUtterances.contains(line) {
-                voice.speaker = c
-                voice.windows = [c: 1]
+            if let heard = voice.speaker, heard != c, !correctedUtterances.contains(line) {
+                var fresh = LineVoice()
+                fresh.speaker = c
+                fresh.windows = [c: 1]
+                fresh.boundaryWords = voice.boundaryWords
+                fresh.boundaryText = voice.boundaryText
+                voice = fresh
                 lineVoices[line] = voice
                 give(embedding, clusterID: c, toLine: line)
                 return
