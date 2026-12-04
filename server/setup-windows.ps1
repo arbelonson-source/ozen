@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $dryRun = $env:OZEN_SETUP_DRY_RUN -eq '1' -and $env:GITHUB_ACTIONS -eq 'true'
 if ($dryRun) { Write-Output 'DRY RUN: nothing was installed' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($Uninstall -and -not $PSBoundParameters.ContainsKey('Dir') -and ((Test-Path -LiteralPath (Join-Path $here 'run.cmd')) -or (Test-Path -LiteralPath (Join-Path $here '.ozen-install')))) { $Dir = $here }
 # Everything printed here is also saved, so a person can send this file
 # when something goes wrong. The launcher writes to the same file.
 $setupLog = if ($env:OZEN_SETUP_LOG) { $env:OZEN_SETUP_LOG } else { Join-Path $env:USERPROFILE 'Ozen\setup.log' }

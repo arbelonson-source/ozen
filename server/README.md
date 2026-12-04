@@ -70,7 +70,8 @@ the first time) keeps starting it that way without asking again. The log is
 
 In PowerShell as administrator (the setup keeps a copy of its script in the
 install folder; a computer set up with an older version gets it by running
-`Ozen-Home-Setup.cmd` once more):
+`Ozen-Home-Setup.cmd` once more; for a folder you gave with `-Dir`, run the
+`setup-windows.ps1` in that folder, which removes the install it sits in):
 
 ```
 powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall

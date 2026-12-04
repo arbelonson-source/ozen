@@ -302,7 +302,8 @@ powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 The setup keeps that file in the install folder. If the computer was set up
 with an older version and the file is not there, run `Ozen-Home-Setup.cmd`
 once more first, which puts it there. If you installed into another folder
-with `-Dir`, use that folder in both places.
+with `-Dir`, run the `setup-windows.ps1` in that folder instead: it removes
+the install it sits in, so the command needs no `-Dir`.
 
 It shows what it will remove and asks first. It stops and removes the
 startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and

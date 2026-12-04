@@ -272,6 +272,15 @@ jobs:
           Expect ([IO.File]::Exists("$lookalike\worker.py")) 'brackets: the other folder is untouched'
           Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
 
+          $custom = 'C:\ozen-ci-custom'
+          $r = Run 'setup in a custom folder' @('-Dir', $custom)
+          Expect ($r.Code -eq 0) 'custom folder: setup exits 0'
+          Expect ((Test-Path (Join-Path $custom 'setup-windows.ps1')) -and (Test-Path $shortcut)) 'custom folder: the script and the shortcut are there'
+          $r = Run 'uninstall from the custom folder copy, no -Dir' @('-Uninstall', '-Yes') (Join-Path $custom 'setup-windows.ps1')
+          Expect ($r.Code -eq 0) 'custom folder: uninstall without -Dir exits 0'
+          Expect (-not (Test-Path $custom)) 'custom folder: uninstall without -Dir removed the folder the script sits in'
+          Expect ((RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'custom folder: its rules and shortcut are gone'
+
           $stranger = 'C:\ozen-ci-stranger'
           New-Item -ItemType Directory $stranger | Out-Null
           Set-Content (Join-Path $stranger 'notes.txt') 'precious'
