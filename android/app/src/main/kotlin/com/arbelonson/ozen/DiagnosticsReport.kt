@@ -85,6 +85,8 @@ data class DiagnosticsFacts(
     val lockScreenAllowed: Boolean = true,
     /** The listening notification is up with its lines on the lock screen. */
     val lockScreenShowing: Boolean = false,
+    /** The app's last exits as Android recorded them, newest first, as report lines. */
+    val recentExits: List<String> = emptyList(),
 )
 
 /**
@@ -93,7 +95,7 @@ data class DiagnosticsFacts(
  * a download has, which Android works out in a call to the system that can
  * take a while (null when it wasn't read).
  */
-data class DiagnosticsJournal(val lines: List<String>, val hasMarkedCaptionLines: Boolean, val freeBytes: Long?)
+data class DiagnosticsJournal(val lines: List<String>, val hasMarkedCaptionLines: Boolean, val freeBytes: Long?, val exits: List<String> = emptyList())
 
 /** Where the diagnostics screen reads from, and what its buttons do. */
 interface DiagnosticsSource {
@@ -173,10 +175,10 @@ object DiagnosticsReport {
             "memory: used ${ByteSize.text(facts.memoryInUseBytes)} left ${facts.memoryAvailableBytes?.let(ByteSize::text) ?: "-"} phone ${facts.memoryTotalBytes?.let(ByteSize::text) ?: "-"}",
             "built-in recognition: ${facts.builtInRecognition}",
             "device: ${facts.device} app ${facts.appVersion}",
-            "events (oldest first):",
         )
+        val exits = if (facts.recentExits.isEmpty()) emptyList() else listOf("recent app exits (newest first):") + facts.recentExits
         val journal = listOf("journal, previous runs included (oldest first):") + facts.journal.ifEmpty { listOf("-") }
-        return (lines + facts.events.ifEmpty { listOf("-") } + journal).joinToString("\n")
+        return (lines + exits + "events (oldest first):" + facts.events.ifEmpty { listOf("-") } + journal).joinToString("\n")
     }
 
     /**

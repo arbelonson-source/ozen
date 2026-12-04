@@ -2273,6 +2273,24 @@ class OnDemand(unittest.TestCase):
             self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
         self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
 
+    def test_a_phone_that_only_checks_or_sends_a_report_builds_no_audio_cleaner(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            built = []
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0, lambda: built.append(1)), 5))
+            self.assertEqual(json.loads(ws.sent[0])["type"], "ready", purpose)
+            self.assertEqual(built, [], purpose)
+
+    def test_a_captions_phone_still_gets_an_audio_cleaner(self):
+        built = []
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, self.models(), "example-code-123", 1.0, lambda: built.append(1)), 5))
+        self.assertEqual(built, [1])
+
     def test_the_stand_in_offers_everything_a_session_reads_from_the_models(self):
         with open(S.__file__, encoding="utf-8") as f:
             source = f.read()

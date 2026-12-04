@@ -3,5 +3,15 @@
     <device-transfer>
         <exclude domain="file" path="problem-audio/" />
         <exclude domain="file" path="ozen-journal.log" />
+        <exclude domain="file" path="ggml-ozen-a3-q5_0.bin" />
+        <exclude domain="file" path="ggml-ozen-a3-q5_0.bin.part" />
+        <exclude domain="file" path="ggml-ivrit-large-v3-turbo.bin" />
+        <exclude domain="file" path="ggml-ivrit-large-v3-turbo.bin.part" />
+        <exclude domain="file" path="ggml-large-v3-turbo-q5_0.bin" />
+        <exclude domain="file" path="ggml-large-v3-turbo-q5_0.bin.part" />
+        <exclude domain="file" path="ggml-small-q5_1.bin" />
+        <exclude domain="file" path="ggml-small-q5_1.bin.part" />
+        <exclude domain="file" path="ggml-base-q5_1.bin" />
+        <exclude domain="file" path="ggml-base-q5_1.bin.part" />
     </device-transfer>
 </data-extraction-rules>
