@@ -4043,7 +4043,7 @@ class CaptionPipeline(
                 !wasUsable && ModelDownloadGate.canRetryDownload(conditions, allowCellular)
             }
             EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable ->
-                !(previous?.isConnected ?: false) && conditions.isConnected
+                conditions.isConnected && (previous == conditions || !(previous?.isConnected ?: false))
             else -> false
         }
         if (!returned) {

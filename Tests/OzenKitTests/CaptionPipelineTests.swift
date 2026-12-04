@@ -4829,6 +4829,46 @@ struct CaptionPipelineDownloadNetworkTests {
         #expect(engine.prepareCount == 2)
     }
 
+    @Test("captions that stopped while connected come back when the phone moves to another network", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnANetworkSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .wifi)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
+    @Test("captions that stopped while connected come back when the phone moves to a network that costs differently", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnACostlierSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .cellular)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
     @Test("captions that stopped for want of the internet wait out a phone call before the connection brings them back", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
     func connectionReturnsDuringCall(kind: EngineUnavailability.Kind) async {
         let network = FakeNetworkMonitor(.offline)
