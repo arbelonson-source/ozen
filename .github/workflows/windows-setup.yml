@@ -285,8 +285,12 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $text = Get-Content -Raw server\setup-windows.ps1
-          if ($text -notmatch '--funnel-check --port \$ServerPort') { throw 'FunnelIsOn no longer asks pairing.py about the configured port' }
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path server\setup-windows.ps1).Path, [ref]$null, [ref]$null)
+          $def = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'FunnelIsOn' }, $true) | Select-Object -First 1
+          if (-not $def) { throw 'setup-windows.ps1 has no FunnelIsOn function' }
+          Invoke-Expression $def.Extent.Text
+          $Dir = (Resolve-Path server).Path
+          $venvPython = (Get-Command python).Source
           python -m pip install --quiet "qrcode>=7,<9" cryptography
           $fake = Join-Path $env:RUNNER_TEMP 'fake-programfiles'
           New-Item -ItemType Directory (Join-Path $fake 'Tailscale') | Out-Null
@@ -308,8 +312,8 @@ jobs:
               $file = Join-Path $env:RUNNER_TEMP 'funnel-status.txt'
               [IO.File]::WriteAllText($file, $status)
               $env:OZEN_STUB_FUNNEL = $file
-              & python server\pairing.py --funnel-check --port $port | Out-Null
-              $on = ($LASTEXITCODE -eq 0)
+              $script:ServerPort = $port
+              $on = [bool](FunnelIsOn)
               if ($on -eq $expected) { Write-Host "ok: $label" } else { Write-Host "FAIL: $label (counted as on: $on)"; $script:failures += $label }
           }
           Check 'Funnel to this port at the root counts' "$head`n|-- / proxy http://127.0.0.1:8765`n" 8765 $true
