@@ -284,6 +284,50 @@ jobs:
 
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
           exit 0
+      - name: The away-from-home check counts only a Funnel that reaches this server's port
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path server\setup-windows.ps1).Path, [ref]$null, [ref]$null)
+          $def = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'FunnelIsOn' }, $true) | Select-Object -First 1
+          if (-not $def) { throw 'setup-windows.ps1 has no FunnelIsOn function' }
+          Invoke-Expression $def.Extent.Text
+          $Dir = (Resolve-Path server).Path
+          $venvPython = (Get-Command python).Source
+          python -m pip install --quiet "qrcode>=7,<9" cryptography
+          $fake = Join-Path $env:RUNNER_TEMP 'fake-programfiles'
+          New-Item -ItemType Directory (Join-Path $fake 'Tailscale') | Out-Null
+          Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $fake 'Tailscale\tailscale.exe') -TypeDefinition @'
+          using System;
+          using System.IO;
+          public static class Fake {
+              public static int Main(string[] a) {
+                  if (a.Length > 0 && a[0] == "status") { Console.Write("{\"Self\":{\"DNSName\":\"desktop.tail0example.ts.net.\"}}"); return 0; }
+                  Console.Write(File.ReadAllText(Environment.GetEnvironmentVariable("OZEN_STUB_FUNNEL")));
+                  return 0;
+              }
+          }
+          '@
+          $env:Path = (Join-Path $fake 'Tailscale') + ';' + $env:Path
+          $failures = @()
+          $head = 'https://desktop.tail0example.ts.net (Funnel on)'
+          function Check([string]$label, [string]$status, [int]$port, [bool]$expected) {
+              $file = Join-Path $env:RUNNER_TEMP 'funnel-status.txt'
+              [IO.File]::WriteAllText($file, $status)
+              $env:OZEN_STUB_FUNNEL = $file
+              $script:ServerPort = $port
+              $on = [bool](FunnelIsOn)
+              if ($on -eq $expected) { Write-Host "ok: $label" } else { Write-Host "FAIL: $label (counted as on: $on)"; $script:failures += $label }
+          }
+          Check 'Funnel to this port at the root counts' "$head`n|-- / proxy http://127.0.0.1:8765`n" 8765 $true
+          Check 'the configured port is used, not 8765' "$head`n|-- / proxy http://127.0.0.1:9000`n" 9000 $true
+          Check 'Funnel on for another port, none for this one' "$head`n|-- / proxy http://127.0.0.1:3000`n" 8765 $false
+          Check 'Funnel on for another address, this port only on a tailnet-only address' ("$head`n|-- / proxy http://127.0.0.1:3000`n`nhttps://desktop.tail0example.ts.net:8443 (tailnet only)`n|-- / proxy http://127.0.0.1:8765`n") 8765 $false
+          Check 'Funnel on for another entry, this port on a different entry reached only on a path' ("$head`n|-- / proxy http://127.0.0.1:3000`n`nhttps://desktop.tail0example.ts.net:8443 (Funnel on)`n|-- /ozen proxy http://127.0.0.1:8765`n") 8765 $false
+          Check 'the default port does not count when another is configured' "$head`n|-- / proxy http://127.0.0.1:8765`n" 9000 $false
+          Check 'no Funnel at all' "No serve config`n" 8765 $false
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+          exit 0
       - name: The launcher file stays a plain batch file
         shell: powershell
         run: |

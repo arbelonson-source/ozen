@@ -266,17 +266,33 @@ sealed class CloudSpeechError : Exception() {
         const val TIMED_OUT_DETAIL = "the cloud service did not answer in time"
         const val SECURE_LINK_FAILED_DETAIL = "the secure connection to the cloud service could not be made"
 
+        /**
+         * What a failed connection means. Only a handshake that could not be made or a certificate nobody trusts names
+         * the secure link; the platform's TLS layer also reports a connection that dropped (a Wi-Fi gone mid-stream) as an
+         * SSL exception, and that stays a lost connection.
+         */
         fun classifying(error: Throwable): CloudSpeechError {
             if (error is java.net.SocketTimeoutException) return TimedOut
             var cause: Throwable? = error
             var depth = 0
             while (cause != null && depth < 8) {
-                if (cause is javax.net.ssl.SSLException || cause is java.security.cert.CertificateException) return SecureLinkFailed
+                if (cause is java.security.cert.CertificateException) return SecureLinkFailed
+                if (cause is javax.net.ssl.SSLException) return if (droppedConnection(cause.message)) Offline else SecureLinkFailed
                 cause = cause.cause
                 depth += 1
             }
             return Offline
         }
+
+        private val droppedConnectionMarks = listOf(
+            "i/o error during system call", "connection reset", "connection closed", "closed by peer", "connection abort", "broken pipe", "timed out",
+        )
+
+        private fun droppedConnection(message: String?): Boolean {
+            val said = message?.lowercase() ?: return false
+            return droppedConnectionMarks.any { it in said }
+        }
+
         const val KEY_REJECTED_DETAIL = "the cloud service turned the key down"
     }
 
