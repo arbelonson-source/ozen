@@ -1156,7 +1156,7 @@ private fun CaptionScreen(
             hasVoice = namingHasVoice,
             savedNames = remember(id) { savedSpeakerNames() },
             renames = { name -> savedPersonRenamed(id, name) },
-            currentName = remember(id) { speakerNameOf(id) },
+            currentName = { speakerNameOf(id) },
             onSave = { name, onlyThisLine -> onNameSpeaker(id, name, onlyThisLine).also { saved -> if (saved) naming = null } },
             onDismiss = { naming = null },
         )
