@@ -59,6 +59,8 @@ import com.arbelonson.ozen.core.OnDeviceWhisperEngine
 import com.arbelonson.ozen.core.ModelDownloadGate
 import com.arbelonson.ozen.core.ModelFitWatch
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.ProcessExit
+import com.arbelonson.ozen.core.ProcessExitReport
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneSound
@@ -395,6 +397,16 @@ class CaptionSession(
             val last = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
             if (last == null) "no exit reason recorded" else "last exit: ${exitReasonName(last.reason)}"
         }.getOrDefault("exit reason could not be read")
+    }
+
+    private fun recentExits(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return runCatching {
+            val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, ProcessExitReport.limit).map {
+                ProcessExit(exitReasonName(it.reason), ProcessExitReport.importance(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
+            }
+            ProcessExitReport.lines(exits) { TimeZone.getDefault().getOffset(it) / 1_000 }
+        }.getOrDefault(emptyList())
     }
 
     internal fun checkLoadMarker() {
@@ -1492,15 +1504,23 @@ class CaptionSession(
     @Volatile
     private var lastFreeBytes: Long? = null
 
+    @Volatile
+    private var lastExits: List<String> = emptyList()
+
     private fun journalNow(freeBytes: Long?, forHelper: Boolean = false) = DiagnosticsJournal(
         if (forHelper) journal.helperReportLines(::utcOffsetAt) else journal.reportLines(::utcOffsetAt),
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
+        lastExits,
     )
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it })
+    private fun readExits() {
+        lastExits = recentExits()
+    }
 
-    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }, forHelper = true)
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+
+    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
     override fun diagnostics(journal: DiagnosticsJournal?): DiagnosticsFacts {
         val read = journal ?: journalNow(lastFreeBytes)
@@ -1549,6 +1569,7 @@ class CaptionSession(
             coveringForCloud = pipeline.isCoveringForCloud,
             lockScreenAllowed = ListeningService.shown(context),
             lockScreenShowing = ListeningService.showingOnLockScreen,
+            recentExits = read.exits,
         )
     }
 

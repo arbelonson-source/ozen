@@ -163,7 +163,19 @@ object Localization {
 
     val overridden: UILanguage? get() = override.get()
 
-    val locale: Locale get() = language.locale(keepingRegionOf = Locale.getDefault())
+    private val localeOverride = ThreadLocal<Locale?>()
+
+    val locale: Locale get() = language.locale(keepingRegionOf = localeOverride.get() ?: Locale.getDefault())
+
+    fun <T> withRegionOf(region: Locale, block: () -> T): T {
+        val previous = localeOverride.get()
+        localeOverride.set(region)
+        try {
+            return block()
+        } finally {
+            if (previous == null) localeOverride.remove() else localeOverride.set(previous)
+        }
+    }
 
     /** Runs [block] with [language] in use on this thread only, the way a test or a preview needs. */
     fun <T> withLanguage(language: UILanguage, block: () -> T): T {
