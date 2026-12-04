@@ -35,9 +35,9 @@ object TranscriptionProgress {
         val hours = minutes / 60
         val rest = minutes % 60
         return when {
-            hours == 0 -> tr("נותרו בערך %1 דק׳", "About %1 min left", listOf("$minutes"))
-            rest == 0 -> tr("נותרו בערך %1 שע׳", "About %1 h left", listOf("$hours"))
-            else -> tr("נותרו בערך %1 שע׳ ו־%2 דק׳", "About %1 h %2 min left", listOf("$hours", "$rest"))
+            hours == 0 -> tr("נותרו בערך %1 דק׳", "About %1 min left", listOf(NumberText.numeral(minutes)))
+            rest == 0 -> tr("נותרו בערך %1 שע׳", "About %1 h left", listOf(NumberText.numeral(hours)))
+            else -> tr("נותרו בערך %1 שע׳ ו־%2 דק׳", "About %1 h %2 min left", listOf(NumberText.numeral(hours), NumberText.numeral(rest)))
         }
     }
 }

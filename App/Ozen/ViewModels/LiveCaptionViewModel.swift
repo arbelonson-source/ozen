@@ -1666,7 +1666,12 @@ public final class LiveCaptionViewModel {
         settings.usePairing(pairing)
         settings.engine = .homeServer
         persist()
-        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(status: backupModelStatus)
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
+            status: backupModelStatus,
+            wantedVariant: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        )
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1737,22 +1742,29 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    public var backupModelOption: WhisperModelOption? {
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+    }
+
+    public var backupOfferMegabytes: Int {
+        let size = backupModelOption?.sizeMB ?? 0
+        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+    }
+
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
-        let variant = settings.whisperModelVariant
-        let option = WhisperModelCatalog.option(for: variant)
+        guard let option = backupModelOption else { return .notNeeded }
+        let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
             installed: WhisperModelStore().isInstalled(variant),
-            sizeMegabytes: option?.sizeMB ?? 0,
+            sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
-            shortfallMegabytes: option.flatMap {
-                StorageSpaceGate.shortfallMegabytes(
-                    downloadMegabytes: $0.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
-                    availableBytes: DeviceStorage.availableBytes()
-                )
-            },
+            shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
+                availableBytes: DeviceStorage.availableBytes()
+            ),
             network: pipeline.networkConditions,
             allowCellular: settings.allowCellularModelDownload
         )
@@ -1766,8 +1778,7 @@ public final class LiveCaptionViewModel {
     /// backup row asks about first; the setting for every model stays as it is.
     @discardableResult
     public func downloadBackupModel(overCellular: Bool = false) -> Bool {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return false }
-        let variant = settings.whisperModelVariant
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0

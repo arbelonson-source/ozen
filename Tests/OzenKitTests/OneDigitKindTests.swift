@@ -67,4 +67,17 @@ struct OneDigitKindTests {
             }
         }
     }
+
+    @Test func egyptianArabicTimeLeftUsesArabicIndicDigitsOnly() {
+        for seconds in [7.0 * 60, 3_900, 7_200] {
+            let text = Localization.$override.withValue(.arabic) {
+                Localization.$localeOverride.withValue(Locale(identifier: "ar_EG")) {
+                    TranscriptionProgress.timeLeftText(seconds)
+                }
+            }
+            let kinds = digitKinds(text)
+            #expect(kinds.arabicIndic, "\(text)")
+            #expect(!kinds.plain, "\(text)")
+        }
+    }
 }
