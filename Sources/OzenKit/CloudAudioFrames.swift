@@ -2,6 +2,7 @@ struct CloudAudioFrames {
     static let shortest = CloudSpeechEngine.sampleRate / 20
     static let longest = CloudSpeechEngine.sampleRate
     static let loudness: Float = 0.0005
+    static let window = CloudSpeechEngine.sampleRate / 50
     static let leadIn = CloudSpeechEngine.sampleRate * 4 / 10
     static let hangover = CloudSpeechEngine.sampleRate * 2
     static let keepAlive = CloudSpeechEngine.sampleRate * 5
@@ -70,9 +71,14 @@ struct CloudAudioFrames {
     }
 
     private static func isLoud(_ samples: [Float]) -> Bool {
-        guard !samples.isEmpty else { return false }
-        var sum: Float = 0
-        for sample in samples { sum += sample * sample }
-        return (sum / Float(samples.count)).squareRoot() >= loudness
+        var from = 0
+        while from < samples.count {
+            let to = min(from + window, samples.count)
+            var sum: Float = 0
+            for index in from..<to { sum += samples[index] * samples[index] }
+            if (sum / Float(to - from)).squareRoot() >= loudness { return true }
+            from = to
+        }
+        return false
     }
 }
