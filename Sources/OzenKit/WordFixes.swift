@@ -624,8 +624,7 @@ public enum WordFixes {
         case 0x03C2: return sigma
         case 0x2018, 0x2019, 0x02BC, 0x05F3: return "'"
         case 0x201C, 0x201D, 0x05F4: return "\""
-        case 0x0623, 0x0625, 0x0622: return "\u{0627}"
-        default: return scalar
+        default: return HebrewText.foldedLetter(scalar, mergingEndings: false)
         }
     }
 
