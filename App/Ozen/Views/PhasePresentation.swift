@@ -442,6 +442,14 @@ struct PhasePresentation {
             )
         case .noInternet where engineFailure?.cloudTimedOut == true:
             self.init(title: CaptionProblemText.temporarilyUnavailable(engine: engine), detail: tr("הקישו כדי לנסות שוב", "Tap to try again"), systemImage: "clock", tint: .orange, action: .retry)
+        case .noInternet where engineFailure?.cloudSecureLinkFailed == true:
+            self.init(
+                title: tr("אי אפשר ליצור חיבור מאובטח", "Can’t make a secure connection"),
+                detail: tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"),
+                systemImage: "lock.slash",
+                tint: .orange,
+                action: .retry
+            )
         case .noInternet:
             self.init(
                 title: tr("אין חיבור לאינטרנט", "No internet connection"),

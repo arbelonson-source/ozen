@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.ReplySettle
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.SpeechPauseCoordinator
 import com.arbelonson.ozen.core.SpeechSynthesizing
 import com.arbelonson.ozen.core.tr
@@ -7,7 +9,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class SpokenReplies(private val voice: SpeechSynthesizing, private val scope: CoroutineScope, private val captions: Captions) {
+class SpokenReplies(
+    private val voice: SpeechSynthesizing,
+    private val scope: CoroutineScope,
+    private val captions: Captions,
+    private val route: () -> SpeakingOutput.Kind = { SpeakingOutput.Kind.PhoneSpeaker },
+    private val latencyMillis: () -> Int? = { null },
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
     interface Captions {
         val isListening: Boolean
         val isPaused: Boolean
@@ -19,6 +28,8 @@ class SpokenReplies(private val voice: SpeechSynthesizing, private val scope: Co
     }
 
     private val hold = SpeechPauseCoordinator()
+    private var started = false
+    private var settleUntil = 0L
 
     var onSpeaking: ((Boolean) -> Unit)? = null
 
@@ -59,10 +70,17 @@ class SpokenReplies(private val voice: SpeechSynthesizing, private val scope: Co
 
     private fun speakingChanged(speaking: Boolean) {
         onSpeaking?.invoke(speaking)
-        if (speaking) return
+        if (speaking) {
+            started = true
+            return
+        }
+        val spoken = started
+        started = false
         val generation = hold.speechWentQuiet() ?: return
+        val wait = (ReplySettle.seconds(spoken, route(), latencyMillis()) * 1_000).toLong()
+        settleUntil = maxOf(settleUntil, now() + wait)
         scope.launch {
-            delay((SpeechPauseCoordinator.SETTLE_SECONDS * 1_000).toLong())
+            delay((settleUntil - now()).coerceAtLeast(0))
             if (hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
         }
     }

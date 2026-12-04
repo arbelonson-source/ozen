@@ -179,6 +179,17 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var decodeProgressGate: PrepareGate?
     private(set) var streamsStarted = 0
 
+    func setPhoneModelCheck(_ check: @escaping @Sendable () async -> Bool) async {
+        lock.withLock { phoneModelCheck = check }
+    }
+
+    func askPhoneModelCheck() async -> Bool? {
+        let check = lock.withLock { phoneModelCheck }
+        return await check?()
+    }
+
+    private var phoneModelCheck: (@Sendable () async -> Bool)?
+
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         lock.withLock { decodeReport = report }
         await decodeProgressGate?.wait()
@@ -1531,6 +1542,70 @@ struct CaptionPipelineLifecycleTests {
         #expect(pipeline.phase == .listening)
         #expect(built.count == 1)
         #expect(built.aliveCount == 1)
+    }
+
+    @Test("a memory warning while captions run lets go of a spare engine beside the one in use, and the captions carry on")
+    func memoryWarningWhileRunningLetsGoOfSpareEngine() async {
+        let built = BuiltEngines()
+        final class Made { var cloud: FakeEngine? }
+        let made = Made()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                built.add(engine)
+                if settings.engine == .cloud { made.cloud = engine }
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        #expect(await made.cloud?.askPhoneModelCheck() == true)
+        #expect(built.count == 2)
+        #expect(built.aliveCount == 2)
+
+        pipeline.handleMemoryWarning(footprintBytes: 900_000_000)
+
+        #expect(await eventually { built.aliveCount == 1 })
+        #expect(pipeline.phase == .listening)
+        #expect(made.cloud?.streamsStarted == 1)
+        #expect(pipeline.eventLog.events.contains { $0.kind == .note("memory warning: let go of 1 spare engine, captions carry on") })
+        pipeline.stop()
+    }
+
+    @Test("a memory warning while captions wait out the phone's own voice lets go of a spare engine but keeps the one they resume with")
+    func memoryWarningWhileHeldForSpeechLetsGoOfSpareEngine() async {
+        let built = BuiltEngines()
+        final class Made { var cloud: FakeEngine? }
+        let made = Made()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                built.add(engine)
+                if settings.engine == .cloud { made.cloud = engine }
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        #expect(await made.cloud?.askPhoneModelCheck() == true)
+        #expect(built.aliveCount == 2)
+        pipeline.pause()
+
+        pipeline.handleMemoryWarning(pausedForSpeech: true)
+
+        #expect(await eventually { built.aliveCount == 1 })
+        await pipeline.resume()
+        #expect(pipeline.phase == .listening)
+        #expect(built.count == 2)
+        pipeline.stop()
     }
 
     @Test("a memory warning while paused lets go of the engine too; resuming builds it again rather than risk iOS ending the app")
@@ -3631,6 +3706,32 @@ struct CaptionPipelineNamingLineTests {
         #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
     }
 
+    @Test("a short interjection that never opened a line does not name the next speaker's line", .timeLimit(.minutes(1)))
+    func interjectionVoiceIsNotGivenToTheNextSpeakersLine() async {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let embedder = GatedEmbedder()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 1 })
+        engine.emit(token(UUID(), "שלום מה נשמע"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 2 })
+        embedder.release()
+        #expect(await eventually { pipeline.speakerClusters.count == 2 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 3 })
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 3 && pipeline.segments[0].speakerClusterID != nil })
+
+        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dana")
+
+        #expect(print == [0, 1, 0])
+    }
+
     @Test("a voice an open line claimed is not passed on to the next line")
     func openLineKeepsItsOwnVoice() async {
         let engine = FakeEngine()
@@ -4821,6 +4922,46 @@ struct CaptionPipelineDownloadNetworkTests {
 
         network.change(to: .offline)
         try? await Task.sleep(for: .milliseconds(50))
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .cellular)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
+    @Test("captions that stopped while connected come back when the phone moves to another network", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnANetworkSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .wifi)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
+    @Test("captions that stopped while connected come back when the phone moves to a network that costs differently", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnACostlierSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
         #expect(engine.prepareCount == 1)
 
         engine.availability = .available

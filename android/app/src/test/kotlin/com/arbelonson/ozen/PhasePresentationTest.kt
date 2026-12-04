@@ -782,6 +782,12 @@ class PhasePresentationTest {
         assertEquals(shown(CloudSpeechError.RateLimited.unavailability, cloud).title, slow.title)
         assertNotEquals(shown(CloudSpeechError.Offline.unavailability, cloud).title, slow.title)
         assertEquals(Action.Retry, slow.action)
+        Localization.withLanguage(UILanguage.English) {
+            val blocked = shown(CloudSpeechError.SecureLinkFailed.unavailability, cloud)
+            assertEquals("Can’t make a secure connection", blocked.title)
+            assertNotEquals(shown(CloudSpeechError.Offline.unavailability, cloud).title, blocked.title)
+            assertEquals(Action.Retry, blocked.action)
+        }
     }
 
     @Test

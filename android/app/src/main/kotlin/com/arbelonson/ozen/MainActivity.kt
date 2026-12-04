@@ -125,8 +125,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
+import com.arbelonson.ozen.core.BackupModel
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
@@ -599,7 +601,7 @@ private fun OzenApp(
                         }
                         Front.Settings -> {
                             HoldPhoneVoice(app.captions.voice)
-                            SettingsScreen(app.engineSettings, app.settings, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.setWords(it) }, onWordFixes = { app.captions.setWordFixes(it) }, onImportantWords = { app.captions.setImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
+                            SettingsScreen(app.engineSettings, app.settings, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.changeWords(it) }, onWordFixes = { app.captions.changeWordFixes(it) }, onImportantWords = { app.captions.changeImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
@@ -784,7 +786,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
-            PairingDialogs(app.pairing)
+            PairingDialogs(app.pairing, app.captions)
         }
     }
 }
@@ -881,7 +883,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests) {
+private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -935,10 +937,39 @@ private fun PairingDialogs(pairing: PairingRequests) {
     // that worked looks like nothing happened, to TalkBack too. A newer
     // link's question goes first, so this can't cover it.
     if (paired && pending == null) {
+        var offer by remember { mutableStateOf<BackupModelStatus?>(null) }
+        var refused by remember { mutableStateOf(false) }
+        val status by backup.backupStatus.collectAsStateWithLifecycle()
+        val refusal = if (refused) backupMessage(status) else null
+        val context = LocalContext.current
+        LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
+        LaunchedEffect(Unit) {
+            backup.refreshBackup()
+            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it) }
+        }
+        val offered = offer
         AlertDialog(
             onDismissRequest = { pairing.paired.value = false },
-            text = { DialogText(tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home.")) },
-            confirmButton = { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) } },
+            text = {
+                DialogText(
+                    tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home.") +
+                        if (refusal != null) "\n\n" + refusal else if (offered == null) "" else "\n\n" + tr(
+                            "אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
+                            "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
+                            listOf(PhasePresentation.sizeText(BackupModel.sizeToOffer(offered ?: BackupModelStatus.NotNeeded, backup.backupSizeMegabytes()) ?: 0)),
+                        ),
+                )
+            },
+            confirmButton = {
+                if (offered == null || refused) {
+                    TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) }
+                } else {
+                    TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                }
+            },
+            dismissButton = if (offered == null || refused) null else {
+                { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) } }
+            },
         )
     }
 }
@@ -1016,6 +1047,8 @@ private fun CaptionScreen(
     // final size is saved.
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
+    val density = LocalDensity.current
+    val drawnSize = DrawnCaptionSize.label(pinchedSize) { with(density) { it.sp.toDp().value.toDouble() } }
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
     // them by identity, and a fresh copy at every word or clock tick drew
@@ -1421,7 +1454,7 @@ private fun CaptionScreen(
                     }
                     if (pinchScale != 1.0) {
                         Text(
-                            tr("גודל טקסט %1", "Text size %1", listOf("${pinchedSize.toInt()}")),
+                            tr("גודל טקסט %1", "Text size %1", listOf("$drawnSize")),
                             color = look.chrome,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,

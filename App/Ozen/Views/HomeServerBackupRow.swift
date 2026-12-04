@@ -55,7 +55,7 @@ struct HomeServerBackupRow: View {
         }
     }
 
-    private static func message(_ status: BackupModelStatus) -> String? {
+    static func message(_ status: BackupModelStatus) -> String? {
         switch status {
         case .notNeeded, .missing:
             return nil

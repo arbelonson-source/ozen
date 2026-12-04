@@ -17,6 +17,7 @@ struct DiagnosticsReport {
     let tokenizerCached: Bool
     /// `AppleSpeechEngine.onDeviceReport`, which waits on iOS; nil until it answers.
     var builtInRecognition: String? = nil
+    var crashLines: [String] = MetricKitDiagnostics.reportLines()
 
     /// The report as the caption screen sends it: "Ozen on this phone: a
     /// captions problem was marked at 14:02." above the report itself.
@@ -50,6 +51,8 @@ struct DiagnosticsReport {
         device: \(UIDevice.current.model) \(DeviceModelTable.currentDeviceName) iOS \(UIDevice.current.systemVersion) app \(SettingsView.versionString) install expires: \(InstallExpiryStatus.shared.expiresAt.map { $0.formatted(inAppLanguage: .abbreviated, time: .shortened) } ?? "-")
         events (oldest first):
         \(eventLines)
+        crashes and hangs reported by iOS, kept on this phone (oldest first):
+        \(crashText)
         journal, previous runs included (oldest first):
         \(journalText)
         """
@@ -58,6 +61,10 @@ struct DiagnosticsReport {
     private var eventLines: String {
         let lines = viewModel.pipeline.eventLog.reportLines(utcOffsetAt: Self.utcOffset(at:))
         return lines.isEmpty ? "-" : lines.joined(separator: "\n")
+    }
+
+    private var crashText: String {
+        crashLines.isEmpty ? "-" : crashLines.joined(separator: "\n")
     }
 
     private var journalText: String {

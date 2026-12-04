@@ -88,7 +88,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         do {
             response = try await http.send(Service.keyCheckRequest(apiKey: key))
         } catch {
-            return .unavailable(CloudSpeechError.offline.unavailability)
+            return .unavailable(CloudSpeechError.classifying(error).unavailability)
         }
         guard (200..<300).contains(response.status) else {
             return .unavailable(Service.failure(from: response).unavailability)
@@ -132,7 +132,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         do {
             socket = try await connector.open(Service.address(languageCode: languageCode, vocabulary: vocabulary), headers: Service.headers(apiKey: key))
         } catch {
-            throw CloudSpeechError.offline
+            throw CloudSpeechError.classifying(error)
         }
         let liveness = RunLiveness()
         let settings = Service.config(languageCode: languageCode, vocabulary: vocabulary)
@@ -290,6 +290,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         if let refused = error as? SocketRefused {
             return Service.failure(from: CloudHTTPResponse(status: refused.status, body: Data()))
         }
+        if case .secureLinkFailed = CloudSpeechError.classifying(error) { return .secureLinkFailed }
         if let closed = error as? SocketClosed, let failure = Service.failure(closedWith: closed.code, reason: closed.reason) {
             return failure
         }

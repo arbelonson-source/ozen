@@ -109,6 +109,7 @@ public final class TranscriptHistoryWriter: Sendable {
             if var waiting = pendingSaves.records[id] {
                 let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 waiting.title = trimmed.isEmpty ? nil : trimmed
+                waiting.titleIsAutomatic = false
                 pendingSaves.records[id] = waiting
                 kept = true
             }

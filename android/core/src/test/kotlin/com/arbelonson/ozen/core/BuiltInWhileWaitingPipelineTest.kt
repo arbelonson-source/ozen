@@ -417,4 +417,42 @@ class BuiltInWhileWaitingPipelineTest {
         restarting.await()
         assertTrue(eventually { pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit && pipeline.phase == PipelinePhase.Listening })
     }
+
+    @Test
+    fun `a critical memory warning lets go of a ready model that waits for the line to finish`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val builtIn = builtInEngine()
+        val pipeline = pipeline(network, model, builtIn)
+        onBuiltIn(pipeline)
+        builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.prepareCount >= 1 && !pipeline.waitingModelGettingReady })
+        delay(200.milliseconds)
+        assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+        val releases = model.releaseCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+
+        assertEquals(releases + 1, model.releaseCount, "the ready waiting model stayed loaded")
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+        assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+    }
+
+    @Test
+    fun `a critical memory warning keeps the model that took over`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val pipeline = pipeline(network, model, builtInEngine())
+        onBuiltIn(pipeline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit && pipeline.phase == PipelinePhase.Listening })
+        val releases = model.releaseCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+
+        assertEquals(releases, model.releaseCount, "the model in use was let go")
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+    }
 }

@@ -236,6 +236,23 @@ object HebrewText {
     }
 
     /**
+     * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza or madda as a plain alef,
+     * a hamza on waw or ya as the plain letter, the Turkish dotless i as i,
+     * [mergingEndings] also the alef maksura as ya and ta marbuta as ha. Shared by alert words and word fixes, as on the iPhone.
+     */
+    internal fun foldLetter(c: Char, mergingEndings: Boolean): Char = when {
+        c == 'أ' || c == 'إ' || c == 'آ' -> 'ا'
+        c == 'ؤ' -> 'و'
+        c == 'ئ' -> 'ي'
+        c == 'ı' -> 'i'
+        c == 'ى' && mergingEndings -> 'ي'
+        c == 'ة' && mergingEndings -> 'ه'
+        else -> c
+    }
+
+    internal fun foldingLetters(text: String, mergingEndings: Boolean): String = String(CharArray(text.length) { foldLetter(text[it], mergingEndings) })
+
+    /**
      * Drops accents, Arabic vowel marks and tatweel, and merges the Arabic
      * hamza-carrying alefs, alef maksura and ta marbuta with their plain
      * letters, so a name typed without them still matches the caption. The
@@ -252,14 +269,7 @@ object HebrewText {
                 else -> true
             }
             if (!keep) continue
-            out.append(
-                when (c) {
-                    'أ', 'إ', 'آ' -> 'ا'
-                    'ى' -> 'ي'
-                    'ة' -> 'ه'
-                    else -> c
-                },
-            )
+            out.append(foldLetter(c, mergingEndings = true))
             previous = c.code
         }
         return Normalizer.normalize(out, Normalizer.Form.NFC)
