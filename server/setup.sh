@@ -40,7 +40,19 @@ ours_running() {
     [[ -f "$1/server.pid" ]] || return 1
     pid="$(cat "$1/server.pid" 2>/dev/null || true)"
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qF -- "$1/run.sh"
+    [[ -r "/proc/$pid/cmdline" ]] || return 1
+    local arg want proc_dir
+    want="$(realpath -m -- "$1/run.sh")"
+    proc_dir="$(readlink -- "/proc/$pid/cwd" 2>/dev/null || true)"
+    while IFS= read -r -d '' arg; do
+        [[ "${arg##*/}" == run.sh ]] || continue
+        if [[ "$arg" != /* ]]; then
+            [[ "$proc_dir" == /* ]] || continue
+            arg="$proc_dir/$arg"
+        fi
+        if [[ "$(realpath -m -- "$arg")" == "$want" ]]; then return 0; fi
+    done < "/proc/$pid/cmdline"
+    return 1
 }
 stop_ours() {
     local pid waited=0
@@ -145,6 +157,9 @@ uninstall_ozen() {
             [[ -e "$target/$marker" ]] && has_marker=1
         done
         [[ -s "$target/.ozen-install" ]] && has_marker=1
+        if (( ! has_marker )) && [[ -f "$target/setup.log" && -z "$(find "$target" -mindepth 1 ! -name setup.log -print -quit)" ]]; then
+            has_marker=1
+        fi
         if (( ! has_marker )); then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
@@ -524,6 +539,13 @@ else
                 exit 1
             fi
         elif ready 3 >/dev/null 2>&1; then
+            unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
+            if [[ -f "$unit_file" ]] && grep -q '^Description=Ozen ' "$unit_file" &&
+                [[ "$(systemctl --user is-active ozen-server.service 2>/dev/null || true)" == active ]]; then
+                echo "The background service (ozen-server) is what answers on port 8765, and this setup was run without --service, so it was left running and not updated." >&2
+                echo "To update it, run this setup again with --service." >&2
+                exit 1
+            fi
             echo "Something else is already answering on port 8765, a server this setup did not start (or an older one), so it was left running and this install was not started." >&2
             echo "Stop that server, then run this setup again." >&2
             exit 1
