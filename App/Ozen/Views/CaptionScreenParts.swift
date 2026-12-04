@@ -181,12 +181,13 @@ struct NameSpeakerSheet: View {
                 if segment.speakerClusterID != nil, !savedNames.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
                         ForEach(savedNames, id: \.self) { saved in
+                            let chosen = SavedPersonMerge.isSamePerson(trimmedName, saved)
                             Button {
                                 name = saved
                             } label: {
-                                Label(saved, systemImage: trimmedName == saved ? "checkmark.circle.fill" : "person.wave.2")
+                                Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
                             }
-                            .accessibilityAddTraits(trimmedName == saved ? .isSelected : [])
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
                     }
                 }
