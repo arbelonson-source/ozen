@@ -19,6 +19,14 @@ public enum SpeechmaticsSpeech: CloudStreamService {
     /// authentication guide gives, on the European host captions use too.
     public static let keyURL = URL(string: "https://eu1.asr.api.speechmatics.com/v2/jobs/")!
     public static let waitsForStart = true
+    /// Speechmatics answers every piece of audio with AudioAdded once it
+    /// has read it, numbered as EndOfStream counts them.
+    public static let confirmsAudio = true
+
+    public static func audioTaken(from frame: String) -> Int? {
+        guard let parsed = try? JSONDecoder().decode(Frame.self, from: Data(frame.utf8)), parsed.message == "AudioAdded" else { return nil }
+        return parsed.seqNo
+    }
     public static let languages: [String: String] = [
         "he": "he", "en": "en", "ar": "ar", "ru": "ru", "fr": "fr", "es": "es",
         "uk": "uk", "de": "de", "pt": "pt", "hi": "hi", "zh": "cmn",
@@ -146,6 +154,12 @@ public enum SpeechmaticsSpeech: CloudStreamService {
         var type: String?
         var code: Int?
         var results: [Result]?
+        var seqNo: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case message, type, code, results
+            case seqNo = "seq_no"
+        }
     }
 
     struct Result: Decodable {
