@@ -131,7 +131,7 @@ struct OzenApp: App {
                 )
             ) {
                 Button(tr("להוריד גיבוי", "Download the backup")) {
-                    viewModel.downloadBackupModel()
+                    if !viewModel.downloadBackupModel() { viewModel.backupOfferRefused = true }
                 }
                 Button(tr("לא עכשיו", "Not now"), role: .cancel) {}
             } message: {
@@ -140,6 +140,17 @@ struct OzenApp: App {
                     "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
                     args: ["\(PhasePresentation.sizeText(megabytes: WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)?.sizeMB ?? 0))"]
                 ))
+            }
+            .alert(
+                tr("הגיבוי לא יורד", "The backup isn’t downloading"),
+                isPresented: Binding(
+                    get: { viewModel.backupOfferRefused },
+                    set: { viewModel.backupOfferRefused = $0 }
+                )
+            ) {
+                Button(tr("סגירה", "Close"), role: .cancel) {}
+            } message: {
+                Text(HomeServerBackupRow.message(viewModel.backupModelStatus) ?? tr("אפשר לנסות שוב מההגדרות.", "You can try again in Settings."))
             }
             .alert(
                 tr("החיבור למחשב בבית לא נשמר", "The connection to the home computer wasn’t saved"),

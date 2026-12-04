@@ -938,6 +938,11 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
     // link's question goes first, so this can't cover it.
     if (paired && pending == null) {
         var offer by remember { mutableStateOf<BackupModelStatus?>(null) }
+        var refused by remember { mutableStateOf(false) }
+        val status by backup.backupStatus.collectAsStateWithLifecycle()
+        val refusal = if (refused) backupMessage(status) else null
+        val context = LocalContext.current
+        LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
         LaunchedEffect(Unit) {
             backup.refreshBackup()
             offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it) }
@@ -948,21 +953,21 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
             text = {
                 DialogText(
                     tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home.") +
-                        if (offered == null) "" else "\n\n" + tr(
+                        if (refusal != null) "\n\n" + refusal else if (offered == null) "" else "\n\n" + tr(
                             "אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
                             "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
-                            listOf(PhasePresentation.sizeText((offered as? BackupModelStatus.Missing)?.megabytes ?: 0)),
+                            listOf(PhasePresentation.sizeText(BackupModel.sizeToOffer(offered ?: BackupModelStatus.NotNeeded, backup.backupSizeMegabytes()) ?: 0)),
                         ),
                 )
             },
             confirmButton = {
-                if (offered == null) {
+                if (offered == null || refused) {
                     TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) }
                 } else {
-                    TextButton(onClick = { backup.downloadBackup(); pairing.paired.value = false }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                    TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
                 }
             },
-            dismissButton = if (offered == null) null else {
+            dismissButton = if (offered == null || refused) null else {
                 { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) } }
             },
         )
