@@ -291,6 +291,26 @@ class CaptionPipelineDownloadNetworkTest {
     }
 
     @Test
+    fun `a return held back by the gate still starts the download once the wait is over`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val (pipeline, engine) = makeNetworkPipeline(network = network)
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(50.milliseconds)
+        assertEquals(afterFirstReturn, engine.prepareCount)
+
+        delay(601_000.milliseconds)
+        assertTrue(eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test
     fun `a download that failed offline starts again when the connection comes back`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.offline)
         val (pipeline, _) = makeNetworkPipeline(network = network)

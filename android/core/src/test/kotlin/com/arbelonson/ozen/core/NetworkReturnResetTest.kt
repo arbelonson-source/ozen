@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -72,5 +73,16 @@ class NetworkReturnResetTest {
         gate.noteDownload(0.2)
         clock.seconds += 30.0
         assertFalse(gate.allows(clock.seconds))
+    }
+
+    @Test
+    fun `a blocked return says how long is left of the wait and asking does not use it up`() {
+        val gate = NetworkReturnReset()
+        assertTrue(gate.allows(1_000.0))
+        assertEquals(0.0, gate.waitLeft(1_000.0 + 600.0))
+        assertEquals(580.0, gate.waitLeft(1_020.0))
+        assertEquals(580.0, gate.waitLeft(1_020.0))
+        gate.noteDownload(0.5)
+        assertEquals(0.0, gate.waitLeft(1_020.0))
     }
 }
