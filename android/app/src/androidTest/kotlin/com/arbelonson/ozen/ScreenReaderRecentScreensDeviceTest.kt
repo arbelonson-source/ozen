@@ -40,10 +40,14 @@ class ScreenReaderRecentScreensDeviceTest {
     private val readerBefore = ScreenReader.isOn
     private val announceBefore = ScreenReader.announce
     private val announced = CopyOnWriteArrayList<String>()
+    private val offerDismissedBefore = app.settings.current.value.nameAlertOfferDismissed
     private val look = CaptionTheme.of(Theme.Dark, systemDark = true)
 
     @Before
     fun aScreenReaderThatWritesDownWhatItIsTold() {
+        app.settings.change { it.nameAlertOfferDismissed = true }
+        app.settings.waitForWrites()
+        compose.waitForIdle()
         ScreenReader.isOn = { true }
         ScreenReader.announce = { _, text -> announced += text }
     }
@@ -52,6 +56,8 @@ class ScreenReaderRecentScreensDeviceTest {
     fun putBack() {
         ScreenReader.isOn = readerBefore
         ScreenReader.announce = announceBefore
+        app.settings.change { it.nameAlertOfferDismissed = offerDismissedBefore }
+        assertTrue("the restored setting never reached the disk", app.settings.waitForWrites())
     }
 
     private fun show(content: @androidx.compose.runtime.Composable () -> Unit) {

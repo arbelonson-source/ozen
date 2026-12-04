@@ -94,6 +94,7 @@ jobs:
               Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
           }
           Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
+          Expect ((Test-Path (Join-Path $big 'setup-windows.ps1')) -and ((Get-FileHash (Join-Path $big 'setup-windows.ps1')).Hash -eq (Get-FileHash $script).Hash)) 'big card: a copy of setup-windows.ps1 is kept in the install folder for the uninstall'
           $run = Get-Content -Raw (Join-Path $big 'run.cmd')
           Expect ($run -match 'ozen_server\.py"\s+--final-model ivrit-ai/whisper-large-v3-ct2') 'big card: run.cmd uses the accurate model'
           Expect ($run -match 'HF_HOME=') 'big card: run.cmd sets HF_HOME'
@@ -182,10 +183,10 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
           $failures = @()
 
-          function Run([string]$label, [string[]]$arguments) {
+          function Run([string]$label, [string[]]$arguments, [string]$from = $script) {
               $ErrorActionPreference = 'Continue'
               Write-Host "=== $label"
-              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet @arguments 2>&1 | Out-String
+              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $from -Quiet @arguments 2>&1 | Out-String
               $code = $LASTEXITCODE
               Write-Host $out
               [pscustomobject]@{ Code = $code; Out = $out }
@@ -211,7 +212,7 @@ jobs:
 
           New-Item -ItemType Directory (Join-Path $dir 'hf\hub\models--ivrit-ai--x') | Out-Null
           Set-Content (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob') 'model'
-          $r = Run 'uninstall -Yes keeps the models' @('-Dir', $dir, '-Uninstall', '-Yes')
+          $r = Run 'uninstall -Yes keeps the models (run from the copy in the install folder)' @('-Dir', $dir, '-Uninstall', '-Yes') (Join-Path $dir 'setup-windows.ps1')
           Expect ($r.Code -eq 0) 'uninstall: exits 0'
           Expect ($r.Out -match 'Removed:') 'uninstall: says what was removed'
           Expect ($r.Out -match 'Left alone:') 'uninstall: says what was left alone'
@@ -221,13 +222,15 @@ jobs:
           Expect (-not (Test-Path $shortcut)) 'uninstall: the pairing shortcut is gone'
           Expect (-not (Test-Path (Join-Path $dir 'run.cmd')) -and -not (Test-Path (Join-Path $dir 'venv')) -and -not (Test-Path (Join-Path $dir 'pairing-code'))) 'uninstall: the install files are gone'
           Expect (Test-Path (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob')) 'uninstall: the models are kept'
+          Expect (Test-Path (Join-Path $dir 'setup-windows.ps1')) 'uninstall: the script stays beside the kept models, so -RemoveModels can run later'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-File 'C:\\ozen-ci-un\\setup-windows\.ps1'") 'uninstall: the hint for the models names the script in the folder'
 
           $r = Run 'uninstall again' @('-Dir', $dir, '-Uninstall', '-Yes')
           Expect ($r.Code -eq 0) 'second run: exits 0'
           Expect (Test-Path (Join-Path $dir 'hf')) 'second run: the models are still kept'
           Expect (Test-Path (Join-Path $dir '.ozen-install')) 'second run: the marker of the models-only folder is kept'
 
-          $r = Run 'uninstall -RemoveModels' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
+          $r = Run 'uninstall -RemoveModels (run from the script kept beside the models)' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels') (Join-Path $dir 'setup-windows.ps1')
           Expect ($r.Code -eq 0) 'remove models: exits 0'
           Expect (-not (Test-Path $dir)) 'remove models: the folder is gone'
           $r = Run 'uninstall once more' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
@@ -268,6 +271,29 @@ jobs:
           Expect (-not $worker.HasExited) 'brackets: the other folder''s program was not stopped'
           Expect ([IO.File]::Exists("$lookalike\worker.py")) 'brackets: the other folder is untouched'
           Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
+
+          $custom = 'C:\ozen-ci-custom'
+          $r = Run 'setup in a custom folder' @('-Dir', $custom)
+          Expect ($r.Code -eq 0) 'custom folder: setup exits 0'
+          Expect ((Test-Path (Join-Path $custom 'setup-windows.ps1')) -and (Test-Path $shortcut)) 'custom folder: the script and the shortcut are there'
+          $r = Run 'uninstall from the custom folder copy, no -Dir' @('-Uninstall', '-Yes') (Join-Path $custom 'setup-windows.ps1')
+          Expect ($r.Code -eq 0) 'custom folder: uninstall without -Dir exits 0'
+          Expect (-not (Test-Path $custom)) 'custom folder: uninstall without -Dir removed the folder the script sits in'
+          Expect ((RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'custom folder: its rules and shortcut are gone'
+
+          $older = 'C:\ozen-ci-older'
+          $r = Run 'setup for an older install' @('-Dir', $older)
+          Expect ($r.Code -eq 0) 'older install: setup exits 0'
+          Remove-Item (Join-Path $older 'setup-windows.ps1') -Force
+          New-Item -ItemType Directory (Join-Path $older 'hf\hub\models--ivrit-ai--x') | Out-Null
+          Set-Content (Join-Path $older 'hf\hub\models--ivrit-ai--x\blob') 'model'
+          $r = Run 'uninstall an older install (no script in its folder) from the setup files, keeping models' @('-Dir', $older, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'older install: uninstall exits 0'
+          Expect (Test-Path (Join-Path $older 'setup-windows.ps1')) 'older install: the uninstall script is copied beside the kept models'
+          Expect ((Get-Content (Join-Path $older '.ozen-install') -Raw) -match 'uninstall script') 'older install: the marker names the script that is there'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-File 'C:\\ozen-ci-older\\setup-windows\.ps1'") 'older install: the hint names a script that exists'
+          $r = Run 'older install: remove the models with the copied script' @('-Dir', $older, '-Uninstall', '-Yes', '-RemoveModels') (Join-Path $older 'setup-windows.ps1')
+          Expect (-not (Test-Path $older)) 'older install: the copied script removes the rest'
 
           $stranger = 'C:\ozen-ci-stranger'
           New-Item -ItemType Directory $stranger | Out-Null
