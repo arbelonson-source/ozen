@@ -46,12 +46,11 @@ object StartCaptionsRequest {
             .build()
         val app = context.applicationContext
         shortcutWork.execute {
-            val changed = shortcutChange.needsPublishing(label)
-            val present = runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false)
-            if (changed || !present) {
-                val accepted = runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false)
-                shortcutChange.publishResult(accepted)
-            }
+            shortcutChange.publishIfNeeded(
+                label,
+                present = { runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false) },
+                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false) },
+            )
         }
     }
 
