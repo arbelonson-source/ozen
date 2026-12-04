@@ -402,9 +402,9 @@ class CaptionSession(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         return runCatching {
             val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, ProcessExitReport.limit).map {
-                ProcessExit(exitReasonName(it.reason), importanceName(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
+                ProcessExit(exitReasonName(it.reason), ProcessExitReport.importance(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
             }
-            ProcessExitReport.lines(exits, utcOffsetAt(System.currentTimeMillis() / 1_000.0))
+            ProcessExitReport.lines(exits) { TimeZone.getDefault().getOffset(it) / 1_000 }
         }.getOrDefault(emptyList())
     }
 
@@ -1503,15 +1503,23 @@ class CaptionSession(
     @Volatile
     private var lastFreeBytes: Long? = null
 
+    @Volatile
+    private var lastExits: List<String> = emptyList()
+
     private fun journalNow(freeBytes: Long?, forHelper: Boolean = false) = DiagnosticsJournal(
         if (forHelper) journal.helperReportLines(::utcOffsetAt) else journal.reportLines(::utcOffsetAt),
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
+        lastExits,
     )
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it })
+    private fun readExits() {
+        lastExits = recentExits()
+    }
 
-    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }, forHelper = true)
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+
+    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
     override fun diagnostics(journal: DiagnosticsJournal?): DiagnosticsFacts {
         val read = journal ?: journalNow(lastFreeBytes)
@@ -1560,7 +1568,7 @@ class CaptionSession(
             coveringForCloud = pipeline.isCoveringForCloud,
             lockScreenAllowed = ListeningService.shown(context),
             lockScreenShowing = ListeningService.showingOnLockScreen,
-            recentExits = recentExits(),
+            recentExits = read.exits,
         )
     }
 
@@ -2261,14 +2269,6 @@ private class HeatListener(private var last: Int, var changed: ((Int) -> Unit)?)
         if (status != last) changed?.invoke(status)
         last = status
     }
-}
-
-private fun importanceName(importance: Int): String = when {
-    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "foreground"
-    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "visible"
-    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE -> "service"
-    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "cached"
-    else -> "gone"
 }
 
 private fun exitReasonName(reason: Int): String =

@@ -95,7 +95,7 @@ data class DiagnosticsFacts(
  * a download has, which Android works out in a call to the system that can
  * take a while (null when it wasn't read).
  */
-data class DiagnosticsJournal(val lines: List<String>, val hasMarkedCaptionLines: Boolean, val freeBytes: Long?)
+data class DiagnosticsJournal(val lines: List<String>, val hasMarkedCaptionLines: Boolean, val freeBytes: Long?, val exits: List<String> = emptyList())
 
 /** Where the diagnostics screen reads from, and what its buttons do. */
 interface DiagnosticsSource {

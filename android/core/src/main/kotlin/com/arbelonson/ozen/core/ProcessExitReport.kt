@@ -19,8 +19,17 @@ object ProcessExitReport {
     private const val descriptionLimit = 60
     private val time = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT)
 
-    fun lines(exits: List<ProcessExit>, utcOffsetSeconds: Int): List<String> =
-        exits.sortedByDescending { it.atEpochMillis }.take(limit).map { line(it, utcOffsetSeconds) }
+    fun lines(exits: List<ProcessExit>, utcOffsetAt: (Long) -> Int): List<String> =
+        exits.sortedByDescending { it.atEpochMillis }.take(limit).map { line(it, utcOffsetAt(it.atEpochMillis)) }
+
+    fun importance(code: Int): String = when {
+        code <= 100 -> "foreground"
+        code <= 125 -> "foreground service"
+        code <= 200 -> "visible"
+        code <= 300 -> "service"
+        code <= 400 -> "cached"
+        else -> "gone"
+    }
 
     private fun line(exit: ProcessExit, utcOffsetSeconds: Int): String {
         val at = time.format(Instant.ofEpochMilli(exit.atEpochMillis).atOffset(ZoneOffset.ofTotalSeconds(utcOffsetSeconds)))
