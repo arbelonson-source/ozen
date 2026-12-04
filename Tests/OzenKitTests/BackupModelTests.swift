@@ -73,6 +73,14 @@ struct BackupModelTests {
         #expect(!BackupModel.shouldOfferAfterPairing(status: .notNeeded))
     }
 
+    @Test("the offer names the model's size for a retry after a failed download too, never zero")
+    func offerSize() {
+        #expect(BackupModel.sizeToOffer(status: .missing(megabytes: 626), modelMegabytes: 700) == 626)
+        #expect(BackupModel.sizeToOffer(status: .failed, modelMegabytes: 626) == 626)
+        #expect(BackupModel.sizeToOffer(status: .ready, modelMegabytes: 626) == nil)
+        #expect(BackupModel.sizeToOffer(status: .waitingForWiFi, modelMegabytes: 626) == nil)
+    }
+
     @Test("VoiceOver hears the backup start, finish or stop, once each, not every percent")
     func announcedChanges() {
         #expect(BackupModel.announces(.downloading(fraction: 0), after: .missing(megabytes: 626)))

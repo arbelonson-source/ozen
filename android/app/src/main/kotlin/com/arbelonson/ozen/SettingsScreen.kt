@@ -1004,7 +1004,9 @@ interface PhoneBackup {
     /** Looks again: the model on the phone, the room left and the network change while Settings is closed. */
     fun refreshBackup()
 
-    fun downloadBackup()
+    fun backupSizeMegabytes(): Int
+
+    fun downloadBackup(): Boolean
 }
 
 /** The iPhone's backup row: whether the phone can carry on by itself, and how the download is going. */
@@ -1020,7 +1022,7 @@ internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { PhoneBackupContent(status, onDownload) }
 }
 
-private fun backupMessage(status: BackupModelStatus): String? = when (status) {
+internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
     BackupModelStatus.NotNeeded, is BackupModelStatus.Missing -> null
     is BackupModelStatus.Downloading -> tr("מורידים את הגיבוי", "Downloading the backup")
     BackupModelStatus.Ready -> tr("הגיבוי בטלפון מוכן: כשאין חיבור למחשב, הטלפון ממשיך לבד.", "Backup on the phone is ready: when the computer can’t be reached, the phone carries on by itself.")

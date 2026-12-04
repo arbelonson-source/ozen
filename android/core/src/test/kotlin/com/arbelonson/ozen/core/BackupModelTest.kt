@@ -75,6 +75,14 @@ class BackupModelTest {
     }
 
     @Test
+    fun `the offer names the model's size for a retry after a failed download too, never zero`() {
+        assertEquals(626, BackupModel.sizeToOffer(BackupModelStatus.Missing(626), 700))
+        assertEquals(626, BackupModel.sizeToOffer(BackupModelStatus.Failed, 626))
+        assertEquals(null, BackupModel.sizeToOffer(BackupModelStatus.Ready, 626))
+        assertEquals(null, BackupModel.sizeToOffer(BackupModelStatus.WaitingForWiFi, 626))
+    }
+
+    @Test
     fun `a computer that can't be reached offers the backup only while one could still be fetched`() {
         val unreachable = EngineUnavailability.Kind.HomeServerUnreachable
         assertTrue(BackupModel.shouldOffer(unreachable, BackupModelStatus.Missing(626)))

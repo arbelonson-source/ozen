@@ -1726,6 +1726,8 @@ public final class LiveCaptionViewModel {
     /// Set when a new pairing leaves the phone without its own model and
     /// one could be downloaded now: the app asks once whether to fetch it.
     public var backupOfferedAfterPairing = false
+    /// Set when the offered download could not start any more (the network or room changed while the offer was open).
+    public var backupOfferRefused = false
     /// The model that download is fetching: another can be picked in
     /// Models meanwhile, and the progress must stay on the right row.
     public private(set) var backupModelVariant: String?
@@ -1762,8 +1764,9 @@ public final class LiveCaptionViewModel {
     ///
     /// `overCellular`: this one download goes over cellular data, which the
     /// backup row asks about first; the setting for every model stays as it is.
-    public func downloadBackupModel(overCellular: Bool = false) {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return }
+    @discardableResult
+    public func downloadBackupModel(overCellular: Bool = false) -> Bool {
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return false }
         let variant = settings.whisperModelVariant
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
@@ -1791,6 +1794,7 @@ public final class LiveCaptionViewModel {
             }
             backupModelChecks += 1
         }
+        return true
     }
 
     /// The home server's pairing code was saved or removed in Settings.

@@ -2130,9 +2130,11 @@ class CaptionSession(
         return BackupModel.shouldOffer(unreachable, backupState.value)
     }
 
-    override fun downloadBackup() {
+    override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()
+
+    override fun downloadBackup(): Boolean {
         refreshBackup()
-        if (!BackupModel.canStart(backupState.value)) return
+        if (!BackupModel.canStart(backupState.value)) return false
         val current = settings.current.value
         val language = current.spokenLanguage
         val download = PhoneModelDownloader(modelFile(current), current.phoneModel.source, modelFetcher)
@@ -2172,6 +2174,7 @@ class CaptionSession(
             if (!done && !stoppedForWiFi) backupFailedLanguage = language
             refreshBackup()
         }
+        return true
     }
 
     /** The phone's own model: the chosen one, or the spoken language's recommended one; see `PhoneModelCatalog`. */
