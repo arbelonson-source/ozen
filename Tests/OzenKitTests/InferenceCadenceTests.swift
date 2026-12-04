@@ -41,6 +41,7 @@ struct InferenceCadenceTests {
             (.critical, true, nil, 4.0),
             (.nominal, false, 0.5, 1.0),
             (.nominal, false, 1.7, 1.5),
+            (.nominal, false, 2.5, 1.5),
             (.nominal, false, 12.0, 1.5),
             (.serious, false, 12.0, 1.5),
             (.critical, false, 12.0, 4.0),
@@ -55,6 +56,13 @@ struct InferenceCadenceTests {
     @Test("a slow pass never makes the next live pass wait more than the rest cap, so the captions keep coming")
     func restCap() {
         #expect(InferenceCadence.maxRestSeconds == 1.5)
+    }
+
+    @Test("an older phone whose pass takes 2 to 3 s at nominal heat is held to the rest cap, because live text must not wait more than 1.5 s after a pass")
+    func slowPassAtNominalHeat() {
+        for last in [2.0, 2.5, 3.0] {
+            #expect(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: last) == InferenceCadence.maxRestSeconds)
+        }
     }
 
     @Test("a pass that took longer than the interval doubles it, so an actual rest follows a slow pass")

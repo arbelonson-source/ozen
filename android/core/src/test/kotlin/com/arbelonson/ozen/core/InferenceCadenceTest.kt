@@ -42,6 +42,13 @@ class InferenceCadenceTest {
     }
 
     @Test
+    fun `an older phone whose pass takes 2 to 3 s at nominal heat is held to the rest cap, because live text must not wait more than 1_5 s after a pass`() {
+        for (last in listOf(2.0, 2.5, 3.0)) {
+            assertEquals(InferenceCadence.MAX_REST_SECONDS, InferenceCadence.secondsBetweenLivePasses(DeviceHeat.Nominal, lowPowerMode = false, lastPassSeconds = last))
+        }
+    }
+
+    @Test
     fun `the rest cap does not speed up a hot phone`() {
         assertEquals(4.0, InferenceCadence.secondsBetweenLivePasses(DeviceHeat.Critical, lowPowerMode = false, lastPassSeconds = 12.0))
     }
@@ -70,6 +77,7 @@ class InferenceCadenceTest {
             Row(DeviceHeat.Critical, true, null, 4.0),
             Row(DeviceHeat.Nominal, false, 0.5, 1.0),
             Row(DeviceHeat.Nominal, false, 1.7, 1.5),
+            Row(DeviceHeat.Nominal, false, 2.5, 1.5),
             Row(DeviceHeat.Nominal, false, 12.0, 1.5),
             Row(DeviceHeat.Serious, false, 12.0, 1.5),
             Row(DeviceHeat.Critical, false, 12.0, 4.0),
