@@ -115,19 +115,22 @@ class CloudStreamStallTest {
     }
 
     @Test
-    fun `a quiet room on a live Speechmatics connection that sends frames but confirms nothing is not ended while the keep-alive pieces add up past the stall time`() = runTest(timeout = 3.minutes) {
+    fun `a connection that keeps sending frames but never confirms the audio is ended once the unconfirmed audio would no longer fit in what the phone's model is given again`() = runTest(timeout = 3.minutes) {
         val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
         val microphone = AudioFeed()
         var heard: StreamHeard? = null
         val listening = launch { heard = listen(speechmatics(StreamDialer(socket)), microphone.flow) }
-        repeat(1_200) { second ->
-            microphone.add(silence(0.1))
+        var captured = 0.0
+        while (!listening.isCompleted && captured < 120.0) {
+            microphone.add(speech(0.1))
+            captured += 0.1
             delay(100.milliseconds)
-            if (second % 10 == 0) socket.deliver("""{"message":"Info","type":"recognition_quality"}""")
+            if (captured.toInt() % 1 == 0 && (captured * 10).toInt() % 10 == 0) socket.deliver("""{"message":"Info","type":"recognition_quality"}""")
         }
         microphone.finish()
         listening.join()
-        assertNull(heard?.error)
+        assertEquals(CloudSpeechError.TimedOut, heard?.error)
+        assertTrue(captured + 5.0 <= CaptionPipeline.REPLAY_MAX_SECONDS + 0.5, "$captured s captured")
     }
 
     @Test

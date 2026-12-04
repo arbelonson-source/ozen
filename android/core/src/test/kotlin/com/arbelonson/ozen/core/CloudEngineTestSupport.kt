@@ -95,13 +95,14 @@ internal class StreamSocket(
     private val afterEnd: List<String> = emptyList(),
     answersPings: Boolean = true,
     private val holdsAudio: Boolean = false,
-    private val confirmsAudio: Int = 0,
+    confirmsAudio: Int = 0,
     refusing: Int? = null,
     private val endsAudio: (String) -> Boolean = { it == SonioxSpeech.END },
 ) : HomeServerSocket {
     private val lock = Any()
     private val answersPings = answersPings
     private var framesHeld = false
+    private var confirmLimit = confirmsAudio
     private var unsettled = false
     private val refusal: SocketRefused? = refusing?.let { SocketRefused(it) }
     private val heldSends = ArrayList<CompletableDeferred<Unit>>()
@@ -128,6 +129,10 @@ internal class StreamSocket(
     val heldAudio: Int get() = synchronized(lock) { heldSends.size }
 
     override val framesWaiting: Boolean get() = synchronized(lock) { queue.isNotEmpty() || unsettled }
+
+    fun stopConfirming() {
+        synchronized(lock) { confirmLimit = 0 }
+    }
 
     fun holdFrames() {
         synchronized(lock) { framesHeld = true }
@@ -211,7 +216,7 @@ internal class StreamSocket(
             sentChunkByteList.add(data.size)
             sentChunkByteList.size
         }
-        if (sent <= confirmsAudio) deliver("""{"message":"AudioAdded","seq_no":$sent}""")
+        if (sent <= synchronized(lock) { confirmLimit }) deliver("""{"message":"AudioAdded","seq_no":$sent}""")
     }
 
     override suspend fun receive(): String {
