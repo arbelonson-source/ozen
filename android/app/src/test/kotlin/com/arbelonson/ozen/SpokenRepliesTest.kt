@@ -187,4 +187,19 @@ class SpokenRepliesTest {
         runCurrent()
         assertEquals(1, captions.resumes)
     }
+
+    @Test
+    fun `a reply refused while the last one is still settling leaves captions waiting for that settle`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, now = { testScheduler.currentTime })
+        replies.speak("Hello", rate = 0.45f)
+        voice.finish()
+        advanceTimeBy(100)
+        voice.refuses = true
+        replies.speak("Thank you", rate = 0.45f)
+        runCurrent()
+        assertEquals(0, captions.resumes)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
 }

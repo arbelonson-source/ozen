@@ -156,15 +156,31 @@ public enum HebrewText {
             default: keep = true
             }
             guard keep else { continue }
-            switch scalar {
-            case "أ", "إ", "آ": folded.append("ا")
-            case "ى": folded.append("ي")
-            case "ة": folded.append("ه")
-            default: folded.append(scalar)
-            }
+            folded.append(foldedLetter(scalar, mergingEndings: true))
             previous = scalar
         }
         return String(folded).precomposedStringWithCanonicalMapping
+    }
+
+    /// The letters a name is spelled two ways in, written as one: the Arabic
+    /// alefs with hamza or madda as a plain alef, a hamza on waw or ya as the
+    /// plain letter, the Turkish dotless i as i, `mergingEndings` also the
+    /// alef maqsura as ya and ta marbuta as ha. Shared by alert words and
+    /// word fixes, as on Android.
+    static func foldedLetter(_ scalar: Unicode.Scalar, mergingEndings: Bool) -> Unicode.Scalar {
+        switch scalar {
+        case "أ", "إ", "آ": return "ا"
+        case "ؤ": return "و"
+        case "ئ": return "ي"
+        case "ı": return "i"
+        case "ى" where mergingEndings: return "ي"
+        case "ة" where mergingEndings: return "ه"
+        default: return scalar
+        }
+    }
+
+    static func foldingLetters(_ text: String, mergingEndings: Bool) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { foldedLetter($0, mergingEndings: mergingEndings) }))
     }
 
     /// "على" ("on"), among the commonest words in Arabic, folds to "علي",

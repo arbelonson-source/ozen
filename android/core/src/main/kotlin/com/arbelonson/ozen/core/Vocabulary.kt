@@ -63,6 +63,9 @@ object VocabularyHints {
      * way [normalized] compares, so the screen can say so instead of clearing
      * the field as if the word had been added.
      */
+    fun adding(term: String, to: List<String>): List<String> =
+        if (to.size >= maximumTerms || listedEntry(term, to) != null) to else normalized(listOf(term) + to)
+
     fun listedEntry(term: String, terms: List<String>): String? {
         val key = dedupKey(vocabularyGraphemes(cleaned(term)).take(maximumTermLength).joinToString(""))
         if (key.isEmpty()) return null

@@ -15,6 +15,7 @@ class SpokenReplies(
     private val captions: Captions,
     private val route: () -> SpeakingOutput.Kind = { SpeakingOutput.Kind.PhoneSpeaker },
     private val latencyMillis: () -> Int? = { null },
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     interface Captions {
         val isListening: Boolean
@@ -28,6 +29,7 @@ class SpokenReplies(
 
     private val hold = SpeechPauseCoordinator()
     private var started = false
+    private var settleUntil = 0L
 
     var onSpeaking: ((Boolean) -> Unit)? = null
 
@@ -75,8 +77,10 @@ class SpokenReplies(
         val spoken = started
         started = false
         val generation = hold.speechWentQuiet() ?: return
+        val wait = (ReplySettle.seconds(spoken, route(), latencyMillis()) * 1_000).toLong()
+        settleUntil = maxOf(settleUntil, now() + wait)
         scope.launch {
-            delay((ReplySettle.seconds(spoken, route(), latencyMillis()) * 1_000).toLong())
+            delay((settleUntil - now()).coerceAtLeast(0))
             if (hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
         }
     }
