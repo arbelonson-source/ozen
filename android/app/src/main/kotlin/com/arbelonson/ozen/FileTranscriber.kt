@@ -23,6 +23,7 @@ import com.arbelonson.ozen.core.PartialFileRun
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDownloader
+import com.arbelonson.ozen.core.RecordingSaveStep
 import com.arbelonson.ozen.core.SpeechStretch
 import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.TranscribedLine
@@ -268,10 +269,11 @@ class FileTranscriber(
             val transcript = transcribe(uri, model, scorer, linePass)
             val lines = withFixesNow(transcript.lines)
             val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode, cutShort = transcript.endMissing)
-            val history = withContext(NonCancellable + Dispatchers.IO) { captions.saveRecording(record) }
-            kept = true
-            if (history !is HistorySave.Failed) captions.fileKeeper.finished()
-            shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            RecordingSaveStep.finish(Dispatchers.IO, save = { captions.saveRecording(record) }) { history ->
+                kept = true
+                if (history !is HistorySave.Failed) captions.fileKeeper.finished()
+                shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            }
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (failure: Exception) {
