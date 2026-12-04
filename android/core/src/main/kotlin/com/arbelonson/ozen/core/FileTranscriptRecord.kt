@@ -26,6 +26,7 @@ object FileTranscriptRecord {
                 SavedSegment(UUID.randomUUID(), it.text.trim(), null, null, startedAt + it.startSeconds, isCommitted = true)
             },
             title = title(fileName),
+            titleIsAutomatic = title(fileName) != null,
             languageCode = languageCode,
             fromRecording = true,
             cutShort = cutShort,
