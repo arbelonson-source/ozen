@@ -38,6 +38,7 @@ final class TranscriptFolderEdits: @unchecked Sendable {
 final class TranscriptAutosaveMemory: @unchecked Sendable {
     struct Remembered {
         let title: String?
+        let titleIsAutomatic: Bool
         let engine: TranscriptionEngineKind
         let modelVariant: String?
         let inputName: String?
@@ -88,6 +89,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
         let key = url.lastPathComponent
         let entry = Remembered(
             title: record.title,
+            titleIsAutomatic: record.titleIsAutomatic,
             engine: record.engine,
             modelVariant: record.modelVariant,
             inputName: record.inputName,

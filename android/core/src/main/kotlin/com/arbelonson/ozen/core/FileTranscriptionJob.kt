@@ -22,7 +22,7 @@ class FileTranscriptionJob(
         val launched = scope.launch(dispatcher) { work() }
         job = launched
         launched.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
+            if (cause is CancellationException && job === launched) {
                 shown.update { current -> if (current is FileTranscription.Working) backTo() ?: current else current }
             }
         }

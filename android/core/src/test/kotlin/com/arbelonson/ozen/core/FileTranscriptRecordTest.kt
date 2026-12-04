@@ -14,11 +14,13 @@ class FileTranscriptRecordTest {
     fun theFileNameBecomesTheTitleWithoutItsExtension() {
         val record = FileTranscriptRecord.make("Lecture 4.mp3", lines, finishedAt = 1_100.0, recordingSeconds = 100.0, modelVariant = "small")
         assertEquals("Lecture 4", record.title)
+        assertTrue(record.titleIsAutomatic)
     }
 
     @Test
     fun aNameWithOnlyAnExtensionOrNothingGetsNoTitle() {
         assertNull(FileTranscriptRecord.make(null, lines, 1.0, null, null).title)
+        assertFalse(FileTranscriptRecord.make(null, lines, 1.0, null, null).titleIsAutomatic)
         assertNull(FileTranscriptRecord.make("  ", lines, 1.0, null, null).title)
     }
 

@@ -8,13 +8,266 @@ home_dir="${OZEN_HOME:-$HOME/ozen-server}"
 dry="${OZEN_SETUP_DRY_RUN:-0}"
 cpu=0
 service=0
+uninstall=0
+assume_yes=0
+remove_models=0
 for arg in "$@"; do
     case "$arg" in
         --cpu) cpu=1 ;;
         --service) service=1 ;;
-        *) echo "Unknown option: $arg (use --cpu and/or --service)" >&2; exit 2 ;;
+        --uninstall) uninstall=1 ;;
+        --yes) assume_yes=1 ;;
+        --remove-models) remove_models=1 ;;
+        *) echo "Unknown option: $arg (use --cpu and/or --service, or --uninstall with --yes and --remove-models)" >&2; exit 2 ;;
     esac
 done
+if (( ! uninstall && (assume_yes || remove_models) )); then
+    echo "--yes and --remove-models only go with --uninstall" >&2
+    exit 2
+fi
+if (( uninstall && (cpu || service) )); then
+    echo "--uninstall can't be combined with --cpu or --service" >&2
+    exit 2
+fi
+
+# Removes what this script created: the service, the install folder and,
+# only when asked, the speech models Ozen downloaded. Safe to run twice.
+# The server started by this setup without --service: its launcher's id is
+# kept in server.pid, and counts as ours only while that process is run.sh
+# of this folder.
+ours_running() {
+    local pid
+    [[ -f "$1/server.pid" ]] || return 1
+    pid="$(cat "$1/server.pid" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qF -- "$1/run.sh"
+}
+stop_ours() {
+    local pid waited=0
+    pid="$(cat "$1/server.pid")"
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    while ours_running "$1" && (( waited < 100 )); do sleep 0.1; waited=$((waited + 1)); done
+    if ours_running "$1"; then
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        sleep 1
+    fi
+    ! ours_running "$1"
+}
+
+has_models_in() {
+    local m
+    for m in "$1/hub/"models--* "$1/"models--*; do
+        [[ -d "$m" ]] && return 0
+    done
+    return 1
+}
+
+uninstall_ozen() {
+    local target real_home unit hub answer name marker has_marker=0 child other=0 var line
+    local models_kb=0 models_gb has_unit=0 has_target=0 state
+    local -a found_models=() removed=() holders=() direct=() keep_paths=()
+    local models_where="" keep_path ours key value
+    target="$(realpath -m -- "$home_dir")"
+    real_home="$(realpath -m -- "$HOME")"
+    if [[ "$target" == "/" || "$target" == "$real_home" || "$real_home" == "$target"/* ]]; then
+        echo "Refusing to remove $home_dir: it is your home folder (or holds it), not an Ozen folder. Nothing was removed." >&2
+        return 1
+    fi
+    if [[ -e "$target" && ! -d "$target" ]]; then
+        echo "Refusing to remove $target: it is not a folder. Nothing was removed." >&2
+        return 1
+    fi
+    # The cache settings are read as plain data, never run: from the file
+    # setup wrote for this, or from run.sh when its value is a plain path.
+    for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
+        [[ -z "${!var:-}" ]] || continue
+        value=""
+        if [[ -f "$target/.cache-paths" ]]; then
+            while IFS='=' read -r key ours; do
+                [[ "$key" == "$var" ]] && value="$ours"
+            done < "$target/.cache-paths"
+        elif [[ -f "$target/run.sh" ]]; then
+            line="$(grep -m1 "^export $var=" "$target/run.sh" || true)"
+            line="${line#export "$var"=}"
+            if [[ -n "$line" ]]; then
+                if [[ "$line" =~ ^[A-Za-z0-9_./+-]+$ ]]; then
+                    value="$line"
+                else
+                    echo "Could not read the $var setting saved in $target/run.sh safely. If you set it when you ran setup, repeat the same setting (for example $var=/your/folder bash setup.sh --uninstall) to find the models." >&2
+                fi
+            fi
+        fi
+        [[ -n "$value" ]] && printf -v "$var" '%s' "$value"
+    done
+    if [[ -d "$target" ]]; then
+        has_target=1
+        for child in "$target"/* "$target"/.[!.]*; do
+            [[ -e "$child" ]] || continue
+            if [[ "${child##*/}" == .ozen-install ]]; then
+                continue
+            elif [[ -d "$child" && "${child##*/}" == models--* ]]; then
+                direct+=("$child")
+            elif [[ -d "$child" ]] && has_models_in "$child"; then
+                holders+=("$child")
+            fi
+        done
+        for key in "${HF_HUB_CACHE:-}" "${HUGGINGFACE_HUB_CACHE:-}" "${HF_HOME:-}"; do
+            [[ -n "$key" ]] || continue
+            value="$(realpath -m -- "$key")"
+            [[ "$value" == "$target"/* ]] || continue
+            ours="${value#"$target"/}"
+            ours="$target/${ours%%/*}"
+            [[ -d "$ours" && "${ours##*/}" != models--* ]] || continue
+            keep_path=0
+            for child in "${holders[@]}"; do [[ "$child" == "$ours" ]] && keep_path=1; done
+            (( keep_path )) && continue
+            if [[ -n "$(find "$ours" -maxdepth 5 -type d -name 'models--*' -print -quit)" ]]; then holders+=("$ours"); fi
+        done
+        if [[ -f "$target/.ozen-install" ]]; then
+            while IFS= read -r key; do
+                [[ -n "$key" && "$key" != */* && "$key" != models--* && -d "$target/$key" ]] || continue
+                value="$target/$key"
+                keep_path=0
+                for child in "${holders[@]}"; do [[ "$child" == "$value" ]] && keep_path=1; done
+                (( keep_path )) || holders+=("$value")
+            done < "$target/.ozen-install"
+        fi
+        keep_paths=("${holders[@]}" "${direct[@]}")
+        for child in "$target"/* "$target"/.[!.]*; do
+            [[ -e "$child" || -L "$child" ]] || continue
+            [[ "${child##*/}" == .ozen-install ]] && continue
+            keep_path=0
+            for ours in "${keep_paths[@]}"; do [[ "$child" == "$ours" ]] && keep_path=1; done
+            (( keep_path )) || other=1
+        done
+        if (( ${#holders[@]} == 1 && ${#direct[@]} == 0 )); then models_where="${holders[0]}"; elif (( ${#keep_paths[@]} > 0 )); then models_where="$target"; fi
+        for marker in ozen_server.py run.sh pairing-code .setup-complete; do
+            [[ -e "$target/$marker" ]] && has_marker=1
+        done
+        [[ -s "$target/.ozen-install" ]] && has_marker=1
+        if (( ! has_marker )); then
+            echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
+            return 1
+        fi
+    fi
+    unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
+    if [[ -f "$unit" ]] && grep -q '^Description=Ozen ' "$unit"; then has_unit=1; fi
+    hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}}"
+    hub="${hub:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface/hub}"
+    for name in models--ivrit-ai--whisper-large-v3-turbo-ct2 models--ivrit-ai--whisper-large-v3-ct2 models--mobiuslabsgmbh--faster-whisper-large-v3-turbo; do
+        if [[ -d "$hub/$name" && "$(realpath -m -- "$hub/$name")" != "$target"/* ]]; then found_models+=("$hub/$name"); fi
+    done
+    if (( ${#found_models[@]} > 0 )); then
+        models_kb="$(du -sk -- "${found_models[@]}" | awk '{ s += $1 } END { print s + 0 }')"
+    fi
+    models_gb="$(awk -v k="$models_kb" 'BEGIN { printf "%.1f", k / 1048576 }')"
+    local holder_gb=0
+    if (( ${#keep_paths[@]} > 0 )); then
+        holder_gb="$(du -sk -- "${keep_paths[@]}" | awk '{ s += $1 } END { printf "%.1f", s / 1048576 }')"
+    fi
+    local models_left_alone=0 anything=0
+    if (( ${#found_models[@]} > 0 && ! remove_models )); then models_left_alone=1; fi
+    if (( has_unit )) || { (( has_target )) && { (( ${#keep_paths[@]} == 0 )) || (( other )) || (( remove_models )); }; }; then anything=1; fi
+    if (( remove_models && ${#found_models[@]} > 0 )); then anything=1; fi
+    if (( ! anything )); then
+        echo "Ozen is not installed here ($target), so there is nothing to remove."
+        if (( ${#keep_paths[@]} > 0 )); then
+            echo "The speech models in $models_where were left alone ($holder_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
+        fi
+        if (( models_left_alone )); then
+            echo "The speech models in $hub were left alone ($models_gb GB). To remove them too, run: bash setup.sh --uninstall --remove-models"
+        fi
+        return 0
+    fi
+    echo "This removes Ozen from this computer:"
+    (( has_unit )) && echo "  - the background service (stopped, disabled, and $unit deleted)"
+    if (( has_target )); then
+        if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+            echo "  - the folder $target, except its speech models in $models_where ($holder_gb GB, kept)"
+        else
+            echo "  - the folder $target (the server, its pairing code and certificate, reports a phone sent)"
+        fi
+    fi
+    (( remove_models && ${#found_models[@]} > 0 )) && echo "  - the speech models Ozen downloaded, in $hub ($models_gb GB)"
+    if (( ! assume_yes )); then
+        if [[ ! -t 0 ]]; then
+            echo "There is no keyboard to ask on. Run again with --yes to confirm. Nothing was removed." >&2
+            return 1
+        fi
+        read -r -p "Remove these? Type yes to continue: " answer
+        if [[ "$answer" != "yes" && "$answer" != "y" ]]; then
+            echo "Nothing was removed."
+            return 0
+        fi
+    fi
+    if (( has_target && ${#keep_paths[@]} > 0 && ! remove_models )); then
+        marker="$target/.ozen-install.new"
+        if ! { for ours in "${keep_paths[@]}"; do printf '%s\n' "${ours##*/}"; done > "$marker" && mv -f -- "$marker" "$target/.ozen-install"; }; then
+            rm -f -- "$marker" 2>/dev/null || true
+            echo "Could not save the list of kept speech models in $target. Nothing was removed; make sure the folder is writable and has free space, then run the uninstall again." >&2
+            return 1
+        fi
+    fi
+    if (( has_target )) && ours_running "$target"; then
+        if ! stop_ours "$target"; then
+            echo "Could not stop the Ozen server that is running from $target. Nothing was removed; stop it (its launcher is process $(cat "$target/server.pid")) and run the uninstall again." >&2
+            return 1
+        fi
+        rm -f -- "$target/server.pid"
+        removed+=("the running server (stopped)")
+    fi
+    if (( has_unit )); then
+        if ! systemctl --user disable --now ozen-server.service; then
+            state="$(systemctl --user is-active ozen-server.service 2>/dev/null || true)"
+            if [[ "$state" != "inactive" && "$state" != "failed" && "$state" != "unknown" ]]; then
+                echo "Could not stop the Ozen service (systemd did not answer or refused). Nothing was removed; fix that, or log in to this account's session, and run the uninstall again." >&2
+                return 1
+            fi
+        fi
+        rm -f -- "$unit"
+        systemctl --user daemon-reload 2>/dev/null || true
+        removed+=("the background service ($unit)")
+    fi
+    if (( has_target )); then
+        if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+            for child in "$target"/* "$target"/.[!.]*; do
+                [[ -e "$child" || -L "$child" ]] || continue
+                keep_path=0
+                for ours in "${keep_paths[@]}"; do
+                    [[ "$child" == "$ours" ]] && keep_path=1
+                done
+                [[ "${child##*/}" == .ozen-install ]] && keep_path=1
+                (( keep_path )) || rm -r -- "$child"
+            done
+            removed+=("the folder $target, except its speech models ($models_where)")
+        else
+            rm -r -- "$target"
+            removed+=("the folder $target")
+            if (( ${#keep_paths[@]} > 0 )); then removed+=("the speech models that were in it ($holder_gb GB freed)"); fi
+        fi
+    fi
+    if (( remove_models && ${#found_models[@]} > 0 )); then
+        rm -r -- "${found_models[@]}"
+        removed+=("the speech models in $hub ($models_gb GB freed)")
+    fi
+    echo
+    echo "Removed:"
+    printf '  - %s\n' "${removed[@]}"
+    echo "Left alone:"
+    if (( models_left_alone )); then
+        echo "  - the speech models in $hub ($models_gb GB), which other programs may use. Removing them frees $models_gb GB: run bash setup.sh --uninstall --remove-models"
+    fi
+    if (( ${#keep_paths[@]} > 0 )) && (( ! remove_models )); then
+        echo "  - the speech models in $models_where ($holder_gb GB). Removing them frees $holder_gb GB: run bash setup.sh --uninstall --remove-models"
+    fi
+    echo "  - the start-at-boot setting for your account (to undo it, if nothing else needs it: sudo loginctl disable-linger \"\$USER\")"
+    echo "  - any firewall rule you added yourself (this setup adds none)"
+    echo "On the phone: Settings, Home computer, Delete code."
+}
+if (( uninstall )); then
+    uninstall_ozen
+    exit $?
+fi
 
 if ! python3 -c 'import venv, ensurepip' 2>/dev/null; then
     echo "Python's venv module is missing. On Ubuntu: sudo apt install python3-venv" >&2
@@ -47,7 +300,7 @@ refuse() {
 }
 
 if [[ $cpu == 0 ]]; then
-    step "1 of 5" "checking the graphics card"
+    step "1 of 7" "checking the graphics card"
     gpu_name=""
     gpu_mib=0
     if line="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1)" && [[ -n "$line" ]]; then
@@ -80,7 +333,7 @@ if [[ $cpu == 0 ]]; then
     venv_gb=5
     models_gb=2
 else
-    step "1 of 5" "using the processor (--cpu), so the graphics card is not checked"
+    step "1 of 7" "using the processor (--cpu), so the graphics card is not checked"
     venv_gb=2
     models_gb=3
 fi
@@ -108,7 +361,7 @@ install_complete() {
 }
 
 needed_gb=$(( venv_gb + models_gb ))
-step "2 of 5" "checking free disk space"
+step "2 of 7" "checking free disk space"
 if install_complete; then
     echo "Ozen is already installed here; only updating it."
 else
@@ -139,7 +392,7 @@ install_failed() {
     exit 1
 }
 
-step "3 of 5" "installing Python parts (this downloads a few GB and can take 10-30 minutes)"
+step "3 of 7" "installing Python parts (this downloads a few GB and can take 10-30 minutes)"
 if [[ $dry == 1 ]]; then
     echo "(dry run: nothing downloaded)"
     token_python="python3"
@@ -155,7 +408,20 @@ else
     touch "$home_dir/.setup-complete"
     token_python="$home_dir/venv/bin/python"
 fi
-cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$home_dir/"
+cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+
+step "4 of 7" "downloading the speech model (about $models_gb GB, 2-15 minutes; each line is one model being downloaded)"
+if [[ $dry == 1 ]]; then
+    echo "DRY RUN: the speech model is not downloaded"
+else
+    "$home_dir/venv/bin/python" "$home_dir/download_models.py" || {
+        echo >&2
+        echo "Downloading the speech model didn't finish. Usually the disk is full (Ozen needs about $needed_gb GB) or the internet dropped." >&2
+        echo "Free some space or check the internet, then run this setup again; it carries on where it stopped. The phone keeps writing captions by itself. Details: $log" >&2
+        exit 1
+    }
+    echo "The speech model is downloaded."
+fi
 
 code_file="$home_dir/pairing-code"
 if [[ ! -s "$code_file" ]]; then
@@ -163,7 +429,7 @@ if [[ ! -s "$code_file" ]]; then
 fi
 chmod 600 "$code_file"
 
-step "4 of 5" "writing the start script"
+step "5 of 7" "writing the start script"
 if [[ $cpu == 1 ]]; then
     defaults="--device cpu --compute-type int8"
 else
@@ -172,6 +438,10 @@ fi
 cache_exports=""
 for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
     [[ -n "${!var:-}" ]] && cache_exports+="export $var=$(printf '%q' "${!var}")"$'\n'
+done
+(umask 077; : > "$home_dir/.cache-paths")
+for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
+    [[ -n "${!var:-}" ]] && printf '%s=%s\n' "$var" "${!var}" >> "$home_dir/.cache-paths"
 done
 cat > "$home_dir/run.sh" <<RUN
 #!/usr/bin/env bash
@@ -191,7 +461,7 @@ done
 RUN
 chmod 700 "$home_dir/run.sh"
 
-step "5 of 5" "finishing"
+step "6 of 7" "finishing"
 # systemd reads quotes, backslashes and % in a command line.
 unit_quote() {
     local v="$1"
@@ -230,6 +500,44 @@ UNIT
         systemctl --user restart ozen-server.service
         echo "The server now starts when the computer starts and restarts itself if it stops."
         echo "Look at it:    systemctl --user status ozen-server   (log: journalctl --user -u ozen-server)"
+    fi
+fi
+
+step "7 of 7" "starting the server and waiting until it answers (the first start loads the speech model, up to 5 minutes)"
+if [[ $dry == 1 ]]; then
+    echo "DRY RUN: the server is not started and not waited for"
+else
+    ready() { "$home_dir/venv/bin/python" "$home_dir/wait_ready.py" "$code_file" 8765 "$1"; }
+    if [[ $service == 0 ]]; then
+        if ours_running "$home_dir"; then
+            echo "Stopping the server this setup started earlier, to start it again with the new settings."
+            if ! stop_ours "$home_dir"; then
+                echo "Could not stop the earlier server (process $(cat "$home_dir/server.pid")). Stop it, then run this setup again." >&2
+                exit 1
+            fi
+        elif ready 3 >/dev/null 2>&1; then
+            echo "Something else is already answering on port 8765, a server this setup did not start (or an older one), so it was left running and this install was not started." >&2
+            echo "Stop that server, then run this setup again." >&2
+            exit 1
+        fi
+        (umask 077; touch "$home_dir/server.log")
+        setsid nohup "$home_dir/run.sh" >> "$home_dir/server.log" 2>&1 < /dev/null &
+        echo "$!" > "$home_dir/server.pid"
+    fi
+    if ready 300; then
+        echo "The server answers: captions from this computer work."
+    else
+        echo >&2
+        echo "The server did not answer within 5 minutes, so captions from this computer are not working yet." >&2
+        echo "The last lines of its log:" >&2
+        if [[ $service == 1 ]]; then
+            journalctl --user -u ozen-server -n 15 --no-pager >&2 || true
+        else
+            tail -n 15 "$home_dir/server.log" >&2 || true
+        fi
+        echo >&2
+        echo "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $log" >&2
+        exit 1
     fi
 fi
 
