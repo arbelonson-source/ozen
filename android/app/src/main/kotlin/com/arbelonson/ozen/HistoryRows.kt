@@ -74,6 +74,8 @@ data class SavedLine(
     val slot: Int? = null,
     /** The language the line is shown in, which its numbers are picked out by: its conversation's, not the setting's. */
     val languageCode: String = "he",
+    /** The words as said, without drawing marks: what [spoken] ends with, to say in its own language. */
+    val words: String = text,
 ) {
     companion object {
         /** [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone. */
@@ -111,6 +113,7 @@ data class SavedLine(
                     cluster = segment.speakerClusterID,
                     slot = slots.slot(segment.speakerClusterID, segment.speakerName),
                     languageCode = language,
+                    words = segment.text,
                 )
             }
         }
@@ -148,6 +151,7 @@ data class SavedLine(
                 cluster = segment.speakerClusterID,
                 slot = slots?.slot(segment.speakerClusterID, segment.speakerName),
                 languageCode = language,
+                words = segment.text,
             )
         }
     }

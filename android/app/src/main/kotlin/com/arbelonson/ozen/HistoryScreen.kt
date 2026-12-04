@@ -1250,7 +1250,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
             .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .clearAndSetSemantics {
-                contentDescription = line.spoken
+                CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                 if (isMatch) stateDescription = found
                 customActions = listOf(
                     CustomAccessibilityAction(star) { onStar(); true },

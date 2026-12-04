@@ -1,0 +1,61 @@
+package com.arbelonson.ozen.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class CaptionSpeechLanguageTest {
+    @Test
+    fun hebrewLettersAreHebrewWhateverTheSettingSays() {
+        assertEquals("he", CaptionSpeechLanguage.bcp47("שלום מה נשמע", "en"))
+        assertEquals("he", CaptionSpeechLanguage.bcp47("hello שלום", "en"))
+    }
+
+    @Test
+    fun aLatinOnlyLineUnderAHebrewSettingIsEnglish() {
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "he"))
+    }
+
+    @Test
+    fun aLineWithNoLettersFollowsTheSetting() {
+        assertEquals("he", CaptionSpeechLanguage.bcp47("12:30", "he"))
+        assertEquals("fr", CaptionSpeechLanguage.bcp47("", "fr"))
+    }
+
+    @Test
+    fun aLatinLineUnderALatinScriptSettingKeepsTheSettingFullTagsIncluded() {
+        assertEquals("fr", CaptionSpeechLanguage.bcp47("Bonjour", "fr"))
+        assertEquals("pt-BR", CaptionSpeechLanguage.bcp47("Olá, tudo bem", "pt-BR"))
+    }
+
+    @Test
+    fun aLatinOnlyLineUnderAnAmharicSettingIsEnglish() {
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "am"))
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "am-ET"))
+    }
+
+    @Test
+    fun aTimeKeepsTheConversationVoiceAndABrandNameInHebrewTextIsHebrew() {
+        assertEquals("he", CaptionSpeechLanguage.bcp47("10:30", "he"))
+        assertEquals("he", CaptionSpeechLanguage.bcp47("ב-Zoom", "he"))
+        assertEquals(CaptionSpeechLanguage.bcp47("Zoom", "he-IL"), CaptionSpeechLanguage.bcp47("Zoom", "he"))
+        assertEquals("en", CaptionSpeechLanguage.bcp47("Zoom", "he"))
+    }
+
+    @Test
+    fun otherNonLatinSettingsReadLatinLinesInEnglishAndOwnScriptLinesInTheSetting() {
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "ar"))
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "ru"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("привет", "ru"))
+        assertEquals("ar", CaptionSpeechLanguage.bcp47("مرحبا", "ar"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("привет Zoom", "ru"))
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", " "))
+    }
+
+    @Test
+    fun theSamePhoneVoiceIsOneWithTheSameLanguageWhateverTheRegion() {
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("pt-BR", "pt-PT"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("he", "iw-IL"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("en", "en_US"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("he", "en-US"))
+    }
+}
