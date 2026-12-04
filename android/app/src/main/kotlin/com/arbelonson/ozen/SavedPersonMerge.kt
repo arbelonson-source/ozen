@@ -16,8 +16,8 @@ internal object SavedPersonMerge {
     fun submitted(typed: String, savedNames: Collection<String>): String =
         if (typed in savedNames) typed else typed.trim()
 
-    fun isChosen(saved: String, typed: String, savedNames: Collection<String>): Boolean =
-        saved == target(null, submitted(typed, savedNames), savedNames)
+    fun isChosen(saved: String, typed: String, savedNames: Collection<String>, renaming: String? = null): Boolean =
+        saved == destination(renaming, submitted(typed, savedNames), savedNames)
 
     fun isSamePerson(first: String, second: String): Boolean {
         val wanted = first.trim().lowercase()

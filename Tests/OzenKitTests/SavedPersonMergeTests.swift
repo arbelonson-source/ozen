@@ -91,4 +91,25 @@ struct SavedPersonMergeTests {
         #expect(cases.map { SavedPersonMerge.isChosen($0, typed: "yossi", savedNames: cases) } == [true, false])
         #expect(cases.map { SavedPersonMerge.isChosen($0, typed: "  ", savedNames: cases) } == [false, false])
     }
+
+    @Test("the chip shown chosen is always the name Save lands on, whoever the line is named now")
+    func chosenChipIsTheDestination() {
+        let lists = [
+            ["Yossi", "Yossi "],
+            ["Yossi ", "Yossi"],
+            ["YOSSI", "Yossi", "yossi "],
+            ["Dana", "Yossi ", "Yossi"],
+        ]
+        let typedNames = ["Yossi", "Yossi ", "yossi", "YOSSI", " yossi ", "Dani", "Dana", "  "]
+        for names in lists {
+            for current in [nil] + names.map(Optional.some) {
+                for typed in typedNames {
+                    let lands = SavedPersonMerge.destination(renaming: current, to: SavedPersonMerge.submitted(typed, savedNames: names), savedNames: names)
+                    let chosen = names.filter { SavedPersonMerge.isChosen($0, typed: typed, savedNames: names, renaming: current) }
+                    let inList = names.contains(lands) && !typed.trimmingCharacters(in: .whitespaces).isEmpty ? [lands] : []
+                    #expect(chosen == inList, "typed=[\(typed)] current=[\(current ?? "nil")] names=\(names)")
+                }
+            }
+        }
+    }
 }

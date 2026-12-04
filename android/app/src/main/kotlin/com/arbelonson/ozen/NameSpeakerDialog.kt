@@ -46,6 +46,7 @@ internal fun NameSpeakerDialog(
     onSave: (name: String, onlyThisLine: Boolean) -> Boolean,
     onDismiss: () -> Unit,
     renames: (String) -> String? = { null },
+    currentName: String? = null,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var tooOld by rememberSaveable { mutableStateOf(false) }
@@ -130,7 +131,7 @@ internal fun NameSpeakerDialog(
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
                     savedNames.forEach { saved ->
-                        val chosen = SavedPersonMerge.isChosen(saved, name, savedNames)
+                        val chosen = SavedPersonMerge.isChosen(saved, name, savedNames, currentName)
                         FilterChip(
                             selected = chosen,
                             onClick = { name = saved },

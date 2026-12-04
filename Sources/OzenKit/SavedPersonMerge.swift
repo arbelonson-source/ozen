@@ -17,8 +17,8 @@ public enum SavedPersonMerge {
         savedNames.contains(typed) ? typed : typed.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public static func isChosen(_ saved: String, typed: String, savedNames: [String]) -> Bool {
-        saved == target(renaming: nil, to: submitted(typed, savedNames: savedNames), savedNames: savedNames)
+    public static func isChosen(_ saved: String, typed: String, savedNames: [String], renaming: String? = nil) -> Bool {
+        saved == destination(renaming: renaming, to: submitted(typed, savedNames: savedNames), savedNames: savedNames)
     }
 
     public static func isSamePerson(_ first: String, _ second: String) -> Bool {
