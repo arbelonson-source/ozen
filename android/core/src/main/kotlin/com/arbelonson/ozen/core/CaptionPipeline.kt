@@ -677,6 +677,7 @@ class CaptionPipeline(
         var suspectWindows = 0
         var suspectEmbedding: FloatArray? = null
         var suspectKnown = false
+        var claimedLate = false
 
         /** The line's engine words (comparable) when the previous window ended, and those said before the suspect run. */
         var boundaryText: List<String> = emptyList()
@@ -2825,6 +2826,7 @@ class CaptionPipeline(
                     val openedLine = lineOpenedAfter(lastBefore)
                     if (openedLine != null) {
                         hearOnOpenLine(computed, clusterID, openedLine.id, 0, emptyList(), opened, openedByPair, doubtful)
+                        lineVoices[openedLine.id]?.claimedLate = true
                         recentSpeechCluster = null
                     } else {
                         recentSpeechCluster = RecentSpeechCluster(clusterID, now())
@@ -2888,6 +2890,25 @@ class CaptionPipeline(
         doubtful: Boolean,
     ) {
         val voice = voiceFor(line)
+        if (voice.claimedLate && !doubtful) {
+            voice.claimedLate = false
+            val heard = voice.speaker
+            if (heard != null && heard != cluster && line !in correctedUtterances) {
+                voice.speaker = cluster
+                voice.windows.clear()
+                voice.windows[cluster] = 1
+                voice.suspectStart = null
+                voice.suspectCluster = null
+                voice.suspectWindows = 0
+                voice.suspectEmbedding = null
+                voice.suspectKnown = false
+                voice.suspectPrefix = emptyList()
+                voice.confirmedCluster = null
+                voice.confirmedStart = 0
+                giveVoice(embedding, cluster, line)
+                return
+            }
+        }
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
         if (line in correctedUtterances) {
             giveVoice(embedding, cluster, line)
