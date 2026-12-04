@@ -5291,6 +5291,7 @@ class CaptionPipeline(
             CloudSpeechError.OutOfCredit -> "outOfCredit"
             CloudSpeechError.RateLimited -> "rateLimited"
             CloudSpeechError.Offline -> "offline"
+            CloudSpeechError.SecureLinkFailed -> "secureLinkFailed"
             is CloudSpeechError.ServerTrouble -> "serverTrouble(status: ${error.status})"
             CloudSpeechError.BadReply -> "badReply"
             else -> error.toString()
