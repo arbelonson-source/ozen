@@ -7,9 +7,13 @@ struct ListeningCutBanner: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            BannerIconLayout.layout(at: dynamicTypeSize) {
+            iconLayout {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                     .accessibilityHidden(true)

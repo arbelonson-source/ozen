@@ -9,10 +9,14 @@ struct MicrophoneDropBanner: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
+
     var body: some View {
         BannerFrame {
             Button(action: onChooseMicrophone) {
-                BannerIconLayout.layout(at: dynamicTypeSize) {
+                iconLayout {
                     Image(systemName: "mic.slash.fill")
                         .font(.system(size: iconSize, weight: .semibold))
                     VStack(alignment: .leading, spacing: 2) {
