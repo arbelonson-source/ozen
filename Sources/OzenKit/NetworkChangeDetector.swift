@@ -4,8 +4,8 @@ public struct NetworkChangeDetector: Sendable {
 
     public init() {}
 
-    public mutating func observe(_ reported: NetworkConditions, route reportedRoute: String) -> Bool {
-        let same = reported == conditions && reportedRoute == route
+    public mutating func observe(_ reported: NetworkConditions, route reportedRoute: String, isNewPath: Bool) -> Bool {
+        let same = !isNewPath && reported == conditions && reportedRoute == route
         conditions = reported
         route = reportedRoute
         return !same

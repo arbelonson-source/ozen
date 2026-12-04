@@ -12,14 +12,16 @@ public final class PathNetworkMonitor: NetworkMonitoring {
     private var detector = NetworkChangeDetector()
 
     public init() {
+        let lastPath = LastPath()
         // Called on the monitor's own queue: @Sendable so it can't be taken
         // to belong to the main actor (which Swift 6 checks at run time for
         // framework callbacks). It hops to the main actor itself.
         monitor.pathUpdateHandler = { @Sendable [weak self] path in
             let conditions = NetworkConditions(path: path)
             let route = Self.route(of: path)
+            let isNewPath = lastPath.replace(with: path)
             Task { @MainActor [weak self] in
-                self?.update(conditions, route: route)
+                self?.update(conditions, route: route, isNewPath: isNewPath)
             }
         }
         monitor.start(queue: DispatchQueue(label: "ozen.network-monitor", qos: .utility))
@@ -54,9 +56,18 @@ public final class PathNetworkMonitor: NetworkMonitoring {
         return found
     }
 
-    private func update(_ conditions: NetworkConditions, route: String) {
-        guard detector.observe(conditions, route: route) else { return }
+    private func update(_ conditions: NetworkConditions, route: String, isNewPath: Bool) {
+        guard detector.observe(conditions, route: route, isNewPath: isNewPath) else { return }
         current = conditions
         onChange?(conditions)
+    }
+}
+
+private final class LastPath: @unchecked Sendable {
+    private var path: NWPath?
+
+    func replace(with new: NWPath) -> Bool {
+        defer { path = new }
+        return path != new
     }
 }

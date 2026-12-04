@@ -6,7 +6,7 @@ import Testing
 struct NetworkChangeDetectorTests {
     private func reports(_ steps: [(NetworkConditions, String)]) -> [Bool] {
         var detector = NetworkChangeDetector()
-        return steps.map { detector.observe($0.0, route: $0.1) }
+        return steps.map { detector.observe($0.0, route: $0.1, isNewPath: false) }
     }
 
     @Test("the first report is a change")
@@ -22,6 +22,29 @@ struct NetworkChangeDetectorTests {
     @Test("a different Wi-Fi route with the same conditions is a change")
     func otherWifi() {
         #expect(reports([(.wifi, "en0|10.0.0.1"), (.wifi, "en0|192.168.1.1"), (.wifi, "en0|192.168.1.1")]) == [true, true, false])
+    }
+
+    @Test("a new path with the same conditions and the same route is a change, a repeat of the same path is not")
+    func newPathSameFingerprint() {
+        var detector = NetworkChangeDetector()
+        let r1 = detector.observe(.wifi, route: "en0|192.168.1.1|en0=192.168.1.20", isNewPath: true)
+        #expect(r1)
+        let r2 = detector.observe(.wifi, route: "en0|192.168.1.1|en0=192.168.1.20", isNewPath: true)
+        #expect(r2)
+        let r3 = detector.observe(.wifi, route: "en0|192.168.1.1|en0=192.168.1.20", isNewPath: false)
+        #expect(!r3)
+    }
+
+    @Test("a gap with no connection between two identical Wi-Fi routes is a change")
+    func gapBetweenIdenticalRoutes() {
+        var detector = NetworkChangeDetector()
+        let route = "en0|192.168.1.1|en0=192.168.1.20"
+        let r4 = detector.observe(.wifi, route: route, isNewPath: true)
+        #expect(r4)
+        let r5 = detector.observe(.offline, route: "", isNewPath: true)
+        #expect(r5)
+        let r6 = detector.observe(.wifi, route: route, isNewPath: true)
+        #expect(r6)
     }
 
     @Test("new conditions on the same route are a change")
