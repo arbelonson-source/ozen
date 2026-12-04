@@ -131,7 +131,7 @@ printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/other/run.sh"
 chmod +x "$d/other/run.sh"
 printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
 chmod +x "$d/ozen/run.sh"
-( cd "$d/other"; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
+( cd "$d/other" || exit 1; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
 sleep 1
 launched="$(cat "$d/ozen/server.pid")"
 check relative-elsewhere-running test -d "/proc/$launched"
@@ -142,7 +142,7 @@ kill -KILL -- "-$launched" 2>/dev/null || true
 mkdir -p "$d/ozen"
 printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
 chmod +x "$d/ozen/run.sh"
-( cd "$d/ozen"; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
+( cd "$d/ozen" || exit 1; setsid ./run.sh > /dev/null 2>&1 < /dev/null & echo "$!" > "$d/ozen/server.pid" )
 sleep 1
 launched="$(cat "$d/ozen/server.pid")"
 check relative-own-running test -d "/proc/$launched"
