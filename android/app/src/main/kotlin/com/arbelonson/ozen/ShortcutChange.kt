@@ -14,4 +14,8 @@ class ShortcutChange {
     fun failed() {
         published = null
     }
+
+    fun publishResult(accepted: Boolean) {
+        if (!accepted) failed()
+    }
 }

@@ -32,4 +32,20 @@ class ShortcutChangeTest {
         change.failed()
         assertTrue(change.needsPublishing("Start captions"))
     }
+
+    @Test
+    fun `a publish that returns false is tried again`() {
+        val change = ShortcutChange()
+        change.needsPublishing("Start captions")
+        change.publishResult(accepted = false)
+        assertTrue(change.needsPublishing("Start captions"))
+    }
+
+    @Test
+    fun `a publish that is accepted is not repeated`() {
+        val change = ShortcutChange()
+        change.needsPublishing("Start captions")
+        change.publishResult(accepted = true)
+        assertFalse(change.needsPublishing("Start captions"))
+    }
 }
