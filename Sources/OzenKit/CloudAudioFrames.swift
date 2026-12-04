@@ -28,13 +28,13 @@ struct CloudAudioFrames {
     mutating func finish() -> [Float]? {
         guard !held.isEmpty else { return nil }
         let worthSending = open || Self.isLoud(held)
-        defer {
-            held = []
-            leadInPieces = []
-            leadInSamples = 0
-        }
+        let last = held + [Float](repeating: 0, count: max(0, Self.shortest - held.count))
+        let before = open ? [] : leadInPieces.flatMap { $0 }
+        held = []
+        leadInPieces = []
+        leadInSamples = 0
         guard worthSending else { return nil }
-        return held + [Float](repeating: 0, count: max(0, Self.shortest - held.count))
+        return Array(before.suffix(Self.longest - last.count)) + last
     }
 
     private mutating func gate(_ piece: [Float], into frames: inout [[Float]]) {
@@ -58,13 +58,14 @@ struct CloudAudioFrames {
             return
         }
         unsentSamples += piece.count
-        if unsentSamples >= Self.keepAlive {
-            frames.append(piece)
-            unsentSamples = 0
-            return
-        }
         leadInPieces.append(piece)
         leadInSamples += piece.count
+        if unsentSamples >= Self.keepAlive {
+            let oldest = leadInPieces.removeFirst()
+            leadInSamples -= oldest.count
+            frames.append(oldest)
+            unsentSamples = 0
+        }
         while leadInPieces.count > 1, leadInSamples - leadInPieces[0].count >= Self.leadIn {
             leadInSamples -= leadInPieces.removeFirst().count
         }
