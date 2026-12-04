@@ -108,6 +108,7 @@ class CloudStreamEngine(
          */
         const val DEFAULT_STALL_SECONDS = 12.0
         private const val QUIET_SECONDS = 2.0
+        private const val HANDOVER_SECONDS = 5.0
         private val QUIET_POLL = 100.milliseconds
     }
 
@@ -129,8 +130,7 @@ class CloudStreamEngine(
 
     /** Which connection is the current one, so a sender or a receive left over from the last one can't count in this one's audio. */
     private var stream = 0
-    private val unconfirmed = ArrayDeque<Int>()
-    private var unconfirmedSamples = 0
+    private val unconfirmed = ArrayDeque<Long>()
     private var confirmedPieces = 0
 
     /**
@@ -198,7 +198,6 @@ class CloudStreamEngine(
             stalled = false
             lastFrameAt = timeSource.markNow()
             unconfirmed.clear()
-            unconfirmedSamples = 0
             confirmedPieces = 0
             stream += 1
             stream
@@ -237,10 +236,17 @@ class CloudStreamEngine(
             // closes a session over a piece shorter than 50 ms or longer
             // than a second (3007), so the audio goes in pieces between.
             val pieces = CloudAudioFrames()
+            var captured = 0L
             audio.collect { chunk ->
                 ensureActive()
-                for (piece in pieces.add(chunk)) {
-                    if (!maySend(socket, piece.size, current)) {
+                captured += chunk.size
+                val ready = pieces.add(chunk)
+                if (ready.isEmpty() && !maySend(socket, null, captured, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    throw CancellationException("stalled")
+                }
+                for (piece in ready) {
+                    if (!maySend(socket, piece.size, captured, current)) {
                         withContext(NonCancellable) { socket.close() }
                         throw CancellationException("stalled")
                     }
@@ -398,26 +404,35 @@ class CloudStreamEngine(
 
     /**
      * False closes the connection: it is no longer the current one, or
-     * the service has left `stallSeconds` of audio unconfirmed and has
-     * also sent no frame of any kind for `QUIET_SECONDS`. A frame that
-     * arrived and is still waiting to be read is not silence. A live
-     * connection keeps sending something while it works through audio,
-     * words in it or not, so one that is merely slow is waited for. A
-     * service that confirms nothing says nothing through music or a
-     * quiet room alike, so its silence is never taken for a stall.
+     * the oldest audio the service has not confirmed was captured
+     * `stallSeconds` ago and it has also sent no frame of any kind for
+     * `QUIET_SECONDS`. Age is counted in capture time, as the phone's
+     * model replay is, not in the audio forwarded, which the silence
+     * gate thins out; the check runs for every piece of audio captured,
+     * forwarded or not. A frame that arrived and is still waiting to be
+     * read is not silence. A live connection keeps sending something
+     * while it works through audio, words in it or not, so one that is
+     * merely slow is waited for, but never past what the phone's model
+     * replays less the handover, however many frames it sends. A service that confirms nothing says
+     * nothing through music or a quiet room alike, so its silence is
+     * never taken for a stall.
      */
-    private suspend fun maySend(socket: HomeServerSocket, samples: Int, current: Int): Boolean {
+    private suspend fun maySend(socket: HomeServerSocket, piece: Int?, capturedBefore: Long, current: Int): Boolean {
+        var waited = 0L
         while (true) {
+            val captured = capturedBefore + waited
             val verdict = synchronized(lock) {
                 when {
                     current != stream -> Verdict.Stop
                     !service.confirmsAudio -> Verdict.Send
-                    unconfirmedSamples < stallSeconds * CloudSpeechEngine.SAMPLE_RATE -> {
-                        unconfirmed.addLast(samples)
-                        unconfirmedSamples += samples
+                    unconfirmed.isEmpty() || captured - unconfirmed.first() < stallSeconds * CloudSpeechEngine.SAMPLE_RATE -> {
+                        if (piece != null) unconfirmed.addLast(captured)
                         Verdict.Send
                     }
-                    !socket.framesWaiting && (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds -> {
+                    !socket.framesWaiting && (
+                        captured - unconfirmed.first() >= (CaptionPipeline.REPLAY_MAX_SECONDS - HANDOVER_SECONDS) * CloudSpeechEngine.SAMPLE_RATE ||
+                            (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds
+                        ) -> {
                         stalled = true
                         Verdict.Stop
                     }
@@ -429,6 +444,7 @@ class CloudStreamEngine(
                 Verdict.Stop -> return false
                 Verdict.Wait -> {
                     delay(QUIET_POLL)
+                    waited += (QUIET_POLL.inWholeMilliseconds * CloudSpeechEngine.SAMPLE_RATE / 1000).toLong()
                 }
             }
         }
@@ -440,7 +456,7 @@ class CloudStreamEngine(
         if (current != stream) return@synchronized
         while (confirmedPieces < taken && unconfirmed.isNotEmpty()) {
             confirmedPieces += 1
-            unconfirmedSamples -= unconfirmed.removeFirst()
+            unconfirmed.removeFirst()
         }
     }
 
