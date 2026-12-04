@@ -3799,6 +3799,14 @@ class CaptionPipeline(
      */
     var waitingModelRetrySeconds = 60.0
 
+    /**
+     * After a critical memory warning let go of the ready waiting model, it
+     * is not loaded again for this long: a connection change straight after
+     * would take the memory right back while the phone is still short.
+     */
+    var memoryReliefSeconds = 120.0
+
+    private var waitingModelHeldUntil: kotlin.time.TimeMark? = null
     private var waitingModelJob: Job? = null
     private var waitingModelRetry: Job? = null
     private var waitingModelReady = false
@@ -3855,6 +3863,21 @@ class CaptionPipeline(
         if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording) return
         val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
+        val held = waitingModelHeldUntil
+        if (held != null) {
+            if (held.hasNotPassedNow()) {
+                if (waitingModelRetry == null) {
+                    val left = -held.elapsedNow()
+                    waitingModelRetry = scope.launch {
+                        delay(left)
+                        waitingModelRetry = null
+                        getWaitingModelReadyIfAllowed()
+                    }
+                }
+                return
+            }
+            waitingModelHeldUntil = null
+        }
         waitingModelRetry?.cancel()
         waitingModelRetry = null
         val key = engineCacheKey(chosen)
@@ -3983,6 +4006,7 @@ class CaptionPipeline(
         engine?.let { kept -> engineCache.values.removeAll { it === kept } }
         endWaitingModel()
         engine?.release()
+        waitingModelHeldUntil = timeSource.markNow() + memoryReliefSeconds.seconds
     }
 
     private fun endWaitingModel() {
