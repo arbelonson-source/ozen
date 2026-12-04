@@ -24,6 +24,11 @@ public final class CaptionPipeline {
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(from: oldValue)
+            if phase.isListening {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = nil
+            }
             reviewRouting()
             guard oldValue.preparationProgress == nil || phase.preparationProgress == nil else { return }
             onPhaseChange?(phase)
@@ -358,6 +363,7 @@ public final class CaptionPipeline {
     private let keywordReader = KeywordAlertReader()
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private let now: @Sendable () -> TimeInterval
+    private let returnClock: @Sendable () -> TimeInterval
     private var clusterer: EmbeddingClusterer
     private var stabilizer: CaptionStabilizer
     private var engineCache: [String: any TranscriptionEngine] = [:]
@@ -533,6 +539,8 @@ public final class CaptionPipeline {
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
     private var networkRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
+    @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
     /// The run whose microphone opened before its model finished loading
     /// (a takeover), so a microphone the phone gives up on meanwhile ends
@@ -562,8 +570,10 @@ public final class CaptionPipeline {
         audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
         network: (any NetworkMonitoring)? = nil,
         availableStorageBytes: (@Sendable () -> Int64?)? = nil,
-        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
+        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.returnClock = returnClock
         self.recovery = recovery
         self.audioWatchdog = audioWatchdog
         self.audio = audio
@@ -2875,6 +2885,7 @@ public final class CaptionPipeline {
             downloadSecondsRemaining = nil
             return
         }
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction: fraction, at: time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
@@ -3696,8 +3707,34 @@ public final class CaptionPipeline {
             returned = false
         }
         guard returned else { return }
+        if isDownloadWait(kind), !networkReturnReset.allows(at: returnClock()) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
+    }
+
+    private func isDownloadWait(_ kind: EngineUnavailability.Kind) -> Bool {
+        kind == .waitingForWiFi || kind == .modelDownloadFailed
+    }
+
+    private func deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        let left = networkReturnReset.waitLeft(at: returnClock())
+        deferredNetworkReturn = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            guard !Task.isCancelled, let self else { return }
+            deferredNetworkReturn = nil
+            guard networkRetryTask == nil, !systemInterrupted,
+                  let kind = phase.failure?.engineUnavailability?.kind, isDownloadWait(kind),
+                  let network = lastNetwork,
+                  ModelDownloadGate.canRetryDownload(on: network, allowCellular: allowsCellularDownload),
+                  networkReturnReset.allows(at: returnClock())
+            else { return }
+            recovery.reset()
+            startNetworkRetry()
+        }
     }
 
     private var allowsCellularDownload: Bool {
