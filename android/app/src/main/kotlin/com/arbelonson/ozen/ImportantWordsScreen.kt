@@ -65,7 +65,7 @@ internal fun ImportantWordsScreen(
     captionLanguage: String,
     spoken: UILanguage,
     heard: List<KeywordHit>,
-    onChange: (List<KeywordAlert>) -> Unit,
+    onChange: ((List<KeywordAlert>) -> List<KeywordAlert>) -> Unit,
     onClose: () -> Unit,
     heardBy: (KeywordHit) -> String? = { null },
 ) {
@@ -80,7 +80,9 @@ internal fun ImportantWordsScreen(
     val add = {
         if (!typedWordIsOn && AlertSuggestions.canBeFound(draft)) {
             val phrase = draft.trim()
-            onChange(ImportantWords.adding(draft, alerts))
+            val typed = draft
+            val id = UUID.randomUUID()
+            onChange { ImportantWords.adding(typed, it, id) }
             draft = ""
             if (phrase.isNotEmpty()) ScreenReader.saidAdded(context, shown(phrase))
         }
@@ -145,7 +147,7 @@ internal fun ImportantWordsScreen(
                         alert = alert,
                         shown = shown(alert.phrase),
                         note = otherLetters.takeIf { HebrewText.isInOtherLetters(alert.phrase, captionLanguage) },
-                        onSwitch = { on -> onChange(ImportantWords.switched(alert.id, on, alerts)) },
+                        onSwitch = { on -> onChange { ImportantWords.switched(alert.id, on, it) } },
                         onDelete = { pendingDeleteId = alert.id },
                     )
                 }
@@ -160,7 +162,10 @@ internal fun ImportantWordsScreen(
                         SettingRow(
                             tr("הוספה: %1", "Add: %1", listOf(AlertSuggestions.label(word, Localization.language))),
                             icon = Icons.Rounded.Add,
-                            onClick = { onChange(ImportantWords.adding(word, alerts)) },
+                            onClick = {
+                                val id = UUID.randomUUID()
+                                onChange { ImportantWords.adding(word, it, id) }
+                            },
                         )
                     }
                 }
@@ -196,7 +201,7 @@ internal fun ImportantWordsScreen(
                 TextButton(
                     onClick = {
                         pendingDeleteId = null
-                        onChange(ImportantWords.removing(alert.id, alerts))
+                        onChange { ImportantWords.removing(alert.id, it) }
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }
             },

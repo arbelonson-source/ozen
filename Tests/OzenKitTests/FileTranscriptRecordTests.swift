@@ -19,8 +19,10 @@ struct FileTranscriptRecordTests {
     func title() {
         let record = FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: lines, finishedAt: 1_100, recordingSeconds: 100, modelVariant: "small")
         #expect(record.title == "Lecture 4")
+        #expect(record.titleIsAutomatic)
         #expect(FileTranscriptRecord.make(fileName: "PTT-2026.10.16-WA0003.opus", lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == "PTT-2026.10.16-WA0003")
         #expect(FileTranscriptRecord.make(fileName: nil, lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == nil)
+        #expect(!FileTranscriptRecord.make(fileName: nil, lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).titleIsAutomatic)
         #expect(FileTranscriptRecord.make(fileName: "  ", lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == nil)
     }
 

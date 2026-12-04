@@ -12,7 +12,7 @@ struct PluralizationTests {
 
     @Test("Russian one/few/many at the numbers where they actually differ")
     func russianEdgeNumbers() {
-        Localization.$override.withValue(.russian) {
+        inLanguage(.russian) {
             #expect(ConversationStats.wordsText(1) == "1 слово")
             #expect(ConversationStats.wordsText(2) == "2 слова")
             #expect(ConversationStats.wordsText(5) == "5 слов")
@@ -30,7 +30,7 @@ struct PluralizationTests {
 
     @Test("Arabic's zero/one/two/few/many/other, with its dual")
     func arabicEdgeNumbers() {
-        Localization.$override.withValue(.arabic) {
+        inLanguage(.arabic) {
             #expect(ConversationStats.linesText(0) == "0 سطر")
             #expect(ConversationStats.linesText(1) == "سطر")
             #expect(ConversationStats.linesText(2) == "سطران")
@@ -67,7 +67,7 @@ struct PluralizationTests {
             (.chineseSimplified, 120, "每分钟 120 字"),
         ]
         for (language, pace, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.paceText(pace) == text, "\(language) \(pace)")
             }
         }
@@ -83,7 +83,7 @@ struct PluralizationTests {
             (.german, 1, "1 Sekunde"), (.german, 7, "7 Sekunden"),
         ]
         for (language, count, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.secondsText(count) == text, "\(language) \(count)")
             }
         }
@@ -107,7 +107,7 @@ struct PluralizationTests {
             (.german, 21, "Noch etwa 21 Minuten"),
         ]
         for (language, minutes, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.aboutMinutesLeftText(minutes) == text, "\(language) \(minutes)")
             }
         }
@@ -129,7 +129,7 @@ struct PluralizationTests {
             (.arabic, 12, "سيتم الآن حذف 12 محادثة قديمة"),
         ]
         for (language, count, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.oldConversationsDeletedText(count) == text, "\(language) \(count)")
             }
         }
@@ -137,7 +137,7 @@ struct PluralizationTests {
 
     @Test("French treats zero the same as one, unlike everything else")
     func frenchEdgeNumbers() {
-        Localization.$override.withValue(.french) {
+        inLanguage(.french) {
             #expect(ConversationStats.linesText(0) == "0 ligne")
             #expect(ConversationStats.linesText(1) == "1 ligne")
             #expect(ConversationStats.linesText(2) == "2 lignes")
@@ -148,7 +148,7 @@ struct PluralizationTests {
 
     @Test("Chinese has no plural at all")
     func chineseEdgeNumbers() {
-        Localization.$override.withValue(.chineseSimplified) {
+        inLanguage(.chineseSimplified) {
             #expect(ConversationStats.wordsText(1) == "1 字")
             #expect(ConversationStats.wordsText(2) == "2 字")
             #expect(ConversationStats.linesText(1) == "1 行")
@@ -171,7 +171,7 @@ struct PluralizationTests {
             .amharic: "ከ5 ደቂቃ በፊት",
         ]
         for (language, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(HebrewTime.minutesAgo(5) == text, "\(language)")
             }
         }
@@ -193,7 +193,7 @@ struct PluralizationTests {
             (.ukrainian, 300, "5 годин тому"),
         ]
         for (language, minutes, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(HebrewTime.minutesAgo(minutes) == text, "\(language) \(minutes)")
             }
         }
@@ -210,7 +210,7 @@ struct PluralizationTests {
             (.portuguese, 2, "2 interlocutores"),
         ]
         for (language, count, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.speakersText(count) == text, "\(language) \(count)")
             }
         }
@@ -245,7 +245,7 @@ struct PluralizationTests {
             (.amharic, ConversationStats.speakersText, 2, "2 ተናጋሪዎች"),
         ]
         for (language, text, count, wanted) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(text(count) == wanted, "\(language) \(count)")
             }
         }
@@ -280,7 +280,7 @@ struct PluralizationTests {
             (.portuguese, ConversationStats.secondsText, 2, "2 segundos"),
         ]
         for (language, text, count, wanted) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(text(count) == wanted, "\(language) \(count)")
             }
         }
@@ -301,7 +301,7 @@ struct PluralizationTests {
             .chineseSimplified: ("不到一分钟", "1 分钟"),
         ]
         for (language, text) in expected {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 #expect(ConversationStats.minutesText(20) == text.under, "\(language)")
                 #expect(ConversationStats.minutesText(60) == text.one, "\(language)")
             }
@@ -321,7 +321,7 @@ struct PluralizationTests {
             (180, "قبل 3 ساعات"),
             (660, "قبل 11 ساعة"),
         ]
-        Localization.$override.withValue(.arabic) {
+        inLanguage(.arabic) {
             for (minutes, text) in expected {
                 #expect(HebrewTime.minutesAgo(minutes) == text, "\(minutes)")
             }
@@ -339,7 +339,7 @@ struct PluralizationTests {
             .amharic: "ውይይቱ ከ5 ደቂቃ በፊት ተቀምጧል",
         ]
         for (language, text) in expected {
-            let ago = Localization.$override.withValue(language) { HebrewTime.minutesAgo(5) }
+            let ago = inLanguage(language) { HebrewTime.minutesAgo(5) }
             #expect(tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", args: ["\(ago)"], in: language) == text, "\(language)")
         }
     }
@@ -352,9 +352,9 @@ struct PluralizationTests {
         #expect(tr("הסוללה ב־%1 אחוז", "Battery at %1 percent", args: ["2"], in: .ukrainian) == "Заряд батареї: 2%")
         #expect(tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", args: ["30"], in: .arabic) == "تسجيل وحفظ (30 ث)")
         let twoRecordings = RecordingImport.Result(added: ["Savta": 2])
-        #expect(Localization.$override.withValue(.russian) { twoRecordings.summary }.contains("Savta (записей: 2)"))
-        #expect(Localization.$override.withValue(.ukrainian) { twoRecordings.summary }.contains("Savta (записів: 2)"))
-        #expect(Localization.$override.withValue(.arabic) { twoRecordings.summary }.contains("Savta (عدد التسجيلات: 2)"))
+        #expect(inLanguage(.russian) { twoRecordings.summary }.contains("Savta (записей: 2)"))
+        #expect(inLanguage(.ukrainian) { twoRecordings.summary }.contains("Savta (записів: 2)"))
+        #expect(inLanguage(.arabic) { twoRecordings.summary }.contains("Savta (عدد التسجيلات: 2)"))
     }
 
     @Test("Amharic says the phone's space is free, as the table's own \"Free space\" does")
@@ -365,13 +365,13 @@ struct PluralizationTests {
 
     @Test("Arabic joins hours and minutes with \"and\", which it needs when one and two carry no numeral")
     func arabicHoursAndMinutes() {
-        Localization.$override.withValue(.arabic) {
+        inLanguage(.arabic) {
             #expect(ConversationStats.minutesText(61 * 60) == "ساعة ودقيقة")
             #expect(ConversationStats.minutesText(122 * 60) == "ساعتان ودقيقتان")
             #expect(ConversationStats.minutesText(65 * 60) == "ساعة و5 دقائق")
             #expect(ConversationStats.minutesText(120 * 60) == "ساعتان")
         }
-        Localization.$override.withValue(.russian) {
+        inLanguage(.russian) {
             #expect(ConversationStats.minutesText(65 * 60) == "1 час 5 минут")
         }
     }
@@ -379,7 +379,7 @@ struct PluralizationTests {
     @Test("no function leaks a Hebrew word into another language's text")
     func noHebrewLeak() {
         for language in UILanguage.allCases where language != .hebrew {
-            Localization.$override.withValue(language) {
+            inLanguage(language) {
                 let counts = [0, 1, 2, 3, 5, 10, 11, 20, 21, 22, 25, 50, 60, 99, 100, 101]
                 for count in counts {
                     #expect(!hasHebrewLetters(ConversationStats.wordsText(count)), "\(language) wordsText(\(count))")
@@ -401,7 +401,7 @@ struct PluralizationTests {
 
     @Test("an adjective this file doesn't know falls back to English, never Hebrew")
     func unknownAdjectiveFallsBackToEnglish() {
-        Localization.$override.withValue(.russian) {
+        inLanguage(.russian) {
             #expect(ConversationStats.linesText(3, englishAdjective: "unheardof") == "3 unheardof lines")
         }
     }
