@@ -9,9 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 
@@ -24,9 +22,9 @@ private class VoiceGate : SpeakerEmbedding {
         entered.incrementAndGet()
         gate.acquire()
         return when {
-            samples[0] == 0.3f -> floatArrayOf(0.3f, 0f, 0.95f)
-            samples[0] == 0.25f -> floatArrayOf(0f, 0f, 1f)
-            samples[0] > 0f -> floatArrayOf(1f, 0f, 0f)
+            samples.last() == 0.3f -> floatArrayOf(0.3f, 0f, 0.95f)
+            samples.last() == 0.25f -> floatArrayOf(0f, 0f, 1f)
+            samples.last() > 0f -> floatArrayOf(1f, 0f, 0f)
             else -> floatArrayOf(0f, 1f, 0f)
         }
     }
@@ -44,14 +42,17 @@ private fun voice(first: Float) = FloatArray(24_000) { first }
 class CaptionPipelineProvisionalVoiceTest {
     private class Room(val pipeline: CaptionPipeline, val engine: FakeEngine, val audio: FakeAudioCapturer, val gate: VoiceGate) {
         var windows = 0
+        var chunks = 0
 
         suspend fun window(samples: FloatArray) {
             audio.push(samples)
             windows++
+            chunks++
             assertTrue(eventuallyInRealTime { gate.callsStarted == windows })
             gate.release()
-            Thread.sleep(300)
-            delay(200.milliseconds)
+            audio.push(FloatArray(1))
+            chunks++
+            assertTrue(eventuallyInRealTime { pipeline.stats.audioChunksReceived == chunks })
         }
 
         suspend fun say(id: UUID, text: String) {
@@ -62,6 +63,7 @@ class CaptionPipelineProvisionalVoiceTest {
         suspend fun openLineWhileReading(interjection: FloatArray): UUID {
             audio.push(interjection)
             windows++
+            chunks++
             assertTrue(eventuallyInRealTime { gate.callsStarted == windows })
             val id = UUID.randomUUID()
             engine.emit(claimToken(id, "how are you"))
@@ -100,7 +102,10 @@ class CaptionPipelineProvisionalVoiceTest {
         assertTrue(eventuallyInRealTime { pipeline.segments[1].speakerClusterID != null })
         engine.emit(claimToken(reply, "hi", final = true))
         assertTrue(eventually { pipeline.segments[1].isCommitted })
-        return Room(pipeline, engine, audio, gate).also { it.windows = 2 }
+        return Room(pipeline, engine, audio, gate).also {
+            it.windows = 2
+            it.chunks = pipeline.stats.audioChunksReceived
+        }
     }
 
     @Test
