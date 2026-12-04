@@ -334,6 +334,49 @@ check un-yes-alone-refused test "$st" = 2
 uninst "$work/un-bad" --uninstall --cpu; st=$?
 check un-with-cpu-refused test "$st" = 2
 
+# A real (not dry) --service run on top of a server an earlier plain run started:
+# that server holds the port, so the service could not start, yet setup said it answers.
+d="$work/svc-over-plain"
+make_stubs "$d/bin" 11264 7.5 100
+cat > "$d/bin/python3" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+    -c) exit 0 ;;
+    -m) mkdir -p "$3/bin"; printf '#!/usr/bin/env bash\nexit 0\n' > "$3/bin/pip"; cp "$(dirname "$0")/venv-python" "$3/bin/python"; chmod +x "$3/bin/pip" "$3/bin/python" ;;
+esac
+STUB
+cat > "$d/bin/venv-python" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+    -c) case "$2" in *secrets*) echo stub-code-1234 ;; esac ;;
+    */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
+esac
+exit 0
+STUB
+cat > "$d/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_SYSTEMCTL_LOG"
+exit 0
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/loginctl"
+chmod +x "$d/bin/python3" "$d/bin/venv-python" "$d/bin/systemctl" "$d/bin/loginctl"
+mkdir -p "$d/ozen" "$d/home" "$d/cfg"
+printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/ozen/run.sh"
+chmod +x "$d/ozen/run.sh"
+setsid "$d/ozen/run.sh" > /dev/null 2>&1 < /dev/null &
+echo "$!" > "$d/ozen/server.pid"
+disown
+sleep 1
+earlier="$(cat "$d/ozen/server.pid")"
+touch "$d/answers"
+st=0
+env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG_HOME="$d/cfg" HF_HOME="$d/hf" \
+    STUB_ANSWERS="$d/answers" STUB_SYSTEMCTL_LOG="$d/systemctl.log" bash "$root/server/setup.sh" --service < /dev/null > "$d.out" 2>&1 || st=$?
+check svc-over-plain-exits-0 test "$st" = 0
+check svc-over-plain-restarts-service grep -q "restart ozen-server" "$d/systemctl.log"
+check svc-over-plain-earlier-server-stopped test ! -d "/proc/$earlier"
+kill -KILL -- "-$earlier" 2>/dev/null || true
+
 rm -rf "$work"
 if (( fails > 0 )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"
