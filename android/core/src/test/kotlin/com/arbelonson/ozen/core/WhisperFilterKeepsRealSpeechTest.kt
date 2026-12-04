@@ -72,7 +72,8 @@ class WhisperFilterKeepsRealSpeechTest {
             val filter = WhisperResultFilter().forSpeech(language)
             for (sentence in sentences) for ((noSpeech, logprob, compression) in signals) {
                 val kept = filter.acceptedText(listOf(WhisperSegmentSummary(" $sentence", noSpeech, logprob, compression)))
-                if (kept.isEmpty()) failures += "$language '${sentence.take(30)}' noSpeech=$noSpeech logprob=$logprob"
+                val expected = sentence.trim().split(Regex("\\s+")).joinToString(" ")
+                if (kept != expected) failures += "$language '${sentence.take(30)}' noSpeech=$noSpeech logprob=$logprob -> '${kept.take(60)}'"
             }
         }
         assertEquals(emptyList<String>(), failures)

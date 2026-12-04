@@ -84,7 +84,8 @@ struct WhisperFilterKeepsRealSpeechTests {
             for sentence in sentences {
                 for (noSpeech, logprob, compression) in Self.signals {
                     let kept = filter.acceptedText(from: [WhisperSegmentSummary(text: " \(sentence)", noSpeechProb: noSpeech, avgLogprob: logprob, compressionRatio: compression)])
-                    if kept.isEmpty { failures.append("\(language) '\(sentence.prefix(30))' noSpeech=\(noSpeech) logprob=\(logprob)") }
+                    let expected = sentence.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                    if kept != expected { failures.append("\(language) '\(sentence.prefix(30))' noSpeech=\(noSpeech) logprob=\(logprob) -> '\(kept.prefix(60))'") }
                 }
             }
         }
