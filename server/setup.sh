@@ -497,6 +497,14 @@ UNIT
         fi
         systemctl --user daemon-reload
         systemctl --user enable ozen-server.service
+        if ours_running "$home_dir"; then
+            echo "Stopping the server an earlier setup started by hand, so the service can take its place."
+            if ! stop_ours "$home_dir"; then
+                echo "Could not stop the earlier server (process $(cat "$home_dir/server.pid")). Stop it, then run this setup again." >&2
+                exit 1
+            fi
+            rm -f "$home_dir/server.pid"
+        fi
         systemctl --user restart ozen-server.service
         echo "The server now starts when the computer starts and restarts itself if it stops."
         echo "Look at it:    systemctl --user status ozen-server   (log: journalctl --user -u ozen-server)"
