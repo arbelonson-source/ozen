@@ -13,6 +13,7 @@ on:
       - scripts/test-release-zip.sh
       - .github/workflows/release.yml
       - server/Ozen-Home-Setup.cmd
+      - server/setup-windows.ps1
       - .github/workflows/linux-setup.yml
   workflow_dispatch:
 
