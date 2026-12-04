@@ -134,6 +134,17 @@ class CloudStreamStallTest {
     }
 
     @Test
+    fun `a last partial piece of audio that a stalled Speechmatics never confirms ends the stream once the stall time has passed, the microphone already stopped`() = runTest(timeout = 1.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = { false })
+        val microphone = AudioFeed()
+        microphone.add(listOf(tone(400)))
+        microphone.finish()
+        val heard = listen(speechmatics(StreamDialer(socket), stallSeconds = 1.0), microphone.flow)
+        assertEquals(CloudSpeechError.TimedOut, heard.error)
+        assertTrue(socket.isClosed)
+    }
+
+    @Test
     fun `loud sound with no words in it keeps every service's connection open, Speechmatics confirming the audio, Soniox and AssemblyAI saying nothing at all`() = runTest(timeout = 1.minutes) {
         val confirming = StreamSocket(onConfig = listOf(started), confirmsAudio = Int.MAX_VALUE, endsAudio = endsSpeechmatics)
         val silentSoniox = StreamSocket()

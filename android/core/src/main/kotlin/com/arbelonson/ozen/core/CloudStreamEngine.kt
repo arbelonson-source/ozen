@@ -260,6 +260,10 @@ class CloudStreamEngine(
             if (!isActive) return@launch
             val last = pieces.finish()
             if (last != null) {
+                if (!maySend(socket, last.size, captured, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    throw CancellationException("stalled")
+                }
                 sendIgnoringFailure { socket.send(HomeServer.pcm16(last)) }
                 chunks += 1
             }
@@ -267,6 +271,15 @@ class CloudStreamEngine(
             // connection as soon as it has answered the last words.
             markEndSent()
             sendIgnoringFailure { socket.send(service.endMessage(chunks)) }
+            var waited = 0L
+            while (isActive && synchronized(lock) { current == stream && unconfirmed.isNotEmpty() }) {
+                if (!maySend(socket, null, captured + waited, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    return@launch
+                }
+                delay(QUIET_POLL)
+                waited += (QUIET_POLL.inWholeMilliseconds * CloudSpeechEngine.SAMPLE_RATE / 1000).toLong()
+            }
         }
         val heartbeat = workers.launch {
             var nextCheck = pingSeconds.seconds
