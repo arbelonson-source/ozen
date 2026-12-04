@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,6 +20,31 @@ class CloudSecureLinkTest {
         assertEquals(CloudSpeechError.TimedOut, CloudSpeechError.classifying(SocketTimeoutException()))
         assertEquals(CloudSpeechError.Offline, CloudSpeechError.classifying(UnknownHostException()))
         assertEquals(CloudSpeechError.Offline, CloudSpeechError.classifying(IOException("not connected")))
+    }
+
+    @Test
+    fun `a connection that drops under the secure layer is a lost connection, not a blocked secure link`() {
+        val dropped = listOf(
+            SSLException("Read error: ssl=0x7b1e9f5c08: I/O error during system call, Connection reset by peer"),
+            SSLException("Write error: ssl=0x7b1e9f5c08: I/O error during system call, Broken pipe"),
+            SSLHandshakeException("SSL handshake aborted: ssl=0x7b1e9f5c08: I/O error during system call, Connection reset by peer"),
+            SSLException("Connection closed by peer"),
+            IOException("read failed", SSLException("Software caused connection abort")),
+        )
+        for (error in dropped) assertEquals(CloudSpeechError.Offline, CloudSpeechError.classifying(error), error.message)
+    }
+
+    @Test
+    fun `an answer that is not a secure handshake, or a certificate nobody trusts, still names the secure link`() {
+        assertEquals(CloudSpeechError.SecureLinkFailed, CloudSpeechError.classifying(SSLException("Unable to parse TLS packet header")))
+        assertEquals(CloudSpeechError.SecureLinkFailed, CloudSpeechError.classifying(SSLException("outer", CertificateException("Trust anchor for certification path not found."))))
+    }
+
+    @Test
+    fun `a key check cut by a dropped connection is not blamed on the secure link`() = runTest {
+        val engine = CloudSpeechEngine(http = { throw SSLException("Read error: ssl=0x1: I/O error during system call, Connection reset by peer") }, apiKey = { "sk-test" })
+        val result = engine.prepare("he") {}
+        assertFalse((result as EngineAvailability.Unavailable).why.cloudSecureLinkFailed)
     }
 
     @Test
