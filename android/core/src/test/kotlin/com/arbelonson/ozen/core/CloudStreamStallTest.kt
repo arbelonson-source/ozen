@@ -31,6 +31,8 @@ class CloudStreamStallTest {
 
     private fun speech(seconds: Double): List<FloatArray> = List((seconds * 10).toInt()) { tone() }
 
+    private fun faint(seconds: Double): List<FloatArray> = List((seconds * 10).toInt()) { FloatArray(1_600) { index -> if (index % 2 == 0) 0.01f else -0.01f } }
+
     private fun silence(seconds: Double): List<FloatArray> = List((seconds * 10).toInt()) { FloatArray(1_600) }
 
     @Test
@@ -62,7 +64,7 @@ class CloudStreamStallTest {
     fun `a quiet room on a live Speechmatics connection that is slow to confirm but keeps sending is never ended`() = runTest(timeout = 1.minutes) {
         val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
         val microphone = AudioFeed()
-        microphone.add(silence(15.0))
+        microphone.add(faint(15.0))
         microphone.finish()
         val alive = launch {
             repeat(6) {
@@ -81,7 +83,7 @@ class CloudStreamStallTest {
     fun `a confirmation already queued on a live Speechmatics connection when the stall time of audio and the quiet time have gone out keeps the stream open`() = runTest(timeout = 1.minutes) {
         val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
         val microphone = AudioFeed()
-        microphone.add(silence(15.0))
+        microphone.add(faint(15.0))
         microphone.finish()
         val reading = launch {
             assertTrue(waitUntil { socket.sentChunks >= 120 })
@@ -94,6 +96,38 @@ class CloudStreamStallTest {
         reading.join()
         assertNull(heard.error)
         assertEquals(150, socket.sentChunks)
+    }
+
+    @Test
+    fun `a quiet room that sends only the silence gate's keep-alive pieces on a live Speechmatics connection is never ended`() = runTest(timeout = 3.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = Int.MAX_VALUE, endsAudio = endsSpeechmatics)
+        val microphone = AudioFeed()
+        var heard: StreamHeard? = null
+        val listening = launch { heard = listen(speechmatics(StreamDialer(socket)), microphone.flow) }
+        repeat(1_200) {
+            microphone.add(silence(0.1))
+            delay(100.milliseconds)
+        }
+        microphone.finish()
+        listening.join()
+        assertNull(heard?.error)
+        assertTrue(socket.sentChunks in 20..40, "${socket.sentChunks} pieces sent")
+    }
+
+    @Test
+    fun `a quiet room on a live Speechmatics connection that sends frames but confirms nothing is not ended while the keep-alive pieces add up past the stall time`() = runTest(timeout = 3.minutes) {
+        val socket = StreamSocket(onConfig = listOf(started), confirmsAudio = 0, endsAudio = endsSpeechmatics)
+        val microphone = AudioFeed()
+        var heard: StreamHeard? = null
+        val listening = launch { heard = listen(speechmatics(StreamDialer(socket)), microphone.flow) }
+        repeat(1_200) { second ->
+            microphone.add(silence(0.1))
+            delay(100.milliseconds)
+            if (second % 10 == 0) socket.deliver("""{"message":"Info","type":"recognition_quality"}""")
+        }
+        microphone.finish()
+        listening.join()
+        assertNull(heard?.error)
     }
 
     @Test
@@ -150,12 +184,12 @@ class CloudStreamStallTest {
         val microphone = AudioFeed()
         var heard: StreamHeard? = null
         val listening = launch { heard = listen(engine, microphone.flow) }
-        microphone.add(silence(0.3))
+        microphone.add(faint(0.3))
         assertTrue(waitUntil { second.sentChunks >= 3 })
         first.releaseAudio()
         delay(100.milliseconds)
         repeat(5) {
-            microphone.add(silence(0.1))
+            microphone.add(faint(0.1))
             delay(20.milliseconds)
         }
         microphone.finish()
