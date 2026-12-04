@@ -80,14 +80,13 @@ object WordFixes {
         FINAL_SIGMA -> SIGMA
         0x2018, 0x2019, 0x02BC, 0x05F3 -> 0x27
         0x201C, 0x201D, 0x05F4 -> 0x22
-        0x0623, 0x0625, 0x0622 -> 0x0627
-        else -> lower
+        else -> if (lower > 0xFFFF) lower else HebrewText.foldLetter(lower.toChar(), mergingEndings = false).code
     }
 
     private fun isSpace(c: Int) = Character.isWhitespace(c) || Character.isSpaceChar(c)
 
     /** The iPhone's key: words split at spaces only, so two words and the same two joined by a maqaf stay different keys. */
-    private fun keyOf(text: String): String {
+    internal fun keyOf(text: String): String {
         val core = words(text, bare = true, atMaqaf = false).joinToString(" ") { it.key }
         return if (core.isBlank()) text.filterNot { isHebrewMark(it.code) }.trim().map { folded(it.code).toChar() }.joinToString("") else core
     }
@@ -558,6 +557,8 @@ object WordFixes {
     }
 
     /** Puts [fix] first; a fix whose written form is the word being corrected now writes the new form. */
+    fun addingIfRoom(fix: WordFix, to: List<WordFix>): List<WordFix> = if (canAdd(fix, to)) adding(fix, to) else to
+
     fun adding(fix: WordFix, to: List<WordFix>): List<WordFix> {
         val moved = keyOf(fix.heard)
         val carried = to.map { old -> if (keyOf(old.written) == moved) WordFix(old.heard, fix.written) else old }

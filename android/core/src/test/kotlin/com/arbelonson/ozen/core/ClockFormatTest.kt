@@ -29,7 +29,7 @@ class ClockFormatTest {
     fun `without an override each language reads as it always did`() {
         for (tag in listOf("en-US", "he-IL", "de-DE", "ar", "zh-CN", "fr-FR")) {
             val locale = Locale.forLanguageTag(tag)
-            val today = java.time.format.DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(afternoon)
+            val today = java.time.format.DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).withDecimalStyle(java.time.format.DecimalStyle.of(locale)).format(afternoon)
             assertEquals(today, time(tag, null), tag)
         }
         assertEquals("3:05 PM", time("en-US", null))

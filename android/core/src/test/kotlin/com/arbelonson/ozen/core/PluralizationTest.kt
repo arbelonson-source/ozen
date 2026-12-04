@@ -43,12 +43,12 @@ class PluralizationTest {
 
     private fun expectAll(cases: List<Triple<UILanguage, Int, String>>, text: (Int) -> String) {
         for ((language, count, wanted) in cases) {
-            assertEquals(wanted, Localization.withLanguage(language) { text(count) }, "$language $count")
+            assertEquals(wanted, inLanguage(language) { text(count) }, "$language $count")
         }
     }
 
     @Test
-    fun `Russian one, few and many at the numbers where they actually differ`() = Localization.withLanguage(UILanguage.Russian) {
+    fun `Russian one, few and many at the numbers where they actually differ`() = inLanguage(UILanguage.Russian) {
         assertEquals(
             listOf("1 слово", "2 слова", "5 слов", "11 слов", "21 слово", "22 слова", "25 слов"),
             listOf(1, 2, 5, 11, 21, 22, 25).map(ConversationStats::wordsText),
@@ -60,7 +60,7 @@ class PluralizationTest {
     }
 
     @Test
-    fun `Arabic's zero, one, two, few, many and other, with its dual`() = Localization.withLanguage(UILanguage.Arabic) {
+    fun `Arabic's zero, one, two, few, many and other, with its dual`() = inLanguage(UILanguage.Arabic) {
         assertEquals(
             listOf("0 سطر", "سطر", "سطران", "3 أسطر", "11 سطر", "100 سطر"),
             listOf(0, 1, 2, 3, 11, 100).map { ConversationStats.linesText(it) },
@@ -144,14 +144,14 @@ class PluralizationTest {
     }
 
     @Test
-    fun `French treats zero the same as one, unlike everything else`() = Localization.withLanguage(UILanguage.French) {
+    fun `French treats zero the same as one, unlike everything else`() = inLanguage(UILanguage.French) {
         assertEquals(listOf("0 ligne", "1 ligne", "2 lignes"), listOf(0, 1, 2).map { ConversationStats.linesText(it) })
         assertEquals("3 nouvelles lignes", ConversationStats.linesText(3, englishAdjective = "new"))
         assertEquals("1 nouvelle ligne", ConversationStats.linesText(1, englishAdjective = "new"))
     }
 
     @Test
-    fun `Chinese has no plural at all`() = Localization.withLanguage(UILanguage.ChineseSimplified) {
+    fun `Chinese has no plural at all`() = inLanguage(UILanguage.ChineseSimplified) {
         assertEquals(listOf("1 字", "2 字"), listOf(1, 2).map(ConversationStats::wordsText))
         assertEquals(listOf("1 行", "2 行"), listOf(1, 2).map { ConversationStats.linesText(it) })
     }
@@ -266,7 +266,7 @@ class PluralizationTest {
             UILanguage.ChineseSimplified to ("不到一分钟" to "1 分钟"),
         )
         for ((language, text) in expected) {
-            Localization.withLanguage(language) {
+            inLanguage(language) {
                 assertEquals(text.first, ConversationStats.minutesText(20.0), "$language")
                 assertEquals(text.second, ConversationStats.minutesText(60.0), "$language")
             }
@@ -293,7 +293,7 @@ class PluralizationTest {
             UILanguage.Amharic to "ውይይቱ ከ5 ደቂቃ በፊት ተቀምጧል",
         )
         for ((language, text) in expected) {
-            val ago = Localization.withLanguage(language) { HebrewTime.minutesAgo(5) }
+            val ago = inLanguage(language) { HebrewTime.minutesAgo(5) }
             assertEquals(text, tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", listOf(ago), language), "$language")
         }
     }
@@ -306,9 +306,9 @@ class PluralizationTest {
         assertEquals("Заряд батареї: 2%", tr("הסוללה ב־%1 אחוז", "Battery at %1 percent", listOf("2"), UILanguage.Ukrainian))
         assertEquals("تسجيل وحفظ (30 ث)", tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", listOf("30"), UILanguage.Arabic))
         val twoRecordings = RecordingImport.Result(added = mapOf("Savta" to 2))
-        assertTrue("Savta (записей: 2)" in Localization.withLanguage(UILanguage.Russian) { twoRecordings.summary })
-        assertTrue("Savta (записів: 2)" in Localization.withLanguage(UILanguage.Ukrainian) { twoRecordings.summary })
-        assertTrue("Savta (عدد التسجيلات: 2)" in Localization.withLanguage(UILanguage.Arabic) { twoRecordings.summary })
+        assertTrue("Savta (записей: 2)" in inLanguage(UILanguage.Russian) { twoRecordings.summary })
+        assertTrue("Savta (записів: 2)" in inLanguage(UILanguage.Ukrainian) { twoRecordings.summary })
+        assertTrue("Savta (عدد التسجيلات: 2)" in inLanguage(UILanguage.Arabic) { twoRecordings.summary })
     }
 
     @Test
@@ -319,20 +319,20 @@ class PluralizationTest {
 
     @Test
     fun `Arabic joins hours and minutes with and, which it needs when one and two carry no numeral`() {
-        Localization.withLanguage(UILanguage.Arabic) {
+        inLanguage(UILanguage.Arabic) {
             assertEquals("ساعة ودقيقة", ConversationStats.minutesText(61 * 60.0))
             assertEquals("ساعتان ودقيقتان", ConversationStats.minutesText(122 * 60.0))
             assertEquals("ساعة و5 دقائق", ConversationStats.minutesText(65 * 60.0))
             assertEquals("ساعتان", ConversationStats.minutesText(120 * 60.0))
         }
-        assertEquals("1 час 5 минут", Localization.withLanguage(UILanguage.Russian) { ConversationStats.minutesText(65 * 60.0) })
+        assertEquals("1 час 5 минут", inLanguage(UILanguage.Russian) { ConversationStats.minutesText(65 * 60.0) })
     }
 
     @Test
     fun `no function leaks a Hebrew word into another language's text`() {
         val starred = "מסומנת" to "מסומנות"
         for (language in UILanguage.entries.filter { it != UILanguage.Hebrew }) {
-            Localization.withLanguage(language) {
+            inLanguage(language) {
                 for (count in listOf(0, 1, 2, 3, 5, 10, 11, 20, 21, 22, 25, 50, 60, 99, 100, 101)) {
                     val texts = listOf(
                         ConversationStats.wordsText(count),
@@ -355,6 +355,6 @@ class PluralizationTest {
 
     @Test
     fun `an adjective this file doesn't know falls back to English, never Hebrew`() {
-        assertEquals("3 unheardof lines", Localization.withLanguage(UILanguage.Russian) { ConversationStats.linesText(3, englishAdjective = "unheardof") })
+        assertEquals("3 unheardof lines", inLanguage(UILanguage.Russian) { ConversationStats.linesText(3, englishAdjective = "unheardof") })
     }
 }

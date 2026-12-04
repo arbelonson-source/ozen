@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 
 private fun token(id: UUID, text: String, final: Boolean = false, at: Double = 1_000.0) =
@@ -47,6 +48,23 @@ class CaptionPipelineVocabularyTest {
         assertTrue(engine.vocabularySeen.isEmpty())
         pipeline.start(AppSettings.default)
         assertEquals(listOf(emptyList()), engine.vocabularySeen)
+    }
+
+    @Test
+    fun `a vocabulary edit made while the engine is preparing is what startup sends`() = runTest {
+        val engine = FakeEngine()
+        val gate = PrepareGate()
+        engine.prepareGate = gate
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val settings = AppSettings.default
+        settings.vocabulary = listOf("ישן")
+        val starting = async { pipeline.start(settings) }
+        assertTrue(eventually { engine.heldPrepares == 1 })
+        pipeline.setVocabulary(listOf("חדש"))
+        gate.open()
+        starting.await()
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(listOf("חדש"), engine.vocabularySeen.last())
     }
 
     @Test
