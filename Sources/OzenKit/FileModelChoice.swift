@@ -9,9 +9,12 @@ public enum FileModelChoice {
         installed(for: language, variants: installedVariants).first
     }
 
+    public static func installed(for language: UILanguage, variants: Set<String>, memoryBytes: Int64?) -> [WhisperModelOption] {
+        installed(for: language, variants: variants).filter { DeviceModelAdvisor.fitsMemory($0, memoryBytes: memoryBytes) }
+    }
+
     public static func pick(for language: UILanguage, installedVariants: Set<String>, memoryBytes: Int64?) -> WhisperModelOption? {
-        let here = installed(for: language, variants: installedVariants)
-        return here.first { DeviceModelAdvisor.fitsMemory($0, memoryBytes: memoryBytes) }
+        installed(for: language, variants: installedVariants, memoryBytes: memoryBytes).first
     }
 
     public static func variant(for language: UILanguage, installedVariants: Set<String>) -> String {

@@ -90,6 +90,21 @@ struct TranscribeRecordingModelTests {
         #expect(DeviceModelAdvisor.fitsMemory(page.toDownload, memoryBytes: 3_200_000_000))
     }
 
+    @Test("the models to switch between on a small phone hold only those that fit, so a choice always takes effect")
+    func switchListOnASmallPhone() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        host.installed = [WhisperModelCatalog.recommendedVariant(for: .hebrew), "base", "tiny"]
+        let screen = model(host: host)
+        await screen.load()
+        let page = try #require(ready(screen))
+        #expect(page.installed.allSatisfy { DeviceModelAdvisor.fitsMemory($0, memoryBytes: 3_200_000_000) })
+        for option in page.installed {
+            screen.setModel(option.variant)
+            #expect(try #require(ready(screen)).model?.variant == option.variant)
+        }
+    }
+
     @Test("a file that cannot be opened, or has no sound, ends on a page that says so")
     func unreadable() async {
         for (problem, shown) in [(RecordingReadProblem.unreadable, FileTranscriptionProblem.couldNotRead), (.noAudio, .noAudio)] {

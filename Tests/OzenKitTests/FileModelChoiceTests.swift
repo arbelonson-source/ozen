@@ -96,6 +96,15 @@ struct FileModelChoiceTests {
         #expect(FileModelChoice.toDownload(for: .hebrew, on: nil, memoryBytes: nil).variant == ozen)
     }
 
+    @Test("the list to switch between holds only the downloaded models the phone has memory for")
+    func switchListFitsMemory() {
+        let threeGigabytes: Int64 = 3_200_000_000
+        let all: Set<String> = [base, small, ozen, turbo]
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: threeGigabytes).map(\.variant) == [base])
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: nil).map(\.variant) == [ozen, turbo, small, base])
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: 8_000_000_000).map(\.variant) == [ozen, turbo, small, base])
+    }
+
     @Test("a downloaded model too big for the phone's memory is passed over for one that fits")
     func installedTooBig() {
         let threeGigabytes: Int64 = 3_200_000_000
