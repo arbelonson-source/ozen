@@ -82,6 +82,29 @@ struct CloudSilenceGateTests {
         #expect(sent.flatMap { $0 }.filter { $0 != 0 }.count == 2_400)
     }
 
+    @Test("speech that starts in the last few milliseconds still goes with its lead-in")
+    func startsInTheRemainder() {
+        var pieces = CloudAudioFrames()
+        _ = feed(&pieces, seconds: 12, level: 0)
+        #expect(pieces.add((0..<400).map { $0 % 2 == 0 ? 0.2 : -0.2 }).isEmpty)
+        let last = pieces.finish() ?? []
+        #expect(last.count >= 800 + CloudSpeechEngine.sampleRate * 3 / 10)
+        #expect(last.count <= CloudAudioFrames.longest)
+        #expect(last.filter { $0 != 0 }.count == 400)
+        #expect(last[last.count - 800] == 0.2)
+    }
+
+    @Test("the keepalive and the lead-in keep the order the audio came in")
+    func order() {
+        var pieces = CloudAudioFrames()
+        var sent: [[Float]] = []
+        for index in 0...100 { sent += pieces.add([Float](repeating: 0.0001 + Float(index) * 0.000003, count: chunk)) }
+        sent += pieces.add((0..<chunk).map { $0 % 2 == 0 ? 0.2 : -0.2 })
+        let order = sent.map { abs($0[0]) }
+        #expect(order == order.sorted())
+        #expect(order.last == 0.2)
+    }
+
     @Test("a quiet end of the conversation drops the silent rest")
     func quietEnd() {
         var pieces = CloudAudioFrames()

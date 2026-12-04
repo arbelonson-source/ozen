@@ -24,9 +24,11 @@ class CloudAudioFrames {
         val worthSending = open || isLoud(held)
         val last = held + FloatArray(maxOf(0, SHORTEST - held.size))
         held = FloatArray(0)
+        val before = if (open) FloatArray(0) else leadIn.fold(FloatArray(0)) { all, piece -> all + piece }
         leadIn.clear()
         leadInSamples = 0
-        return if (worthSending) last else null
+        if (!worthSending) return null
+        return before.copyOfRange(maxOf(0, before.size - (LONGEST - last.size)), before.size) + last
     }
 
     private fun gate(piece: FloatArray, out: MutableList<FloatArray>) {
@@ -50,13 +52,14 @@ class CloudAudioFrames {
             return
         }
         unsentSamples += piece.size
-        if (unsentSamples >= KEEPALIVE) {
-            out.add(piece)
-            unsentSamples = 0
-            return
-        }
         leadIn.addLast(piece)
         leadInSamples += piece.size
+        if (unsentSamples >= KEEPALIVE) {
+            val oldest = leadIn.removeFirst()
+            leadInSamples -= oldest.size
+            out.add(oldest)
+            unsentSamples = 0
+        }
         while (leadIn.size > 1 && leadInSamples - leadIn.first().size >= LEAD_IN) {
             leadInSamples -= leadIn.removeFirst().size
         }

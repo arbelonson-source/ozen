@@ -85,6 +85,29 @@ class CloudSilenceGateTest {
     }
 
     @Test
+    fun `speech that starts in the last few milliseconds still goes with its lead-in`() {
+        val pieces = CloudAudioFrames()
+        feed(pieces, 12.0, 0.0f)
+        assertTrue(pieces.add(FloatArray(400) { if (it % 2 == 0) 0.2f else -0.2f }).isEmpty())
+        val last = pieces.finish()!!
+        assertTrue(last.size >= 800 + CloudSpeechEngine.SAMPLE_RATE * 3 / 10, "size ${last.size}")
+        assertTrue(last.size <= CloudAudioFrames.LONGEST)
+        assertEquals(400, last.count { it != 0f })
+        assertEquals(0.2f, last[last.size - 800])
+    }
+
+    @Test
+    fun `the keepalive and the lead-in keep the order the audio came in`() {
+        val pieces = CloudAudioFrames()
+        val sent = ArrayList<FloatArray>()
+        for (index in 0..100) sent += pieces.add(FloatArray(chunk) { 0.0001f + index * 0.000003f })
+        sent += pieces.add(FloatArray(chunk) { if (it % 2 == 0) 0.2f else -0.2f })
+        val order = sent.map { Math.abs(it[0]) }
+        assertEquals(order.sorted(), order)
+        assertEquals(0.2f, order.last())
+    }
+
+    @Test
     fun `a quiet end of the conversation drops the silent rest`() {
         val pieces = CloudAudioFrames()
         feed(pieces, 12.0, 0.0f)
