@@ -1349,7 +1349,7 @@ class CaptionPipeline(
             when (it) {
                 MemoryTrimAction.DropEngines -> dropEngines()
                 MemoryTrimAction.ReleaseVoiceModel -> releaseVoiceModel()
-                MemoryTrimAction.ReleaseWaitingModel -> if (waitingModelReady) endWaitingModel()
+                MemoryTrimAction.ReleaseWaitingModel -> releaseReadyWaitingModel()
             }
         }
     }
@@ -3940,6 +3940,14 @@ class CaptionPipeline(
             waitingModelRetry = null
             getWaitingModelReadyIfAllowed()
         }
+    }
+
+    private fun releaseReadyWaitingModel() {
+        if (!waitingModelReady) return
+        val engine = waitingModelEngine?.takeIf { it !== currentEngine }
+        engine?.let { kept -> engineCache.values.removeAll { it === kept } }
+        endWaitingModel()
+        engine?.release()
     }
 
     private fun endWaitingModel() {
