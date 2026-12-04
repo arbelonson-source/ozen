@@ -1772,7 +1772,7 @@ class CaptionSession(
         // Another saved person typed in another case, or saved with spaces
         // around the name, is that person under the name as saved, as a
         // rename in Settings is.
-        val named = SavedPersonMerge.destination(oldName, trimmed, savedNames)
+        val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
         val print = pipeline.nameSpeaker(line, named, lineOnly)

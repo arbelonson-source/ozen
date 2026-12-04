@@ -55,9 +55,10 @@ internal fun NameSpeakerDialog(
     LaunchedEffect(Unit) { if (hasVoice && savedNames.isEmpty()) typing.requestFocus() }
     val commit = { onlyThisLine: Boolean ->
         asking = null
-        val saved = onSave(name.trim(), onlyThisLine)
+        val sent = SavedPersonMerge.submitted(name, savedNames)
+        val saved = onSave(sent, onlyThisLine)
         tooOld = !saved
-        if (saved) ScreenReader.said(context.applicationContext, tr("הקול נשמר: %1", "Voice saved: %1", listOf(name.trim())))
+        if (saved) ScreenReader.said(context.applicationContext, tr("הקול נשמר: %1", "Voice saved: %1", listOf(sent.trim())))
     }
     // A name one letter from the saved person's this voice carries (Noa and
     // Noam) would rename that person in every saved conversation. Only the
@@ -128,9 +129,8 @@ internal fun NameSpeakerDialog(
                 }
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
-                    val chosenName = SavedPersonMerge.target(null, name, savedNames)
                     savedNames.forEach { saved ->
-                        val chosen = saved == chosenName
+                        val chosen = SavedPersonMerge.isChosen(saved, name, savedNames)
                         FilterChip(
                             selected = chosen,
                             onClick = { name = saved },

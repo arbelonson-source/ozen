@@ -71,4 +71,24 @@ struct SavedPersonMergeTests {
         #expect(!SavedPersonMerge.asksBeforeRenaming(from: "Yossi", to: " YOSSI"))
         #expect(SavedPersonMerge.asksBeforeRenaming(from: "Noa", to: "Noam"))
     }
+
+    @Test("a chip tapped on a padded saved name saves that exact name, not the other person it trims to")
+    func chipSavesItsOwnName() {
+        let both = ["Yossi", "Yossi "]
+        #expect(SavedPersonMerge.submitted("Yossi ", savedNames: both) == "Yossi ")
+        #expect(SavedPersonMerge.destination(renaming: nil, to: SavedPersonMerge.submitted("Yossi ", savedNames: both), savedNames: both) == "Yossi ")
+        #expect(SavedPersonMerge.destination(renaming: nil, to: SavedPersonMerge.submitted("Yossi", savedNames: both), savedNames: both) == "Yossi")
+        #expect(SavedPersonMerge.submitted("  Dani ", savedNames: ["Yossi ", "Dana"]) == "Dani")
+    }
+
+    @Test("only one chip is chosen, the exact saved name first and else the first that matches")
+    func oneChipChosen() {
+        let both = ["Yossi", "Yossi "]
+        #expect(both.map { SavedPersonMerge.isChosen($0, typed: "Yossi ", savedNames: both) } == [false, true])
+        #expect(both.map { SavedPersonMerge.isChosen($0, typed: "Yossi", savedNames: both) } == [true, false])
+        let cases = ["YOSSI", "Yossi"]
+        #expect(cases.map { SavedPersonMerge.isChosen($0, typed: "Yossi", savedNames: cases) } == [false, true])
+        #expect(cases.map { SavedPersonMerge.isChosen($0, typed: "yossi", savedNames: cases) } == [true, false])
+        #expect(cases.map { SavedPersonMerge.isChosen($0, typed: "  ", savedNames: cases) } == [false, false])
+    }
 }
