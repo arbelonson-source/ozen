@@ -1,6 +1,9 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -49,6 +52,23 @@ class NameSpeakerDialogDeviceTest {
         compose.onNodeWithText("Save").performClick()
         compose.waitForIdle()
         assertEquals(listOf("Dana"), saved.toList())
+    }
+
+    @Test
+    fun theChosenChipFollowsTheNameTheLineHasWhileTheDialogIsOpen() {
+        var current by mutableStateOf<String?>(null)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                NameSpeakerDialog(shown = "Good evening", hasVoice = true, savedNames = listOf("Yossi", "Yossi "), onSave = { _, _ -> true }, onDismiss = {}, currentName = { current })
+            }
+        }
+        chip("Yossi ").performClick()
+        compose.waitForIdle()
+        chip("Yossi ").assertIsSelected()
+        compose.runOnUiThread { current = "Yossi " }
+        compose.waitForIdle()
+        chip("Yossi").assertIsSelected()
+        chip("Yossi ").assertIsNotSelected()
     }
 
     private val question = "Change “Noa” to “Noam” everywhere, also in saved conversations?"
