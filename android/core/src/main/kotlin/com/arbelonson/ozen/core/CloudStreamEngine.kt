@@ -134,7 +134,7 @@ class CloudStreamEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
+            return EngineAvailability.Unavailable(CloudSpeechError.classifying(error).unavailability)
         }
         if (response.status !in 200 until 300) {
             return EngineAvailability.Unavailable(service.failure(response).unavailability)
@@ -163,7 +163,7 @@ class CloudStreamEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            throw CloudSpeechError.Offline
+            throw if (CloudSpeechError.classifying(error) == CloudSpeechError.SecureLinkFailed) CloudSpeechError.SecureLinkFailed else CloudSpeechError.Offline
         }
         synchronized(lock) {
             endSent = false
@@ -334,6 +334,7 @@ class CloudStreamEngine(
             val failure = service.failure(error.code, error.reason)
             if (failure != null) return failure
         }
+        if (CloudSpeechError.classifying(error) == CloudSpeechError.SecureLinkFailed) return CloudSpeechError.SecureLinkFailed
         return CloudSpeechError.Offline
     }
 

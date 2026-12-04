@@ -28,6 +28,7 @@ struct OzenApp: App {
         RecordingFiles.sweepCopies()
         ExportScratchFolder.standard.clear()
         RecordingFiles.sweepInboxes()
+        if !Self.isRunningTests { MetricKitDiagnostics.shared.start() }
         #if DEBUG
         if let variant = Self.screenshotVariant {
             _viewModel = State(initialValue: ScreenshotFixtures.viewModel(variant: variant))

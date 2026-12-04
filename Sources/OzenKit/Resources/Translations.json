@@ -27,7 +27,7 @@
   " Conversations with a starred line or a name are always kept.": " ኮከብ ወይም ስም ያለባቸው ውይይቶች ሁልጊዜ ይቀመጣሉ።",
   " and more": " እና ተጨማሪ",
   " · charging": " · ኃይል በመሙላት ላይ",
-  "%1 s": "%1 ሰ",
+  "%1 s": "%1 ሰከንድ",
   "%1\n\nNumbers mentioned:\n%2\n\nThe conversation:\n%3": "%1\n\nየተጠቀሱ ቁጥሮች፦\n%2\n\nውይይቱ፦\n%3",
   "%1 %2 out of 5": "%1፦ ከ5 %2",
   "%1 (%2 recordings)": "%1 (%2 ቅጂዎች)",
@@ -195,9 +195,9 @@
   "Changes take effect from the next sentence, without restarting.": "ለውጦች ከቀጣዩ ዓረፍተ ነገር ጀምሮ ተግባራዊ ይሆናሉ፤ ዳግም መጀመር አያስፈልግም።",
   "Changing the engine restarts listening. Captions already on screen stay.": "ፕሮግራሙን መቀየር ማዳመጥን እንደገና ያስጀምራል። አስቀድሞ በስክሪኑ ላይ ያለ ካፕሽን ይቆያል።",
   "Check that the computer is on and connected. If it moved to a new network, scan its QR code again · Tap to try again": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · ለድጋሚ ሙከራ ይንኩ",
-  "Check that the computer is on and connected, and that Ozen is allowed under Settings › Privacy & Security › Local Network. If it moved to a new network, scan its QR code again · Tap to try again": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑንና Ozen በቅንብሮች › ግላዊነት እና ደህንነት › የአካባቢ አውታረ መረብ ውስጥ መፈቀዱን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · ለድጋሚ ሙከራ ይንኩ",
+  "Check that the computer is on and connected, and that Ozen is allowed under Settings › Privacy & Security › Local Network. If it moved to a new network, scan its QR code again · Tap to try again": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑንና Ozen በ Settings › Privacy & Security › Local Network ውስጥ መፈቀዱን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · ለድጋሚ ሙከራ ይንኩ",
   "Check that the computer is on and connected. If it moved to a new network, scan its QR code again · Tap to add a backup on the phone": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · በስልኩ ላይ ምትኬ ለመጨመር ይንኩ",
-  "Check that the computer is on and connected, and that Ozen is allowed under Settings › Privacy & Security › Local Network. If it moved to a new network, scan its QR code again · Tap to add a backup on the phone": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑንና Ozen በቅንብሮች › ግላዊነት እና ደህንነት › የአካባቢ አውታረ መረብ ውስጥ መፈቀዱን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · በስልኩ ላይ ምትኬ ለመጨመር ይንኩ",
+  "Check that the computer is on and connected, and that Ozen is allowed under Settings › Privacy & Security › Local Network. If it moved to a new network, scan its QR code again · Tap to add a backup on the phone": "ኮምፒዩተሩ በርቶና የተገናኘ መሆኑንና Ozen በ Settings › Privacy & Security › Local Network ውስጥ መፈቀዱን ያረጋግጡ። ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ · በስልኩ ላይ ምትኬ ለመጨመር ይንኩ",
   "Check the internet connection and tap to try again": "የኢንተርኔት ግንኙነትን ያረጋግጡና ለድጋሚ ሙከራ ይንኩ",
   "Checking the transcription engine": "የንግግር መለያ ፕሮግራሙን በማረጋገጥ ላይ",
   "Checking…": "በማረጋገጥ ላይ…",
@@ -257,7 +257,7 @@
   "Data saving": "የዳታ ቁጠባ",
   "Delete": "ይሰርዙ",
   "Delete %1": "%1ን ይሰርዙ",
-  "Delete model “%1”": "“%1”ን ሰርዝ",
+  "Delete model “%1”": "“%1”ን ይሰርዙ",
   "Delete %1 from saved speakers?": "%1 ከተቀመጡ ተናጋሪዎች ይሰረዝ?",
   "Delete %1 from the phone?": "“%1” ከስልኩ ይሰረዝ?",
   "Delete all": "ሁሉንም ይሰርዙ",
@@ -477,7 +477,7 @@
   "No Hebrew voice is installed. Add one in the device settings → Accessibility → Read & Speak → Voices → Hebrew.": "ምንም የዕብራይስጥ ድምጽ አልተጫነም። በመሣሪያው ቅንብሮች → Accessibility → Read & Speak → Voices → Hebrew ውስጥ አንዱን ይጨምሩ።",
   "No answer from the computer. Check that it’s on, awake (not asleep) and connected to the internet.": "ከኮምፒዩተሩ ምንም መልስ የለም። መብራቱን፣ እንቅልፍ ውስጥ አለመሆኑን እና ከኢንተርኔት ጋር መገናኘቱን ያረጋግጡ።",
   "If it moved to a new network, scan its QR code again.": "ወደ አዲስ አውታረ መረብ ከተዛወረ የQR ኮዱን እንደገና ይቃኙ።",
-  "Also check that Ozen is allowed under Settings › Privacy & Security › Local Network.": "እንዲሁም Ozen በቅንብሮች › ግላዊነት እና ደህንነት › የአካባቢ አውታረ መረብ ውስጥ መፈቀዱን ያረጋግጡ።",
+  "Also check that Ozen is allowed under Settings › Privacy & Security › Local Network.": "እንዲሁም Ozen በ Settings › Privacy & Security › Local Network ውስጥ መፈቀዱን ያረጋግጡ።",
   "No connection": "ግንኙነት የለም",
   "No conversations with %1.": "ከ%1 ጋር ውይይት የለም።",
   "No download": "ውርድ የለም",
@@ -1230,7 +1230,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "ስልኩ ከቤት ኮምፒዩተሩ ጋር ተገናኝቷል። ኮምፒዩተሩ ሊደረስበት ካልቻለ፣ በስልኩ ላይ ያለው ምትኬ ካፕሽኖችን ማሳየቱን ይቀጥላል። ማውረዱ ወደ %1 ነው፤ በኋላም ከቅንብሮች ማውረድ ይቻላል።",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "ኮምፒዩተሩ ሊደረስበት ካልቻለ፣ በስልኩ ላይ ያለው ምትኬ ካፕሽኖችን ማሳየቱን ይቀጥላል። ማውረዱ ወደ %1 ነው፤ በኋላም ከቅንብሮች ማውረድ ይቻላል።",
   "The backup isn’t downloading": "ምትኬው እየወረደ አይደለም",
-  "You can try again in Settings.": "ከቅንብሮች እንደገና መሞከር ይቻላል።"
+  "You can try again in Settings.": "ከቅንብሮች እንደገና መሞከር ይቻላል።",
+  "Can’t make a secure connection": "አስተማማኝ ግንኙነት መፍጠር አልተቻለም",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ከደመና አገልግሎቱ ጋር አስተማማኝ ግንኙነት መፍጠር አልቻለም። አውታረ መረቡ መግባትን ሊጠይቅ ወይም ሊያግደው ይችላል። Ozenን ከፍተው እንደገና ይሞክሩ፣ ወይም ወደ ሌላ አውታረ መረብ ይቀይሩ።",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "አውታረ መረቡ መግባትን ሊጠይቅ ወይም አገልግሎቱን ሊያግድ ይችላል · እንደገና ለመሞከር ይንኩ"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2463,7 +2466,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "الهاتف متصل بالكمبيوتر المنزلي. إذا تعذر الوصول إلى الكمبيوتر، فستواصل النسخة الاحتياطية على الهاتف عرض الترجمة النصية. حجم التنزيل نحو %1، ويمكن تنزيلها لاحقًا من الإعدادات.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "إذا تعذر الوصول إلى الكمبيوتر، فستواصل النسخة الاحتياطية على الهاتف عرض الترجمة النصية. حجم التنزيل نحو %1، ويمكن تنزيلها لاحقًا من الإعدادات.",
   "The backup isn’t downloading": "النسخة الاحتياطية لا تُنزَّل",
-  "You can try again in Settings.": "يمكن المحاولة مرة أخرى من الإعدادات."
+  "You can try again in Settings.": "يمكن المحاولة مرة أخرى من الإعدادات.",
+  "Can’t make a secure connection": "تعذّر إنشاء اتصال آمن",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "تعذّر على Ozen إنشاء اتصال آمن بالخدمة السحابية. قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجبها. افتحوا Ozen وحاولوا مرة أخرى، أو انتقلوا إلى شبكة أخرى.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجب الخدمة · المسوا للمحاولة مرة أخرى"
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3696,7 +3702,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "手机已连接到家里的电脑。如果连不上电脑，手机上的备用模型会让字幕继续显示。下载大小约 %1，也可以稍后在设置中下载。",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "如果连不上电脑，手机上的备用模型会让字幕继续显示。下载大小约 %1，也可以稍后在设置中下载。",
   "The backup isn’t downloading": "备用模型没有在下载",
-  "You can try again in Settings.": "可以稍后在设置中重试。"
+  "You can try again in Settings.": "可以稍后在设置中重试。",
+  "Can’t make a secure connection": "无法建立安全连接",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen 无法与云服务建立安全连接。网络可能需要登录，或者屏蔽了该服务。请打开 Ozen 重试，或切换到其他网络。",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "网络可能需要登录，或屏蔽了该服务 · 点按重试"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4929,7 +4938,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Le téléphone est connecté à l’ordinateur de la maison. Si l’ordinateur est injoignable, une copie de secours sur le téléphone maintient les sous-titres. Le téléchargement fait environ %1, et vous pouvez aussi le faire plus tard dans les réglages.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Si l’ordinateur est injoignable, une copie de secours sur le téléphone maintient les sous-titres. Le téléchargement fait environ %1, et vous pouvez aussi le faire plus tard dans les réglages.",
   "The backup isn’t downloading": "La copie de secours ne se télécharge pas",
-  "You can try again in Settings.": "Vous pouvez réessayer dans les réglages."
+  "You can try again in Settings.": "Vous pouvez réessayer dans les réglages.",
+  "Can’t make a secure connection": "Impossible d’établir une connexion sécurisée",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ne parvient pas à établir une connexion sécurisée avec le service cloud. Le réseau demande peut-être une connexion ou bloque le service. Ouvrez Ozen et réessayez, ou changez de réseau.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Le réseau demande peut-être une connexion ou bloque le service · Touchez pour réessayer"
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6162,7 +6174,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Das Telefon ist mit dem Computer zu Hause verbunden. Wenn der Computer nicht erreichbar ist, hält eine Reserve auf dem Telefon die Untertitel am Laufen. Der Download ist etwa %1 groß und lässt sich auch später in den Einstellungen starten.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Wenn der Computer nicht erreichbar ist, hält eine Reserve auf dem Telefon die Untertitel am Laufen. Der Download ist etwa %1 groß und lässt sich auch später in den Einstellungen starten.",
   "The backup isn’t downloading": "Die Reserve wird nicht heruntergeladen",
-  "You can try again in Settings.": "Du kannst es in den Einstellungen erneut versuchen."
+  "You can try again in Settings.": "Du kannst es in den Einstellungen erneut versuchen.",
+  "Can’t make a secure connection": "Sichere Verbindung nicht möglich",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen kann keine sichere Verbindung zum Cloud-Dienst herstellen. Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst. Öffnen Sie Ozen und versuchen Sie es erneut, oder wechseln Sie das Netzwerk.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst · Tippen, um es erneut zu versuchen"
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7349,7 +7364,7 @@
   "Ozen can’t recognize sounds right now, so you may miss a doorbell, an alarm or a baby crying. It keeps trying.": "Ozen अभी आवाज़ें पहचान नहीं पा रहा है, इसलिए हो सकता है कि आपको दरवाज़े की घंटी, अलार्म या बच्चे के रोने की आवाज़ का पता न चले। ऐप कोशिश करता रहेगा।",
   "Star removed": "तारा हटाया गया",
   "When Android asks, choose “While using the app”. “Only this time” stops sound alerts during the night.": "जब Android पूछे, तो “ऐप्लिकेशन के इस्तेमाल के दौरान” चुनें। “सिर्फ़ इस बार” चुनने पर रात में आवाज़ के अलर्ट बंद हो जाते हैं।",
-  "The speech model on this phone was damaged, so Ozen removed it and will download it again.": "इस फ़ोन पर बोली का मॉडल ख़राब हो गया था, इसलिए Ozen ने उसे हटा दिया और फिर से डाउनलोड करेगा।",
+  "The speech model on this phone was damaged, so Ozen removed it and will download it again.": "इस फ़ोन पर स्पीच मॉडल ख़राब हो गया था, इसलिए Ozen ने उसे हटा दिया और फिर से डाउनलोड करेगा।",
   "Tap to download it again": "फिर से डाउनलोड करने के लिए टैप करें",
   "Ozen was closed before “%1” finished. The text written so far is saved in History.": "“%1” पूरा होने से पहले Ozen बंद हो गया। तब तक लिखा गया टेक्स्ट इतिहास में सहेजा गया है।",
   "Replies are playing through %1, so the other person may not hear them.": "जवाब %1 पर सुनाए जा रहे हैं, इसलिए सामने वाले को शायद सुनाई न दें।",
@@ -7395,7 +7410,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "फ़ोन घर के कंप्यूटर से जुड़ा है। अगर कंप्यूटर तक पहुंच न हो पाए, तो फ़ोन पर रखा बैकअप कैप्शन चलते रखेगा। डाउनलोड लगभग %1 का है, और इसे बाद में सेटिंग में भी डाउनलोड किया जा सकता है।",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "अगर कंप्यूटर तक पहुंच न हो पाए, तो फ़ोन पर रखा बैकअप कैप्शन चलते रखेगा। डाउनलोड लगभग %1 का है, और इसे बाद में सेटिंग में भी डाउनलोड किया जा सकता है।",
   "The backup isn’t downloading": "बैकअप डाउनलोड नहीं हो रहा है",
-  "You can try again in Settings.": "सेटिंग में फिर से कोशिश की जा सकती है।"
+  "You can try again in Settings.": "सेटिंग में फिर से कोशिश की जा सकती है।",
+  "Can’t make a secure connection": "सुरक्षित कनेक्शन नहीं बन पा रहा",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen क्लाउड सेवा से सुरक्षित कनेक्शन नहीं बना पा रहा। हो सकता है नेटवर्क पर साइन-इन करना पड़े, या वह सेवा को रोक रहा हो। Ozen खोलकर फिर कोशिश करें, या किसी दूसरे नेटवर्क पर जाएँ।",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "हो सकता है नेटवर्क पर साइन-इन करना पड़े या वह सेवा को रोक रहा हो · फिर कोशिश करने के लिए टैप करें"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8628,7 +8646,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "O telemóvel está ligado ao computador de casa. Se não for possível contactar o computador, uma cópia de segurança no telemóvel mantém as legendas. A transferência tem cerca de %1 e também pode ser feita mais tarde nas definições.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Se não for possível contactar o computador, uma cópia de segurança no telemóvel mantém as legendas. A transferência tem cerca de %1 e também pode ser feita mais tarde nas definições.",
   "The backup isn’t downloading": "A cópia de segurança não está a ser transferida",
-  "You can try again in Settings.": "Pode tentar novamente nas definições."
+  "You can try again in Settings.": "Pode tentar novamente nas definições.",
+  "Can’t make a secure connection": "Não foi possível criar uma conexão segura",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "O Ozen não consegue criar uma conexão segura com o serviço na nuvem. A rede pode exigir um login ou estar bloqueando o serviço. Abra o Ozen e tente de novo, ou mude para outra rede.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "A rede pode exigir um login ou estar bloqueando o serviço · Toque para tentar de novo"
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9861,7 +9882,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Телефон подключён к домашнему компьютеру. Если компьютер станет недоступен, резервная модель на телефоне продолжит выводить субтитры. Размер загрузки около %1, а скачать её можно и позже в настройках.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Если компьютер станет недоступен, резервная модель на телефоне продолжит выводить субтитры. Размер загрузки около %1, а скачать её можно и позже в настройках.",
   "The backup isn’t downloading": "Резервная модель не скачивается",
-  "You can try again in Settings.": "Можно попробовать ещё раз в настройках."
+  "You can try again in Settings.": "Можно попробовать ещё раз в настройках.",
+  "Can’t make a secure connection": "Не удаётся установить защищённое соединение",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не может установить защищённое соединение с облачным сервисом. Возможно, сети нужен вход или она блокирует сервис. Откройте Ozen и попробуйте снова или переключитесь на другую сеть.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Возможно, сети нужен вход или она блокирует сервис · Нажмите, чтобы повторить"
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11094,7 +11118,10 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "El teléfono está conectado al ordenador de casa. Si no se puede contactar con el ordenador, una copia de seguridad en el teléfono mantiene los subtítulos. La descarga ocupa unos %1, y también puedes hacerla más tarde en los ajustes.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Si no se puede contactar con el ordenador, una copia de seguridad en el teléfono mantiene los subtítulos. La descarga ocupa unos %1, y también puedes hacerla más tarde en los ajustes.",
   "The backup isn’t downloading": "La copia de seguridad no se está descargando",
-  "You can try again in Settings.": "Puedes volver a intentarlo en los ajustes."
+  "You can try again in Settings.": "Puedes volver a intentarlo en los ajustes.",
+  "Can’t make a secure connection": "No se puede crear una conexión segura",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen no puede crear una conexión segura con el servicio en la nube. Puede que la red pida iniciar sesión o esté bloqueando el servicio. Abre Ozen y vuelve a intentarlo, o cambia a otra red.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Puede que la red pida iniciar sesión o bloquee el servicio · Toca para volver a intentarlo"
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12327,6 +12354,9 @@
   "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Телефон підключено до домашнього комп’ютера. Якщо комп’ютер стане недоступним, резервна модель на телефоні продовжить показувати субтитри. Розмір завантаження приблизно %1, а завантажити її можна й пізніше в налаштуваннях.",
   "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.": "Якщо комп’ютер стане недоступним, резервна модель на телефоні продовжить показувати субтитри. Розмір завантаження приблизно %1, а завантажити її можна й пізніше в налаштуваннях.",
   "The backup isn’t downloading": "Резервна модель не завантажується",
-  "You can try again in Settings.": "Можна спробувати ще раз у налаштуваннях."
+  "You can try again in Settings.": "Можна спробувати ще раз у налаштуваннях.",
+  "Can’t make a secure connection": "Не вдається встановити захищене з’єднання",
+  "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не може встановити захищене з’єднання з хмарним сервісом. Можливо, мережі потрібен вхід або вона блокує сервіс. Відкрийте Ozen і спробуйте ще раз або перейдіть на іншу мережу.",
+  "The network may need a sign-in or be blocking the service · Tap to try again": "Можливо, мережі потрібен вхід або вона блокує сервіс · Торкніться, щоб повторити"
  }
 }

@@ -1200,7 +1200,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         vocabulary = hello.get("vocabulary")
         session = Session(ws, transcriber, language,
                           clean_vocabulary(vocabulary),
-                          live_interval, make_enhancer() if make_enhancer else None, beam)
+                          live_interval, make_enhancer() if make_enhancer and purpose == "captions" else None, beam)
         await ws.send(json.dumps({"type": "ready", "model": transcriber.name, "version": PROTOCOL_VERSION}))
         client = str(hello.get("client", ""))[:80]
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)

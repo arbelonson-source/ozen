@@ -3706,6 +3706,32 @@ struct CaptionPipelineNamingLineTests {
         #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
     }
 
+    @Test("a short interjection that never opened a line does not name the next speaker's line", .timeLimit(.minutes(1)))
+    func interjectionVoiceIsNotGivenToTheNextSpeakersLine() async {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let embedder = GatedEmbedder()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 1 })
+        engine.emit(token(UUID(), "שלום מה נשמע"))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 2 })
+        embedder.release()
+        #expect(await eventually { pipeline.speakerClusters.count == 2 })
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        #expect(await eventually { embedder.callsStarted == 3 })
+        embedder.release()
+        #expect(await eventually { embedder.callsStarted == 3 && pipeline.segments[0].speakerClusterID != nil })
+
+        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dana")
+
+        #expect(print == [0, 1, 0])
+    }
+
     @Test("a voice an open line claimed is not passed on to the next line")
     func openLineKeepsItsOwnVoice() async {
         let engine = FakeEngine()
@@ -4896,6 +4922,46 @@ struct CaptionPipelineDownloadNetworkTests {
 
         network.change(to: .offline)
         try? await Task.sleep(for: .milliseconds(50))
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .cellular)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
+    @Test("captions that stopped while connected come back when the phone moves to another network", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnANetworkSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
+        #expect(engine.prepareCount == 1)
+
+        engine.availability = .available
+        network.change(to: .wifi)
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(engine.prepareCount == 2)
+    }
+
+    @Test("captions that stopped while connected come back when the phone moves to a network that costs differently", arguments: [EngineUnavailability.Kind.noInternet, .homeServerUnreachable])
+    func streamingReturnsOnACostlierSwitch(kind: EngineUnavailability.Kind) async {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(kind, "cut"))
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            network: network
+        )
+        await pipeline.start(settings: settings())
         #expect(engine.prepareCount == 1)
 
         engine.availability = .available
