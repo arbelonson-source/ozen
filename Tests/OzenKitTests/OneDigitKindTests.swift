@@ -54,4 +54,17 @@ struct OneDigitKindTests {
             }
         }
     }
+
+    @Test func singularEnglishFormsUseTheLocaleDigitsToo() {
+        Localization.$override.withValue(.english) {
+            Localization.$localeOverride.withValue(Locale(identifier: "en-US-u-nu-arab")) {
+                #expect(digitKinds(ConversationStats.spokenDuration(3605)) == (true, false))
+                #expect(digitKinds(ConversationStats.spokenDuration(61)) == (true, false))
+                #expect(digitKinds(ConversationStats.secondsText(1)) == (true, false))
+                #expect(digitKinds(ConversationStats.speakersText(1)) == (true, false))
+                #expect(digitKinds(ConversationStats.linesText(1)) == (true, false))
+                #expect(digitKinds(ConversationStats.wordsText(1)) == (true, false))
+            }
+        }
+    }
 }
