@@ -82,7 +82,11 @@ class CaptionPipeline(
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(old)
-            if (value.isListening) networkReturnReset.clear()
+            if (value.isListening) {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = null
+            }
             if (old.preparationProgress != null && value.preparationProgress != null) {
                 onPreparationProgress?.invoke(value)
                 return
@@ -4082,10 +4086,33 @@ class CaptionPipeline(
             if (conditions.isConnected) retryWait.nudge()
             return
         }
-        if (isDownloadWait(kind) && !networkReturnReset.allows(returnClock.elapsedNow().toDouble(DurationUnit.SECONDS))) return
+        if (isDownloadWait(kind) && !networkReturnReset.allows(returnClockSeconds())) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
     }
+
+    private fun returnClockSeconds() = returnClock.elapsedNow().toDouble(DurationUnit.SECONDS)
+
+    private fun deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        val left = networkReturnReset.waitLeft(returnClockSeconds())
+        deferredNetworkReturn = scope.launch {
+            delay(left.seconds)
+            deferredNetworkReturn = null
+            val kind = phase.failure?.engineUnavailability?.kind ?: return@launch
+            val current = lastNetwork ?: return@launch
+            if (networkRetryTask != null || systemInterrupted || !isDownloadWait(kind)) return@launch
+            if (!ModelDownloadGate.canRetryDownload(current, allowsCellularDownload)) return@launch
+            if (!networkReturnReset.allows(returnClockSeconds())) return@launch
+            recovery.reset()
+            startNetworkRetry()
+        }
+    }
+
+    private var deferredNetworkReturn: Job? = null
 
     private val networkReturnReset = NetworkReturnReset()
     private val returnClock = timeSource.markNow()

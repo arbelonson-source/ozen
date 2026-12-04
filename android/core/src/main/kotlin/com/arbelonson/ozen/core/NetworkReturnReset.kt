@@ -14,9 +14,14 @@ class NetworkReturnReset(private val minimumGapSeconds: Double = 600.0) {
         }
     }
 
+    fun waitLeft(now: Double): Double {
+        val last = lastResetAt ?: return 0.0
+        if (progressed) return 0.0
+        return (minimumGapSeconds - (now - last)).coerceAtLeast(0.0)
+    }
+
     fun allows(now: Double): Boolean {
-        val last = lastResetAt
-        if (last != null && !progressed && now - last < minimumGapSeconds) return false
+        if (waitLeft(now) > 0.0) return false
         lastResetAt = now
         progressed = false
         return true
