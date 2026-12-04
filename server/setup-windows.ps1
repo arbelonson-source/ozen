@@ -85,7 +85,7 @@ function Uninstall-Ozen {
     $folderExists = Test-Path -LiteralPath $full
     if ($folderExists) {
         $looksLikeOzen = @('run.cmd', 'ozen_server.py') | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) }
-        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('hf', '.ozen-install') }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf')) -and (Test-Path -LiteralPath (Join-Path $full '.ozen-install'))
+        $onlyModelsLeft = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('hf', '.ozen-install', 'setup-windows.ps1') }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $full 'hf')) -and (Test-Path -LiteralPath (Join-Path $full '.ozen-install'))
         if ($onlyModelsLeft) { $looksLikeOzen = @('.ozen-install') }
         if (-not (Test-Path -LiteralPath $full -PathType Container) -or -not $looksLikeOzen) {
             Write-Host "Refusing to remove ${Dir}: it does not look like an Ozen folder (no run.cmd or ozen_server.py in it). Nothing was removed."
@@ -162,8 +162,8 @@ function Uninstall-Ozen {
     if ($hasShortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
     if ($folderExists) {
         if ($hasModels -and -not $RemoveModels) {
-            Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -ne 'hf' } | Remove-Item -Recurse -Force
-            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value 'Ozen was installed here; only the speech models (hf) were kept. Remove this folder with -Uninstall -RemoveModels.'
+            Get-ChildItem -LiteralPath $full -Force | Where-Object { $_.Name -notin @('hf', 'setup-windows.ps1') } | Remove-Item -Recurse -Force
+            Set-Content -LiteralPath (Join-Path $full '.ozen-install') -Value 'Ozen was installed here; only the speech models (hf) and this uninstall script were kept. Remove this folder with -Uninstall -RemoveModels.'
         } else {
             Remove-Item -LiteralPath $full -Recurse -Force
         }
@@ -179,7 +179,7 @@ function Uninstall-Ozen {
     if ($hasModels -and $RemoveModels) { $summary += "`n  - the speech models ($modelsGB GB freed)" }
     $summary += "`n`nLeft alone:`n"
     if ($hasModels -and -not $RemoveModels) {
-        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
+        $summary += "  - the speech models in $models ($modelsGB GB): removing them frees $modelsGB GB. Run: powershell -NoProfile -ExecutionPolicy Bypass -File '$fullQuoted\setup-windows.ps1' -Uninstall -RemoveModels -Dir '$fullQuoted'`n"
     }
     $summary += "  - Tailscale, if it was installed for the away-from-home address: remove it in Settings, Apps, and run 'tailscale funnel reset' first.`n"
     $summary += "  - the setup log $setupLog`n"
@@ -316,7 +316,7 @@ if ($dryRun) {
     Write-Host 'The speech model is downloaded.'
 }
 Step 5 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py') $Dir -Force
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
 
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {

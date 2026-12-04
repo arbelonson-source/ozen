@@ -293,12 +293,16 @@ On the phone, in the **Home computer** (ha-machshev ba-bayit) section, tap
 phone's own speech recognition until the QR code is scanned again. You can
 also pick another engine under **Transcription engine** (manoa timlul).
 
-On a Windows computer, open PowerShell as administrator in the folder with
-the setup files and run:
+On a Windows computer, open PowerShell as administrator and run:
 
 ```
-powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
+
+The setup keeps that file in the install folder. If the computer was set up
+with an older version and the file is not there, run `Ozen-Home-Setup.cmd`
+once more first, which puts it there. If you installed into another folder
+with `-Dir`, use that folder in both places.
 
 It shows what it will remove and asks first. It stops and removes the
 startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and
