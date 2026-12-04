@@ -703,6 +703,7 @@ private fun OzenApp(
                                 onNameSpeaker = app.captions::nameSpeaker,
                                 savedPersonRenamed = app.captions::savedPersonRenamed,
                                 savedSpeakerNames = { app.captions.savedSpeakerNames },
+                                speakerNameOf = app.captions::speakerNameOf,
                                 onAskToRepeat = {
                                     repeatSilentNotice = if (app.captions.askToRepeat()) context.getSystemService(AudioManager::class.java)?.let(VoiceNotice::silentMedia) else null
                                 }.takeIf { app.captions.canAskToRepeat() },
@@ -991,6 +992,7 @@ private fun CaptionScreen(
     onNameSpeaker: (line: UUID, name: String, onlyThisLine: Boolean) -> Boolean,
     savedPersonRenamed: (line: UUID, name: String) -> String?,
     savedSpeakerNames: () -> List<String>,
+    speakerNameOf: (line: UUID) -> String?,
     onAskToRepeat: (() -> Unit)?,
     onSay: () -> Unit,
     onDismissSavingTrouble: () -> Unit,
@@ -1154,6 +1156,7 @@ private fun CaptionScreen(
             hasVoice = namingHasVoice,
             savedNames = remember(id) { savedSpeakerNames() },
             renames = { name -> savedPersonRenamed(id, name) },
+            currentName = remember(id) { speakerNameOf(id) },
             onSave = { name, onlyThisLine -> onNameSpeaker(id, name, onlyThisLine).also { saved -> if (saved) naming = null } },
             onDismiss = { naming = null },
         )

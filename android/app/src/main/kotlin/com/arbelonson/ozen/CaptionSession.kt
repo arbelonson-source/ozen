@@ -1772,7 +1772,7 @@ class CaptionSession(
         // Another saved person typed in another case, or saved with spaces
         // around the name, is that person under the name as saved, as a
         // rename in Settings is.
-        val named = SavedPersonMerge.destination(oldName, trimmed, savedNames)
+        val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
         val print = pipeline.nameSpeaker(line, named, lineOnly)
@@ -1795,6 +1795,11 @@ class CaptionSession(
      * apart is also Noa and Noam, Dana and Dani, so the dialog asks which
      * was meant, as on the iPhone. Null when Save only names this voice.
      */
+    fun speakerNameOf(lineID: UUID): String? {
+        val line = pipeline.segments.firstOrNull { it.id == lineID } ?: return null
+        return line.speakerClusterID?.let { voice -> pipeline.speakerClusters.firstOrNull { it.id == voice }?.name }
+    }
+
     fun savedPersonRenamed(lineID: UUID, name: String): String? {
         val trimmed = name.trim()
         val line = pipeline.segments.firstOrNull { it.id == lineID }?.takeIf { pipeline.hasVoice(it) } ?: return null

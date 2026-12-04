@@ -61,7 +61,7 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
             written = ""
         }
     }, enabled = canAdd)
-    WordFixes.refusalNote(if (refused) WordFixes.Refusal.Full else WordFixes.refusal(WordFix(heard, written), fixes))?.let {
+    WordFixes.refusalNote(WordFixes.refusal(WordFix(heard, written), fixes))?.let {
         Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
     if (fixes.isNotEmpty()) {

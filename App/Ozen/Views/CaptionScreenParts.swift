@@ -138,7 +138,11 @@ struct NameSpeakerSheet: View {
         tr("השורה הזו ישנה מדי כדי לזהות ממנה את הקול. אפשר ללחוץ לחיצה ארוכה על שורה חדשה יותר של אותו אדם.", "This line is too old to recognize the voice from. Press and hold a newer line by the same person.")
     }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+    private var currentName: String? {
+        segment.speakerClusterID.flatMap { id in viewModel.pipeline.speakerClusters.first(where: { $0.id == id })?.name }
+    }
+
+    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedNames) }
     private var canSave: Bool { !trimmedName.isEmpty && segment.speakerClusterID != nil }
 
     /// Someone already saved, split off as a new "speaker 3": one tap puts
@@ -181,7 +185,7 @@ struct NameSpeakerSheet: View {
                 if segment.speakerClusterID != nil, !savedNames.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
                         ForEach(savedNames, id: \.self) { saved in
-                            let chosen = SavedPersonMerge.isSamePerson(trimmedName, saved)
+                            let chosen = SavedPersonMerge.isChosen(saved, typed: name, savedNames: savedNames, renaming: currentName)
                             Button {
                                 name = saved
                             } label: {

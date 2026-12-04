@@ -13,6 +13,14 @@ public enum SavedPersonMerge {
             ?? newName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    public static func submitted(_ typed: String, savedNames: [String]) -> String {
+        savedNames.contains(typed) ? typed : typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func isChosen(_ saved: String, typed: String, savedNames: [String], renaming: String? = nil) -> Bool {
+        saved == destination(renaming: renaming, to: submitted(typed, savedNames: savedNames), savedNames: savedNames)
+    }
+
     public static func isSamePerson(_ first: String, _ second: String) -> Bool {
         let wanted = key(first)
         return !wanted.isEmpty && wanted == key(second)
