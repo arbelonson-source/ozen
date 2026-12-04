@@ -2628,6 +2628,7 @@ public final class LiveCaptionViewModel {
         guard let oldName = segment.speakerClusterID.flatMap({ id in pipeline.speakerClusters.first(where: { $0.id == id })?.name }) else { return nil }
         let name = SavedPersonMerge.destination(renaming: oldName, to: name, savedNames: settings.speakerProfiles.map(\.name))
         guard oldName != name,
+              SavedPersonMerge.asksBeforeRenaming(from: oldName, to: name),
               pipeline.isRespelling(name, ofLine: segment),
               !settings.speakerProfiles.contains(where: { $0.name == name }),
               settings.speakerProfiles.contains(where: { $0.name == oldName })
