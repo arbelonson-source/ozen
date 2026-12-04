@@ -627,33 +627,49 @@ final class OzenScreenshotUITests: XCTestCase {
         let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 10), "fold: the first line never appeared")
         let settings = app.descendants(matching: .any)["settingsButton"]
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
             XCUIDevice.shared.orientation = orientation
             Thread.sleep(forTimeInterval: 1)
             XCTAssertTrue(line.exists, "fold: the first line was lost turning to \(orientation.rawValue)")
-            for _ in 0..<20 {
-                if settings.isHittable { break }
-                if reveal.exists, reveal.isHittable { reveal.tap() }
-                Thread.sleep(forTimeInterval: 0.25)
-            }
-            XCTAssertTrue(settings.isHittable, "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
+            XCTAssertTrue(showControlBarFreshly(app), "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
             let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
-            for _ in 0..<20 where !screen.contains(settings.frame) {
-                if reveal.exists, reveal.isHittable { reveal.tap() }
-                Thread.sleep(forTimeInterval: 0.25)
-            }
             for identifier in ["settingsButton", "micPickerButton"] {
                 let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
                 XCTAssertTrue(screen.contains(frame), "fold: \(identifier) runs off the screen after turning to \(orientation.rawValue) (\(frame) in \(screen))")
             }
         }
+        XCTAssertTrue(showControlBarFreshly(app), "fold: the buttons cannot be reached to open Settings")
         settings.tap()
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "fold: Settings never opened")
         let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
         XCTAssertTrue(sheet.frame.minX >= screen.minX && sheet.frame.maxX <= screen.maxX, "fold: Settings run off the side (\(sheet.frame) in \(screen))")
         capture(app, name: "fold-settings")
+    }
+
+    /// Turning the screen brings the control bar up for a moment, and it
+    /// then hides itself again on its idle timer (the iPad, runs
+    /// 47291663963, 47301045823): a check that reads the bar's buttons one
+    /// after the other can land as it slides away. Waiting for it to hide,
+    /// then bringing it back with the reveal button, starts its five idle
+    /// seconds at a known moment, as a person's tap does.
+    private func showControlBarFreshly(_ app: XCUIApplication) -> Bool {
+        let settings = app.descendants(matching: .any)["settingsButton"]
+        let reveal = app.descendants(matching: .any)["showControlsButton"]
+        for _ in 0..<40 where !reveal.exists { Thread.sleep(forTimeInterval: 0.25) }
+        for _ in 0..<20 {
+            if reveal.exists, reveal.isHittable { reveal.tap() }
+            if settings.isHittable { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        var last = settings.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.25)
+            let now = settings.frame
+            if now == last, settings.isHittable { return true }
+            last = now
+        }
+        return false
     }
 
     /// The caption screen's own control bar at the largest system text
