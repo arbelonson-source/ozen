@@ -749,6 +749,8 @@ interface HomeServerSocket {
      */
     suspend fun receive(): String
 
+    val framesWaiting: Boolean get() = false
+
     /**
      * Returns when the server answers a ping; throws if the connection
      * closes first.
