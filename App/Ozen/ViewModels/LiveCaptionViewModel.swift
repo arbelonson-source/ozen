@@ -1669,7 +1669,7 @@ public final class LiveCaptionViewModel {
         backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
             status: backupModelStatus,
             wantedVariant: settings.whisperModelVariant,
-            language: uiLanguage,
+            language: settings.spokenLanguage,
             memoryBytes: DeviceModelTable.memoryBytes
         )
         beamRestart?.cancel()
@@ -1743,7 +1743,7 @@ public final class LiveCaptionViewModel {
     private var backupModelChecks = 0
 
     public var backupModelOption: WhisperModelOption? {
-        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: uiLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
     }
 
     public var backupOfferMegabytes: Int {
