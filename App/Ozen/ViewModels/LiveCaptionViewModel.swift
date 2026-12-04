@@ -1665,6 +1665,7 @@ public final class LiveCaptionViewModel {
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
+        adoptFittingBackupSelection()
         persist()
         backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
             status: backupModelStatus,
@@ -1742,6 +1743,15 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    private func adoptFittingBackupSelection() {
+        guard let fitting = BackupModel.selectionForBackup(
+            selected: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        ), fitting != settings.whisperModelVariant else { return }
+        settings.whisperModelVariant = fitting
+    }
+
     public var backupModelOption: WhisperModelOption? {
         BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
     }
@@ -1779,6 +1789,10 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func downloadBackupModel(overCellular: Bool = false) -> Bool {
         guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
+        if variant != settings.whisperModelVariant {
+            adoptFittingBackupSelection()
+            persist()
+        }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0
