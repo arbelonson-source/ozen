@@ -68,10 +68,13 @@ the first time) keeps starting it that way without asking again. The log is
 
 ### Removing it
 
-In PowerShell as administrator, from the folder with the setup files:
+In PowerShell as administrator (the setup keeps a copy of its script in the
+install folder; a computer set up with an older version gets it by running
+`Ozen-Home-Setup.cmd` once more; for a folder you gave with `-Dir`, run the
+`setup-windows.ps1` in that folder, which removes the install it sits in):
 
 ```
-powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
 
 It lists what it will remove and asks first (add `-Yes` to skip the question).
@@ -81,7 +84,8 @@ phone" and the install folder (`C:\ozen`, or the folder you gave with `-Dir`).
 It refuses any folder that is not an Ozen install, and touches nothing else.
 Running it again is safe: it says there is nothing left to remove.
 
-The speech models (in `C:\ozen\hf`, usually several GB) are kept, and the
+The speech models (in `C:\ozen\hf`, usually several GB) are kept, together with
+the uninstall script so the models can be removed later, and the
 message says how much space they take and the exact command to remove them too (add
 `-RemoveModels`; if you used another folder, also `-Dir` with it). A folder is only removed if it holds
 Ozen's `run.cmd` or `ozen_server.py`.
