@@ -38,18 +38,20 @@ public enum InferenceCadence {
         if lowPowerMode {
             interval = max(interval, 1.2)
         }
-        // Give the chip at least as long to rest as it just worked, so a
-        // struggling phone settles at half duty instead of running hot.
-        // The caller (WhisperKitEngine.runStreaming) measures `interval`
-        // from the start of one pass to the start of the next, and audio
-        // keeps arriving in real time while a pass runs — so by the time a
-        // lastPassSeconds-long pass finishes, that much new audio has
-        // already piled up. Only doubling it leaves an actual rest after
-        // the pass ends instead of firing the next one back to back. The
-        // rest is capped so a person never waits long for the live text
-        // when a pass was slow once; a hot phone still slows by its heat.
+        // `interval` is measured from the start of one pass to the start of
+        // the next (WhisperKitEngine.runStreaming counts the audio that
+        // arrived since a pass began), and audio keeps arriving in real time
+        // while a pass runs. So the rest after a pass is `interval` minus
+        // the pass's own length. Give the chip as long to rest as it just
+        // worked, capped at `maxRestSeconds` so a person never waits long
+        // for the live text after one slow pass; a hot phone still rests at
+        // least its heat step once a pass has outlasted it.
         if let lastPassSeconds, lastPassSeconds.isFinite, lastPassSeconds > 0 {
-            interval = max(interval, min(lastPassSeconds * 2, maxRestSeconds))
+            var rest = min(lastPassSeconds, maxRestSeconds)
+            if lastPassSeconds >= interval {
+                rest = max(rest, interval)
+            }
+            interval = max(interval, lastPassSeconds + rest)
         }
         return interval
     }
