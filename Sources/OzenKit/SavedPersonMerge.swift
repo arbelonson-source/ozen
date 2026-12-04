@@ -13,6 +13,15 @@ public enum SavedPersonMerge {
             ?? newName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    public static func isSamePerson(_ first: String, _ second: String) -> Bool {
+        let wanted = key(first)
+        return !wanted.isEmpty && wanted == key(second)
+    }
+
+    public static func asksBeforeRenaming(from oldName: String, to newName: String) -> Bool {
+        !isSamePerson(oldName, newName)
+    }
+
     public static func question(mergingInto target: String) -> (title: String, message: String) {
         let name = target.trimmingCharacters(in: .whitespacesAndNewlines)
         return (

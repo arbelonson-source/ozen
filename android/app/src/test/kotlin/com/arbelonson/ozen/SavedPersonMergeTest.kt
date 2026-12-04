@@ -4,7 +4,9 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SavedPersonMergeTest {
     private val saved = listOf("Dana", "Yossi")
@@ -59,5 +61,28 @@ class SavedPersonMergeTest {
         assertEquals("Yossi", SavedPersonMerge.target("Dana", "Yossi", listOf("Dana", "Yossi ", "Yossi")))
         assertEquals("Yossi", SavedPersonMerge.destination(null, "Yossi", listOf("Yossi ", "Yossi")))
         assertEquals("Yossi ", SavedPersonMerge.target("Dana", "Yossi ", listOf("Dana", "Yossi", "Yossi ")))
+    }
+
+    @Test
+    fun `a saved person's chip counts as chosen when the typed name differs only by case or spaces`() {
+        assertTrue(SavedPersonMerge.isSamePerson("Yossi ", "Yossi"))
+        assertTrue(SavedPersonMerge.isSamePerson("Yossi", "  yossi"))
+        assertFalse(SavedPersonMerge.isSamePerson("Yossi", "Yossi K"))
+        assertFalse(SavedPersonMerge.isSamePerson("", "  "))
+    }
+
+    @Test
+    fun `a typed name that is only the saved name with other case or spaces asks nothing about renaming everywhere`() {
+        assertFalse(SavedPersonMerge.asksBeforeRenaming("Yossi ", "Yossi"))
+        assertFalse(SavedPersonMerge.asksBeforeRenaming("Yossi", " YOSSI"))
+        assertTrue(SavedPersonMerge.asksBeforeRenaming("Noa", "Noam"))
+    }
+
+    @Test
+    fun `with saved names differing only by case, the typed name marks exactly one of them`() {
+        val saved = listOf("YOSSI", "Yossi", "yossi ")
+        assertEquals("Yossi", SavedPersonMerge.target(null, "Yossi", saved))
+        assertEquals("YOSSI", SavedPersonMerge.target(null, "yossi", listOf("YOSSI", "Yossi")))
+        assertEquals(1, saved.count { it == SavedPersonMerge.target(null, "Yossi", saved) })
     }
 }
