@@ -42,6 +42,7 @@ class TranscribeKeepAliveService : Service() {
         } catch (_: IllegalStateException) {
             finish()
         }
+        if (gate.reachedForeground()) finish()
         return START_NOT_STICKY
     }
 
@@ -62,19 +63,23 @@ class TranscribeKeepAliveService : Service() {
     companion object {
         const val CHANNEL_ID = "recording-transcription"
         const val NOTIFICATION_ID = 4
+        private val gate = ForegroundStopGate()
 
         /** False when Android refuses to start it from here; the run then goes on without. */
         fun start(context: Context): Boolean = try {
+            gate.started()
             context.startForegroundService(Intent(context, TranscribeKeepAliveService::class.java))
             true
         } catch (_: IllegalStateException) {
+            gate.reachedForeground()
             false
         } catch (_: SecurityException) {
+            gate.reachedForeground()
             false
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, TranscribeKeepAliveService::class.java))
+            if (gate.stopNow()) context.stopService(Intent(context, TranscribeKeepAliveService::class.java))
         }
 
         internal fun channel() = NotificationChannel(CHANNEL_ID, tr("המרת הקלטה לטקסט", "Transcribe a recording"), NotificationManager.IMPORTANCE_LOW)
