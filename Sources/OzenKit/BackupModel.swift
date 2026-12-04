@@ -46,6 +46,24 @@ public enum BackupModel {
         }
     }
 
+    public static func variantToOffer(wanted: String, language: UILanguage, memoryBytes: Int64?) -> WhisperModelOption? {
+        if let option = WhisperModelCatalog.option(for: wanted), DeviceModelAdvisor.fitsMemory(option, memoryBytes: memoryBytes) {
+            return option
+        }
+        let fallback = FileModelChoice.toDownload(for: language, on: nil, memoryBytes: memoryBytes)
+        return DeviceModelAdvisor.fitsMemory(fallback, memoryBytes: memoryBytes) ? fallback : nil
+    }
+
+    public static func shouldOfferAfterPairing(
+        status: BackupModelStatus,
+        wantedVariant: String,
+        language: UILanguage,
+        memoryBytes: Int64?
+    ) -> Bool {
+        guard variantToOffer(wanted: wantedVariant, language: language, memoryBytes: memoryBytes) != nil else { return false }
+        return shouldOfferAfterPairing(status: status)
+    }
+
     public static func sizeToOffer(status: BackupModelStatus, modelMegabytes: Int) -> Int? {
         switch status {
         case .missing(let megabytes): return megabytes

@@ -63,4 +63,14 @@ class OneDigitKindTest {
             assertEquals(true to false, kinds(ConversationStats.linesText(1, englishAdjective = "unheardof")))
         }
     }
+
+    @Test
+    fun egyptianArabicTimeLeftUsesArabicIndicDigitsOnly() {
+        arabicIn("EG") {
+            for (seconds in listOf(7 * 60.0, 3_900.0, 7_200.0)) {
+                val text = TranscriptionProgress.timeLeftText(seconds)
+                assertEquals(true to false, kinds(text), text)
+            }
+        }
+    }
 }

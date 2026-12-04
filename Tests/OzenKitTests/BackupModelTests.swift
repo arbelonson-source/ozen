@@ -108,4 +108,31 @@ struct BackupModelTests {
         #expect(!BackupModel.announces(.offline, after: .notNeeded))
         #expect(!BackupModel.announces(.notEnoughRoom(megabytes: 120), after: .notNeeded))
     }
+
+    @Test("a phone under 3.5 GB is offered the best model it can load")
+    func offerFitsMemory() {
+        let small: Int64 = 3_200_000_000
+        let big: Int64 = 6_000_000_000
+        let missing = BackupModelStatus.missing(megabytes: 819)
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: small)?.variant == "base")
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: big)?.variant == "large-v3")
+        #expect(BackupModel.variantToOffer(wanted: "tiny", language: .english, memoryBytes: small)?.variant == "tiny")
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: nil)?.variant == "large-v3")
+        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "large-v3", language: .english, memoryBytes: small))
+        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "large-v3", language: .english, memoryBytes: big))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .ready, wantedVariant: "large-v3", language: .english, memoryBytes: big))
+        #expect(BackupModel.shouldOfferAfterPairing(status: .failed, wantedVariant: "large-v3", language: .english, memoryBytes: small))
+    }
+
+    @Test("the size to offer follows the status")
+    func sizeToOfferByStatus() {
+        #expect(BackupModel.sizeToOffer(status: .missing(megabytes: 626), modelMegabytes: 300) == 626)
+        #expect(BackupModel.sizeToOffer(status: .failed, modelMegabytes: 300) == 300)
+        #expect(BackupModel.sizeToOffer(status: .notNeeded, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .ready, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .downloading(fraction: 0.2), modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .waitingForWiFi, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .offline, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .notEnoughRoom(megabytes: 90), modelMegabytes: 300) == nil)
+    }
 }
