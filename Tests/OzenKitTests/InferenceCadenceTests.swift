@@ -28,13 +28,43 @@ struct InferenceCadenceTests {
         #expect(criticalSaver == critical)
     }
 
+    @Test("the same heat table as Android: pause between live passes per heat, battery saver and last pass")
+    func heatTable() {
+        let rows: [(DeviceHeat, Bool, Double?, Double)] = [
+            (.nominal, false, nil, 0.6),
+            (.fair, false, nil, 0.6),
+            (.serious, false, nil, 1.5),
+            (.critical, false, nil, 4.0),
+            (.nominal, true, nil, 1.2),
+            (.fair, true, nil, 1.2),
+            (.serious, true, nil, 1.5),
+            (.critical, true, nil, 4.0),
+            (.nominal, false, 0.5, 1.0),
+            (.nominal, false, 1.7, 1.5),
+            (.nominal, false, 12.0, 1.5),
+            (.serious, false, 12.0, 1.5),
+            (.critical, false, 12.0, 4.0),
+            (.nominal, true, 12.0, 1.5),
+        ]
+        for (heat, saver, last, expected) in rows {
+            let got = InferenceCadence.secondsBetweenLivePasses(heat: heat, lowPowerMode: saver, lastPassSeconds: last)
+            #expect(got == expected, "heat \(heat) saver \(saver) last pass \(String(describing: last)): expected \(expected), got \(got)")
+        }
+    }
+
+    @Test("a slow pass never makes the next live pass wait more than the rest cap, so the captions keep coming")
+    func restCap() {
+        #expect(InferenceCadence.maxRestSeconds == 1.5)
+    }
+
     @Test("a pass that took longer than the interval doubles it, so an actual rest follows a slow pass")
     func slowPass() {
         // The interval is measured from one pass's start to the next's
         // (see InferenceCadence's own comment): since audio keeps arriving
         // for the whole lastPassSeconds a pass takes, only double that
         // leaves any rest after the pass actually finishes.
-        #expect(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 1.7) == 3.4)
+        #expect(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 0.9) == 1.5)
+        #expect(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 0.7) == 1.4)
     }
 
     @Test("a pass of half a second, shorter than a second but over half the base, still gets as long again to rest")

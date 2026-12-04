@@ -56,4 +56,30 @@ class InferenceCadenceTest {
         assertEquals(InferenceCadence.BASE_SECONDS, InferenceCadence.secondsBetweenLivePasses(DeviceHeat.Nominal, lowPowerMode = false, lastPassSeconds = Double.POSITIVE_INFINITY))
         assertEquals(InferenceCadence.BASE_SECONDS, InferenceCadence.secondsBetweenLivePasses(DeviceHeat.Nominal, lowPowerMode = false, lastPassSeconds = -3.0))
     }
+
+    @Test
+    fun `the same heat table as the iPhone`() {
+        val rows = listOf(
+            Row(DeviceHeat.Nominal, false, null, 0.6),
+            Row(DeviceHeat.Fair, false, null, 0.6),
+            Row(DeviceHeat.Serious, false, null, 1.5),
+            Row(DeviceHeat.Critical, false, null, 4.0),
+            Row(DeviceHeat.Nominal, true, null, 1.2),
+            Row(DeviceHeat.Fair, true, null, 1.2),
+            Row(DeviceHeat.Serious, true, null, 1.5),
+            Row(DeviceHeat.Critical, true, null, 4.0),
+            Row(DeviceHeat.Nominal, false, 0.5, 1.0),
+            Row(DeviceHeat.Nominal, false, 1.7, 1.5),
+            Row(DeviceHeat.Nominal, false, 12.0, 1.5),
+            Row(DeviceHeat.Serious, false, 12.0, 1.5),
+            Row(DeviceHeat.Critical, false, 12.0, 4.0),
+            Row(DeviceHeat.Nominal, true, 12.0, 1.5),
+        )
+        for (row in rows) {
+            val got = InferenceCadence.secondsBetweenLivePasses(row.heat, row.saver, row.last)
+            assertEquals(row.expected, got, "heat ${row.heat} saver ${row.saver} last pass ${row.last}")
+        }
+    }
+
+    private data class Row(val heat: DeviceHeat, val saver: Boolean, val last: Double?, val expected: Double)
 }

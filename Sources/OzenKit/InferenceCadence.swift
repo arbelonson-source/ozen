@@ -22,6 +22,7 @@ public enum DeviceHeat: Int, Sendable, Comparable, CaseIterable {
 /// live preview slows down.
 public enum InferenceCadence {
     public static let baseSeconds = 0.6
+    public static let maxRestSeconds = 1.5
 
     public static func secondsBetweenLivePasses(
         heat: DeviceHeat,
@@ -44,9 +45,11 @@ public enum InferenceCadence {
         // keeps arriving in real time while a pass runs — so by the time a
         // lastPassSeconds-long pass finishes, that much new audio has
         // already piled up. Only doubling it leaves an actual rest after
-        // the pass ends instead of firing the next one back to back.
+        // the pass ends instead of firing the next one back to back. The
+        // rest is capped so a person never waits long for the live text
+        // when a pass was slow once; a hot phone still slows by its heat.
         if let lastPassSeconds, lastPassSeconds.isFinite, lastPassSeconds > 0 {
-            interval = max(interval, lastPassSeconds * 2)
+            interval = max(interval, min(lastPassSeconds * 2, maxRestSeconds))
         }
         return interval
     }
