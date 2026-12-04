@@ -65,6 +65,31 @@ struct TranscribeRecordingModelTests {
         #expect(!english.toDownload.isHebrewOnly)
     }
 
+    @Test("a phone with 3 GB of memory is offered a model it can run, in every language")
+    func readyOnASmallPhone() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        let screen = model(host: host)
+        await screen.load()
+        for language in [UILanguage.hebrew, .english] {
+            screen.setLanguage(language)
+            let page = try #require(ready(screen))
+            #expect(DeviceModelAdvisor.fitsMemory(page.toDownload, memoryBytes: 3_200_000_000), "\(language)")
+        }
+    }
+
+    @Test("a downloaded model too big for the phone is not started: the page offers the download that fits")
+    func downloadedModelTooBig() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        host.installed = [WhisperModelCatalog.recommendedVariant(for: .hebrew)]
+        let screen = model(host: host)
+        await screen.load()
+        let page = try #require(ready(screen))
+        #expect(page.model == nil)
+        #expect(DeviceModelAdvisor.fitsMemory(page.toDownload, memoryBytes: 3_200_000_000))
+    }
+
     @Test("a file that cannot be opened, or has no sound, ends on a page that says so")
     func unreadable() async {
         for (problem, shown) in [(RecordingReadProblem.unreadable, FileTranscriptionProblem.couldNotRead), (.noAudio, .noAudio)] {
