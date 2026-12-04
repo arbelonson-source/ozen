@@ -139,4 +139,35 @@ class FileTranscriptRecordTest {
             java.util.TimeZone.setDefault(phone)
         }
     }
+
+    @Test
+    fun aNameGivenWhileTheRecordingIsBeingTurnedIntoTextSurvivesLaterSaves() {
+        val store = TranscriptHistoryStore(java.nio.file.Files.createTempDirectory("ozen-rename-progress").toFile())
+        val id = UUID.randomUUID()
+        fun record(shown: List<TranscribedLine>, cutShort: Boolean) =
+            FileTranscriptRecord.make("Lecture 4.mp3", shown, finishedAt = 5_060.0, recordingSeconds = 60.0, modelVariant = "small", id = id, cutShort = cutShort)
+        assertTrue(store.save(record(lines.take(1), cutShort = true)))
+        store.rename(id, "Dentist visit")
+        assertTrue(store.save(record(lines, cutShort = true)))
+        var saved = store.load(id)!!
+        assertEquals("Dentist visit", saved.title)
+        assertFalse(saved.titleIsAutomatic)
+        assertEquals(2, saved.segments.size)
+        assertTrue(store.save(record(lines, cutShort = false)))
+        saved = store.load(id)!!
+        assertEquals("Dentist visit", saved.title)
+        assertFalse(saved.titleIsAutomatic)
+        assertEquals("Dentist visit", store.listSummaries().first { it.id == id }.title)
+    }
+
+    @Test
+    fun aFileNameTitleStillFollowsTheFileWhileNobodyHasRenamedIt() {
+        val store = TranscriptHistoryStore(java.nio.file.Files.createTempDirectory("ozen-rename-automatic").toFile())
+        val id = UUID.randomUUID()
+        assertTrue(store.save(FileTranscriptRecord.make("Old.mp3", lines, 5_060.0, 60.0, null, id = id)))
+        assertTrue(store.save(FileTranscriptRecord.make("New.mp3", lines, 5_060.0, 60.0, null, id = id)))
+        val saved = store.load(id)!!
+        assertEquals("New", saved.title)
+        assertTrue(saved.titleIsAutomatic)
+    }
 }

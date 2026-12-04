@@ -93,6 +93,42 @@ struct FileTranscriptRecordTests {
         #expect(summary.durationSeconds == 60)
     }
 
+    @Test("a name the person gave while the recording is still being turned into text survives the next progress save and the final one")
+    func renameSurvivesLaterSaves() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let id = UUID()
+        func record(_ shown: [TranscribedLine], cutShort: Bool) -> TranscriptSessionRecord {
+            FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: shown, finishedAt: 5_060, recordingSeconds: 60, modelVariant: "small", id: id, cutShort: cutShort)
+        }
+        #expect(try store.save(record([lines[0]], cutShort: true)))
+        try store.rename(id: id, title: "Dentist visit")
+        #expect(try store.save(record(lines, cutShort: true)))
+        var saved = try #require(store.load(id: id))
+        #expect(saved.title == "Dentist visit")
+        #expect(!saved.titleIsAutomatic)
+        #expect(saved.segments.count == 2)
+        #expect(try store.save(record(lines, cutShort: false)))
+        saved = try #require(store.load(id: id))
+        #expect(saved.title == "Dentist visit")
+        #expect(!saved.titleIsAutomatic)
+        #expect(try #require(store.listSummaries().first { $0.id == id }).title == "Dentist visit")
+    }
+
+    @Test("a file-name title still follows the file while nobody has renamed it")
+    func automaticTitleStaysAutomatic() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let id = UUID()
+        #expect(try store.save(FileTranscriptRecord.make(fileName: "Old.mp3", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil, id: id)))
+        #expect(try store.save(FileTranscriptRecord.make(fileName: "New.mp3", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil, id: id)))
+        let saved = try #require(store.load(id: id))
+        #expect(saved.title == "New")
+        #expect(saved.titleIsAutomatic)
+    }
+
     @Test("a recording with nothing in it is not saved at all")
     func nothingToSave() throws {
         let directory = try folder()

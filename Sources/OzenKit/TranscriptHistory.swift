@@ -738,10 +738,15 @@ public struct TranscriptHistoryStore: Sendable {
         return try keepingSavedDetails(of: record, at: fileURL(for: record.id))
     }
 
+    private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool) -> Bool {
+        if record.title == nil { return true }
+        return record.titleIsAutomatic && savedTitle != nil && !savedIsAutomatic
+    }
+
     private func keepingSavedDetails(of record: TranscriptSessionRecord, at url: URL) throws -> TranscriptSessionRecord {
         var record = record
         if let remembered = memory.remembered(url) {
-            if record.title == nil {
+            if Self.takesSavedTitle(record, savedTitle: remembered.title, savedIsAutomatic: remembered.titleIsAutomatic) {
                 record.title = remembered.title
                 record.titleIsAutomatic = remembered.titleIsAutomatic
             }
@@ -752,16 +757,20 @@ public struct TranscriptHistoryStore: Sendable {
             record.utcOffsetSeconds = remembered.utcOffsetSeconds
             record.timeZoneIdentifier = remembered.timeZoneIdentifier
         } else if let data = try readConversation(at: url) {
-            if record.title == nil {
+            if record.title == nil || record.titleIsAutomatic {
                 // A save that skipped the caches leaves the summary older than
                 // the conversation, so the next save can't trust it: the name
                 // is then read from the conversation file itself.
                 if let summary = cachedSummary(forRecordFile: url) {
-                    record.title = summary.title
-                    record.titleIsAutomatic = summary.titleIsAutomatic
+                    if Self.takesSavedTitle(record, savedTitle: summary.title, savedIsAutomatic: summary.titleIsAutomatic) {
+                        record.title = summary.title
+                        record.titleIsAutomatic = summary.titleIsAutomatic
+                    }
                 } else if let saved = try? JSONDecoder().decode(SavedTitle.self, from: data) {
-                    record.title = saved.title
-                    record.titleIsAutomatic = saved.titleIsAutomatic ?? false
+                    if Self.takesSavedTitle(record, savedTitle: saved.title, savedIsAutomatic: saved.titleIsAutomatic ?? false) {
+                        record.title = saved.title
+                        record.titleIsAutomatic = saved.titleIsAutomatic ?? false
+                    }
                 }
             }
             // What wrote a conversation is what its first save said, within
