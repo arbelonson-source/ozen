@@ -135,4 +135,23 @@ struct BackupModelTests {
         #expect(BackupModel.sizeToOffer(status: .offline, modelMegabytes: 300) == nil)
         #expect(BackupModel.sizeToOffer(status: .notEnoughRoom(megabytes: 90), modelMegabytes: 300) == nil)
     }
+
+    @Test("the model the backup downloads is the model the captions fall back to")
+    func downloadedIsSelected() {
+        for memory: Int64? in [nil, 3_200_000_000, 6_000_000_000] {
+            for option in WhisperModelCatalog.options {
+                let selected = BackupModel.selectionForBackup(selected: option.variant, language: .english, memoryBytes: memory)
+                let offered = BackupModel.variantToOffer(wanted: option.variant, language: .english, memoryBytes: memory)?.variant
+                #expect(selected == offered, "\(option.variant) \(String(describing: memory))")
+                if let selected, let chosen = WhisperModelCatalog.option(for: selected) {
+                    #expect(DeviceModelAdvisor.fitsMemory(chosen, memoryBytes: memory))
+                    let again = BackupModel.variantToOffer(wanted: selected, language: .english, memoryBytes: memory)?.variant
+                    #expect(again == selected)
+                }
+                if DeviceModelAdvisor.fitsMemory(option, memoryBytes: memory) {
+                    #expect(selected == option.variant)
+                }
+            }
+        }
+    }
 }

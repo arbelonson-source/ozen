@@ -54,6 +54,10 @@ public enum BackupModel {
         return DeviceModelAdvisor.fitsMemory(fallback, memoryBytes: memoryBytes) ? fallback : nil
     }
 
+    public static func selectionForBackup(selected: String, language: UILanguage, memoryBytes: Int64?) -> String? {
+        variantToOffer(wanted: selected, language: language, memoryBytes: memoryBytes)?.variant
+    }
+
     public static func shouldOfferAfterPairing(
         status: BackupModelStatus,
         wantedVariant: String,
