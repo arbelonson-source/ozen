@@ -46,6 +46,8 @@ class SpeakerNamingTest {
         assertEquals("Noa", SpeakerNaming.renamedEverywhere(oldName = "Noa", name = "Noam", savedNames = setOf("Noa"), isRespelling = true))
         assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Noa", name = "Noam", savedNames = setOf("Noa"), isRespelling = false))
         assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Noa", name = "Noa", savedNames = setOf("Noa"), isRespelling = true))
+        assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Yossi ", name = "Yossi", savedNames = setOf("Yossi "), isRespelling = true))
+        assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Yossi", name = "YOSSI", savedNames = setOf("Yossi"), isRespelling = true))
         assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Noa", name = "Noam", savedNames = setOf("Noa", "Noam"), isRespelling = true))
         assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = "Noa", name = "Noam", savedNames = emptySet(), isRespelling = true))
         assertEquals(null, SpeakerNaming.renamedEverywhere(oldName = null, name = "Noam", savedNames = setOf("Noa"), isRespelling = true))

@@ -50,4 +50,20 @@ struct TranslationTableTests {
         }
         #expect(first < whole / 2, "the first French lookup took \(first), decoding every language \(whole)")
     }
+
+    @Test("Hindi and Amharic lines keep exactly the placeholders of their English line")
+    func placeholdersMatchEnglish() throws {
+        let whole = try Self.whole()
+        let pattern = try NSRegularExpression(pattern: "%[0-9]+|%[ds@]|\\{[^}]*\\}")
+        func placeholders(_ text: String) -> [String] {
+            let range = NSRange(text.startIndex..., in: text)
+            return pattern.matches(in: text, range: range).map { String(text[Range($0.range, in: text)!]) }.sorted()
+        }
+        for language in [UILanguage.hindi, .amharic] {
+            let lines = try #require(whole[language.rawValue])
+            for (english, text) in lines where placeholders(english) != placeholders(text) {
+                Issue.record("\(language): \(english)")
+            }
+        }
+    }
 }

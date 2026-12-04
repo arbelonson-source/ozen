@@ -56,4 +56,19 @@ struct SavedPersonMergeTests {
         #expect(SavedPersonMerge.destination(renaming: nil, to: "Yossi", savedNames: ["Yossi ", "Yossi"]) == "Yossi")
         #expect(SavedPersonMerge.target(renaming: "Dana", to: "Yossi ", savedNames: ["Dana", "Yossi", "Yossi "]) == "Yossi ")
     }
+
+    @Test("a saved person's button counts as chosen when the typed name differs only by case or spaces")
+    func chosenIgnoresCaseAndSpaces() {
+        #expect(SavedPersonMerge.isSamePerson("Yossi ", "Yossi"))
+        #expect(SavedPersonMerge.isSamePerson("Yossi", "  yossi"))
+        #expect(!SavedPersonMerge.isSamePerson("Yossi", "Yossi K"))
+        #expect(!SavedPersonMerge.isSamePerson("", "  "))
+    }
+
+    @Test("a typed name that is only the saved name with other case or spaces asks nothing about renaming everywhere")
+    func noQuestionForSameName() {
+        #expect(!SavedPersonMerge.asksBeforeRenaming(from: "Yossi ", to: "Yossi"))
+        #expect(!SavedPersonMerge.asksBeforeRenaming(from: "Yossi", to: " YOSSI"))
+        #expect(SavedPersonMerge.asksBeforeRenaming(from: "Noa", to: "Noam"))
+    }
 }

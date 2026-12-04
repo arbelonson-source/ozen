@@ -1074,10 +1074,16 @@ class CaptionPipeline(
             fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
             return
         }
-        engine.setVocabulary(primedVocabulary(settings.vocabulary))
+        val sentVocabulary = settingsInUse?.vocabulary ?: settings.vocabulary
+        engine.setVocabulary(primedVocabulary(sentVocabulary))
         if (runID != run) return abandon(earlyFan)
         engine.setPhoneModelCheck { phoneModelCanCover() }
         currentEngine = engine
+        val newestVocabulary = settingsInUse?.vocabulary
+        if (newestVocabulary != null && newestVocabulary != sentVocabulary) {
+            engine.setVocabulary(primedVocabulary(newestVocabulary))
+            if (runID != run) return abandon(earlyFan)
+        }
 
         phase = PipelinePhase.StartingAudio
         val fan: FlowAudioFanOut
@@ -1600,13 +1606,14 @@ class CaptionPipeline(
      * Also re-primes the running engine, since a word added, removed or
      * toggled here changes which alert phrases belong in its hint list.
      */
-    fun setKeywordAlerts(alerts: List<KeywordAlert>) {
+    fun setKeywordAlerts(alerts: List<KeywordAlert>, reprime: Boolean = true) {
         keywordMatcher = KeywordAlertMatcher(alerts, keywordMatcher.captionLanguage)
         settingsInUse?.keywordAlerts = alerts
         // Switching back from a cover starts again from what was covered:
         // without this, a word added meanwhile stopped firing.
         coveredSettings?.keywordAlerts = alerts
         keywordDeduplicator.forgetAll()
+        if (!reprime) return
         val userVocabulary = settingsInUse?.vocabulary ?: emptyList()
         scope.launch {
             val terms = primedVocabulary(userVocabulary)
