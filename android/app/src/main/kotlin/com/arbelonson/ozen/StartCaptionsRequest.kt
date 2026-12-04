@@ -47,7 +47,8 @@ object StartCaptionsRequest {
         if (!shortcutChange.needsPublishing(label)) return
         val app = context.applicationContext
         shortcutWork.execute {
-            runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.onFailure { shortcutChange.failed() }
+            val accepted = runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false)
+            shortcutChange.publishResult(accepted)
         }
     }
 
