@@ -328,6 +328,7 @@ struct LiveCaptionView: View {
         .announcingEachChange(of: viewModel.savingTrouble.spoken, alsoWhenFirstShown: true)
         .announcing(microphoneDropAnnouncement, whenTurningTrue: viewModel.microphoneDrop.title != nil, alsoWhenFirstShown: true)
         .announcing(routedElsewhereAnnouncement, whenTurningTrue: viewModel.routedElsewhere != nil, alsoWhenFirstShown: true)
+        .announcing(installExpiryAnnouncement, whenTurningTrue: installExpiryToWarn != nil, alsoWhenFirstShown: true)
         .announcing(viewModel.listeningCut?.text() ?? "", whenTurningTrue: viewModel.listeningCut != nil, alsoWhenFirstShown: true)
         .onChange(of: viewModel.repeatNotHeard) { _, text in
             if let text { Announcement.post(text) }
@@ -2012,6 +2013,10 @@ struct LiveCaptionView: View {
 
     private var microphoneDropAnnouncement: String {
         (viewModel.microphoneDrop.title ?? "") + ". " + MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)
+    }
+
+    private var installExpiryAnnouncement: String {
+        installExpiryToWarn.map { InstallExpiryBanner.spoken(expiresAt: $0, now: Date(timeIntervalSince1970: awakeClock)) } ?? ""
     }
 
     private var routedElsewhereAnnouncement: String {
