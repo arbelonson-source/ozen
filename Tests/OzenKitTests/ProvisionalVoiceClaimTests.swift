@@ -2,6 +2,24 @@ import Testing
 @testable import OzenKit
 import Foundation
 
+final class ProvisionalVoiceGate: SpeakerEmbedding, @unchecked Sendable {
+    private let gate = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var entered = 0
+    var callsStarted: Int { lock.withLock { entered } }
+
+    func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+        lock.withLock { entered += 1 }
+        gate.wait()
+        guard let last = samples.last else { return nil }
+        if last == 0.3 { return [0.3, 0, 0.95] }
+        if last == 0.25 { return [0, 0, 1] }
+        return last > 0 ? [1, 0, 0] : [0, 1, 0]
+    }
+
+    func release() { gate.signal() }
+}
+
 @Suite("CaptionPipeline voice claimed by a line that opened while it was being read")
 @MainActor
 struct ProvisionalVoiceClaimTests {
@@ -14,8 +32,9 @@ struct ProvisionalVoiceClaimTests {
         let pipeline: CaptionPipeline
         let engine: FakeEngine
         let audio: FakeAudioCapturer
-        let embedder: GatedEmbedder
+        let embedder: ProvisionalVoiceGate
         var windows = 0
+        var chunks = 0
     }
 
     private func token(_ id: UUID, _ text: String, final: Bool = false) -> TranscriptToken {
@@ -25,7 +44,7 @@ struct ProvisionalVoiceClaimTests {
     private func room() async -> Room {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
-        let embedder = GatedEmbedder()
+        let embedder = ProvisionalVoiceGate()
         let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         var room = Room(pipeline: pipeline, engine: engine, audio: audio, embedder: embedder)
@@ -45,20 +64,31 @@ struct ProvisionalVoiceClaimTests {
         engine.emit(token(reply, "hi", final: true))
         #expect(await eventually { pipeline.segments[1].isCommitted })
         room.windows = 2
+        room.chunks = pipeline.stats.audioChunksReceived
         return room
     }
 
     private func window(_ room: inout Room, _ samples: [Float]) async {
         room.audio.push(samples)
         room.windows += 1
+        room.chunks += 1
         #expect(await eventually { room.embedder.callsStarted == room.windows })
         room.embedder.release()
-        try? await Task.sleep(for: .milliseconds(300))
+        room.audio.push([0])
+        room.chunks += 1
+        let expected = room.chunks
+        #expect(await eventually { room.pipeline.stats.audioChunksReceived == expected })
+    }
+
+    private func say(_ room: Room, _ id: UUID, _ text: String) async {
+        room.engine.emit(token(id, text))
+        #expect(await eventually { room.pipeline.segments.dropFirst(2).first?.text == text })
     }
 
     private func openLineWhileReading(_ room: inout Room, interjection: [Float]) async -> UUID {
         room.audio.push(interjection)
         room.windows += 1
+        room.chunks += 1
         #expect(await eventually { room.embedder.callsStarted == room.windows })
         let id = UUID()
         room.engine.emit(token(id, "how are you"))
@@ -75,7 +105,7 @@ struct ProvisionalVoiceClaimTests {
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)
         #expect(room.pipeline.segments[2].speakerClusterID == a)
-        room.engine.emit(token(id, "how are you and you"))
+        await say(room, id, "how are you and you")
         await window(&room, looseVoice)
         await window(&room, voiceB)
 
@@ -89,10 +119,10 @@ struct ProvisionalVoiceClaimTests {
         var room = await room()
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: looseVoice)
-        room.engine.emit(token(id, "how are you and you"))
+        await say(room, id, "how are you and you")
         await window(&room, voiceB)
         #expect(room.pipeline.segments[2].speakerClusterID == b)
-        room.engine.emit(token(id, "how are you and you too then"))
+        await say(room, id, "how are you and you too then")
         await window(&room, voiceC)
         await window(&room, voiceC)
 
@@ -109,7 +139,7 @@ struct ProvisionalVoiceClaimTests {
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)
         await window(&room, voiceA)
-        room.engine.emit(token(id, "how are you and you"))
+        await say(room, id, "how are you and you")
         await window(&room, voiceB)
         await window(&room, voiceB)
 
