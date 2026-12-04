@@ -4040,7 +4040,7 @@ class CaptionPipeline(
                 !wasUsable && ModelDownloadGate.canRetryDownload(conditions, allowCellular)
             }
             EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable ->
-                conditions.isConnected && (previous == conditions || !(previous?.isConnected ?: false))
+                conditions.isConnected && (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
             else -> false
         }
         if (!returned) {
@@ -4050,6 +4050,11 @@ class CaptionPipeline(
         recovery.reset()
         startNetworkRetry()
     }
+
+    private var settingUpWait = false
+
+    private val asksOnItsOwn: Boolean
+        get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
 
     private val allowsCellularDownload: Boolean
         get() = (settingsInUse?.allowCellularModelDownload ?: false) || cellularDownloadApproved
@@ -4579,7 +4584,9 @@ class CaptionPipeline(
         // Once, not per check: a diagnostics report went from the last
         // quick retry straight to "answers again" a minute later, and a
         // computer that never answered left no sign the phone was waiting.
+        settingUpWait = true
         logEvent(PipelineEvent.Kind.Note("waiting for the home computer, asking it every ${formatG(homeServerWaitSeconds)} s"))
+        settingUpWait = false
         homeServerRecheck = scope.launch {
             // The processor stays up from the first wait until captions
             // start or the wait ends, not only through the waits: each
