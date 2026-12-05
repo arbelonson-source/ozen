@@ -149,4 +149,15 @@ struct VoiceEvidenceTests {
         #expect(recorder.inputs[0].count == VoiceEvidence.contextSamples + chunk)
         #expect(recorder.inputs[0][VoiceEvidence.contextSamples - 1] == 0)
     }
+
+    @Test("a short quiet burst in an otherwise silent window is still scored")
+    func shortBurstIsScored() {
+        let recorder = Recorder([0.9])
+        var evidence = VoiceEvidence(score: recorder.score)
+        var window = [Float](repeating: 0, count: chunk)
+        for index in 700..<1388 { window[index] = 0.0012 }
+        evidence.append(window)
+        #expect(recorder.inputs.count == 1)
+        #expect(evidence.hasVoice(inFirst: chunk) == true)
+    }
 }

@@ -159,4 +159,15 @@ class VoiceEvidenceTest {
         assertEquals(VoiceEvidence.CONTEXT_SAMPLES + chunk, recorder.inputs[0].size)
         assertEquals(0f, recorder.inputs[0][VoiceEvidence.CONTEXT_SAMPLES - 1])
     }
+
+    @Test
+    fun `a short quiet burst in an otherwise silent window is still scored`() {
+        val recorder = Recorder(listOf(0.9f))
+        val evidence = evidence(recorder)
+        val window = FloatArray(chunk)
+        for (index in 700 until 1388) window[index] = 0.0012f
+        evidence.append(window)
+        assertEquals(1, recorder.inputs.size)
+        assertEquals(true, evidence.hasVoice(chunk))
+    }
 }
