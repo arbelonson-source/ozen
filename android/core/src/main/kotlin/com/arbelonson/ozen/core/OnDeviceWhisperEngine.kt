@@ -56,6 +56,7 @@ class OnDeviceWhisperEngine(
     private val passDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
+    private val pauseSeconds: Double = 0.7,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
@@ -115,8 +116,6 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    private val pauseSeconds = 0.7
-
     /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
     private val trailingPadSeconds = 0.3
 
