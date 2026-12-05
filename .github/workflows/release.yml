@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - name: Build the release APK, signed with Ozen's key
         # Android installs an update only over an app signed with the same
         # key, so every release is signed with the one key kept in the
