@@ -771,7 +771,7 @@ class TranscriptHistoryStore(
     private fun takesSavedTitle(record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Boolean, cleared: Boolean): Boolean {
         if (cleared) return false
         if (record.title == null) return true
-        return record.titleIsAutomatic && savedTitle != null && !savedIsAutomatic
+        return record.titleIsAutomatic && !(savedTitle != null && savedIsAutomatic)
     }
 
     fun keepingSavedDetails(record: TranscriptSessionRecord): TranscriptSessionRecord = synchronized(lock) {
@@ -799,8 +799,8 @@ class TranscriptHistoryStore(
                         }
                     } else {
                         val saved = lenientHistory { savedTitle(data) }
-                        if (takesSavedTitle(toSave, saved?.first, saved?.second ?: false, cleared)) {
-                            toSave = toSave.copy(title = saved?.first, titleIsAutomatic = saved?.second ?: false)
+                        if (saved != null && takesSavedTitle(toSave, saved.first, saved.second, cleared)) {
+                            toSave = toSave.copy(title = saved.first, titleIsAutomatic = saved.second)
                         }
                     }
                 }

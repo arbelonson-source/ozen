@@ -740,7 +740,7 @@ public struct TranscriptHistoryStore: Sendable {
 
     private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool) -> Bool {
         if record.title == nil { return true }
-        return record.titleIsAutomatic && savedTitle != nil && !savedIsAutomatic
+        return record.titleIsAutomatic && !(savedTitle != nil && savedIsAutomatic)
     }
 
     private func keepingSavedDetails(of record: TranscriptSessionRecord, at url: URL) throws -> TranscriptSessionRecord {

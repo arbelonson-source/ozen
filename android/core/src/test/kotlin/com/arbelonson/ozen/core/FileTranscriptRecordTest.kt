@@ -161,6 +161,24 @@ class FileTranscriptRecordTest {
     }
 
     @Test
+    fun aNameClearedWhileTheRecordingIsBeingTurnedIntoTextStaysCleared() {
+        val store = TranscriptHistoryStore(java.nio.file.Files.createTempDirectory("ozen-clear-progress").toFile())
+        val id = UUID.randomUUID()
+        fun record(shown: List<TranscribedLine>, cutShort: Boolean) =
+            FileTranscriptRecord.make("Lecture 4.mp3", shown, finishedAt = 5_060.0, recordingSeconds = 60.0, modelVariant = "small", id = id, cutShort = cutShort)
+        assertTrue(store.save(record(lines.take(1), cutShort = true)))
+        store.rename(id, "")
+        assertTrue(store.save(record(lines, cutShort = true)))
+        var saved = store.load(id)!!
+        assertNull(saved.title)
+        assertTrue(store.save(record(lines, cutShort = false)))
+        saved = store.load(id)!!
+        assertNull(saved.title)
+        assertFalse(saved.titleIsAutomatic)
+        assertNull(store.listSummaries().first { it.id == id }.title)
+    }
+
+    @Test
     fun aFileNameTitleStillFollowsTheFileWhileNobodyHasRenamedIt() {
         val store = TranscriptHistoryStore(java.nio.file.Files.createTempDirectory("ozen-rename-automatic").toFile())
         val id = UUID.randomUUID()
