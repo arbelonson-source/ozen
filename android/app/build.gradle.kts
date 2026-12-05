@@ -72,6 +72,7 @@ android {
     sourceSets {
         getByName("androidTest") {
             assets.srcDir("../../Tests/OzenPlatformTests/Fixtures")
+            assets.srcDir("../../scripts/model-release/clips")
         }
     }
 
