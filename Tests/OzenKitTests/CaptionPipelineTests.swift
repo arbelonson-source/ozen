@@ -4969,7 +4969,7 @@ struct CaptionPipelineDownloadNetworkTests {
         network.change(to: .wifi)
         #expect(await eventually { engine.prepareCount >= 2 })
         let afterFirstReturn = engine.prepareCount
-        try? await Task.sleep(for: .milliseconds(200))
+        #expect(await eventually { pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed })
 
         network.change(to: .offline)
         network.change(to: .wifi)
