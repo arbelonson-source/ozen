@@ -63,4 +63,20 @@ struct CaptionSpeechLanguageTests {
         #expect(CaptionSpeechLanguage.bcp47(forLine: "привет мир", languageCode: "uk") == "uk")
         #expect(CaptionSpeechLanguage.bcp47(forLine: "привет мир", languageCode: "en") == "ru")
     }
+
+    @Test("Japanese with kana is not Chinese")
+    func japaneseWithKanaIsNotChinese() {
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "今日は晴れです", languageCode: "en") == "ja")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "今日は晴れです", languageCode: "zh") == "ja")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "今日は晴れです", languageCode: "ja") == "ja")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "你好世界", languageCode: "en") == "zh-Hans")
+    }
+
+    @Test("Korean with Hanja stays Korean")
+    func koreanWithHanjaStaysKorean() {
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "韓國 한국", languageCode: "ko") == "ko")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "韓國 한국", languageCode: "en") == "ko")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "韓國", languageCode: "ko") == "ko")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "韓國", languageCode: "en") == "zh-Hans")
+    }
 }

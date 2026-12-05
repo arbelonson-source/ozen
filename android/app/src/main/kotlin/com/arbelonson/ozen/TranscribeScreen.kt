@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -422,7 +423,7 @@ private fun LinesList(
         items(lines) { line ->
             // One stop for a screen reader, the time with its words, as on the iPhone.
             val spoken = TranscriptFormats.spokenLine(line)
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { CaptionSpeechText.speak(this, spoken, line.text, languageCode) }.testTag(TRANSCRIBE_LINE), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().testTag(TRANSCRIBE_LINE).clearAndSetSemantics { CaptionSpeechText.speak(this, spoken, line.text, languageCode) }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(TranscriptFormats.clock(line.startSeconds), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
                 Text(
                     captionText(CaptionLayout.directed(line.text, languageCode), emphasizeNumbers = true, numberColor = null, languageCode = languageCode),

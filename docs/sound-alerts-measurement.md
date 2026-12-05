@@ -65,7 +65,7 @@ The 11 alarms heard alone: `124734`, `182401`, `369847`, `509251`, `530094`, `60
 
 `345497` (smoke_alarm.wav) is a real three-beep alarm at 3.09 kHz, but it runs fast: beeps 0.43 s, gaps 0.42 s, so the beeps start 0.848 s apart (the detector asks for 0.85 to 1.15 s) and a round starts every 3.39 s (the detector asks for 3.5 to 4.6 s). Every beep, gap and pause passes the other checks. `325367` (fire house alarm) is the same kind: 0.82 s apart, rounds 3.28 s apart. Their timing is the standard's scaled by 0.82 to 0.85, as if the recording ran fast or the alarm's clock does.
 
-Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 s makes both heard (24 and 25 of 29 tests, each phone), takes the three-beep clips alone from 11 to 13 of 15, equal-loudness mixes from 66% to 79%, and keeps 0 false alerts on all 295 non-alarm clips (590 tests) on both phones. The change is proposed in its own pull request (Android), with the iPhone port to follow once #900 lands.
+Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 s makes both heard (24 and 25 of 29 tests, each phone), takes the three-beep clips alone from 11 to 13 of 15, equal-loudness mixes from 66% to 79%, and keeps 0 false alerts on all 295 non-alarm clips (590 tests) on both phones. Both detectors, Android and iPhone, now use the widened timing. The figures above are the measurements before the widening (the baseline) except where this paragraph gives the widened ones.
 
 ## Limits
 

@@ -108,4 +108,11 @@ class FoldSplitTest {
             assertTrue(captionsEnd <= split.captions.maxY + 1e-9, "hinge $hinge: captions end at $captionsEnd, hinge starts at ${split.captions.maxY}")
         }
     }
+
+    @Test
+    fun `a hinge near the bottom leaves too little room for a button once the insets are taken off`() {
+        val split = requireNotNull(FoldSplit.make(800.0, 700.0, division(y = 594.0, width = 800.0, height = 10.0)))
+        assertEquals(false, split.controlsFit(64.0))
+        assertTrue(split.controlsFit(48.0))
+    }
 }

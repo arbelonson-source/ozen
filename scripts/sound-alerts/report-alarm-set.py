@@ -15,7 +15,7 @@ def percent(hit, total):
 def main(index_path, results):
     with open(index_path) as handle:
         index = list(csv.DictReader(handle, delimiter="\t"))
-    phones = {name: table(path) for name, path in (item.split("=") for item in results)}
+    phones = {name: table(path) for name, path in (item.split("=", 1) for item in results)}
     lines = []
     cells = [
         ("alarm alone", lambda r: r["kind"] == "alarm-alone"),

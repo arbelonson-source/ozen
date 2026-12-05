@@ -69,6 +69,7 @@ internal fun foldPlacement(split: FoldSplit?, edge: Dp, page: Dp): FoldPlacement
     val bottom = with(density) { safe.getBottom(density).toDp() } + edge
     val captions = split.captionsInsets
     val controls = split.controlsInsets
+    if (!split.controlsFit(bottom.value.toDouble())) return null
     val stacked = split.controls.y > 0
     val height = split.controls.maxY
     return FoldPlacement(

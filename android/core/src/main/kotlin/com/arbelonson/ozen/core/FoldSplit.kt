@@ -21,12 +21,15 @@ data class FoldSplit(val captions: FoldRect, val controls: FoldRect) {
             return FoldInsets(controls.x, 0.0, width - controls.maxX, 0.0)
         }
 
+    fun controlsFit(bottomInset: Double): Boolean = controls.y <= 0 || controls.maxY - controls.y - bottomInset >= MINIMUM_TOUCH_TARGET
+
     fun captionsBottomClearance(edge: Double): Double = maxOf(0.0, controls.y - captions.maxY - edge)
 
     companion object {
         const val MINIMUM_CAPTIONS_EXTENT = 200.0
         const val MINIMUM_CONTROLS_HEIGHT = 96.0
         const val MINIMUM_CONTROLS_WIDTH = 320.0
+        const val MINIMUM_TOUCH_TARGET = 48.0
 
         fun make(width: Double, height: Double, division: FoldRect?): FoldSplit? {
             if (division == null || width <= 0 || height <= 0 || division.width <= 0 || division.height <= 0) return null

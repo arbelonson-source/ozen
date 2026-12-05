@@ -106,4 +106,20 @@ class CaptionSpeechLanguageTest {
         assertEquals("uk", CaptionSpeechLanguage.bcp47("привет мир", "uk"))
         assertEquals("ru", CaptionSpeechLanguage.bcp47("привет мир", "en"))
     }
+
+    @Test
+    fun japaneseWithKanaIsNotChinese() {
+        assertEquals("ja", CaptionSpeechLanguage.bcp47("今日は晴れです", "en"))
+        assertEquals("ja", CaptionSpeechLanguage.bcp47("今日は晴れです", "zh"))
+        assertEquals("ja", CaptionSpeechLanguage.bcp47("今日は晴れです", "ja"))
+        assertEquals("zh-Hans", CaptionSpeechLanguage.bcp47("你好世界", "en"))
+    }
+
+    @Test
+    fun koreanWithHanjaStaysKorean() {
+        assertEquals("ko", CaptionSpeechLanguage.bcp47("韓國 한국", "ko"))
+        assertEquals("ko", CaptionSpeechLanguage.bcp47("韓國 한국", "en"))
+        assertEquals("ko", CaptionSpeechLanguage.bcp47("韓國", "ko"))
+        assertEquals("zh-Hans", CaptionSpeechLanguage.bcp47("韓國", "en"))
+    }
 }

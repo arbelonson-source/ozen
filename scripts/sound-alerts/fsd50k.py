@@ -62,6 +62,9 @@ class SplitArchive:
 
     def read(self, part, offset, count):
         out = b""
+        while offset >= self.sizes[part]:
+            offset -= self.sizes[part]
+            part += 1
         while count > 0:
             room = min(count, self.sizes[part] - offset)
             out += get(RECORD + self.names[part] + "/content", offset, offset + room - 1)
