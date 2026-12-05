@@ -3971,6 +3971,32 @@ struct CaptionPipelineAlertHookTests {
         #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz) == nil)
     }
 
+    @Test("a keyword, a speech-resumed hum or a sample buzz does not start while a critical pattern plays; a higher rank still does")
+    func startBuzzSkipsWhileHigherRankPlays() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        let critical = AlertVibration.pattern(for: .critical)
+        #expect(pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(1)
+        #expect(!pipeline.startBuzz(.keyword))
+        #expect(!pipeline.startBuzz(.speechResumed))
+        #expect(!pipeline.startBuzz(.pattern(for: .high), importance: .high))
+        #expect(!pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(critical.totalSeconds)
+        #expect(pipeline.startBuzz(.keyword))
+    }
+
+    @Test("a critical alert replaces a running keyword buzz")
+    func startBuzzCriticalReplacesKeyword() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        #expect(pipeline.startBuzz(.keyword))
+        clock.advance(0.1)
+        #expect(pipeline.startBuzz(.pattern(for: .critical), importance: .critical))
+        clock.advance(0.1)
+        #expect(!pipeline.startBuzz(.keyword))
+    }
+
     @Test("a second sound just after a buzz ended is buzzed for; one queued in the future is not cued")
     func ownCueBuzzTailAndClockStep() async {
         let detector = FakeSoundDetector()

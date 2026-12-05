@@ -1527,7 +1527,7 @@ struct LiveCaptionView: View {
     }
 
     private func cueSoundAlert(_ alert: SoundAlert, queued: Bool = false, buzz: Bool = true) {
-        if buzz, viewModel.pipeline.mayBuzz(alert.event.importance) {
+        if buzz {
             vibrate(.pattern(for: alert.event.importance), importance: alert.event.importance)
         }
         let critical = alert.event.importance == .critical
@@ -2033,7 +2033,7 @@ struct LiveCaptionView: View {
     /// Vibrates for an alert while the sound classifier looks away, so the
     /// buzz on the table isn't taken for a phone ringing.
     private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
-        viewModel.pipeline.ignoreSounds(whileVibrating: vibration, importance: importance)
+        guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
         AlertHapticPlayer.shared.play(vibration)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }
