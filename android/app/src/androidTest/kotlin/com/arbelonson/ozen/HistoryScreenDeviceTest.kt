@@ -1599,7 +1599,7 @@ class HistoryScreenDeviceTest {
     }
 
     private fun inkMiddle(line: String): Float {
-        val pixels = compose.onNodeWithContentDescription(line, substring = true).captureToImage().toPixelMap()
+        val pixels = lineNode(line).captureToImage().toPixelMap()
         val background = pixels[0, 0]
         val inked = (0 until pixels.width).filter { x ->
             (0 until pixels.height).any { y ->
@@ -2417,8 +2417,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Copy test opening line")
         compose.onNodeWithText("Copy test opening line", substring = true).performClick()
-        compose.waitUntil(5_000) { shownLine("050 123 4567") }
-        compose.onNodeWithContentDescription("050 123 4567", substring = true).performTouchInput { longClick() }
+        compose.waitUntil(5_000) { shownLine("תתקשרי למרפאה 050 123 4567") }
+        compose.onNode(spokenLine("תתקשרי למרפאה 050 123 4567")).performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
 
@@ -2485,9 +2485,15 @@ class HistoryScreenDeviceTest {
 
     private fun offsetHere(at: Double) = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds
 
+    private fun spokenLine(text: String) =
+        hasContentDescription(text, substring = true) or hasText(text, substring = true)
+
+    private fun lineNode(text: String) =
+        if (compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().size > 1) compose.onNode(spokenLine(text) and hasClickAction().not())
+        else compose.onNode(spokenLine(text))
+
     private fun shownLine(text: String) =
-        compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onNodeWithContentDescription(text, substring = true).isDisplayed()
+        compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().isNotEmpty() && lineNode(text).isDisplayed()
 
     private fun waitFor(text: String) = compose.waitUntil(5_000) {
         compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
