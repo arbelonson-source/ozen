@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -31,6 +32,7 @@ import java.util.Locale
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +84,7 @@ class AccessibilityChecksDeviceTest {
     }
 
     private fun check(screen: String, dimmedBecauseDisabled: Set<String> = emptySet()) {
+        assumeTrue("Compose controls reach the accessibility checks only on API 34 and newer", Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         compose.waitForIdle()
         val validator = AccessibilityValidator().setRunChecksFromRootView(true)
         var results = emptyList<AccessibilityViewCheckResult>()

@@ -63,6 +63,7 @@ struct LiveCaptionView: View {
     @State private var battery = BatteryMonitor()
     private let installExpiry = InstallExpiryStatus.shared
     @State private var installExpiryDismissed = false
+    @State private var installExpiryAnnouncementWaiting = false
     /// What was typed on the big-letters pad opened by a Shortcut.
     @State private var bigText = ""
     @State private var showingBigText = false
@@ -328,7 +329,14 @@ struct LiveCaptionView: View {
         .announcingEachChange(of: viewModel.savingTrouble.spoken, alsoWhenFirstShown: true)
         .announcing(microphoneDropAnnouncement, whenTurningTrue: viewModel.microphoneDrop.title != nil, alsoWhenFirstShown: true)
         .announcing(routedElsewhereAnnouncement, whenTurningTrue: viewModel.routedElsewhere != nil, alsoWhenFirstShown: true)
-        .announcing(installExpiryAnnouncement, whenTurningTrue: installExpiryToWarn != nil, alsoWhenFirstShown: true)
+        .onChange(of: installExpiryToWarn != nil, initial: true) { _, due in
+            guard due else { return }
+            if scenePhase == .active {
+                Announcement.post(installExpiryAnnouncement)
+            } else {
+                installExpiryAnnouncementWaiting = true
+            }
+        }
         .announcing(viewModel.listeningCut?.text() ?? "", whenTurningTrue: viewModel.listeningCut != nil, alsoWhenFirstShown: true)
         .onChange(of: viewModel.repeatNotHeard) { _, text in
             if let text { Announcement.post(text) }
@@ -647,6 +655,10 @@ struct LiveCaptionView: View {
                 // expiry warning comes back each time the app is opened.
                 awakeClock = Date().timeIntervalSince1970
                 installExpiryDismissed = false
+                if installExpiryAnnouncementWaiting {
+                    installExpiryAnnouncementWaiting = false
+                    if installExpiryToWarn != nil { Announcement.post(installExpiryAnnouncement) }
+                }
                 // Before the retry below changes the phase: a stop seen
                 // on the way back is said as it was. Steps reached while
                 // away count as away, even when the screen hears of them

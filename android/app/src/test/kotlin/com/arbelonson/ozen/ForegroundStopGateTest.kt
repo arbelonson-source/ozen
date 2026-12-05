@@ -65,4 +65,17 @@ class ForegroundStopGateTest {
         gate.rejected(before)
         assertFalse(gate.reachedForeground())
     }
+
+    @Test
+    fun aStartAndroidAnswersWithNoServiceLeavesTheGateOpen() {
+        assertFalse(TranscribeKeepAliveService.begin(gate) { null })
+        assertTrue(gate.stopNow())
+    }
+
+    @Test
+    fun aStartAndroidAcceptsHoldsAStopUntilTheServiceIsInTheForeground() {
+        assertTrue(TranscribeKeepAliveService.begin(gate) { Any() })
+        assertFalse(gate.stopNow())
+        assertTrue(gate.reachedForeground())
+    }
 }

@@ -12,6 +12,7 @@ private actor ConfirmingSocket: HomeServerSocket {
     private var queue: [String] = []
     private var waiters: [CheckedContinuation<String, Error>] = []
     private(set) var sentChunks = 0
+    private(set) var resumedAudio = 0
     private(set) var isClosed = false
 
     init(onConfig: [String] = [], confirms: Int, endsAudio: Bool = true, holdsAudio: Bool = false) {
@@ -50,7 +51,10 @@ private actor ConfirmingSocket: HomeServerSocket {
 
     func send(data: Data) async throws {
         if isClosed { throw StreamGone() }
-        if holdsAudio { await withCheckedContinuation { heldSends.append($0) } }
+        if holdsAudio {
+            await withCheckedContinuation { heldSends.append($0) }
+            resumedAudio += 1
+        }
         sentChunks += 1
         if sentChunks <= confirms { deliver(#"{"message":"AudioAdded","seq_no":\#(sentChunks)}"#) }
     }
@@ -367,6 +371,13 @@ struct CloudStreamStallTests {
         }
     }
 
+    @Test("a piece admitted after waiting is aged from where it was captured, not from where the wait ended")
+    func pieceKeepsItsOwnCapturePosition() {
+        let stall = RunStall(startedAt: 0)
+        #expect(stall.verdict(piece: true, pieceCaptured: 1_000, captured: 1_500, stallSamples: 4_000, replaySamples: 100_000, quietSeconds: 60, now: 0) == .send)
+        #expect(stall.verdict(piece: false, pieceCaptured: 0, captured: 5_000, stallSamples: 4_000, replaySamples: 100_000, quietSeconds: 60, now: 0) == .wait)
+    }
+
     @Test("a sender left over from a stopped connection doesn't count its audio into the next one, which stays open", .timeLimit(.minutes(1)))
     func staleSender() async {
         let clock = StallHandClock()
@@ -387,11 +398,12 @@ struct CloudStreamStallTests {
         let listening = Task { await listen(engine, audio, done: done) }
         feed(microphone, seconds: 0.3, { faint() })
         _ = await waitUntil(within: 25) { await second.sentChunks >= 3 }
+        let held = await first.heldAudio
         await first.releaseAudio()
-        try? await Task.sleep(for: .milliseconds(100))
-        for _ in 0..<5 {
+        _ = await waitUntil(within: 25) { await first.resumedAudio >= held }
+        for index in 0..<5 {
             microphone.yield(faint())
-            try? await Task.sleep(for: .milliseconds(20))
+            _ = await waitUntil(within: 25) { await second.sentChunks >= 4 + index }
         }
         microphone.finish()
         firstMicrophone.finish()

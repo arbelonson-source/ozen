@@ -344,6 +344,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         while true {
             let verdict = stall.verdict(
                 piece: piece != nil,
+                pieceCaptured: capturedBefore,
                 captured: capturedBefore + waited,
                 stallSamples: Int(stallSeconds * rate),
                 replaySamples: Int((CaptionPipeline.replayMaxSeconds - Self.handoverSeconds) * rate),
@@ -454,7 +455,7 @@ public struct StallClock: Sendable {
     )
 }
 
-private final class RunStall: @unchecked Sendable {
+final class RunStall: @unchecked Sendable {
     enum Verdict { case send, stop, wait }
 
     private let lock = NSLock()
@@ -480,10 +481,10 @@ private final class RunStall: @unchecked Sendable {
         }
     }
 
-    func verdict(piece: Bool, captured: Int, stallSamples: Int, replaySamples: Int, quietSeconds: Double, now: Double) -> Verdict {
+    func verdict(piece: Bool, pieceCaptured: Int, captured: Int, stallSamples: Int, replaySamples: Int, quietSeconds: Double, now: Double) -> Verdict {
         lock.withLock {
             guard let first = unconfirmed.first, captured - first >= stallSamples else {
-                if piece { unconfirmed.append(captured) }
+                if piece { unconfirmed.append(pieceCaptured) }
                 return .send
             }
             if captured - first >= replaySamples || now - lastFrameAt >= quietSeconds {

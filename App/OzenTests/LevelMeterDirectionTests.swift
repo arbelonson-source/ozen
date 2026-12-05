@@ -3,6 +3,7 @@ import SwiftUI
 @testable import Ozen
 
 @Suite("The level meter's peak tick follows the reading direction")
+@MainActor
 struct LevelMeterDirectionTests {
     @Test func tickSitsAtThePeakFromTheLeftEdgeInEnglish() {
         #expect(LevelMeter.peakTickOffset(width: 200, peak: 0.5, rightToLeft: false) == 99)

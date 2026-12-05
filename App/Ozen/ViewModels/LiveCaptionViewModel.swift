@@ -1147,8 +1147,9 @@ public final class LiveCaptionViewModel {
         case .stopCaptions:
             return
         case .speak(let text):
-            reportSpeak(speak(text))
-            await waitUntilSpeechEnds()
+            let spoken = speak(text)
+            reportSpeak(spoken)
+            if spoken { await waitUntilSpeechEnds() }
             await start()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.

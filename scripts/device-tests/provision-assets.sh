@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -u
+set -eu
 MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
 READING_DIR=${OZEN_READING_DIR:-$HOME/ozen-reading}
 SOURCE_DIR=${OZEN_READING_SOURCE_DIR:-$HOME/ozen-reading-source}

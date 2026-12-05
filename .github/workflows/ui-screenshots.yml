@@ -16,7 +16,7 @@ on:
           - App Store iPhone 6.9-inch
           - App Store iPad 13-inch
       test:
-        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingMirrors); empty runs them all
+        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingFooterAndSwipeMirror); empty runs them all
         type: string
         default: ""
 

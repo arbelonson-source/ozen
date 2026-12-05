@@ -29,7 +29,11 @@ struct WhisperFilterKeepsRealSpeechTests {
     private static func referenceSentences() throws -> [String] {
         var root = URL(fileURLWithPath: #filePath)
         while !FileManager.default.fileExists(atPath: root.appendingPathComponent("scripts/model-release/clips/refs.jsonl").path) {
-            root.deleteLastPathComponent()
+            let parent = root.deletingLastPathComponent()
+            if parent.path == root.path {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            root = parent
         }
         let refs = try String(contentsOf: root.appendingPathComponent("scripts/model-release/clips/refs.jsonl"), encoding: .utf8)
             .split(separator: "\n")
