@@ -32,4 +32,11 @@ struct CaptionSpeechLanguageTests {
         #expect(CaptionSpeechLanguage.bcp47(forLine: "hello", languageCode: "am") == "en")
         #expect(CaptionSpeechLanguage.bcp47(forLine: "hello", languageCode: "am-ET") == "en")
     }
+
+    @Test("Simplified Chinese lines carry the Hans script so a Traditional voice does not read them")
+    func simplifiedChineseIsHans() {
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "你好", languageCode: "zh") == "zh-Hans")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "你好 Zoom", languageCode: "zh") == "zh-Hans")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "hello", languageCode: "zh") == "en")
+    }
 }

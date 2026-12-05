@@ -138,6 +138,11 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `a short blip between the two rounds is not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(threeBeepsThen(joined(quiet(0.7), tone(3_100.0, 0.15)), 0.15)))
+    }
+
+    @Test
     fun `an even beeper with every fourth beep drowned by a clatter is not a smoke alarm`() {
         val beeper = repeated(30, tone(2_800.0, 0.5) + quiet(0.5))
         val clatter = Random(9)

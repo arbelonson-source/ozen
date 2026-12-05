@@ -523,8 +523,9 @@ struct LiveCaptionView: View {
         .onChange(of: viewModel.pipeline.ownCueSerial) { _, _ in
             let alerts = viewModel.pipeline.takeOwnCueSoundAlerts()
             guard viewModel.isAppActive else { return }
-            let buzzing = viewModel.pipeline.isBuzzing
-            if let loudest = OwnCueBuzz.pick(from: alerts, buzzing: buzzing) { vibrate(.pattern(for: loudest.event.importance)) }
+            if let loudest = OwnCueBuzz.pick(from: alerts, mayBuzz: viewModel.pipeline.mayBuzz) {
+                vibrate(.pattern(for: loudest.event.importance), importance: loudest.event.importance)
+            }
             for alert in alerts { cueSoundAlert(alert, queued: true, buzz: false) }
         }
         // With VoiceOver the banner and pill stay until closed or replaced:
@@ -1539,7 +1540,9 @@ struct LiveCaptionView: View {
     }
 
     private func cueSoundAlert(_ alert: SoundAlert, queued: Bool = false, buzz: Bool = true) {
-        if buzz { vibrate(.pattern(for: alert.event.importance)) }
+        if buzz {
+            vibrate(.pattern(for: alert.event.importance), importance: alert.event.importance)
+        }
         let critical = alert.event.importance == .critical
         announceAlert(
             critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
@@ -2046,8 +2049,8 @@ struct LiveCaptionView: View {
 
     /// Vibrates for an alert while the sound classifier looks away, so the
     /// buzz on the table isn't taken for a phone ringing.
-    private func vibrate(_ vibration: AlertVibration) {
-        viewModel.pipeline.ignoreSounds(whileVibrating: vibration)
+    private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
+        guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
         AlertHapticPlayer.shared.play(vibration)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }

@@ -24,6 +24,11 @@ public final class CaptionPipeline {
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(from: oldValue)
+            if phase.isListening {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = nil
+            }
             reviewRouting()
             guard oldValue.preparationProgress == nil || phase.preparationProgress == nil else { return }
             onPhaseChange?(phase)
@@ -358,6 +363,8 @@ public final class CaptionPipeline {
     private let keywordReader = KeywordAlertReader()
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private let now: @Sendable () -> TimeInterval
+    private let returnClock: @Sendable () -> TimeInterval
+    private let buzzClock: @Sendable () -> TimeInterval
     private var clusterer: EmbeddingClusterer
     private var stabilizer: CaptionStabilizer
     private var engineCache: [String: any TranscriptionEngine] = [:]
@@ -533,6 +540,8 @@ public final class CaptionPipeline {
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
     private var networkRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
+    @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
     /// The run whose microphone opened before its model finished loading
     /// (a takeover), so a microphone the phone gives up on meanwhile ends
@@ -562,8 +571,12 @@ public final class CaptionPipeline {
         audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
         network: (any NetworkMonitoring)? = nil,
         availableStorageBytes: (@Sendable () -> Int64?)? = nil,
-        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
+        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        buzzClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.returnClock = returnClock
+        self.buzzClock = buzzClock
         self.recovery = recovery
         self.audioWatchdog = audioWatchdog
         self.audio = audio
@@ -1321,6 +1334,26 @@ public final class CaptionPipeline {
         return min(alert.bannerSeconds, max(0, alert.bannerSeconds - (now() - raised)))
     }
 
+    /// Whether an alert of this importance may buzz now: nothing is
+    /// buzzing, or it is more important than the pattern playing, which it
+    /// then replaces. Same rule as Android's `AlertBuzzGuard`, timed on the
+    /// uptime clock so a wall clock set back cannot let a lower alert in.
+    public func mayBuzz(_ importance: SoundEvent.Importance) -> Bool {
+        buzzGuard.mayBuzz(importance, at: buzzClock())
+    }
+
+    private var buzzGuard = AlertBuzzGuard()
+
+    /// The one gate every phone vibration passes: true when the pattern
+    /// may play (and is then recorded as the running one), false when a
+    /// pattern of the same or a higher rank is still playing. The caller
+    /// plays the haptic only on true.
+    public func startBuzz(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) -> Bool {
+        guard mayBuzz(importance) else { return false }
+        ignoreSounds(whileVibrating: vibration, importance: importance)
+        return true
+    }
+
     /// A pattern of the phone's own is still playing (without the tail
     /// the classifier may still report it for).
     public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
@@ -1332,8 +1365,9 @@ public final class CaptionPipeline {
     /// vibration raises an alert of its own, which vibrates again. Only
     /// `SoundEventCatalog.vibrationLookalikes` are ignored; a siren, a smoke
     /// alarm or the doorbell in the same moment still comes through.
-    public func ignoreSounds(whileVibrating vibration: AlertVibration) {
+    public func ignoreSounds(whileVibrating vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         let start = now()
+        buzzGuard.started(importance, vibration: vibration, at: buzzClock())
         if (buzzingFrom..<buzzingUntil).contains(start) {
             buzzingUntil = max(buzzingUntil, start + vibration.totalSeconds)
         } else {
@@ -2875,6 +2909,7 @@ public final class CaptionPipeline {
             downloadSecondsRemaining = nil
             return
         }
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction: fraction, at: time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
@@ -3696,8 +3731,37 @@ public final class CaptionPipeline {
             returned = false
         }
         guard returned else { return }
+        if isDownloadWait(kind), !networkReturnReset.allows(at: returnClock()) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
+    }
+
+    private func isDownloadWait(_ kind: EngineUnavailability.Kind) -> Bool {
+        kind == .waitingForWiFi || kind == .modelDownloadFailed
+    }
+
+    private func deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        deferredNetworkReturn = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let left = networkReturnReset.waitLeft(at: returnClock())
+                if left <= 0 { break }
+                try? await Task.sleep(for: .seconds(left))
+            }
+            guard !Task.isCancelled, let self else { return }
+            deferredNetworkReturn = nil
+            guard networkRetryTask == nil, !systemInterrupted,
+                  let kind = phase.failure?.engineUnavailability?.kind, isDownloadWait(kind),
+                  let network = lastNetwork,
+                  ModelDownloadGate.canRetryDownload(on: network, allowCellular: allowsCellularDownload),
+                  networkReturnReset.allows(at: returnClock())
+            else { return }
+            recovery.reset()
+            startNetworkRetry()
+        }
     }
 
     private var allowsCellularDownload: Bool {
