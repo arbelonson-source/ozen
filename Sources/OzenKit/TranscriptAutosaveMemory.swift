@@ -16,8 +16,20 @@ final class TranscriptFolderEdits: @unchecked Sendable {
         return (epoch, counts[key] ?? 0)
     }
 
+    static let trackedLimit = 512
+
+    var trackedKeys: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts.count
+    }
+
     func bump(_ key: String) {
         lock.lock()
+        if counts.count >= Self.trackedLimit, counts[key] == nil {
+            epoch += 1
+            counts.removeAll()
+        }
         counts[key, default: 0] += 1
         lock.unlock()
     }
@@ -57,6 +69,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     private var lastRefresh: [String: Date] = [:]
     private var readCount = 0
     private var refreshCount = 0
+    private var writtenByteCount = 0
 
     init(edits: TranscriptFolderEdits = TranscriptFolderEdits()) {
         self.edits = edits
@@ -65,6 +78,9 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     var reads: Int { locked { readCount } }
     var refreshes: Int { locked { refreshCount } }
 
+    var writtenBytes: Int { locked { writtenByteCount } }
+
+    func countWritten(_ bytes: Int) { locked { writtenByteCount += bytes } }
     func countRead() { locked { readCount += 1 } }
     func countRefresh() { locked { refreshCount += 1 } }
 
@@ -179,10 +195,32 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 final class TranscriptEncodedLines: @unchecked Sendable {
     private static let emptyLines = Data(#""segments":[]"#.utf8)
 
+    static let keptOutputLimit = 32 * 1024 * 1024
+
     private let lock = NSLock()
+    private let outputLimit: Int
     private var conversation: UUID?
     private var lines: [UUID: (line: SavedSegment, data: Data)] = [:]
     private var count = 0
+    private var output: (id: UUID, data: Data)?
+
+    init(outputLimit: Int = TranscriptEncodedLines.keptOutputLimit) {
+        self.outputLimit = outputLimit
+    }
+
+    var heldOutputBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return output?.data.count ?? 0
+    }
+
+    /// What the last `encode` produced, if it was this conversation.
+    func lastOutput(of id: UUID) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let output, output.id == id else { return nil }
+        return output.data
+    }
 
     /// Lines encoded so far, for tests.
     var encodes: Int {
@@ -199,12 +237,20 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         guard id == nil || conversation == id else { return }
         conversation = nil
         lines = [:]
+        output = nil
     }
 
     func encode(_ record: TranscriptSessionRecord) throws -> Data {
         lock.lock()
         defer { lock.unlock() }
+        let data = try encodeLocked(record)
+        output = data.count <= outputLimit ? (record.id, data) : nil
+        return data
+    }
+
+    private func encodeLocked(_ record: TranscriptSessionRecord) throws -> Data {
         let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         var shellRecord = record
         shellRecord.segments = []
         let shell = try encoder.encode(shellRecord)
