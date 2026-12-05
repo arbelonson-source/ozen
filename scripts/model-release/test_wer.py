@@ -24,6 +24,39 @@ class Normalize(unittest.TestCase):
         self.assertEqual(wer.normalize("2.5GHz"), wer.normalize("2.5Ghz"))
 
 
+class SpokenHebrew(unittest.TestCase):
+    def test_digit_and_latin_tokens_are_dropped_from_both_sides(self):
+        ref = "סטנדרט של 802.11 n פועל בתדרים של 2.5Ghz וגם 5.0Ghz."
+        self.assertEqual(wer.normalize(ref), ["סטנדרט", "של", "פועל", "בתדרים", "של", "וגם"])
+        self.assertEqual(wer.normalize_counting(ref)[1], 4)
+        spoken = "סטנדרט של שמונה מאות ושתיים נקודה אחד אחד אן פועל בתדרים של שתיים נקודה חמש ג'יגהרץ וגם חמש נקודה אפס ג'יגהרץ"
+        self.assertEqual(wer.normalize(spoken), wer.normalize(ref))
+        self.assertEqual(wer.normalize("הוועדה (CEP) חדשה"), ["הוועדה", "חדשה"])
+
+    def test_literal_keeps_them_like_before(self):
+        self.assertEqual(wer.normalize("של 2.5Ghz וגם n", literal=True), ["של", "25ghz", "וגם", "n"])
+        self.assertEqual(wer.normalize_counting("של 2.5Ghz", literal=True)[1], 0)
+
+    def test_spoken_numbers_and_units_are_dropped_but_ordinary_words_stay(self):
+        self.assertEqual(wer.normalize("בתדרים של שתיים נקודה חמש ג'יגהרץ"), ["בתדרים", "של"])
+        self.assertEqual(wer.normalize("על פי ההדלפה"), ["על", "פי", "ההדלפה"])
+
+    def test_geresh_and_quote_variants_are_the_same(self):
+        self.assertEqual(wer.normalize("ג'יגהרץ ג\u05f3יגהרץ ג\u2019יגהרץ", literal=True), ["גיגהרץ"] * 3)
+        self.assertEqual(wer.normalize("צה\u05f4ל \u201cצהל\u201d"), ["צהל", "צהל"])
+
+    def test_whitespace_collapses(self):
+        self.assertEqual(wer.normalize("  שלום \n\t עולם  "), ["שלום", "עולם"])
+
+    def test_digits_written_differently_are_not_an_error(self):
+        ref = REFS[1]["ref"]
+        heard = "סטנדרט של 802.11N פועל בתדרים של 2.4 GHz וגם 5 GHz"
+        def errors(literal):
+            return wer.edit_distance(wer.normalize(ref, literal), wer.normalize(heard, literal))
+        self.assertEqual(errors(False), 0)
+        self.assertGreater(errors(True), 0)
+
+
 class EditDistance(unittest.TestCase):
     def test_counts_each_changed_missing_or_extra_word_once(self):
         self.assertEqual(wer.edit_distance(["a", "b", "c"], ["a", "x", "c"]), 1)
@@ -59,12 +92,12 @@ class ReportText(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def check(self, texts, *limit):
+    def check(self, texts, *args):
         with tempfile.TemporaryDirectory() as temp:
             for ref, text in zip(REFS, texts):
                 (Path(temp) / f"{ref['file']}.json").write_text(json.dumps({"text": text}))
             out = io.StringIO()
-            argv, sys.argv = sys.argv, ["wer.py", temp, *limit]
+            argv, sys.argv = sys.argv, ["wer.py", temp, *args]
             try:
                 with contextlib.redirect_stdout(out):
                     wer.main()
@@ -74,6 +107,14 @@ class Main(unittest.TestCase):
 
     def test_the_reference_itself_scores_zero(self):
         self.assertIn("total: 0.0% of", self.check([r["ref"] for r in REFS]))
+
+    def test_literal_flag_keeps_the_old_word_counts(self):
+        texts = [r["ref"] for r in REFS]
+        words = sum(len(wer.normalize(r["ref"], True)) for r in REFS)
+        self.assertIn(f"total: 0.0% of {words} words", self.check(texts, "--literal"))
+
+    def test_the_excluded_reference_words_are_reported(self):
+        self.assertIn("7 reference words", self.check([r["ref"] for r in REFS]))
 
     def test_nonsense_fails_the_default_limit(self):
         with self.assertRaises(SystemExit) as stopped:
