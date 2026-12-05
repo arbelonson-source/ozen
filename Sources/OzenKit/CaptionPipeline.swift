@@ -1321,6 +1321,15 @@ public final class CaptionPipeline {
         return min(alert.bannerSeconds, max(0, alert.bannerSeconds - (now() - raised)))
     }
 
+    /// Whether an alert of this importance may buzz now: nothing is
+    /// buzzing, or it is more important than the pattern playing, which it
+    /// then replaces. Same rule as Android's `AlertBuzzGuard`.
+    public func mayBuzz(_ importance: SoundEvent.Importance) -> Bool {
+        buzzGuard.mayBuzz(importance, at: now())
+    }
+
+    private var buzzGuard = AlertBuzzGuard()
+
     /// A pattern of the phone's own is still playing (without the tail
     /// the classifier may still report it for).
     public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
@@ -1332,8 +1341,11 @@ public final class CaptionPipeline {
     /// vibration raises an alert of its own, which vibrates again. Only
     /// `SoundEventCatalog.vibrationLookalikes` are ignored; a siren, a smoke
     /// alarm or the doorbell in the same moment still comes through.
-    public func ignoreSounds(whileVibrating vibration: AlertVibration) {
+    public func ignoreSounds(whileVibrating vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         let start = now()
+        if buzzGuard.mayBuzz(importance, at: start) {
+            buzzGuard.started(importance, vibration: vibration, at: start)
+        }
         if (buzzingFrom..<buzzingUntil).contains(start) {
             buzzingUntil = max(buzzingUntil, start + vibration.totalSeconds)
         } else {
