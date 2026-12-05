@@ -17,11 +17,29 @@ object CaptionSpeechLanguage {
         return if (base in nonLatin) "en" else fallback
     }
 
-    fun sameVoice(tag: String, phoneTag: String): Boolean = base(tag) == base(phoneTag)
+    fun sameVoice(tag: String, phoneTag: String): Boolean {
+        if (base(tag) != base(phoneTag)) return false
+        val first = script(tag)
+        val second = script(phoneTag)
+        return first == null || second == null || first == second
+    }
+
+    private fun parts(tag: String) = tag.split('-', '_').filter { it.isNotEmpty() }
 
     private fun base(tag: String): String {
-        val language = tag.split('-', '_').firstOrNull { it.isNotEmpty() }?.lowercase() ?: ""
+        val language = parts(tag).firstOrNull()?.lowercase() ?: ""
         return if (language == "iw") "he" else language
+    }
+
+    private fun script(tag: String): String? {
+        val subtags = parts(tag).drop(1)
+        subtags.firstOrNull { it.length == 4 && it.all(Char::isLetter) }?.let { return it.lowercase() }
+        if (base(tag) != "zh") return null
+        return when (subtags.firstOrNull { it.length == 2 && it.all(Char::isLetter) }?.uppercase()) {
+            "TW", "HK", "MO" -> "hant"
+            "CN", "SG" -> "hans"
+            else -> null
+        }
     }
 
     private fun isHebrewLetter(cp: Int) = cp in 0x05D0..0x05EA || cp in 0xFB1D..0xFB4F

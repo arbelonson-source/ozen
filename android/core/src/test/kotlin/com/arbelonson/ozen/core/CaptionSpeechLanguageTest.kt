@@ -58,4 +58,17 @@ class CaptionSpeechLanguageTest {
         assertEquals(true, CaptionSpeechLanguage.sameVoice("en", "en_US"))
         assertEquals(false, CaptionSpeechLanguage.sameVoice("he", "en-US"))
     }
+
+    @Test
+    fun theTwoChineseScriptsAreNotTheSameVoice() {
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("zh-Hant", "zh-Hans-CN"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("zh-Hans", "zh-Hant-TW"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("zh-Hant", "zh-CN"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("zh-TW", "zh-Hans-CN"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("zh-Hans", "zh-Hans-CN"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("zh-Hant", "zh-TW"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("zh", "zh-Hans-CN"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice("sr-Latn", "sr-Latn-RS"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("sr-Latn", "sr-Cyrl-RS"))
+    }
 }
