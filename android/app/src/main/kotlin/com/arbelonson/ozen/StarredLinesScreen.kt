@@ -210,7 +210,7 @@ private fun StarredLineView(line: SavedLine, emphasizeNumbers: Boolean, captionS
                 .onHold { menu = true }
                 .clickable(role = Role.Button, onClick = onOpen)
                 .clearAndSetSemantics {
-                    contentDescription = line.spoken
+                    CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                     customActions = listOf(
                         CustomAccessibilityAction(copy) { copyLine(); true },
                         CustomAccessibilityAction(unstar) { onUnstar(); true },
