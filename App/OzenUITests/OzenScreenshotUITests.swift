@@ -861,8 +861,25 @@ final class OzenScreenshotUITests: XCTestCase {
 
     /// A warning taller than the strip it sits in is cut off at the
     /// strip's bottom; the rest has to come up with a drag.
-    private func checkCutOffWarningScrolls(_ app: XCUIApplication, _ prefix: String) {
-        let banner = app.descendants(matching: .any)["awayAlertsBlockedBanner"]
+    private func checkWarningTextIsNotClipped(_ app: XCUIApplication, _ prefix: String, identifier: String) {
+        let text = app.descendants(matching: .any)[identifier]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "\(prefix): the warning text \(identifier) is missing")
+        XCTAssertFalse(text.label.isEmpty, "\(prefix): the warning text \(identifier) is empty")
+        let window = app.windows.firstMatch.frame
+        let frame = text.frame
+        XCTAssertGreaterThan(frame.height, 0, "\(prefix): the warning text \(identifier) has no height")
+        XCTAssertGreaterThanOrEqual(frame.minX, window.minX - 1, "\(prefix): the warning text (\(frame)) runs off the left edge")
+        XCTAssertLessThanOrEqual(frame.maxX, window.maxX + 1, "\(prefix): the warning text (\(frame)) runs off the right edge")
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        let stripBottom = captions.frame.minY
+        if frame.maxY > stripBottom + 1 {
+            checkCutOffWarningScrolls(app, prefix, identifier: identifier)
+            XCTAssertLessThanOrEqual(text.frame.maxY, stripBottom + 1, "\(prefix): scrolled to its end, the warning text (\(text.frame)) still runs under the captions, which start at \(stripBottom)")
+        }
+    }
+
+    private func checkCutOffWarningScrolls(_ app: XCUIApplication, _ prefix: String, identifier: String = "awayAlertsBlockedBanner") {
+        let banner = app.descendants(matching: .any)[identifier]
         let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(prefix): the notifications warning is missing")
         let stripBottom = captions.frame.minY
@@ -1177,6 +1194,7 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(name): the transcript never appeared")
             capture(app, name: "\(name)-big-captions")
             checkCaptionsShowBetweenWarningAndBar(app, name)
+            checkWarningTextIsNotClipped(app, name, identifier: "savingTroubleCloseText")
             app.terminate()
         }
     }

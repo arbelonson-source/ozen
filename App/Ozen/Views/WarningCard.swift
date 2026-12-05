@@ -28,6 +28,7 @@ struct WarningCard: View {
             .padding(.vertical, 12)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken ?? "\(title). \(detail)")
+            .accessibilityIdentifier("\(closeIdentifier)Text")
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.headline)
