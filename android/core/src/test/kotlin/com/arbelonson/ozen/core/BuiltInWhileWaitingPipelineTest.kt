@@ -469,6 +469,29 @@ class BuiltInWhileWaitingPipelineTest {
     }
 
     @Test
+    fun `the model comes back when the memory hold ends even if the connection never changes again`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val builtIn = builtInEngine()
+        val pipeline = pipeline(network, model, builtIn)
+        pipeline.memoryReliefSeconds = 5.0
+        onBuiltIn(pipeline)
+        builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.prepareCount >= 1 && !pipeline.waitingModelGettingReady })
+        delay(200.milliseconds)
+        val prepares = model.prepareCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+        delay(1_000.milliseconds)
+        assertEquals(prepares, model.prepareCount, "the model was loaded again while memory was still short")
+
+        delay(6_000.milliseconds)
+        assertTrue(eventually { model.prepareCount > prepares }, "the hold ended and nothing brought the model back")
+    }
+
+    @Test
     fun `a critical memory warning keeps the model that took over`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.cellular)
         val model = waitingModel()

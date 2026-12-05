@@ -176,6 +176,7 @@ class SmokeAlarmPattern {
     private fun heardTwoRounds(now: Double): Boolean {
         while (sounds.isNotEmpty() && now - sounds.first().start > KEPT_SECONDS) sounds.removeAt(0)
         var previous: Sound? = null
+        var previousAt = -1
         for (k in 0..sounds.size - 3) {
             val a = sounds[k]
             val b = sounds[k + 1]
@@ -186,11 +187,12 @@ class SmokeAlarmPattern {
             if (!samePitch(a.bin, b.bin, c.bin)) continue
             val after = if (k + 3 < sounds.size) minOf(sounds[k + 3].start, soundingSince(now)) else soundingSince(now)
             if (after - c.start < PAUSE_SECONDS) continue
-            if (previous != null && a.start - previous.start in CYCLE_SECONDS && samePitch(previous.bin, a.bin, a.bin)) {
+            if (previous != null && previousAt + 3 == k && a.start - previous.start in CYCLE_SECONDS && samePitch(previous.bin, a.bin, a.bin)) {
                 sounds.clear()
                 return true
             }
             previous = a
+            previousAt = k
         }
         return false
     }

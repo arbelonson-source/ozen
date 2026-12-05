@@ -4007,6 +4007,12 @@ class CaptionPipeline(
         endWaitingModel()
         engine?.release()
         waitingModelHeldUntil = timeSource.markNow() + memoryReliefSeconds.seconds
+        waitingModelRetry?.cancel()
+        waitingModelRetry = scope.launch {
+            delay(memoryReliefSeconds.seconds)
+            waitingModelRetry = null
+            getWaitingModelReadyIfAllowed()
+        }
     }
 
     private fun endWaitingModel() {

@@ -174,6 +174,11 @@ struct SmokeAlarmPatternTests {
         #expect(heardAt(threeBeepsThen(tone(3_100.0, 0.15), 0.85)).isEmpty)
     }
 
+    @Test("a short blip between the two rounds is not a smoke alarm")
+    func blipBetweenRounds() {
+        #expect(heardAt(threeBeepsThen(joined(quiet(0.7), tone(3_100.0, 0.15)), 0.15)).isEmpty)
+    }
+
     @Test("an even beeper with every fourth beep drowned by a clatter is not a smoke alarm")
     func clatter() {
         var beeper = repeated(30, tone(2_800.0, 0.5) + quiet(0.5))

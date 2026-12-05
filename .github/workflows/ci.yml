@@ -117,6 +117,8 @@ jobs:
           restore-keys: ccache-whisper-
       - name: Install ccache
         run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
+      - name: Point ccache at the saved folder
+        run: echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
       # Lint's release-only subset (lintVital, run by assembleRelease) is
       # covered by the full lintDebug step below, so running both costs the
       # job an extra minute and a half.

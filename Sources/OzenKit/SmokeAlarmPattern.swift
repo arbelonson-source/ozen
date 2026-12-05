@@ -204,6 +204,7 @@ public final class SmokeAlarmPattern {
         while let first = sounds.first, now - first.start > Self.keptSeconds { sounds.removeFirst() }
         guard sounds.count >= 3 else { return false }
         var previous: Sound?
+        var previousAt = -1
         for k in 0...(sounds.count - 3) {
             let a = sounds[k]
             let b = sounds[k + 1]
@@ -214,11 +215,12 @@ public final class SmokeAlarmPattern {
             if !samePitch(a.bin, b.bin, c.bin) { continue }
             let after = k + 3 < sounds.count ? min(sounds[k + 3].start, soundingSince(now)) : soundingSince(now)
             if after - c.start < Self.pauseSeconds { continue }
-            if let previous, Self.cycleSeconds.contains(a.start - previous.start), samePitch(previous.bin, a.bin, a.bin) {
+            if let previous, previousAt + 3 == k, Self.cycleSeconds.contains(a.start - previous.start), samePitch(previous.bin, a.bin, a.bin) {
                 sounds.removeAll()
                 return true
             }
             previous = a
+            previousAt = k
         }
         return false
     }

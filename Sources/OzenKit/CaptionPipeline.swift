@@ -364,6 +364,7 @@ public final class CaptionPipeline {
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private let now: @Sendable () -> TimeInterval
     private let returnClock: @Sendable () -> TimeInterval
+    private let buzzClock: @Sendable () -> TimeInterval
     private var clusterer: EmbeddingClusterer
     private var stabilizer: CaptionStabilizer
     private var engineCache: [String: any TranscriptionEngine] = [:]
@@ -571,9 +572,11 @@ public final class CaptionPipeline {
         network: (any NetworkMonitoring)? = nil,
         availableStorageBytes: (@Sendable () -> Int64?)? = nil,
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
-        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        buzzClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.returnClock = returnClock
+        self.buzzClock = buzzClock
         self.recovery = recovery
         self.audioWatchdog = audioWatchdog
         self.audio = audio
@@ -1333,9 +1336,10 @@ public final class CaptionPipeline {
 
     /// Whether an alert of this importance may buzz now: nothing is
     /// buzzing, or it is more important than the pattern playing, which it
-    /// then replaces. Same rule as Android's `AlertBuzzGuard`.
+    /// then replaces. Same rule as Android's `AlertBuzzGuard`, timed on the
+    /// uptime clock so a wall clock set back cannot let a lower alert in.
     public func mayBuzz(_ importance: SoundEvent.Importance) -> Bool {
-        buzzGuard.mayBuzz(importance, at: now())
+        buzzGuard.mayBuzz(importance, at: buzzClock())
     }
 
     private var buzzGuard = AlertBuzzGuard()
@@ -1363,7 +1367,7 @@ public final class CaptionPipeline {
     /// alarm or the doorbell in the same moment still comes through.
     public func ignoreSounds(whileVibrating vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         let start = now()
-        buzzGuard.started(importance, vibration: vibration, at: start)
+        buzzGuard.started(importance, vibration: vibration, at: buzzClock())
         if (buzzingFrom..<buzzingUntil).contains(start) {
             buzzingUntil = max(buzzingUntil, start + vibration.totalSeconds)
         } else {

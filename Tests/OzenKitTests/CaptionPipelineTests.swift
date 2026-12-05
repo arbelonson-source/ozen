@@ -484,7 +484,8 @@ private func makePipeline(
         soundDetector: soundDetector,
         recovery: recovery,
         audioWatchdog: audioWatchdog,
-        now: now
+        now: now,
+        buzzClock: now
     )
     return (pipeline, audio, log)
 }
@@ -3984,6 +3985,26 @@ struct CaptionPipelineAlertHookTests {
         #expect(!pipeline.startBuzz(.pattern(for: .high), importance: .high))
         #expect(!pipeline.startBuzz(critical, importance: .critical))
         clock.advance(critical.totalSeconds)
+        #expect(pipeline.startBuzz(.keyword))
+    }
+
+    @Test("a wall clock set back during a critical pattern does not let a lower alert cut it")
+    func startBuzzSurvivesWallClockSetBack() {
+        let wall = TestClock()
+        let uptime = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in FakeEngine() },
+            embedder: FakeEmbedder(),
+            now: { wall.now },
+            buzzClock: { uptime.now }
+        )
+        let critical = AlertVibration.pattern(for: .critical)
+        #expect(pipeline.startBuzz(critical, importance: .critical))
+        uptime.advance(1)
+        wall.advance(-3_600)
+        #expect(!pipeline.startBuzz(.keyword))
+        uptime.advance(critical.totalSeconds)
         #expect(pipeline.startBuzz(.keyword))
     }
 

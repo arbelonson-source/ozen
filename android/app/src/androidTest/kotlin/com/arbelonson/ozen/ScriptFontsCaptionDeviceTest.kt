@@ -63,9 +63,10 @@ class ScriptFontsCaptionDeviceTest {
             it.appLanguage = language
             it.display = it.display.copy(fontSize = size)
         }
-        shell("settings put system font_scale $fontScale")
-        compose.activityRule.scenario.recreate()
         val wanted = fontScale.toFloat()
+        shell("settings put system font_scale $fontScale")
+        compose.waitForTheSystemRebuildAt(wanted)
+        compose.activityRule.scenario.recreate()
         compose.waitUntil(15_000) { runCatching { compose.activity.resources.configuration.fontScale == wanted }.getOrDefault(false) }
         compose.waitForIdle()
     }
