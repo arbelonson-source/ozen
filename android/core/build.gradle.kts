@@ -66,3 +66,11 @@ tasks.test {
         fileTree("../../server") { include("README.md", "*.py", "*.ps1", "*.cmd") },
     )
 }
+
+tasks.register<JavaExec>("replaySmokeAlarm") {
+    group = "verification"
+    description = "Streams mixed 16 kHz clips through SmokeAlarmPattern: -PreplayDir=<clips> -PreplayOut=<result.tsv>"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.arbelonson.ozen.core.SmokeAlarmReplay")
+    args(providers.gradleProperty("replayDir").getOrElse(""), providers.gradleProperty("replayOut").getOrElse(""))
+}

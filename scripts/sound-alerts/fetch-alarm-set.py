@@ -1,0 +1,36 @@
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fsd50k
+
+
+def main(listing, dest):
+    with open(listing) as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        rows = [dict(zip(header, line.rstrip("\n").split("\t"))) for line in handle if line.strip()]
+    archives = {}
+    kept = 0
+    for row in rows:
+        path = os.path.join(dest, "clips", row["file"])
+        if os.path.exists(path) and fsd50k.sha256(open(path, "rb").read()) == row["sha256"]:
+            kept += 1
+            continue
+        split = row["split"]
+        if split not in archives:
+            archives[split] = fsd50k.archive(split)
+        data = archives[split].extract(row["file"])
+        if fsd50k.sha256(data) != row["sha256"]:
+            sys.exit("checksum mismatch: " + row["file"])
+        with open(path, "wb") as out:
+            out.write(data)
+    with open(os.path.join(dest, "manifest.tsv"), "w") as out:
+        out.write("file\tlabel\tlicence\tattribution\n")
+        for row in rows:
+            credit = "%s, \"%s\", https://freesound.org/s/%s/ (via FSD50K, Zenodo 4060432)" % (
+                row["uploader"], row["title"], row["file"][:-4])
+            out.write("\t".join([row["file"], row["label"], row["licence"], credit]) + "\n")
+    print("%d clips in %s (%d already present)" % (len(rows), dest, kept))
+
+
+main(sys.argv[1], sys.argv[2])
