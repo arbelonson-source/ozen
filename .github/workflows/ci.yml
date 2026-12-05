@@ -110,10 +110,10 @@ jobs:
       # twice cancelled at the 20-minute limit).
       - name: Keep the compiled speech engine between runs
         id: ccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ccache
-          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/**', 'android/app/build.gradle.kts') }}
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
           restore-keys: ccache-whisper-
       - name: Install ccache
         run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
@@ -126,6 +126,15 @@ jobs:
           CCACHE_MAXSIZE: 1G
           CCACHE_NOHASHDIR: "1"
         run: ./gradlew -PozenCcache=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+      # Saved from master only, and only when the speech engine's own
+      # build files changed: one entry of at most 1 GB (CCACHE_MAXSIZE)
+      # instead of a new one for every branch and every source change.
+      - name: Save the compiled speech engine
+        if: github.ref == 'refs/heads/master' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
       - name: The APKs carry the speech code for every processor, and the release build is shrunk
         working-directory: android
         run: bash check-apk.sh && bash check-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
