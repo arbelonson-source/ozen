@@ -3964,12 +3964,38 @@ struct CaptionPipelineAlertHookTests {
         #expect(await eventually { pipeline.soundAlerts.count == 3 })
         let own = pipeline.takeOwnCueSoundAlerts()
         let top = own.map(\.event.importance).max()
-        #expect(OwnCueBuzz.pick(from: own, buzzing: false)?.event.importance == top)
-        #expect(OwnCueBuzz.pick(from: own, buzzing: true) == nil)
-        #expect(OwnCueBuzz.pick(from: [], buzzing: false) == nil)
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz)?.event.importance == top)
+        #expect(OwnCueBuzz.pick(from: [], mayBuzz: pipeline.mayBuzz) == nil)
         #expect(!pipeline.isBuzzing)
-        pipeline.ignoreSounds(whileVibrating: .pattern(for: .critical))
+        pipeline.ignoreSounds(whileVibrating: .pattern(for: .critical), importance: .critical)
         #expect(pipeline.isBuzzing)
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz) == nil)
+    }
+
+    @Test("a keyword, a speech-resumed hum or a sample buzz does not start while a critical pattern plays; a higher rank still does")
+    func startBuzzSkipsWhileHigherRankPlays() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        let critical = AlertVibration.pattern(for: .critical)
+        #expect(pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(1)
+        #expect(!pipeline.startBuzz(.keyword))
+        #expect(!pipeline.startBuzz(.speechResumed))
+        #expect(!pipeline.startBuzz(.pattern(for: .high), importance: .high))
+        #expect(!pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(critical.totalSeconds)
+        #expect(pipeline.startBuzz(.keyword))
+    }
+
+    @Test("a critical alert replaces a running keyword buzz")
+    func startBuzzCriticalReplacesKeyword() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        #expect(pipeline.startBuzz(.keyword))
+        clock.advance(0.1)
+        #expect(pipeline.startBuzz(.pattern(for: .critical), importance: .critical))
+        clock.advance(0.1)
+        #expect(!pipeline.startBuzz(.keyword))
     }
 
     @Test("a second sound just after a buzz ended is buzzed for; one queued in the future is not cued")
@@ -3979,7 +4005,7 @@ struct CaptionPipelineAlertHookTests {
         let (pipeline, _, _) = makePipeline(soundDetector: detector, now: { clock.now })
         await pipeline.start(settings: .default)
         let pattern = AlertVibration.pattern(for: .critical)
-        pipeline.ignoreSounds(whileVibrating: pattern)
+        pipeline.ignoreSounds(whileVibrating: pattern, importance: .critical)
         clock.advance(pattern.totalSeconds - 0.1)
         #expect(pipeline.isBuzzing)
         clock.advance(1.1)
@@ -3988,7 +4014,7 @@ struct CaptionPipelineAlertHookTests {
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_100))
         #expect(await eventually { pipeline.soundAlerts.count == 2 })
         let own = pipeline.takeOwnCueSoundAlerts(at: clock.now)
-        #expect(OwnCueBuzz.pick(from: own, buzzing: pipeline.isBuzzing)?.event.identifier == "door_bell")
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz)?.event.identifier == "door_bell")
 
         detector.push(SoundObservation(identifier: "baby_crying", confidence: 0.9, timestamp: 1_200))
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_200))
