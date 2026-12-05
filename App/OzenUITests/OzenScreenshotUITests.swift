@@ -1169,6 +1169,18 @@ final class OzenScreenshotUITests: XCTestCase {
         swipeToTheEndOfSettings(app, pictures: "settings-accessibility-text")
     }
 
+    func testAmharicAndHindiAtTheLargestCaptionSize() throws {
+        for (variant, name) in [("amharicBigCaptions", "amharic"), ("hindiBigCaptions", "hindi")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", variant]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(name): the transcript never appeared")
+            capture(app, name: "\(name)-big-captions")
+            checkCaptionsShowBetweenWarningAndBar(app, name)
+            app.terminate()
+        }
+    }
+
     /// Arabic at the largest accessibility text size: the caption screen,
     /// then Settings to its end. Every other right-to-left picture here is
     /// Hebrew, and Arabic's words run longer.
