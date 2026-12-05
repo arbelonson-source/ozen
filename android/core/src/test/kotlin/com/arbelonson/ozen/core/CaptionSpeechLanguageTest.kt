@@ -82,4 +82,19 @@ class CaptionSpeechLanguageTest {
         assertEquals(true, CaptionSpeechLanguage.sameVoice(CaptionSpeechLanguage.bcp47("你好", "zh"), "zh-CN"))
         assertEquals(false, CaptionSpeechLanguage.sameVoice("zh", "zh-Hant-TW"))
     }
+
+    @Test
+    fun aLineInAnotherScriptGetsThatScriptsVoiceWhateverTheSettingIs() {
+        assertEquals("ar", CaptionSpeechLanguage.bcp47("مرحبا بك", "en"))
+        assertEquals("fa", CaptionSpeechLanguage.bcp47("مرحبا بك", "fa"))
+        assertEquals("am", CaptionSpeechLanguage.bcp47("ሰላም ለዓለም", "en"))
+        assertEquals("hi", CaptionSpeechLanguage.bcp47("नमस्ते दुनिया", "en"))
+        assertEquals("zh-Hans", CaptionSpeechLanguage.bcp47("你好世界", "en"))
+        assertEquals("zh-CN", CaptionSpeechLanguage.bcp47("你好世界", "zh-CN"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("привет мир", "en"))
+        assertEquals("uk", CaptionSpeechLanguage.bcp47("привіт світ", "uk"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("привет Zoom", "fr"))
+        assertEquals("he", CaptionSpeechLanguage.bcp47("שלום مرحبا", "ar"))
+        assertEquals("ar", CaptionSpeechLanguage.bcp47("12:30 مرحبا", "he"))
+    }
 }
