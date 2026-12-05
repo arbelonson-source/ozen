@@ -24,6 +24,19 @@ class VoiceEvidenceTest {
     private fun quiet(count: Int) = FloatArray(count) { 0.01f }
 
     @Test
+    fun `the last unscored samples are scored only when asked, and silence there stays no voice`() {
+        var calls = 0
+        val evidence = VoiceEvidence { if (calls++ == 0) 0f else 0.9f }
+        evidence.append(FloatArray(chunk) { 0.2f })
+        evidence.append(FloatArray(100) { 0.2f })
+        assertEquals(false, evidence.hasVoice(chunk + 100))
+        assertEquals(true, evidence.hasVoice(chunk + 100, countUnscoredSound = true))
+        assertEquals(true, evidence.hasVoice(chunk + 100, countUnscoredSound = true))
+        assertEquals(2, calls)
+        assertEquals(false, evidence.hasVoice(chunk, countUnscoredSound = true))
+    }
+
+    @Test
     fun `noise only - no voice`() {
         val evidence = evidence(Recorder(listOf(0.1f, 0.2f, 0.3f)))
         evidence.append(quiet(chunk * 3))

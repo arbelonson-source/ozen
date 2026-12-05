@@ -49,7 +49,7 @@ for canonical, words in {
     "ghz": "גיגהרץ ghz", "mhz": "מגהרץ mhz", "khz": "קילוהרץ khz", "hz": "הרץ hz",
     "km": "קילומטר קילומטרים km", "cm": "סנטימטר סנטימטרים cm", "kg": "קילוגרם קילוגרמים kg",
     "gb": "גיגהבייט gb", "mb": "מגהבייט mb", "kb": "קילובייט kb",
-    "%": "אחוז", "₪": "שקל שקלים", "$": "דולר דולרים",
+    "%": "אחוז אחוזים", "₪": "שקל שקלים", "$": "דולר דולרים",
 }.items():
     UNIT_WORDS.update({w: canonical for w in words.split()})
 LETTER_NAMES = frozenset(("אן", "סי"))
@@ -138,6 +138,8 @@ def spoken_number(words: list[str], start: int):
             nxt = at(pos)
             if 1 <= UNITS.get(nxt, 0) <= 9:
                 total, pos = total + UNITS[nxt], pos + 1
+        elif word == "שנים" and at(pos + 1) in TEN:
+            total, pos = total + 12, pos + 2
         elif 1 <= UNITS.get(word, 0) <= 9 and at(pos + 1) in TEN:
             total, pos = total + 10 + UNITS[word], pos + 2
         elif word in TEN:
@@ -199,6 +201,8 @@ def main() -> None:
     report_dir = Path(args[0])
     limit = float(args[1]) if len(args) > 1 else 60.0
     refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not refs:
+        raise SystemExit(f"no reference clips in {refs_path}")
     errors = {"fair": 0, "literal": 0}
     words = {"fair": 0, "literal": 0}
     excluded = 0
@@ -217,6 +221,8 @@ def main() -> None:
             if mode == ("literal" if literal else "fair"):
                 print(f"    expected: {' '.join(expected)}")
                 print(f"    heard:    {' '.join(heard)}")
+    if words["literal" if literal else "fair"] == 0:
+        raise SystemExit(f"the reference clips in {refs_path} hold no words to score")
     percent = {m: 100 * errors[m] / max(words[m], 1) for m in errors}
     print(f"total: {percent['fair']:.1f}% of {words['fair']} words wrong (fair)")
     print(f"total: {percent['literal']:.1f}% of {words['literal']} words wrong (literal)")

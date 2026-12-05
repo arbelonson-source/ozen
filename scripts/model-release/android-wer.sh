@@ -56,7 +56,11 @@ mkdir -p "$OUT"
 grep -h ' OzenWer *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWer *: //' > "$OUT/hypotheses.jsonl"
 [ -s "$OUT/hypotheses.jsonl" ] || { echo "no hypotheses in the log (exit $status)"; exit 1; }
 
-python3 -I - "$OUT" "$HERE" "$MODELS_DIR" << 'PY' | tee "$BUILD/wer-table.txt"
+expected=()
+set -- "${MODELS[@]}"
+while [ $# -ge 3 ]; do expected+=("$1"); shift 3; done
+
+python3 -I - "$OUT" "$HERE" "$MODELS_DIR" "${expected[@]}" << 'PY' | tee "$BUILD/wer-table.txt"
 import json, subprocess, sys
 from pathlib import Path
 
@@ -66,8 +70,11 @@ for line in (out / "hypotheses.jsonl").read_text().splitlines():
     h = json.loads(line)
     rows.setdefault((h["model"], h["language"]), {})[h["file"]] = h["text"]
 refs = [json.loads(l) for l in (here / "clips" / "refs.jsonl").read_text().splitlines() if l.strip()]
-print("| model | language | WER | clips | words |")
-print("|---|---|---|---|---|")
+missing = sorted(set(sys.argv[4:]) - {model for model, _ in rows})
+if missing:
+    sys.exit(f"no hypotheses for {missing}: its device test did not run")
+print("| model | language | fair WER | fair words | literal WER | literal words | clips |")
+print("|---|---|---|---|---|---|---|")
 for (model, language), heard in sorted(rows.items()):
     folder = out / model.removesuffix(".bin")
     folder.mkdir()
@@ -76,9 +83,14 @@ for (model, language), heard in sorted(rows.items()):
     done = sum(1 for ref in refs if ref["file"] in heard)
     run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000"], capture_output=True, text=True)
     (folder / "wer.txt").write_text(run.stdout)
-    total = [l for l in run.stdout.splitlines() if l.startswith("total:")][-1]
-    percent, words = total.split()[1], total.split()[3]
-    print(f"| {model} | {language} | {percent} | {done} of {len(refs)} | {words} |")
+    totals = {}
+    for l in run.stdout.splitlines():
+        if l.startswith("total:"):
+            parts = l.split()
+            totals[parts[-1].strip("()")] = (parts[1], parts[3])
+    if set(totals) != {"fair", "literal"}:
+        sys.exit(f"wer.py gave no fair and literal totals for {model}: {run.stdout}{run.stderr}")
+    print(f"| {model} | {language} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(refs)} |")
 PY
 scored=${PIPESTATUS[0]}
 [ "$scored" = 0 ] || { echo "scoring failed (exit $scored)"; exit "$scored"; }

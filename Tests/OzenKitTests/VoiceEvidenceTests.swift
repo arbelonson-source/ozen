@@ -16,6 +16,19 @@ struct VoiceEvidenceTests {
         }
     }
 
+    @Test("the last unscored samples are scored only when asked")
+    func unscoredTail() {
+        let recorder = Recorder([0, 0.9])
+        var evidence = VoiceEvidence(score: recorder.score)
+        evidence.append([Float](repeating: 0.2, count: chunk))
+        evidence.append([Float](repeating: 0.2, count: 100))
+        #expect(evidence.hasVoice(inFirst: chunk + 100) == false)
+        #expect(evidence.hasVoice(inFirst: chunk + 100, countUnscoredSound: true) == true)
+        #expect(evidence.hasVoice(inFirst: chunk + 100, countUnscoredSound: true) == true)
+        #expect(recorder.inputs.count == 2)
+        #expect(evidence.hasVoice(inFirst: chunk, countUnscoredSound: true) == false)
+    }
+
     @Test("noise only: no voice")
     func noise() {
         let recorder = Recorder([0.1, 0.2, 0.3])

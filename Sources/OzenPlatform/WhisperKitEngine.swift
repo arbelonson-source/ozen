@@ -616,7 +616,9 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // the only line of a stream is finished when captions stop (its
             // final quarter-second may not have been scored yet), but what is
             // left after a line already shown is dropped if no voice was heard.
-            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end) == false && lastShownText.isEmpty {
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end, countUnscoredSound: status.finished) == false && lastShownText.isEmpty {
                 tally.recordSkippedWithoutVoice()
                 // The half second a skipped pass keeps is only context for the
                 // next one, so it is not reported as decoded.

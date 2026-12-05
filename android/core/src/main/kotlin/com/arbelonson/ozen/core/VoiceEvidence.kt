@@ -26,10 +26,30 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         return chunks.filter { it.end > start && it.end - CHUNK_SAMPLES < end }
     }
 
-    fun hasVoice(inFirst: Int): Boolean? {
+    private var tailKey = -1
+    private var tailVoice: Boolean? = null
+
+    private fun unscoredTailVoice(inFirst: Int): Boolean? {
+        val missing = minOf(pending.size, start + inFirst - (received - pending.size))
+        if (missing <= 0) return false
+        val tail = pending.copyOfRange(0, missing)
+        if (isSilent(tail)) return false
+        val key = received * 31 + missing
+        if (key != tailKey) {
+            tailKey = key
+            tailVoice = score(context + tail.copyOf(CHUNK_SAMPLES))?.let { it >= VOICE_THRESHOLD }
+        }
+        return tailVoice
+    }
+
+    fun hasVoice(inFirst: Int, countUnscoredSound: Boolean = false): Boolean? {
         val overlapping = overlapping(inFirst)
         if (overlapping.isEmpty()) return null
         if (overlapping.any { it.voiced == true }) return true
+        if (countUnscoredSound) {
+            val tail = unscoredTailVoice(inFirst)
+            if (tail != false) return tail
+        }
         return if (overlapping.any { it.voiced == null }) null else false
     }
 

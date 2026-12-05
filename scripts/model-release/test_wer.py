@@ -205,5 +205,39 @@ class Main(unittest.TestCase):
         self.assertIn("total: 0.0% of 2 words", out.getvalue())
 
 
+class Review(unittest.TestCase):
+    def test_plural_percent_matches_the_sign_but_a_wrong_number_still_counts(self):
+        self.assertEqual(wer.edit_distance(wer.normalize("20 אחוזים"), wer.normalize("20%")), 0)
+        self.assertEqual(wer.edit_distance(wer.normalize("20 אחוזים"), wer.normalize("30%")), 1)
+
+    def test_shnaim_asar_is_twelve_but_years_stay_a_word(self):
+        twelve = wer.normalize("12")
+        self.assertEqual(wer.normalize("שנים עשר"), twelve)
+        self.assertEqual(wer.normalize("שניים עשר"), twelve)
+        self.assertEqual(wer.normalize("כמה שנים"), ["כמה", "שנים"])
+
+    def run_main(self, ref_lines):
+        with tempfile.TemporaryDirectory() as temp:
+            refs = Path(temp) / "refs.jsonl"
+            refs.write_text(ref_lines, encoding="utf-8")
+            (Path(temp) / "he-00.txt").write_text("שלום\n", encoding="utf-8")
+            argv, sys.argv = sys.argv, ["wer.py", temp, "--refs", str(refs)]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    wer.main()
+            finally:
+                sys.argv = argv
+
+    def test_an_empty_reference_set_is_refused(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main("\n")
+        self.assertIn("no reference clips", str(stopped.exception))
+
+    def test_a_reference_set_without_words_is_refused(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main(json.dumps({"file": "he-00.wav", "ref": "..."}) + "\n")
+        self.assertIn("no words", str(stopped.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -270,6 +270,15 @@ class OnDeviceWhisperEngineTest {
     }
 
     @Test
+    fun a_short_word_in_the_last_unscored_chunk_after_a_shown_line_is_still_captioned_when_captions_stop() = runTest {
+        var scored = 0
+        val rig = rig(scorerFactory = { { if (scored++ < 9) 0.9f else 0f } })
+        val tokens = rig.stream(speech(2.0), silence(1.2), speech(0.1)).toList()
+        assertEquals(2, tokens.map { it.utteranceID }.toSet().size, tokens.map { it.text }.toString())
+        assertEquals(2, rig.passes.finals().size)
+    }
+
+    @Test
     fun speech_after_a_pause_that_the_voice_scorer_heard_a_voice_in_is_its_own_line_when_captions_stop() = runTest {
         val rig = rig(scorer = { 0.9f })
         val tokens = rig.stream(speech(2.0), silence(1.0), speech(0.6)).toList()

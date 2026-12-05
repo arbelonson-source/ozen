@@ -38,11 +38,32 @@ public struct VoiceEvidence {
         }
     }
 
-    public func hasVoice(inFirst count: Int) -> Bool? {
+    private var tailKey = -1
+    private var tailVoice: Bool?
+
+    private mutating func unscoredTailVoice(inFirst count: Int) -> Bool? {
+        let missing = min(pending.count, start + count - (received - pending.count))
+        guard missing > 0 else { return false }
+        let tail = Array(pending.prefix(missing))
+        if Self.isSilent(tail) { return false }
+        let key = received * 31 + missing
+        if key != tailKey {
+            tailKey = key
+            let padded = tail + [Float](repeating: 0, count: Self.chunkSamples - missing)
+            tailVoice = score(context + padded).map { $0 >= Self.voiceThreshold }
+        }
+        return tailVoice
+    }
+
+    public mutating func hasVoice(inFirst count: Int, countUnscoredSound: Bool = false) -> Bool? {
         let end = start + count
         let overlapping = chunks.filter { $0.end > start && $0.end - Self.chunkSamples < end }
         guard !overlapping.isEmpty else { return nil }
         if overlapping.contains(where: { $0.voiced == true }) { return true }
+        if countUnscoredSound {
+            let tail = unscoredTailVoice(inFirst: count)
+            if tail != false { return tail }
+        }
         return overlapping.contains { $0.voiced == nil } ? nil : false
     }
 
