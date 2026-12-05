@@ -18,4 +18,9 @@ class ShortcutChange {
     fun publishResult(accepted: Boolean) {
         if (!accepted) failed()
     }
+
+    fun publishIfNeeded(signature: String, present: () -> Boolean, publish: () -> Boolean) {
+        val changed = needsPublishing(signature)
+        if (changed || !present()) publishResult(publish())
+    }
 }
