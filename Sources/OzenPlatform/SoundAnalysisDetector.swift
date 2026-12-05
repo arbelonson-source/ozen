@@ -40,6 +40,8 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
     static let maximumRestarts = 5
     static let restartWindowSeconds: TimeInterval = 600
     static let restartSpacingSeconds: TimeInterval = 15
+    static let smokeDetector = "smoke_detector"
+    static let smokeAlarmBeatConfidence = 0.9
 
     public func observations(audio: AsyncStream<[Float]>) -> AsyncStream<SoundObservation> {
         observations(audio: audio, availability: { _ in })
@@ -60,8 +62,17 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                 var session = Self.makeSession(format: format, continuation: continuation, forwardingConfidence: forwardingConfidence, windowSeconds: windowSeconds)
                 var supervisor = SoundClassifierSupervisor(budget: RestartBudget(limit: Self.maximumRestarts, windowSeconds: Self.restartWindowSeconds, minimumSpacingSeconds: Self.restartSpacingSeconds), firstLoadIsFree: false)
                 var framePosition: AVAudioFramePosition = 0
+                let smokeAlarmBeat = SmokeAlarmPattern()
                 for await chunk in audio {
                     if Task.isCancelled { break }
+                    // The beat of a smoke alarm's three-beep signal, heard
+                    // even when the classifier scores the alarm low under
+                    // other noise. It yields the same smoke detector label as
+                    // the classifier; the policy's shared cooldown keeps one
+                    // alert when both hear it. An empty chunk resets it.
+                    if smokeAlarmBeat.add(chunk) {
+                        continuation.yield(SoundObservation(identifier: Self.smokeDetector, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970))
+                    }
                     // A gap: sound alerts were off. A new analyzer forgets
                     // the audio the old one held, so none of it is
                     // classified, on its own or joined to what comes next.
