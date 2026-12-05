@@ -4098,9 +4098,12 @@ class CaptionPipeline(
 
     private fun deferNetworkReturn() {
         deferredNetworkReturn?.cancel()
-        val left = networkReturnReset.waitLeft(returnClockSeconds())
         deferredNetworkReturn = scope.launch {
-            delay(left.seconds)
+            while (true) {
+                val left = networkReturnReset.waitLeft(returnClockSeconds())
+                if (left <= 0.0) break
+                delay(left.seconds)
+            }
             deferredNetworkReturn = null
             val kind = phase.failure?.engineUnavailability?.kind ?: return@launch
             val current = lastNetwork ?: return@launch

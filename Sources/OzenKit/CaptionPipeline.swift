@@ -3721,9 +3721,12 @@ public final class CaptionPipeline {
 
     private func deferNetworkReturn() {
         deferredNetworkReturn?.cancel()
-        let left = networkReturnReset.waitLeft(at: returnClock())
         deferredNetworkReturn = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(left))
+            while let self, !Task.isCancelled {
+                let left = networkReturnReset.waitLeft(at: returnClock())
+                if left <= 0 { break }
+                try? await Task.sleep(for: .seconds(left))
+            }
             guard !Task.isCancelled, let self else { return }
             deferredNetworkReturn = nil
             guard networkRetryTask == nil, !systemInterrupted,

@@ -4960,6 +4960,26 @@ struct CaptionPipelineDownloadNetworkTests {
         #expect(await eventually { engine.prepareCount > afterFirstReturn })
     }
 
+    @Test("a held-back return whose timer ends before the uptime clock has caught up is armed again and still starts the download", .timeLimit(.minutes(1)))
+    func heldBackReturnWaitsForTheClock() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+        try? await Task.sleep(for: .milliseconds(200))
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        clock.seconds += 0.01
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(engine.prepareCount == afterFirstReturn)
+        clock.seconds += 1
+        #expect(await eventually(within: .seconds(5)) { engine.prepareCount > afterFirstReturn })
+    }
+
     @Test("a download that failed on Wi-Fi isn't retried early just because Wi-Fi reported again")
     func sameWiFiAgain() async {
         let network = FakeNetworkMonitor(.wifi)

@@ -565,6 +565,7 @@ fun TestScope.captionPipeline(
     embedderContext: CoroutineContext = StandardTestDispatcher(testScheduler),
     scope: kotlinx.coroutines.CoroutineScope = backgroundScope,
     retryWait: RetryWait = RetryWait(),
+    timeSource: kotlin.time.TimeSource? = null,
 ): CaptionPipeline = CaptionPipeline(
     scope = scope,
     audio = audio,
@@ -579,7 +580,7 @@ fun TestScope.captionPipeline(
     network = network,
     availableStorageBytes = availableStorageBytes,
     now = now,
-    timeSource = testScheduler.timeSource,
+    timeSource = timeSource ?: testScheduler.timeSource,
     embedderContext = embedderContext,
     retryWait = retryWait,
 )
