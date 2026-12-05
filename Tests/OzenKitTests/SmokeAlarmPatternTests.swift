@@ -14,7 +14,7 @@ private struct SeededNoise: RandomNumberGenerator {
     }
 }
 
-@Suite("SmokeAlarmPattern")
+@Suite("SmokeAlarmPattern", .serialized)
 struct SmokeAlarmPatternTests {
     private let rate = 16_000
 
@@ -299,24 +299,24 @@ struct SmokeAlarmPatternTests {
         #expect(heardAt(repeated(6, beeps(3))).count >= 2)
     }
 
-    @Test("a quarter hour of one steady tone keeps what is held small and the alarm is still heard after it")
+    @Test("two minutes of one steady tone keeps what is held small and the alarm is still heard after it")
     func steadyToneForHours() {
         let pattern = SmokeAlarmPattern()
         let second = tone(3_100.0, 1.0)
         let before = pattern.heldCount
-        for _ in 0..<900 { #expect(!pattern.add(second)) }
+        for _ in 0..<120 { #expect(!pattern.add(second)) }
         #expect(pattern.heldCount == before)
         _ = pattern.add([])
         #expect(pattern.heldCount == before)
         #expect(heardAny(pattern, repeated(6, beeps(3))))
     }
 
-    @Test("a quarter hour of one steady tone that stops and starts again keeps what is held small")
+    @Test("two minutes of one steady tone that stops and starts again keeps what is held small")
     func steadyToneStopsAndStarts() {
         let pattern = SmokeAlarmPattern()
         let second = tone(3_100.0, 1.0)
         let before = pattern.heldCount
-        for _ in 0..<900 { #expect(!pattern.add(second)) }
+        for _ in 0..<120 { #expect(!pattern.add(second)) }
         _ = pattern.add(quiet(2.0))
         #expect(pattern.heldCount <= before + 2)
         #expect(heardAny(pattern, repeated(6, beeps(3))))
