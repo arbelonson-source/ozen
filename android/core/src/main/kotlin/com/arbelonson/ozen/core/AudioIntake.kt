@@ -60,7 +60,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         lastSpeechEnd = end
     }
 
-    fun hasVoice(upTo: Int): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo) }
+    fun hasVoice(upTo: Int, countUnscoredSound: Boolean = false): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo, countUnscoredSound) }
 
     fun voicedChunks(upTo: Int): Int? = synchronized(lock) { evidence?.voicedChunks(upTo) }
 
