@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.whisper
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,7 +11,6 @@ import com.arbelonson.ozen.core.WhisperResultFilter
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -41,6 +41,15 @@ class WerBaselineDeviceTest {
     fun ozenPause10() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", 1.0)
 
     @Test
+    fun ozenFinishedLineFullWindow() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineFullWindow = true, tag = "finished-full")
+
+    @Test
+    fun ozenMinimumWindow15() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", minimumWindowSeconds = 15.0, tag = "min15")
+
+    @Test
+    fun ozenFinishedLineMinimum15() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineMinimumWindowSeconds = 15.0, tag = "finished-min15")
+
+    @Test
     fun ozenWithoutFilter() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), tag = "nofilter")
 
     @Test
@@ -48,7 +57,7 @@ class WerBaselineDeviceTest {
 
     private val pushedClips = File(context.filesDir, "wer-clips").takeIf { File(it, "refs.jsonl").isFile }
 
-    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app") = runBlocking {
+    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = 0.0) = runBlocking {
         val model = File(context.filesDir, fileName).takeIf { it.isFile }
         assumeTrue("put $fileName in ${context.filesDir.path}", model != null)
         val refsText = pushedClips?.let { File(it, "refs.jsonl").readText() } ?: assets.open("refs.jsonl").bufferedReader().readText()
@@ -59,6 +68,9 @@ class WerBaselineDeviceTest {
             modelName = model!!.name,
             loader = ModelFileLoader(model, context.applicationInfo.nativeLibraryDir, threads),
             pauseSeconds = pauseSeconds,
+            finishedLineFullWindow = finishedLineFullWindow,
+            minimumWindowSeconds = minimumWindowSeconds,
+            finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds,
             filter = filter,
             voiceScorerFactory = {
                 scorer.reset()
@@ -70,14 +82,18 @@ class WerBaselineDeviceTest {
             assertEquals(EngineAvailability.Available, engine.prepare("he") {})
             for (ref in refs) {
                 val audio = (pushedClips?.let { DeviceClips.readWav(File(it, ref.getString("file"))) } ?: DeviceClips.asset(ref.getString("file"))) + FloatArray(16_000)
+                var speechEndMs = -1L
                 val chunks = flow {
                     for (start in audio.indices step 1_600) {
+                        if (speechEndMs < 0 && start + 1_600 >= audio.size - 16_000) speechEndMs = SystemClock.elapsedRealtime()
                         emit(audio.copyOfRange(start, minOf(start + 1_600, audio.size)))
                         delay(100)
                     }
                 }
-                val tokens = withTimeout(900_000) { engine.stream("he", chunks).toList() }
-                tokens.forEach { Log.i("OzenWerTok", JSONObject().put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("final", it.isFinal).put("text", it.text).toString()) }
+                val tokens = ArrayList<com.arbelonson.ozen.core.TranscriptToken>()
+                val seenAt = ArrayList<Long>()
+                withTimeout(900_000) { engine.stream("he", chunks).collect { tokens.add(it); seenAt.add(SystemClock.elapsedRealtime()) } }
+                tokens.forEachIndexed { i, it -> Log.i("OzenWerTok", JSONObject().put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("final", it.isFinal).put("text", it.text).put("msAfterSpeechEnd", seenAt[i] - speechEndMs).toString()) }
                 val text = tokens.filter { it.isFinal }.joinToString(" ") { it.text }.trim()
                 val line = JSONObject().put("model", model.name).put("language", "he").put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("text", text).toString()
                 results.appendText(line + "\n")

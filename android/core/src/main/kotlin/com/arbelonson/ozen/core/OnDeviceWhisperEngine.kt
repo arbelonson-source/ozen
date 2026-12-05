@@ -57,6 +57,9 @@ class OnDeviceWhisperEngine(
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
     private val pauseSeconds: Double = 0.7,
+    private val finishedLineFullWindow: Boolean = false,
+    private val minimumWindowSeconds: Double = 0.0,
+    private val finishedLineMinimumWindowSeconds: Double = 0.0,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
@@ -541,7 +544,7 @@ class OnDeviceWhisperEngine(
             }
 
             var options = if (isFinal) finalPass else livePass
-            options = options.copy(promptTokens = prompt)
+            options = options.copy(promptTokens = prompt, minFrames = (maxOf(minimumWindowSeconds, if (isFinal) finishedLineMinimumWindowSeconds else 0.0) * sampleRate / WhisperAudioContext.SAMPLES_PER_FRAME).toInt())
             val windowSeconds = window.size.toDouble() / sampleRate
             // Live words already on screen stay if this pass comes back empty, so a short line can skip
             // the slow retries; with nothing shown yet, the retries are the line's only chance.
@@ -550,7 +553,7 @@ class OnDeviceWhisperEngine(
             }
             if (!isFinal) {
                 options = options.copy(maxTokens = WhisperKitDecodeRoom.livePassTokens(windowSeconds))
-            } else if (finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
+            } else if (finishedLineFullWindow || finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
                 options = options.copy(fullWindow = true)
             }
             // A voice across the room reaches the model quiet; brought up to
@@ -581,7 +584,7 @@ class OnDeviceWhisperEngine(
                 // temperatures and would overstate how slow the phone is.
                 val seconds = passStarted.elapsedNow().toDouble(DurationUnit.SECONDS)
                 lastLivePassSeconds = seconds
-                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false), seconds)
+                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false, minFrames = options.minFrames), seconds)
                 val reports = synchronized(lock) {
                     tally.recordLivePass(seconds)
                     if (coolAtStart && !retried && ModelFitWatch.counts(seconds, heat(), lowPowerMode(), kind)) tally.recordCountedPass(seconds)
