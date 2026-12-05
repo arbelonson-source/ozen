@@ -201,7 +201,7 @@ class Main(unittest.TestCase):
                     wer.main()
             finally:
                 sys.argv = argv
-        self.assertIn("he-00.wav: 0/2 words wrong", out.getvalue())
+        self.assertIn("fair: 0/2 words wrong", out.getvalue())
         self.assertIn("total: 0.0% of 2 words", out.getvalue())
 
 

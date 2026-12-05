@@ -45,10 +45,11 @@ python3 scripts/model-release/wer.py <report-dir> 100 --refs <out-dir>/refs.json
 `wer.py` takes `--refs` for any clip set; without it, it scores the five
 original clips. `run-whisper-cpp.sh` runs plain whisper.cpp (`-l he`, no
 voice-activity cut, its default decoding) and writes one `<clip>.txt` per
-clip, the layout `wer.py` reads. The score is the literal word error rate
-(letter case, vowel marks, punctuation and hyphens ignored; nothing
-else). A fair variant that forgives spelling variants is not on master
-yet, so it is not reported here.
+clip, the layout `wer.py` reads. `wer.py` prints two scores: the fair
+one (spoken numbers, units and spelling variants forgiven) and the literal
+one (letter case, vowel marks, punctuation and hyphens ignored; nothing
+else); `--literal` shows the word-by-word diff for the literal one. The
+table below is the literal word error rate.
 
 ## Results
 
