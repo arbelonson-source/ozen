@@ -5,6 +5,8 @@ public enum CaptionSpeechLanguage {
         "he", "iw", "yi", "am", "ar", "fa", "ur", "ru", "uk", "bg", "sr", "el", "hi", "th", "zh", "ja", "ko", "ka", "hy",
     ]
 
+    private static let ukrainianOnly: Set<UInt32> = [0x0404, 0x0406, 0x0407, 0x0454, 0x0456, 0x0457, 0x0490, 0x0491]
+
     private struct Script {
         let ranges: [ClosedRange<UInt32>]
         let tag: String
@@ -26,7 +28,9 @@ public enum CaptionSpeechLanguage {
         let base = fallback.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
         let letters = line.unicodeScalars.filter { $0.properties.isAlphabetic }
         if let script = scripts.first(where: { script in letters.contains { scalar in script.ranges.contains { $0.contains(scalar.value) } } }) {
-            return script.keeps.contains(base) ? withScript(fallback) : script.tag
+            if script.keeps.contains(base) { return withScript(fallback) }
+            if script.tag == "ru", letters.contains(where: { ukrainianOnly.contains($0.value) }) { return "uk" }
+            return script.tag
         }
         guard letters.contains(where: isLatinLetter) else { return withScript(fallback) }
         if letters.contains(where: { !isLatinLetter($0) }) { return withScript(fallback) }

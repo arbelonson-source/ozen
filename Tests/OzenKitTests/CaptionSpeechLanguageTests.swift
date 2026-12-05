@@ -54,4 +54,13 @@ struct CaptionSpeechLanguageTests {
         #expect(CaptionSpeechLanguage.bcp47(forLine: "שלום مرحبا", languageCode: "ar") == "he")
         #expect(CaptionSpeechLanguage.bcp47(forLine: "12:30 مرحبا", languageCode: "he") == "ar")
     }
+
+    @Test("a Cyrillic line with a Ukrainian-only letter gets the Ukrainian voice under another setting")
+    func ukrainianLineGetsUkrainian() {
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "привіт світ", languageCode: "en") == "uk")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "Їжак і Ґанок", languageCode: "fr") == "uk")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "Європа", languageCode: "ru") == "ru")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "привет мир", languageCode: "uk") == "uk")
+        #expect(CaptionSpeechLanguage.bcp47(forLine: "привет мир", languageCode: "en") == "ru")
+    }
 }

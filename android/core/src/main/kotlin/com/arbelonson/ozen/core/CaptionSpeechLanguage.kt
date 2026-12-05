@@ -5,6 +5,8 @@ object CaptionSpeechLanguage {
         "he", "iw", "yi", "am", "ar", "fa", "ur", "ru", "uk", "bg", "sr", "el", "hi", "th", "zh", "ja", "ko", "ka", "hy",
     )
 
+    private val ukrainianOnly = setOf(0x0404, 0x0406, 0x0407, 0x0454, 0x0456, 0x0457, 0x0490, 0x0491)
+
     private class Script(val ranges: List<IntRange>, val tag: String, val keeps: Set<String>)
 
     private val scripts = listOf(
@@ -22,7 +24,11 @@ object CaptionSpeechLanguage {
         val base = fallback.split('-', '_').firstOrNull { it.isNotEmpty() }?.lowercase() ?: ""
         val letters = line.codePoints().toArray().filter { Character.isAlphabetic(it) }
         val script = scripts.firstOrNull { s -> letters.any { cp -> s.ranges.any { cp in it } } }
-        if (script != null) return if (base in script.keeps) withScript(fallback) else script.tag
+        if (script != null) {
+            if (base in script.keeps) return withScript(fallback)
+            if (script.tag == "ru" && letters.any { it in ukrainianOnly }) return "uk"
+            return script.tag
+        }
         if (letters.none(::isLatinLetter)) return withScript(fallback)
         if (letters.any { !isLatinLetter(it) }) return withScript(fallback)
         return if (base in nonLatin) "en" else fallback

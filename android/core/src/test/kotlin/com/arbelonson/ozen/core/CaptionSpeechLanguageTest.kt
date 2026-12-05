@@ -97,4 +97,13 @@ class CaptionSpeechLanguageTest {
         assertEquals("he", CaptionSpeechLanguage.bcp47("שלום مرحبا", "ar"))
         assertEquals("ar", CaptionSpeechLanguage.bcp47("12:30 مرحبا", "he"))
     }
+
+    @Test
+    fun aCyrillicLineWithAUkrainianOnlyLetterGetsUkrainianUnderAnotherSetting() {
+        assertEquals("uk", CaptionSpeechLanguage.bcp47("привіт світ", "en"))
+        assertEquals("uk", CaptionSpeechLanguage.bcp47("Їжак і Ґанок", "fr"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("Європа", "ru"))
+        assertEquals("uk", CaptionSpeechLanguage.bcp47("привет мир", "uk"))
+        assertEquals("ru", CaptionSpeechLanguage.bcp47("привет мир", "en"))
+    }
 }
