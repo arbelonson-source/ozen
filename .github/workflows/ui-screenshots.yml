@@ -16,7 +16,7 @@ on:
           - App Store iPhone 6.9-inch
           - App Store iPad 13-inch
       test:
-        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText); empty runs them all
+        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingMirrors); empty runs them all
         type: string
         default: ""
 
@@ -131,12 +131,17 @@ jobs:
           mkdir -p /tmp/ozen-screenshots
           ONLY=""
           if [ -n "$ONLY_TEST" ]; then
-            if ! printf '%s' "$ONLY_TEST" | grep -qE '^test[A-Za-z0-9_ ]+$'; then
+            if ! printf '%s' "$ONLY_TEST" | grep -qE '^([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*( ([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*)*$'; then
               echo "Not a test name: $ONLY_TEST" >&2
               exit 1
             fi
             ONLY=""
-            for T in $ONLY_TEST; do ONLY="$ONLY -only-testing:OzenUITests/OzenScreenshotUITests/$T"; done
+            for T in $ONLY_TEST; do
+              case "$T" in
+                */*) ONLY="$ONLY -only-testing:OzenUITests/$T" ;;
+                *) ONLY="$ONLY -only-testing:OzenUITests/OzenScreenshotUITests/$T" ;;
+              esac
+            done
           fi
           xcodebuild test \
             -project Ozen.xcodeproj \
