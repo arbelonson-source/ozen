@@ -28,6 +28,7 @@ for clip in "${READING_DIR%/}"/clip.wav "${READING_DIR%/}"/clip.txt; do
 done
 { adb shell "run-as $APP ls -l files" || echo "no files were copied into the app"; }
 adb logcat -G 64M || echo "::warning::the log buffer stays at its default size, so logcat.txt keeps only the last minutes"
+adb logcat -c || echo "::warning::the log could not be cleared, so logcat.txt may hold lines from an earlier run"
 
 dump_stacks() {
   pid=$(timeout 30 adb shell pidof $APP | tr -d '\r' | awk '{print $1}')

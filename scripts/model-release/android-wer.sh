@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Word error rate of Android's on-device speech engine, one command end to end.
+# Run from a checkout on a machine with the emulator (a builder laptop):
+#   /home/shrek/ozen-tools/env bash scripts/model-release/android-wer.sh [minutes]
+# From anywhere else:
+#   ~/.claude/night-shift/remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- \
+#     /home/shrek/ozen-tools/env bash scripts/model-release/android-wer.sh
+# It puts the Base, Small and Ozen Hebrew models in ~/ozen-models (checksummed),
+# runs WerBaselineDeviceTest, which feeds every clip of scripts/model-release/clips
+# through the whole engine (voice check, finished-line pass, result filter) as live
+# captions do, takes the hypotheses back out of the log, scores them with wer.py and
+# prints model x language.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
+MINUTES=${1:-90}
+BUILD=$ROOT/android/app/build
+OUT=$BUILD/wer
+RELEASE=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+
+MODELS=(
+  ggml-base-q5_1.bin "$RELEASE/ggml-base-q5_1.bin" 422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898
+  ggml-small-q5_1.bin "$RELEASE/ggml-small-q5_1.bin" ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
+  ggml-ozen-a3-q5_0.bin https://github.com/arbelonson-source/ozen-models/releases/download/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/ggml-ozen-a3-q5_0.bin c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af
+)
+
+mkdir -p "$MODELS_DIR"
+set -- "${MODELS[@]}"
+while [ $# -ge 3 ]; do
+  file="$MODELS_DIR/$1"
+  if echo "$3  $file" | sha256sum --check --status 2> /dev/null; then
+    echo "$1: present, checksum OK"
+  else
+    curl --fail --location --silent --show-error --retry 3 -o "$file.part" "$2" || { rm -f "$file.part"; exit 1; }
+    echo "$3  $file.part" | sha256sum --check --status || { echo "$1: checksum differs"; rm -f "$file.part"; exit 1; }
+    mv "$file.part" "$file"
+    echo "$1: downloaded, checksum OK"
+  fi
+  shift 3
+done
+
+cd "$ROOT" || exit 2
+rm -f "$BUILD/logcat.txt"
+started=$(date +%s)
+if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
+  $OZEN_DEVICE_TEST com.arbelonson.ozen.whisper.WerBaselineDeviceTest "$MINUTES"
+else
+  /home/shrek/ozen-tools/env ozen-device-test com.arbelonson.ozen.whisper.WerBaselineDeviceTest "$MINUTES"
+fi
+status=$?
+echo "== device run took $(( $(date +%s) - started )) s, exit $status"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+grep -h ' OzenWer *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWer *: //' > "$OUT/hypotheses.jsonl"
+[ -s "$OUT/hypotheses.jsonl" ] || { echo "no hypotheses in the log (exit $status)"; exit 1; }
+
+python3 -I - "$OUT" "$HERE" "$MODELS_DIR" << 'PY' | tee "$BUILD/wer-table.txt"
+import json, subprocess, sys
+from pathlib import Path
+
+out, here = Path(sys.argv[1]), Path(sys.argv[2])
+rows = {}
+for line in (out / "hypotheses.jsonl").read_text().splitlines():
+    h = json.loads(line)
+    rows.setdefault((h["model"], h["language"]), {})[h["file"]] = h["text"]
+refs = [json.loads(l) for l in (here / "clips" / "refs.jsonl").read_text().splitlines() if l.strip()]
+print("| model | language | WER | clips | words |")
+print("|---|---|---|---|---|")
+for (model, language), heard in sorted(rows.items()):
+    folder = out / model.removesuffix(".bin")
+    folder.mkdir()
+    for ref in refs:
+        (folder / (Path(ref["file"]).stem + ".json")).write_text(json.dumps({"text": heard.get(ref["file"], "")}, ensure_ascii=False))
+    done = sum(1 for ref in refs if ref["file"] in heard)
+    run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000"], capture_output=True, text=True)
+    (folder / "wer.txt").write_text(run.stdout)
+    total = [l for l in run.stdout.splitlines() if l.startswith("total:")][-1]
+    percent, words = total.split()[1], total.split()[3]
+    print(f"| {model} | {language} | {percent} | {done} of {len(refs)} | {words} |")
+PY
+scored=${PIPESTATUS[0]}
+[ "$scored" = 0 ] || { echo "scoring failed (exit $scored)"; exit "$scored"; }
+exit $status
