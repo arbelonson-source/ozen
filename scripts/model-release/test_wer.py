@@ -25,20 +25,58 @@ class Normalize(unittest.TestCase):
 
 
 class SpokenHebrew(unittest.TestCase):
-    def test_digit_and_latin_tokens_are_dropped_from_both_sides(self):
+    def errors(self, ref, heard, literal=False):
+        return wer.edit_distance(wer.normalize(ref, literal), wer.normalize(heard, literal))
+
+    def test_numbers_and_units_are_normalised_not_dropped(self):
         ref = "סטנדרט של 802.11 n פועל בתדרים של 2.5Ghz וגם 5.0Ghz."
-        self.assertEqual(wer.normalize(ref), ["סטנדרט", "של", "פועל", "בתדרים", "של", "וגם"])
-        self.assertEqual(wer.normalize_counting(ref)[1], 4)
+        self.assertEqual(wer.normalize(ref), ["סטנדרט", "של", "802.11", "פועל", "בתדרים", "של", "2.5", "ghz", "וגם", "5", "ghz"])
+        self.assertEqual(wer.normalize_counting(ref)[1], 1)
         spoken = "סטנדרט של שמונה מאות ושתיים נקודה אחד אחד אן פועל בתדרים של שתיים נקודה חמש ג'יגהרץ וגם חמש נקודה אפס ג'יגהרץ"
         self.assertEqual(wer.normalize(spoken), wer.normalize(ref))
         self.assertEqual(wer.normalize("הוועדה (CEP) חדשה"), ["הוועדה", "חדשה"])
+        self.assertEqual(wer.normalize_counting("הוועדה (CEP) חדשה")[1], 1)
+
+    def test_a_wrong_number_is_an_error(self):
+        self.assertEqual(self.errors("הפגישה בשעה 5", "הפגישה בשעה 6"), 1)
+        self.assertEqual(self.errors("הפגישה בשעה חמש", "הפגישה בשעה שש"), 1)
+        self.assertEqual(self.errors("הפגישה בשעה 5", "הפגישה בשעה שש"), 1)
+        self.assertEqual(self.errors("בתדר 2.5Ghz", "בתדר 2.4 גיגהרץ"), 1)
+        self.assertEqual(self.errors("עלה 120 שקלים", "עלה 130 שקלים"), 1)
+        self.assertEqual(self.errors("עלה 120 שקלים", "עלה מאה ועשרים שקלים"), 0)
+
+    def test_digits_and_spoken_numbers_match(self):
+        self.assertEqual(self.errors("5", "חמש"), 0)
+        self.assertEqual(self.errors("2.5", "שתיים נקודה חמש"), 0)
+        self.assertEqual(self.errors("0", "אפס"), 0)
+        self.assertEqual(self.errors("14", "ארבעה עשר"), 0)
+        self.assertEqual(self.errors("2,450", "אלפיים ארבע מאות וחמישים"), 0)
+        self.assertEqual(self.errors("9999", "תשעה אלפים תשע מאות תשעים ותשע"), 0)
+        self.assertEqual(self.errors("חמש נקודה אפס", "5"), 0)
+        self.assertEqual(self.errors("ב-3", "בשלוש"), 0)
+        self.assertEqual(self.errors("5 1", "חמש אחד"), 0)
+
+    def test_gendered_forms_are_the_same_number(self):
+        for feminine, masculine, digit in (("שלוש", "שלושה", "3"), ("ארבע", "ארבעה", "4"), ("חמש", "חמישה", "5"),
+                                           ("שתיים", "שניים", "2"), ("אחת", "אחד", "1"), ("שמונה", "שמונה", "8"),
+                                           ("עשר", "עשרה", "10"), ("שבע", "שבעה", "7")):
+            self.assertEqual(wer.normalize(feminine), [digit])
+            self.assertEqual(wer.normalize(masculine), [digit])
+        self.assertEqual(wer.normalize("שלוש עשרה"), wer.normalize("שלושה עשר"))
+
+    def test_units_and_percent_have_one_spelling(self):
+        self.assertEqual(wer.normalize("3% 5ק\"מ 20 ש\"ח"), wer.normalize("שלושה אחוז חמישה קילומטר עשרים שקלים"))
+        self.assertEqual(wer.normalize("2.4GHz"), wer.normalize("שתיים נקודה ארבע גיגהרץ"))
+
+    def test_phone_digits_one_by_one(self):
+        self.assertEqual(wer.normalize("050"), wer.normalize("אפס חמש אפס"))
+        self.assertNotEqual(wer.normalize("050"), wer.normalize("אפס חמש אחד"))
 
     def test_literal_keeps_them_like_before(self):
         self.assertEqual(wer.normalize("של 2.5Ghz וגם n", literal=True), ["של", "25ghz", "וגם", "n"])
         self.assertEqual(wer.normalize_counting("של 2.5Ghz", literal=True)[1], 0)
 
-    def test_spoken_numbers_and_units_are_dropped_but_ordinary_words_stay(self):
-        self.assertEqual(wer.normalize("בתדרים של שתיים נקודה חמש ג'יגהרץ"), ["בתדרים", "של"])
+    def test_ordinary_words_stay(self):
         self.assertEqual(wer.normalize("על פי ההדלפה"), ["על", "פי", "ההדלפה"])
 
     def test_geresh_and_quote_variants_are_the_same(self):
@@ -50,11 +88,10 @@ class SpokenHebrew(unittest.TestCase):
 
     def test_digits_written_differently_are_not_an_error(self):
         ref = REFS[1]["ref"]
-        heard = "סטנדרט של 802.11N פועל בתדרים של 2.4 GHz וגם 5 GHz"
-        def errors(literal):
-            return wer.edit_distance(wer.normalize(ref, literal), wer.normalize(heard, literal))
-        self.assertEqual(errors(False), 0)
-        self.assertGreater(errors(True), 0)
+        heard = "סטנדרט של 802.11N פועל בתדרים של 2.50 GHz וגם 5 GHz"
+        self.assertEqual(self.errors(ref, heard), 0)
+        self.assertGreater(self.errors(ref, heard, True), 0)
+        self.assertGreater(self.errors(ref, heard.replace("2.50", "2.4")), 0)
 
 
 class EditDistance(unittest.TestCase):
@@ -113,8 +150,30 @@ class Main(unittest.TestCase):
         words = sum(len(wer.normalize(r["ref"], True)) for r in REFS)
         self.assertIn(f"total: 0.0% of {words} words", self.check(texts, "--literal"))
 
-    def test_the_excluded_reference_words_are_reported(self):
-        self.assertIn("7 reference words", self.check([r["ref"] for r in REFS]))
+    def test_the_excluded_reference_tokens_are_reported(self):
+        self.assertIn("2 reference tokens", self.check([r["ref"] for r in REFS]))
+
+    def test_both_scores_are_always_printed(self):
+        for flags in ((), ("--literal",)):
+            out = self.check([r["ref"] for r in REFS], *flags)
+            self.assertRegex(out, r"total: [\d.]+% of \d+ words wrong \(fair\)")
+            self.assertRegex(out, r"total: [\d.]+% of \d+ words wrong \(literal\)")
+            self.assertIn("  fair: ", out)
+            self.assertIn("  literal: ", out)
+
+    def test_a_wrong_number_raises_the_fair_score(self):
+        texts = [r["ref"] for r in REFS]
+        texts[1] = texts[1].replace("2.5", "2.4")
+        out = self.check(texts)
+        self.assertNotIn("total: 0.0% of", out.split("(fair)")[0].splitlines()[-1])
+        self.assertIn("  fair: 1/", out)
+
+    def test_the_limit_follows_the_chosen_score(self):
+        texts = [r["ref"] for r in REFS]
+        texts[1] = "סטנדרט של 802.11N פועל בתדרים של 2.5 GHz וגם 5 GHz"
+        self.assertIn("(fair)", self.check(texts, "0"))
+        with self.assertRaises(SystemExit):
+            self.check(texts, "0", "--literal")
 
     def test_nonsense_fails_the_default_limit(self):
         with self.assertRaises(SystemExit) as stopped:
