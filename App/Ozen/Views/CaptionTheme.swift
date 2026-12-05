@@ -42,8 +42,9 @@ struct CaptionTheme {
             background = .black
             text = Color(red: 1.0, green: 0.88, blue: 0.2)
             pendingText = increased ? Color(red: 1.0, green: 0.88, blue: 0.2) : Color(red: 1.0, green: 0.88, blue: 0.2).opacity(0.78)
-            // White is the one colour brighter than this yellow on black.
-            numberText = .white
+            // White is only 1.31:1 from this yellow, so numbers were just
+            // heavier. This blue is about 4:1 from both the yellow and the black.
+            numberText = Color(red: 0.2, green: 0.38, blue: 1.0)
             chrome = Color(red: 1.0, green: 0.88, blue: 0.2)
             colorScheme = .dark
         case .light:

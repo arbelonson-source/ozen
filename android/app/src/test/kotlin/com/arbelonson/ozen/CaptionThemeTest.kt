@@ -21,11 +21,20 @@ class CaptionThemeTest {
     }
 
     @Test
-    fun `yellow on black has white numbers, the one colour brighter than the yellow`() {
+    fun `yellow on black has blue numbers`() {
         val theme = CaptionTheme.of(Theme.HighContrast, systemDark = false)
         assertEquals(Color.Black, theme.background)
         assertEquals(NUMBER_YELLOW, theme.text)
-        assertEquals(Color.White, theme.numberText)
+        assertEquals(HIGH_CONTRAST_NUMBER_BLUE, theme.numberText)
+    }
+
+    @Test
+    fun `yellow on black numbers are 3 to 1 apart from the yellow text and 3 to 1 from the black`() {
+        val theme = CaptionTheme.of(Theme.HighContrast, systemDark = false)
+        val fromText = ContrastRatio.between(theme.numberText.rgb(), theme.text.rgb())
+        val fromBackground = ContrastRatio.between(theme.numberText.rgb(), theme.background.rgb())
+        assertTrue(fromText >= 3.0, "against the yellow text: $fromText")
+        assertTrue(fromBackground >= 3.0, "against the black: $fromBackground")
     }
 
     @Test
@@ -67,7 +76,8 @@ class CaptionThemeTest {
         for (systemDark in listOf(true, false)) {
             Theme.entries.forEach { choice ->
                 val theme = CaptionTheme.of(choice, systemDark)
-                listOf(theme.text, theme.pendingText, theme.numberText, theme.chrome).forEach { colour ->
+                val numbers = if (choice == Theme.HighContrast) emptyList() else listOf(theme.numberText)
+                (listOf(theme.text, theme.pendingText, theme.chrome) + numbers).forEach { colour ->
                     val ratio = ContrastRatio.ratio(colour.rgb(), colour.alpha.toDouble(), theme.background.rgb())
                     assertTrue(ratio >= 7.0, "$choice $colour: $ratio")
                 }

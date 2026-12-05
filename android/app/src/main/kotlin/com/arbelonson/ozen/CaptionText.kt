@@ -16,6 +16,8 @@ import com.arbelonson.ozen.core.UncertainWords
 
 val NUMBER_YELLOW = Color(red = 1.0f, green = 0.88f, blue = 0.2f)
 
+val HIGH_CONTRAST_NUMBER_BLUE = Color(red = 0.2f, green = 0.38f, blue = 1.0f)
+
 fun usesDecimalComma(language: UILanguage): Boolean = when (language) {
     UILanguage.French, UILanguage.Spanish, UILanguage.German, UILanguage.Portuguese,
     UILanguage.Russian, UILanguage.Ukrainian -> true
