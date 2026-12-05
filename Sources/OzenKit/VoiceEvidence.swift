@@ -4,6 +4,7 @@ public struct VoiceEvidence {
     public static let chunkSamples = 4096
     public static let contextSamples = 64
     public static let voiceThreshold: Float = 0.5
+    public static let silentRMS: Float = 0.0005
 
     public typealias Scorer = ([Float]) -> Float?
 
@@ -24,7 +25,7 @@ public struct VoiceEvidence {
         while pending.count >= Self.chunkSamples {
             let chunk = Array(pending.prefix(Self.chunkSamples))
             pending.removeFirst(Self.chunkSamples)
-            let probability = score(context + chunk)
+            let probability = EnergyVoiceDetector.rms(chunk) < Self.silentRMS ? 0 : score(context + chunk)
             context = Array(chunk.suffix(Self.contextSamples))
             chunks.append((end: received - pending.count, voiced: probability.map { $0 >= Self.voiceThreshold }))
         }
