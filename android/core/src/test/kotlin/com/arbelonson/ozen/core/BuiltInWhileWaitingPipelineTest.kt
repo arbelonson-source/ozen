@@ -446,6 +446,7 @@ class BuiltInWhileWaitingPipelineTest {
         val model = waitingModel()
         val builtIn = builtInEngine()
         val pipeline = pipeline(network, model, builtIn)
+        assertEquals(120.0, pipeline.memoryReliefSeconds, "the default memory hold changed")
         pipeline.memoryReliefSeconds = 5.0
         onBuiltIn(pipeline)
         builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
