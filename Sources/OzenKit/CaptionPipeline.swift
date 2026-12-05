@@ -242,7 +242,7 @@ public final class CaptionPipeline {
     private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
-    static let replayMaxSeconds = 20.0
+    nonisolated static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
     static let replayWordsGraceSeconds = 8.0
