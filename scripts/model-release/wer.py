@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Word error rate of WhisperKit's report files against clips/refs.jsonl.
 
-  wer.py <report-dir> [max-percent]
+  wer.py [--literal] <report-dir> [max-percent]
 
 <report-dir> holds one <clip>.json per clip, as `whisperkit-cli transcribe
 --report` writes them, or one <clip>.txt holding what the command printed. Prints each clip's words and the total, and exits
 non-zero when the total is above max-percent (default 60): a model that
 loads but talks nonsense must not reach a phone.
+
+Two scores are always printed, side by side. "literal" compares the words as
+written. "fair" first turns numbers into digits on both sides, so "2.5Ghz"
+and "שתיים נקודה חמש גיגהרץ" are the same, and gives units one spelling
+(%, GHz, km...). A wrong number is still a wrong word in both scores. Only
+tokens with no Hebrew or digit form (Latin acronyms such as "CEP", spoken
+letter names) are left out of the fair score, and how many reference tokens
+that was is printed. The limit applies to the fair score, or to the literal
+one with --literal.
 """
 import json
 import re
@@ -16,13 +25,136 @@ from pathlib import Path
 
 NIKUD = re.compile(r"[֑-ׇ]")
 PUNCT = re.compile(r"[^\w\s]|_", re.UNICODE)
+NUMBER_PUNCT = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?![.,])[^\w\s]|_", re.UNICODE)
+TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|[^\W\d_]+")
 
 
-def normalize(text: str) -> list[str]:
-    text = unicodedata.normalize("NFC", text)
+QUOTES = str.maketrans({c: "'" for c in "\u05f3\u2018\u2019\u201b\u02bc`\u00b4"} | {c: '"' for c in "\u05f4\u201c\u201d\u201f"})
+ABBREVIATIONS = {'ש"ח': " שקל ", 'ק"מ': " קילומטר ", 'ק"ג': " קילוגרם ", 'ס"מ': " סנטימטר ",
+                 "%": " אחוז ", "₪": " שקל ", "$": " דולר "}
+
+UNITS = {}
+for value, words in enumerate((
+    "אפס", "אחד אחת", "שניים שתיים שתים שני שתי", "שלוש שלושה שלושת", "ארבע ארבעה ארבעת",
+    "חמש חמישה חמשת", "שש שישה ששת", "שבע שבעה שבעת", "שמונה שמונת", "תשע תשעה תשעת",
+)):
+    UNITS.update({w: value for w in words.split()})
+TENS = dict(zip("עשרים שלושים ארבעים חמישים שישים שבעים שמונים תשעים".split(), range(20, 100, 10)))
+TEN = frozenset(("עשר", "עשרה"))
+NUMBER_WORDS = frozenset(UNITS) | frozenset(TENS) | TEN | {"מאה", "מאתיים", "מאות", "אלף", "אלפיים", "אלפים"}
+PREFIXES = "ובלמהכש"
+
+UNIT_WORDS = {}
+for canonical, words in {
+    "ghz": "גיגהרץ ghz", "mhz": "מגהרץ mhz", "khz": "קילוהרץ khz", "hz": "הרץ hz",
+    "km": "קילומטר קילומטרים km", "cm": "סנטימטר סנטימטרים cm", "kg": "קילוגרם קילוגרמים kg",
+    "gb": "גיגהבייט gb", "mb": "מגהבייט mb", "kb": "קילובייט kb",
+    "%": "אחוז", "₪": "שקל שקלים", "$": "דולר דולרים",
+}.items():
+    UNIT_WORDS.update({w: canonical for w in words.split()})
+LETTER_NAMES = frozenset(("אן", "סי"))
+
+
+def normalize(text: str, literal: bool = False) -> list[str]:
+    words, _ = normalize_counting(text, literal)
+    return words
+
+
+def normalize_counting(text: str, literal: bool = False) -> tuple[list[str], int]:
+    """The words of text, and how many tokens (Latin acronyms) the fair score left out."""
+    text = unicodedata.normalize("NFC", text).translate(QUOTES)
     text = NIKUD.sub("", text.replace("־", " "))
-    text = text.replace("-", " ")
-    return PUNCT.sub("", text).lower().split()
+    if literal:
+        text = text.replace("-", " ")
+        return PUNCT.sub("", text).lower().split(), 0
+    for written, spoken in ABBREVIATIONS.items():
+        text = text.replace(written, spoken)
+    text = NUMBER_PUNCT.sub("", text.replace("-", " ")).lower()
+    tokens = canonical_tokens(TOKEN.findall(text))
+    kept = [t for t in tokens if t in UNIT_WORDS.values() or not (re.search("[a-z]", t) or t in LETTER_NAMES)]
+    return kept, len(tokens) - len(kept)
+
+
+def numeral(token: str) -> list[str]:
+    token = token.replace(",", "")
+    if "." in token:
+        whole, fraction = token.split(".")
+        fraction = fraction.rstrip("0")
+        return [whole + "." + fraction if fraction else whole]
+    return list(token) if len(token) > 1 and token[0] == "0" else [token]
+
+
+def canonical_tokens(words: list[str]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word[0].isdigit():
+            out.extend(numeral(word))
+            i += 1
+            continue
+        if word not in NUMBER_WORDS and word[0] in PREFIXES and word[1:] in NUMBER_WORDS:
+            out.append(word[0])
+            words[i] = word = word[1:]
+        parsed = spoken_number(words, i)
+        if parsed:
+            value, i = parsed
+            out.extend(numeral(value))
+            continue
+        out.append(UNIT_WORDS.get(word, word))
+        i += 1
+    return out
+
+
+def spoken_number(words: list[str], start: int):
+    """Digits for the spoken number (0-9999, or a decimal) at words[start:], and where it ends."""
+    def at(pos, first=False):
+        word = words[pos] if pos < len(words) else ""
+        if not first and word[:1] == "ו" and word[1:] in NUMBER_WORDS:
+            return word[1:]
+        return word
+
+    pos, total = start, 0
+    word = at(pos, True)
+    if word == "אפס":
+        total, pos = 0, pos + 1
+    else:
+        if word == "אלף":
+            total, pos = 1000, pos + 1
+        elif word == "אלפיים":
+            total, pos = 2000, pos + 1
+        elif UNITS.get(word, 0) >= 2 and at(pos + 1) in ("אלפים", "אלף"):
+            total, pos = UNITS[word] * 1000, pos + 2
+        word = at(pos, pos == start)
+        if word == "מאה":
+            total, pos = total + 100, pos + 1
+        elif word == "מאתיים":
+            total, pos = total + 200, pos + 1
+        elif UNITS.get(word, 0) >= 2 and at(pos + 1) == "מאות":
+            total, pos = total + UNITS[word] * 100, pos + 2
+        word = at(pos, pos == start)
+        if word in TENS:
+            total, pos = total + TENS[word], pos + 1
+            nxt = at(pos)
+            if 1 <= UNITS.get(nxt, 0) <= 9:
+                total, pos = total + UNITS[nxt], pos + 1
+        elif 1 <= UNITS.get(word, 0) <= 9 and at(pos + 1) in TEN:
+            total, pos = total + 10 + UNITS[word], pos + 2
+        elif word in TEN:
+            total, pos = total + 10, pos + 1
+        elif 1 <= UNITS.get(word, 0) <= 9:
+            total, pos = total + UNITS[word], pos + 1
+        if pos == start:
+            return None
+    result = str(total)
+    if at(pos) == "נקודה" and at(pos + 1) in UNITS:
+        digits = ""
+        pos += 1
+        while at(pos) in UNITS:
+            digits += str(UNITS[at(pos)])
+            pos += 1
+        result += "." + digits
+    return result, pos
 
 
 def edit_distance(a: list[str], b: list[str]) -> int:
@@ -56,22 +188,37 @@ def report_text(report_dir: Path, clip: str) -> str:
 
 
 def main() -> None:
-    report_dir = Path(sys.argv[1])
-    limit = float(sys.argv[2]) if len(sys.argv) > 2 else 60.0
+    args = sys.argv[1:]
+    literal = "--literal" in args
+    args = [a for a in args if a != "--literal"]
+    report_dir = Path(args[0])
+    limit = float(args[1]) if len(args) > 1 else 60.0
     refs = [json.loads(l) for l in (Path(__file__).parent / "clips" / "refs.jsonl").read_text().splitlines() if l.strip()]
-    errors = words = 0
+    errors = {"fair": 0, "literal": 0}
+    words = {"fair": 0, "literal": 0}
+    excluded = 0
     for ref in refs:
-        expected = normalize(ref["ref"])
-        heard = normalize(report_text(report_dir, ref["file"]))
-        distance = edit_distance(expected, heard)
-        errors += distance
-        words += len(expected)
-        print(f"{ref['file']}: {distance}/{len(expected)} words wrong")
-        print(f"  expected: {' '.join(expected)}")
-        print(f"  heard:    {' '.join(heard)}")
-    percent = 100 * errors / max(words, 1)
-    print(f"total: {percent:.1f}% of {words} words wrong")
-    if percent > limit:
+        said = report_text(report_dir, ref["file"])
+        print(f"{ref['file']}:")
+        for mode in ("fair", "literal"):
+            expected, dropped = normalize_counting(ref["ref"], mode == "literal")
+            heard = normalize(said, mode == "literal")
+            distance = edit_distance(expected, heard)
+            errors[mode] += distance
+            words[mode] += len(expected)
+            if mode == "fair":
+                excluded += dropped
+            print(f"  {mode}: {distance}/{len(expected)} words wrong")
+            if mode == ("literal" if literal else "fair"):
+                print(f"    expected: {' '.join(expected)}")
+                print(f"    heard:    {' '.join(heard)}")
+    percent = {m: 100 * errors[m] / max(words[m], 1) for m in errors}
+    print(f"total: {percent['fair']:.1f}% of {words['fair']} words wrong (fair)")
+    print(f"total: {percent['literal']:.1f}% of {words['literal']} words wrong (literal)")
+    print(f"{excluded} reference tokens (Latin acronyms, spoken letter names) left out of the fair count; "
+          "numbers and units are normalised, never left out")
+    scored = "literal" if literal else "fair"
+    if percent[scored] > limit:
         raise SystemExit(f"above the {limit:.0f}% limit")
 
 
