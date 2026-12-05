@@ -89,6 +89,21 @@ class Main(unittest.TestCase):
         words = [len(wer.normalize(r["ref"])) for r in REFS]
         self.assertIn(f"total: {100 * words[0] / sum(words):.1f}% of {sum(words)} words", self.check(texts))
 
+    def test_refs_option_scores_another_clip_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            refs = Path(temp) / "refs.jsonl"
+            refs.write_text(json.dumps({"file": "he-00.wav", "ref": "שלום עולם"}, ensure_ascii=False) + "\n", encoding="utf-8")
+            (Path(temp) / "he-00.txt").write_text("שלום עולם\n", encoding="utf-8")
+            out = io.StringIO()
+            argv, sys.argv = sys.argv, ["wer.py", temp, "--refs", str(refs)]
+            try:
+                with contextlib.redirect_stdout(out):
+                    wer.main()
+            finally:
+                sys.argv = argv
+        self.assertIn("he-00.wav: 0/2 words wrong", out.getvalue())
+        self.assertIn("total: 0.0% of 2 words", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
