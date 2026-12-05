@@ -273,6 +273,20 @@ struct SmokeAlarmPatternTests {
         #expect(!heardAt(repeated(6, beeps(3, on: 0.55, off: 0.55, pause: 1.65))).isEmpty, "slow")
     }
 
+    @Test("an alarm that runs about 15 percent fast, like a recorded smoke alarm, is heard")
+    func fastAlarm() {
+        let heard = heardAt(repeated(6, beeps(3, on: 0.43, off: 0.418, pause: 1.266)))
+        #expect(!heard.isEmpty, "never heard")
+        #expect((5.5...8.5).contains(heard.first ?? 0), "heard at \(heard.first ?? 0) s")
+        #expect(!heardAt(repeated(6, beeps(3, on: 0.42, off: 0.4, pause: 1.22))).isEmpty, "0.82 s apart")
+    }
+
+    @Test("beeps much faster than the fire signal are still not a smoke alarm")
+    func muchFasterBeeps() {
+        #expect(heardAt(repeated(8, beeps(3, on: 0.4, off: 0.3, pause: 1.0))).isEmpty, "0.7 s apart")
+        #expect(heardAt(repeated(8, beeps(3, on: 0.38, off: 0.22, pause: 0.8))).isEmpty, "0.6 s apart")
+    }
+
     @Test("beeps that drop out for a moment in the middle are still whole beeps")
     func droppedOut() {
         let beep = joined(tone(3_100.0, 0.25), quiet(0.04), tone(3_100.0, 0.21))
