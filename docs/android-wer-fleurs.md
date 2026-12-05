@@ -68,6 +68,7 @@ Two ways to stop the shortened window from wrecking the Ozen model, built behind
 | app, as shipped | 81.3% | 81.8% | 14 | not measured then |
 | A: finished line full window | 21.6% | 23.8% | 0 | 84 s (min 81, max 107) |
 | B: every pass at least 15 s | 22.2% | 24.1% | 0 | 73 s (min 70, max 86) |
+| C: finished line at least 15 s, live passes short | 22.8% | 24.7% | 0 | 41 s (min 39, max 63) |
 | app, every pass full window (earlier run) | 21.8% | 23.8% | 0 | not measured |
 | plain whisper.cpp | 19.5% | 21.5% | 0 | |
 
@@ -77,7 +78,9 @@ What the delay numbers do and do not say: they come from the emulator, which run
 
 Only the Ozen model was run, since the question is the Ozen model. Both flags work for every model (the setting is in the engine, not the model), but Base and Small were not measured.
 
-Recommendation (unchanged from D32): A for the finished-line pass, live text keeps the short window, once the owner has timed a finished line on their Android phone with the Ozen model. B costs less on the emulator and is a little less accurate (22.2% against 21.6%), but it also makes every live pass longer, so it would slow live text on every phone.
+Option C (`finishedLineMinimumWindowSeconds`, 15 s, run `ozenFinishedLineMinimum15`, same emulator, one run of about 60 minutes): the finished-line pass alone reads at least 15 s and live passes keep the short window. It is 1.2 points behind A (22.8% against 21.6%) and 0.6 behind B, with no empty clip, and the finished line came out in about half the time of B and A on the emulator (order only: C < B < A). Unlike B it leaves every live pass as it is.
+
+Recommendation for the Ozen model if C stays within about 1 point of A: C (the 1.2 points measured here are at that edge), once the owner has timed a finished line on their Android phone. Earlier recommendation (D32): A for the finished-line pass, live text keeps the short window, once the owner has timed a finished line on their Android phone with the Ozen model. B costs less on the emulator and is a little less accurate (22.2% against 21.6%), but it also makes every live pass longer, so it would slow live text on every phone.
 
 ### iPhone
 

@@ -47,6 +47,9 @@ class WerBaselineDeviceTest {
     fun ozenMinimumWindow15() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", minimumWindowSeconds = 15.0, tag = "min15")
 
     @Test
+    fun ozenFinishedLineMinimum15() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineMinimumWindowSeconds = 15.0, tag = "finished-min15")
+
+    @Test
     fun ozenWithoutFilter() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), tag = "nofilter")
 
     @Test
@@ -54,7 +57,7 @@ class WerBaselineDeviceTest {
 
     private val pushedClips = File(context.filesDir, "wer-clips").takeIf { File(it, "refs.jsonl").isFile }
 
-    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0) = runBlocking {
+    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = 0.0) = runBlocking {
         val model = File(context.filesDir, fileName).takeIf { it.isFile }
         assumeTrue("put $fileName in ${context.filesDir.path}", model != null)
         val refsText = pushedClips?.let { File(it, "refs.jsonl").readText() } ?: assets.open("refs.jsonl").bufferedReader().readText()
@@ -67,6 +70,7 @@ class WerBaselineDeviceTest {
             pauseSeconds = pauseSeconds,
             finishedLineFullWindow = finishedLineFullWindow,
             minimumWindowSeconds = minimumWindowSeconds,
+            finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds,
             filter = filter,
             voiceScorerFactory = {
                 scorer.reset()

@@ -55,7 +55,7 @@ private fun sound(vararg parts: Pair<Float, Double>): Flow<FloatArray> = flow {
 private fun speech(seconds: Double) = LOUD to seconds
 private fun silence(seconds: Double) = 0f to seconds
 
-private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0): Pair<OnDeviceWhisperEngine, PhonePasses> {
+private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = 0.0): Pair<OnDeviceWhisperEngine, PhonePasses> {
     val passes = PhonePasses({ testScheduler.currentTime }, msPerFrame)
     val dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler)
     val engine = OnDeviceWhisperEngine(
@@ -67,6 +67,7 @@ private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean 
         passDispatcher = dispatcher,
         finishedLineFullWindow = finishedLineFullWindow,
         minimumWindowSeconds = minimumWindowSeconds,
+        finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds,
     )
     assertEquals(EngineAvailability.Available, engine.prepare("he") {})
     passes.reads.clear()
@@ -155,6 +156,16 @@ class OnDeviceWhisperEngineFinalWindowTest {
         assertTrue(passes.reads.any { !it.isFinal })
         assertTrue(passes.reads.all { it.frames >= minimumFrames }, "passes read ${passes.reads.map { it.frames }}")
         assertTrue(passes.finals().single().frames >= minimumFrames)
+    }
+
+    @Test
+    fun option_c_reads_at_least_fifteen_seconds_in_the_finished_line_pass_and_keeps_live_passes_short() = runTest {
+        val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, finishedLineMinimumWindowSeconds = 15.0)
+        engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+        assertTrue(passes.finals().single().frames >= minimumFrames, "the finished line read ${passes.finals().map { it.frames }}")
+        val live = passes.reads.filter { !it.isFinal }
+        assertTrue(live.isNotEmpty() && live.all { it.frames < minimumFrames }, "live passes read ${live.map { it.frames }}")
     }
 
     @Test
