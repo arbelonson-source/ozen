@@ -1265,7 +1265,7 @@ private fun CaptionScreen(
             .padding(horizontal = OzenSpacing.Page, vertical = edge),
         verticalArrangement = Arrangement.spacedBy(edge),
     ) {
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // half the room they scroll.
@@ -1539,7 +1539,6 @@ private fun CaptionScreen(
         if (placement == null) {
             toolbar()
         } else {
-            if (placement.gap > 0.dp) Spacer(Modifier.height(placement.gap))
             Box(
                 Modifier.fillMaxWidth().absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
                 contentAlignment = Alignment.BottomCenter,

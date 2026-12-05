@@ -21,6 +21,8 @@ data class FoldSplit(val captions: FoldRect, val controls: FoldRect) {
             return FoldInsets(controls.x, 0.0, width - controls.maxX, 0.0)
         }
 
+    fun captionsBottomClearance(edge: Double): Double = maxOf(0.0, controls.y - captions.maxY - edge)
+
     companion object {
         const val MINIMUM_CAPTIONS_EXTENT = 200.0
         const val MINIMUM_CONTROLS_HEIGHT = 96.0

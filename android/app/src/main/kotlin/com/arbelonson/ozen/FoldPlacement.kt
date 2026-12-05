@@ -55,7 +55,7 @@ internal class FoldPlacement(
     val captionsRight: Dp,
     val controlsLeft: Dp,
     val controlsRight: Dp,
-    val gap: Dp,
+    val captionsBottom: Dp,
     val slot: Dp?,
 )
 
@@ -76,7 +76,7 @@ internal fun foldPlacement(split: FoldSplit?, edge: Dp, page: Dp): FoldPlacement
         captionsRight = (captions.right.dp - right).coerceAtLeast(0.dp),
         controlsLeft = (controls.left.dp - left).coerceAtLeast(0.dp),
         controlsRight = (controls.right.dp - right).coerceAtLeast(0.dp),
-        gap = if (stacked) ((split.controls.y - split.captions.maxY).dp - edge * 2).coerceAtLeast(0.dp) else 0.dp,
+        captionsBottom = split.captionsBottomClearance(edge.value.toDouble()).toFloat().dp,
         slot = if (stacked) (height.dp - split.controls.y.dp - bottom).coerceAtLeast(0.dp) else null,
     )
 }

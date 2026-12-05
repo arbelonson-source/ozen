@@ -98,4 +98,14 @@ class FoldSplitTest {
             x += 15
         }
     }
+
+    @Test
+    fun `no hinge width puts a caption pixel inside the hinge`() {
+        val edge = 16.0
+        for (hinge in 1..48) {
+            val split = requireNotNull(FoldSplit.make(800.0, 700.0, division(y = 400.0, width = 800.0, height = hinge.toDouble())))
+            val captionsEnd = split.controls.y - edge - split.captionsBottomClearance(edge)
+            assertTrue(captionsEnd <= split.captions.maxY + 1e-9, "hinge $hinge: captions end at $captionsEnd, hinge starts at ${split.captions.maxY}")
+        }
+    }
 }
