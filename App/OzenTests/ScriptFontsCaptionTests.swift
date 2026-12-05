@@ -3,13 +3,13 @@ import UIKit
 import CoreText
 @testable import Ozen
 
-struct ScriptCaptionSample: Sendable, CustomTestStringConvertible {
+nonisolated struct ScriptCaptionSample: Sendable, CustomTestStringConvertible {
     let name: String
     let text: String
     var testDescription: String { name }
 }
 
-private let scriptSamples = [
+nonisolated private let scriptSamples = [
     ScriptCaptionSample(name: "Amharic", text: ScriptCaptionSamples.amharic),
     ScriptCaptionSample(name: "Hindi", text: ScriptCaptionSamples.hindi),
 ]
