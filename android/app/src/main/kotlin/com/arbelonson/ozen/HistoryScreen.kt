@@ -118,6 +118,7 @@ import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.OnThisDay
 import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.SharedFileName
 import com.arbelonson.ozen.core.SharedKind
 import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
@@ -1252,7 +1253,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
             .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .clearAndSetSemantics {
-                contentDescription = line.spoken
+                CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                 if (isMatch) stateDescription = found
                 customActions = listOf(
                     CustomAccessibilityAction(star) { onStar(); true },
@@ -1419,7 +1420,7 @@ internal fun allConversationsShareSheet(context: Context, conversations: SavedCo
 }
 
 /** The share sheet for a conversation or the starred lines: as a message, or past [LONGEST_SHARED_TEXT] as a file. */
-internal fun textShareSheet(context: Context, subject: String, text: String, fileName: String = safeFileName(subject) + ".txt"): Intent {
+internal fun textShareSheet(context: Context, subject: String, text: String, fileName: String = SharedFileName.make(subject) + ".txt"): Intent {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject)
     if (text.length <= LONGEST_SHARED_TEXT) {
         send.putExtra(Intent.EXTRA_TEXT, text)

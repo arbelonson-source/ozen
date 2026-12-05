@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -372,7 +373,7 @@ class CaptionScreenDeviceTest {
             assertTrue("mark $mark, line $line", mark.left >= line.right - 1f)
             assertEquals(1, layoutOf(doubted).layoutInput.text.let { it.getStringAnnotations(DOUBTFUL_WORD, 0, it.length) }.size)
             words.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Words that may be wrong: $doubted"))
-            words.assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("May not have been heard correctly. $hebrew")))
+            words.assert(SemanticsMatcher("speaks the Hebrew line after the question mark's words") { node -> node.config.getOrNull(SemanticsProperties.Text)?.single()?.text == "May not have been heard correctly. $hebrew" })
             compose.onNodeWithContentDescription("May not have been heard correctly.").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
             val dotted = words.captureToImage()
             showUnsure(hebrew, doubtful = emptyList())

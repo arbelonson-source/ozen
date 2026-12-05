@@ -9,11 +9,15 @@ public enum CaptionSpeechLanguage {
         let setting = languageCode.trimmingCharacters(in: .whitespaces)
         let fallback = setting.isEmpty ? "en" : setting
         if line.unicodeScalars.contains(where: isHebrewLetter) { return "he" }
-        guard line.unicodeScalars.contains(where: isLatinLetter) else { return fallback }
+        guard line.unicodeScalars.contains(where: isLatinLetter) else { return withScript(fallback) }
         let base = fallback.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
         let hasOtherLetters = line.unicodeScalars.contains { $0.properties.isAlphabetic && !isLatinLetter($0) }
-        if hasOtherLetters { return fallback }
+        if hasOtherLetters { return withScript(fallback) }
         return nonLatin.contains(base) ? "en" : fallback
+    }
+
+    private static func withScript(_ tag: String) -> String {
+        tag.lowercased() == "zh" ? "zh-Hans" : tag
     }
 
     private static func isHebrewLetter(_ scalar: Unicode.Scalar) -> Bool {

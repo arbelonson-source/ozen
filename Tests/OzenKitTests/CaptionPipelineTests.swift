@@ -484,7 +484,8 @@ private func makePipeline(
         soundDetector: soundDetector,
         recovery: recovery,
         audioWatchdog: audioWatchdog,
-        now: now
+        now: now,
+        buzzClock: now
     )
     return (pipeline, audio, log)
 }
@@ -3964,12 +3965,58 @@ struct CaptionPipelineAlertHookTests {
         #expect(await eventually { pipeline.soundAlerts.count == 3 })
         let own = pipeline.takeOwnCueSoundAlerts()
         let top = own.map(\.event.importance).max()
-        #expect(OwnCueBuzz.pick(from: own, buzzing: false)?.event.importance == top)
-        #expect(OwnCueBuzz.pick(from: own, buzzing: true) == nil)
-        #expect(OwnCueBuzz.pick(from: [], buzzing: false) == nil)
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz)?.event.importance == top)
+        #expect(OwnCueBuzz.pick(from: [], mayBuzz: pipeline.mayBuzz) == nil)
         #expect(!pipeline.isBuzzing)
-        pipeline.ignoreSounds(whileVibrating: .pattern(for: .critical))
+        pipeline.ignoreSounds(whileVibrating: .pattern(for: .critical), importance: .critical)
         #expect(pipeline.isBuzzing)
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz) == nil)
+    }
+
+    @Test("a keyword, a speech-resumed hum or a sample buzz does not start while a critical pattern plays; a higher rank still does")
+    func startBuzzSkipsWhileHigherRankPlays() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        let critical = AlertVibration.pattern(for: .critical)
+        #expect(pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(1)
+        #expect(!pipeline.startBuzz(.keyword))
+        #expect(!pipeline.startBuzz(.speechResumed))
+        #expect(!pipeline.startBuzz(.pattern(for: .high), importance: .high))
+        #expect(!pipeline.startBuzz(critical, importance: .critical))
+        clock.advance(critical.totalSeconds)
+        #expect(pipeline.startBuzz(.keyword))
+    }
+
+    @Test("a wall clock set back during a critical pattern does not let a lower alert cut it")
+    func startBuzzSurvivesWallClockSetBack() {
+        let wall = TestClock()
+        let uptime = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in FakeEngine() },
+            embedder: FakeEmbedder(),
+            now: { wall.now },
+            buzzClock: { uptime.now }
+        )
+        let critical = AlertVibration.pattern(for: .critical)
+        #expect(pipeline.startBuzz(critical, importance: .critical))
+        uptime.advance(1)
+        wall.advance(-3_600)
+        #expect(!pipeline.startBuzz(.keyword))
+        uptime.advance(critical.totalSeconds)
+        #expect(pipeline.startBuzz(.keyword))
+    }
+
+    @Test("a critical alert replaces a running keyword buzz")
+    func startBuzzCriticalReplacesKeyword() {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        #expect(pipeline.startBuzz(.keyword))
+        clock.advance(0.1)
+        #expect(pipeline.startBuzz(.pattern(for: .critical), importance: .critical))
+        clock.advance(0.1)
+        #expect(!pipeline.startBuzz(.keyword))
     }
 
     @Test("a second sound just after a buzz ended is buzzed for; one queued in the future is not cued")
@@ -3979,7 +4026,7 @@ struct CaptionPipelineAlertHookTests {
         let (pipeline, _, _) = makePipeline(soundDetector: detector, now: { clock.now })
         await pipeline.start(settings: .default)
         let pattern = AlertVibration.pattern(for: .critical)
-        pipeline.ignoreSounds(whileVibrating: pattern)
+        pipeline.ignoreSounds(whileVibrating: pattern, importance: .critical)
         clock.advance(pattern.totalSeconds - 0.1)
         #expect(pipeline.isBuzzing)
         clock.advance(1.1)
@@ -3988,7 +4035,7 @@ struct CaptionPipelineAlertHookTests {
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_100))
         #expect(await eventually { pipeline.soundAlerts.count == 2 })
         let own = pipeline.takeOwnCueSoundAlerts(at: clock.now)
-        #expect(OwnCueBuzz.pick(from: own, buzzing: pipeline.isBuzzing)?.event.identifier == "door_bell")
+        #expect(OwnCueBuzz.pick(from: own, mayBuzz: pipeline.mayBuzz)?.event.identifier == "door_bell")
 
         detector.push(SoundObservation(identifier: "baby_crying", confidence: 0.9, timestamp: 1_200))
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_200))
@@ -4884,6 +4931,101 @@ struct CaptionPipelineDownloadNetworkTests {
 
         network.change(to: .cellular)
         #expect(await eventually { pipeline.phase.isListening })
+    }
+
+    private final class ReturnClock: @unchecked Sendable {
+        var seconds: TimeInterval = 1_000
+    }
+
+    private func flappingPipeline(_ clock: ReturnClock) async -> (CaptionPipeline, FakeEngine, FakeNetworkMonitor) {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline."))
+        engine.pendingDownload = 626
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: AutoRecoveryPolicy(),
+            network: network,
+            returnClock: { clock.seconds }
+        )
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        await pipeline.start(settings: settings())
+        return (pipeline, engine, network)
+    }
+
+    @Test("network flaps during a failing download do not start it again each time", .timeLimit(.minutes(1)))
+    func flapsDoNotRestartTheDownload() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        #expect(pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed)
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        for _ in 0..<5 {
+            clock.seconds += 20
+            network.change(to: .offline)
+            network.change(to: .wifi)
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(engine.prepareCount == afterFirstReturn)
+    }
+
+    @Test("a real change of network after the long wait still retries the download at once", .timeLimit(.minutes(1)))
+    func returnAfterTheWaitRetries() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { withExtendedLifetime(pipeline) {} }
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        clock.seconds += 601
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test("a return held back by the wait still starts the download once the wait is over", .timeLimit(.minutes(1)))
+    func heldBackReturnStartsLater() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(engine.prepareCount == afterFirstReturn)
+        clock.seconds += 1
+        #expect(await eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test("a held-back return whose timer ends before the uptime clock has caught up is armed again and still starts the download", .timeLimit(.minutes(1)))
+    func heldBackReturnWaitsForTheClock() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+        #expect(await eventually { pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed })
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        clock.seconds += 0.01
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(engine.prepareCount == afterFirstReturn)
+        clock.seconds += 1
+        #expect(await eventually(within: .seconds(5)) { engine.prepareCount > afterFirstReturn })
     }
 
     @Test("a download that failed on Wi-Fi isn't retried early just because Wi-Fi reported again")
