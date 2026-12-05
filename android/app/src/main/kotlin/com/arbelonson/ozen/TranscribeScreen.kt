@@ -422,7 +422,7 @@ private fun LinesList(
         items(lines) { line ->
             // One stop for a screen reader, the time with its words, as on the iPhone.
             val spoken = TranscriptFormats.spokenLine(line)
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken }.testTag(TRANSCRIBE_LINE), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { CaptionSpeechText.speak(this, spoken, line.text, languageCode) }.testTag(TRANSCRIBE_LINE), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(TranscriptFormats.clock(line.startSeconds), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
                 Text(
                     captionText(CaptionLayout.directed(line.text, languageCode), emphasizeNumbers = true, numberColor = null, languageCode = languageCode),
