@@ -1199,7 +1199,9 @@ private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUn
                         customActions = listOf(CustomAccessibilityAction(copy) { copyLine(); true })
                         if (unsure) stateDescription = unsureLabel
                     }
+                    .heightIn(min = 48.dp)
                     .padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(copy) }, onClick = { menu = false; copyLine() })
