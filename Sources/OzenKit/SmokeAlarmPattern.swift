@@ -236,27 +236,36 @@ public final class SmokeAlarmPattern {
     }
 
     private func fft() {
-        var length = 2
-        while length <= Self.frame {
-            let half = length / 2
-            let stride = Self.frame / length
-            var start = 0
-            while start < Self.frame {
-                for k in 0..<half {
-                    let wr = cosines[k * stride]
-                    let wi = sines[k * stride]
-                    let p = start + k
-                    let q = p + half
-                    let tr = real[q] * wr - imaginary[q] * wi
-                    let ti = real[q] * wi + imaginary[q] * wr
-                    real[q] = real[p] - tr
-                    imaginary[q] = imaginary[p] - ti
-                    real[p] += tr
-                    imaginary[p] += ti
+        let frame = Self.frame
+        real.withUnsafeMutableBufferPointer { re in
+            imaginary.withUnsafeMutableBufferPointer { im in
+                cosines.withUnsafeBufferPointer { cs in
+                    sines.withUnsafeBufferPointer { sn in
+                        var length = 2
+                        while length <= frame {
+                            let half = length / 2
+                            let stride = frame / length
+                            var start = 0
+                            while start < frame {
+                                for k in 0..<half {
+                                    let wr = cs[k * stride]
+                                    let wi = sn[k * stride]
+                                    let p = start + k
+                                    let q = p + half
+                                    let tr = re[q] * wr - im[q] * wi
+                                    let ti = re[q] * wi + im[q] * wr
+                                    re[q] = re[p] - tr
+                                    im[q] = im[p] - ti
+                                    re[p] += tr
+                                    im[p] += ti
+                                }
+                                start += length
+                            }
+                            length <<= 1
+                        }
+                    }
                 }
-                start += length
             }
-            length <<= 1
         }
     }
 
