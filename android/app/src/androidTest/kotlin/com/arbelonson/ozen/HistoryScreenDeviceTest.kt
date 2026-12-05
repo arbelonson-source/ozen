@@ -2418,7 +2418,7 @@ class HistoryScreenDeviceTest {
         waitFor("Copy test opening line")
         compose.onNodeWithText("Copy test opening line", substring = true).performClick()
         compose.waitUntil(5_000) { shownLine("תתקשרי למרפאה 050 123 4567") }
-        compose.onNode(spokenLine("תתקשרי למרפאה 050 123 4567")).performTouchInput { longClick() }
+        lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
 
@@ -2485,8 +2485,12 @@ class HistoryScreenDeviceTest {
 
     private fun offsetHere(at: Double) = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds
 
+    private val numberShortcut = SemanticsMatcher("a Numbers mentioned shortcut") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Jump to this line in the conversation"
+    }
+
     private fun spokenLine(text: String) =
-        hasContentDescription(text, substring = true) or hasText(text, substring = true)
+        (hasContentDescription(text, substring = true) or hasText(text, substring = true)) and numberShortcut.not()
 
     private fun lineNode(text: String) =
         if (compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().size > 1) compose.onNode(spokenLine(text) and hasClickAction().not())

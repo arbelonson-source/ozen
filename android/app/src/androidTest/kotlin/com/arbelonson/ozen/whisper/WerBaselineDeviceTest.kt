@@ -41,10 +41,10 @@ class WerBaselineDeviceTest {
     fun ozenPause10() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", 1.0)
 
     @Test
-    fun ozenWithoutFilter() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), tag = "nofilter")
+    fun ozenWithoutCutoffs() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), tag = "nocutoffs")
 
     @Test
-    fun ozenWithoutFilterOrVoiceCheck() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), voiceCheck = false, tag = "nofilter-novoice")
+    fun ozenWithoutCutoffsOrVoiceCheck() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), voiceCheck = false, tag = "nocutoffs-novoice")
 
     private val pushedClips = File(context.filesDir, "wer-clips").takeIf { File(it, "refs.jsonl").isFile }
 
