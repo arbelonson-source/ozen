@@ -71,7 +71,7 @@ for (model, language), heard in sorted(rows.items()):
     folder = out / model.removesuffix(".bin")
     folder.mkdir()
     for ref in refs:
-        (folder / (Path(ref["file"]).stem + ".txt")).write_text(heard.get(ref["file"], ""))
+        (folder / (Path(ref["file"]).stem + ".json")).write_text(json.dumps({"text": heard.get(ref["file"], "")}, ensure_ascii=False))
     done = sum(1 for ref in refs if ref["file"] in heard)
     run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000"], capture_output=True, text=True)
     (folder / "wer.txt").write_text(run.stdout)

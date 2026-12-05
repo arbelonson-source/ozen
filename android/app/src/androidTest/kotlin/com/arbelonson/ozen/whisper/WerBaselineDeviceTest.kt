@@ -59,6 +59,7 @@ class WerBaselineDeviceTest {
                     }
                 }
                 val tokens = withTimeout(900_000) { engine.stream("he", chunks).toList() }
+                tokens.forEach { Log.i("OzenWerTok", JSONObject().put("file", ref.getString("file")).put("final", it.isFinal).put("text", it.text).toString()) }
                 val text = tokens.filter { it.isFinal }.joinToString(" ") { it.text }.trim()
                 val line = JSONObject().put("model", model.name).put("language", "he").put("file", ref.getString("file")).put("text", text).toString()
                 results.appendText(line + "\n")

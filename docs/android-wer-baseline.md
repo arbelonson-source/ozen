@@ -8,9 +8,11 @@ Each clip of `scripts/model-release/clips` (5 Hebrew news sentences, 62 referenc
 |---|---|---|---|---|
 | ggml-base-q5_1.bin (Base) | he | 96.8% | 5 | 62 |
 | ggml-small-q5_1.bin (Small) | he | 72.6% | 5 | 62 |
-| ggml-ozen-a3-q5_0.bin (Ozen Hebrew) | he | 66.1% | 5 | 62 |
+| ggml-ozen-a3-q5_0.bin (Ozen Hebrew) | he | 54.8% | 5 | 62 |
 
-Read these as a yardstick, not as how well captions work: five clips is a small sample (one clip is 10 to 17 words), numbers and English letters in the references ("802.11 n", "2.5Ghz", "CEP") are spoken words the model writes differently, and the emulator's timing differs from a phone's. Ozen Hebrew returned only "ה" for clip 04 (17 words, 6 s); that single clip is 17 of its 41 errors and is worth looking at first.
+Read these as a yardstick, not as how well captions work: five clips is a small sample (one clip is 10 to 17 words), numbers and English letters in the references ("802.11 n", "2.5Ghz", "CEP") are spoken words the model writes differently, and the emulator's timing differs from a phone's. The first run scored 66.1% for Ozen Hebrew because the script wrote each transcript as a text file and `wer.py` reads the last Hebrew line of a text file: clip 04's transcript ended in a second line ("ה"), so the whole clip counted as that one letter (17 of 17 words wrong, now 10 of 17). The script now writes JSON reports, so the whole transcript is scored; Ozen Hebrew was re-run alone (54.8%), Base and Small are from the first run and may be too high for the same reason (their transcripts are not kept in the log).
+
+Plain whisper.cpp v1.9.5 (the version the app builds, same patches, language he, default beam search, no voice check) on the same clips: Base 96.8%, Small 85.5%, Ozen Hebrew 32.3%. So Base and Small are just weak on these clips, and the gap for Ozen Hebrew (54.8% in the app) comes from how the engine cuts a clip into lines on the slow emulator (clip 00 and 01 end a line mid-sentence at a pause, clip 04 gets a made-up second line "איך להגיד?" from the silence after it), not from lost audio.
 
 ## Running it
 
