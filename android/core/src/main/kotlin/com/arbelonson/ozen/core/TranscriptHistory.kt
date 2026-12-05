@@ -768,13 +768,19 @@ class TranscriptHistoryStore(
      * (see [TranscriptHistoryWriter.loadNow]). Throws when the file is there
      * but can't be read right now.
      */
+    private fun takesSavedTitle(record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Boolean, cleared: Boolean): Boolean {
+        if (cleared) return false
+        if (record.title == null) return true
+        return record.titleIsAutomatic && !(savedTitle != null && savedIsAutomatic)
+    }
+
     fun keepingSavedDetails(record: TranscriptSessionRecord): TranscriptSessionRecord = synchronized(lock) {
         val file = fileFor(record.id)
         val cleared = record.title == ""
         var toSave = if (cleared) record.copy(title = null, titleIsAutomatic = false) else record
         val remembered = remembered(record.id, file)
         if (remembered != null) {
-            if (toSave.title == null && !cleared) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
+            if (takesSavedTitle(toSave, remembered.title, remembered.titleIsAutomatic, cleared)) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
             val engine = remembered.engine
             if (engine != null) {
                 toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode, utcOffsetSeconds = remembered.utcOffsetSeconds, timeZoneId = remembered.timeZoneId)
@@ -782,16 +788,20 @@ class TranscriptHistoryStore(
         } else {
             val data = readConversation(file)
             if (data != null) {
-                if (toSave.title == null && !cleared) {
+                if ((toSave.title == null || toSave.titleIsAutomatic) && !cleared) {
                     // A save that skipped the caches leaves the summary older than
                     // the conversation, so the next save can't trust it: the name
                     // is then read from the conversation file itself.
                     val cached = cachedSummary(file)
                     if (cached != null) {
-                        toSave = toSave.copy(title = cached.title, titleIsAutomatic = cached.titleIsAutomatic)
+                        if (takesSavedTitle(toSave, cached.title, cached.titleIsAutomatic, cleared)) {
+                            toSave = toSave.copy(title = cached.title, titleIsAutomatic = cached.titleIsAutomatic)
+                        }
                     } else {
                         val saved = lenientHistory { savedTitle(data) }
-                        toSave = toSave.copy(title = saved?.first, titleIsAutomatic = saved?.second ?: false)
+                        if (saved != null && takesSavedTitle(toSave, saved.first, saved.second, cleared)) {
+                            toSave = toSave.copy(title = saved.first, titleIsAutomatic = saved.second)
+                        }
                     }
                 }
                 // What wrote a conversation is what its first save said, within
