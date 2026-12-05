@@ -19,6 +19,7 @@ import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
 import com.arbelonson.ozen.core.MemorySeverity
+import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -2004,6 +2005,8 @@ class CaptionSession(
 
     fun dismissMissedSound() = CaptionState.missedSound(null)
 
+    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
+
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
             heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
@@ -2011,7 +2014,11 @@ class CaptionSession(
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
-            buzz(AlertVibration.pattern(alert.event.importance), alert.event.importance)
+            if (alertBuzzGuard.mayBuzz(alert.event.importance)) {
+                val pattern = AlertVibration.pattern(alert.event.importance)
+                alertBuzzGuard.started(alert.event.importance, pattern)
+                buzz(pattern, alert.event.importance)
+            }
             val critical = alert.event.importance == SoundEvent.Importance.Critical
             val said = if (critical) tr("שימו לב! %1", "Attention! %1", listOf(alert.event.name)) else tr("התראה: %1", "Alert: %1", listOf(alert.event.name))
             if (ScreenReader.isOn(context)) announce(said, critical)
