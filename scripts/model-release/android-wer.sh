@@ -41,6 +41,7 @@ while [ $# -ge 3 ]; do
 done
 
 cd "$ROOT" || exit 2
+rm -f "$BUILD/logcat.txt"
 started=$(date +%s)
 if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
   $OZEN_DEVICE_TEST com.arbelonson.ozen.whisper.WerBaselineDeviceTest "$MINUTES"
@@ -79,4 +80,6 @@ for (model, language), heard in sorted(rows.items()):
     percent, words = total.split()[1], total.split()[3]
     print(f"| {model} | {language} | {percent} | {done} of {len(refs)} | {words} |")
 PY
+scored=${PIPESTATUS[0]}
+[ "$scored" = 0 ] || { echo "scoring failed (exit $scored)"; exit "$scored"; }
 exit $status

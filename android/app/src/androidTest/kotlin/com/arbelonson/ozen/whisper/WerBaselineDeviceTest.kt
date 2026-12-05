@@ -25,17 +25,17 @@ class WerBaselineDeviceTest {
     private val results = File(context.filesDir, "wer-hypotheses.jsonl")
 
     @Test
-    fun base() = transcribeEveryClip("ggml-base")
+    fun base() = transcribeEveryClip("ggml-base-q5_1.bin")
 
     @Test
-    fun small() = transcribeEveryClip("ggml-small")
+    fun small() = transcribeEveryClip("ggml-small-q5_1.bin")
 
     @Test
-    fun ozen() = transcribeEveryClip("ggml-ozen")
+    fun ozen() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin")
 
-    private fun transcribeEveryClip(prefix: String) = runBlocking {
-        val model = context.filesDir.listFiles { file -> file.name.startsWith(prefix) && file.name.endsWith(".bin") }?.minByOrNull { it.name }
-        assumeTrue("put a $prefix*.bin model in ${context.filesDir.path}", model != null)
+    private fun transcribeEveryClip(fileName: String) = runBlocking {
+        val model = File(context.filesDir, fileName).takeIf { it.isFile }
+        assumeTrue("put $fileName in ${context.filesDir.path}", model != null)
         val refs = assets.open("refs.jsonl").bufferedReader().readLines().filter { it.isNotBlank() }.map { JSONObject(it) }
         val scorer = checkNotNull(SileroVoiceScorer.fromAssets(context)) { "the voice model did not load" }
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
