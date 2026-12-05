@@ -261,6 +261,23 @@ class OnDeviceWhisperEngineTest {
     }
 
     @Test
+    fun a_noise_after_a_pause_that_the_voice_scorer_heard_no_voice_in_is_not_a_second_line_when_captions_stop() = runTest {
+        var scored = 0
+        val rig = rig(scorerFactory = { { if (scored++ < 8) 0.9f else 0f } })
+        val tokens = rig.stream(speech(2.0), silence(1.0), speech(0.6)).toList()
+        assertEquals(1, tokens.map { it.utteranceID }.toSet().size, tokens.map { it.text }.toString())
+        assertEquals(1, rig.passes.finals().size)
+    }
+
+    @Test
+    fun speech_after_a_pause_that_the_voice_scorer_heard_a_voice_in_is_its_own_line_when_captions_stop() = runTest {
+        val rig = rig(scorer = { 0.9f })
+        val tokens = rig.stream(speech(2.0), silence(1.0), speech(0.6)).toList()
+        assertEquals(2, tokens.map { it.utteranceID }.toSet().size, tokens.map { it.text }.toString())
+        assertEquals(2, rig.passes.finals().size)
+    }
+
+    @Test
     fun a_final_pass_that_comes_back_empty_keeps_the_shown_text_and_its_confidence() = runTest {
         val rig = rig()
         rig.passes.reply = { call -> if (call.isFinal) emptyList() else hello }
