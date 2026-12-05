@@ -59,6 +59,30 @@ Under the shipped settings the worst clips are the 14 empty ones (every word dro
 2. The decision that matters is the audio window of the Ozen model: on these clips 14 of 36 lines vanish and the WER is 81% instead of 22% because the encoder is shortened. The options to measure on a real phone: use the full window for the finished-line pass whenever a full pass costs under a few seconds (not under 0.5 s per attempt), or only for the Ozen model; and compare the first-line delay. Base and Small were not run on this set or with the full window, so the same question is open for them.
 3. Run the 0.5 s and 1.0 s comparison again with the full window once item 2 is settled, on the 107-minute emulator run or on a phone; only then is the pause value measurable on this set.
 
+## D32: full window for the finished line, or a 15 s minimum
+
+Two ways to stop the shortened window from wrecking the Ozen model, built behind engine constructor arguments (defaults unchanged, so the app still ships as before): `finishedLineFullWindow` (option A: the finished-line pass always reads the full 30 s, live passes keep the short window) and `minimumWindowSeconds` (option B: every pass reads at least that long, 15 s here). Same 36 clips, builder-24gb emulator, 2026-12-05, pause 0.7 s, one run each (`ozenFinishedLineFullWindow`, `ozenMinimumWindow15`, 118 minutes together).
+
+| run | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|
+| app, as shipped | 81.3% | 81.8% | 14 | not measured then |
+| A: finished line full window | 21.6% | 23.8% | 0 | 84 s (min 81, max 107) |
+| B: every pass at least 15 s | 22.2% | 24.1% | 0 | 73 s (min 70, max 86) |
+| app, every pass full window (earlier run) | 21.8% | 23.8% | 0 | not measured |
+| plain whisper.cpp | 19.5% | 21.5% | 0 | |
+
+Both options fix the garbage: the WER falls from 81% to 22%, level with the full-window run and within 2.1 to 2.7 points of plain whisper.cpp, and no clip is empty.
+
+What the delay numbers do and do not say: they come from the emulator, which runs the model roughly 40 times slower than a phone would (one 30 s pass is tens of seconds there), so 73 to 84 s is not what a person would wait. The engine also reads its audio between passes, so a long pass delays the moment the harness sees the end of speech (the number is measured from the moment the harness handed the engine the first silent chunk). The only safe reading is the ordering: A finishes later than B on the emulator because its finished-line pass (with up to three attempts) always costs a full window, while B's passes cost half of one. The delay on a real phone needs the owner's timing check before either goes in. Live-pass cadence could not be read either: no live (unfinished) text was shown by either run on the emulator, since every pass took longer than the clip. The whole run took 98 s per clip against under 60 s for the shipped settings.
+
+Only the Ozen model was run, since the question is the Ozen model. Both flags work for every model (the setting is in the engine, not the model), but Base and Small were not measured.
+
+Recommendation (unchanged from D32): A for the finished-line pass, live text keeps the short window, once the owner has timed a finished line on their Android phone with the Ozen model. B costs less on the emulator and is a little less accurate (22.2% against 21.6%), but it also makes every live pass longer, so it would slow live text on every phone.
+
+### iPhone
+
+The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here.
+
 ## Per-clip errors (fair count)
 
 | clip | words | plain | app 0.7 s | app 0.5 s | app 1.0 s | app 0.7 s, full window |

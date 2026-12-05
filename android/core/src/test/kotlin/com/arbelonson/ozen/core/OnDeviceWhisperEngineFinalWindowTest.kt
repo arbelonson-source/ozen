@@ -28,7 +28,7 @@ private class PhonePasses(private val now: () -> Long, var msPerFrame: Double) :
     override fun tokenize(text: String): List<Int> = text.map { it.code } + 50_300
 
     override suspend fun run(audio: FloatArray, options: WhisperPassOptions): List<WhisperSegment> {
-        val frames = WhisperAudioContext.frames(audio.size, options.isFinal, options.fullWindow)
+        val frames = WhisperAudioContext.frames(audio.size, options.isFinal, options.fullWindow, options.minFrames)
         reads.add(Read(now(), frames, options.isFinal, options.temperatureFallbackCount))
         delay(Math.round(frames * msPerFrame))
         val tokens = listOf(WhisperToken(100, " hello", 0.9f), WhisperToken(101, " there", 0.9f))
@@ -55,7 +55,7 @@ private fun sound(vararg parts: Pair<Float, Double>): Flow<FloatArray> = flow {
 private fun speech(seconds: Double) = LOUD to seconds
 private fun silence(seconds: Double) = 0f to seconds
 
-private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }): Pair<OnDeviceWhisperEngine, PhonePasses> {
+private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0): Pair<OnDeviceWhisperEngine, PhonePasses> {
     val passes = PhonePasses({ testScheduler.currentTime }, msPerFrame)
     val dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler)
     val engine = OnDeviceWhisperEngine(
@@ -65,6 +65,8 @@ private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean 
         timeSource = testScheduler.timeSource,
         wallClockSeconds = { testScheduler.currentTime / 1000.0 },
         passDispatcher = dispatcher,
+        finishedLineFullWindow = finishedLineFullWindow,
+        minimumWindowSeconds = minimumWindowSeconds,
     )
     assertEquals(EngineAvailability.Available, engine.prepare("he") {})
     passes.reads.clear()
@@ -134,5 +136,31 @@ class OnDeviceWhisperEngineFinalWindowTest {
         engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
         val final = passes.finals().single()
         assertTrue(final.frames < WhisperAudioContext.FULL_FRAMES, "battery saver read ${final.frames} frames")
+    }
+
+    @Test
+    fun option_a_reads_a_finished_line_with_the_whole_window_on_a_slow_phone_and_keeps_live_passes_short() = runTest {
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, finishedLineFullWindow = true)
+        engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+        assertEquals(WhisperAudioContext.FULL_FRAMES, passes.finals().single().frames)
+        val live = passes.reads.filter { !it.isFinal }
+        assertTrue(live.isNotEmpty() && live.all { it.frames < WhisperAudioContext.FULL_FRAMES }, "live passes read ${live.map { it.frames }}")
+    }
+
+    @Test
+    fun option_b_reads_at_least_fifteen_seconds_in_every_pass() = runTest {
+        val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, minimumWindowSeconds = 15.0)
+        engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+        assertTrue(passes.reads.any { !it.isFinal })
+        assertTrue(passes.reads.all { it.frames >= minimumFrames }, "passes read ${passes.reads.map { it.frames }}")
+        assertTrue(passes.finals().single().frames >= minimumFrames)
+    }
+
+    @Test
+    fun the_shipped_default_still_shortens_a_slow_phones_windows() = runTest {
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME)
+        engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+        assertTrue(passes.reads.all { it.frames < WhisperAudioContext.FULL_FRAMES / 2 }, "passes read ${passes.reads.map { it.frames }}")
     }
 }
