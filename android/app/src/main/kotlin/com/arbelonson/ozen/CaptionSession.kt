@@ -2005,7 +2005,7 @@ class CaptionSession(
 
     fun dismissMissedSound() = CaptionState.missedSound(null)
 
-    private val alertBuzzGuard = AlertBuzzGuard()
+    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
 
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
@@ -2014,10 +2014,9 @@ class CaptionSession(
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
-            val heardAt = System.currentTimeMillis() / 1_000.0
-            if (alertBuzzGuard.mayBuzz(alert.event.importance, heardAt)) {
+            if (alertBuzzGuard.mayBuzz(alert.event.importance)) {
                 val pattern = AlertVibration.pattern(alert.event.importance)
-                alertBuzzGuard.started(alert.event.importance, pattern, heardAt)
+                alertBuzzGuard.started(alert.event.importance, pattern)
                 buzz(pattern, alert.event.importance)
             }
             val critical = alert.event.importance == SoundEvent.Importance.Critical

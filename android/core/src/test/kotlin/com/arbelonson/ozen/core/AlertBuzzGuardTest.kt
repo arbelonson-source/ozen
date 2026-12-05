@@ -62,4 +62,14 @@ class AlertBuzzGuardTest {
         guard.started(critical, AlertVibration.pattern(critical), 100.1)
         assertEquals(false, guard.mayBuzz(high, 101.0))
     }
+
+    @Test
+    fun `a wall clock that jumps back during a buzz does not let a quieter alert cut it`() {
+        var monotonic = 500.0
+        val guard = AlertBuzzGuard { monotonic }
+        guard.started(critical, AlertVibration.pattern(critical))
+        monotonic += 1.0
+        assertFalse(guard.mayBuzz(low))
+        assertFalse(guard.mayBuzz(high))
+    }
 }
