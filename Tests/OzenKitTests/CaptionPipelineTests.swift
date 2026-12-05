@@ -4886,6 +4886,101 @@ struct CaptionPipelineDownloadNetworkTests {
         #expect(await eventually { pipeline.phase.isListening })
     }
 
+    private final class ReturnClock: @unchecked Sendable {
+        var seconds: TimeInterval = 1_000
+    }
+
+    private func flappingPipeline(_ clock: ReturnClock) async -> (CaptionPipeline, FakeEngine, FakeNetworkMonitor) {
+        let network = FakeNetworkMonitor(.wifi)
+        let engine = FakeEngine(availability: .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline."))
+        engine.pendingDownload = 626
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { _ in engine },
+            embedder: FakeEmbedder(),
+            recovery: AutoRecoveryPolicy(),
+            network: network,
+            returnClock: { clock.seconds }
+        )
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        await pipeline.start(settings: settings())
+        return (pipeline, engine, network)
+    }
+
+    @Test("network flaps during a failing download do not start it again each time", .timeLimit(.minutes(1)))
+    func flapsDoNotRestartTheDownload() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        #expect(pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed)
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        for _ in 0..<5 {
+            clock.seconds += 20
+            network.change(to: .offline)
+            network.change(to: .wifi)
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(engine.prepareCount == afterFirstReturn)
+    }
+
+    @Test("a real change of network after the long wait still retries the download at once", .timeLimit(.minutes(1)))
+    func returnAfterTheWaitRetries() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { withExtendedLifetime(pipeline) {} }
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        clock.seconds += 601
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test("a return held back by the wait still starts the download once the wait is over", .timeLimit(.minutes(1)))
+    func heldBackReturnStartsLater() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(engine.prepareCount == afterFirstReturn)
+        clock.seconds += 1
+        #expect(await eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test("a held-back return whose timer ends before the uptime clock has caught up is armed again and still starts the download", .timeLimit(.minutes(1)))
+    func heldBackReturnWaitsForTheClock() async {
+        let clock = ReturnClock()
+        let (pipeline, engine, network) = await flappingPipeline(clock)
+        pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        #expect(await eventually { engine.prepareCount >= 2 })
+        let afterFirstReturn = engine.prepareCount
+        #expect(await eventually { pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed })
+
+        network.change(to: .offline)
+        network.change(to: .wifi)
+        clock.seconds += 0.01
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(engine.prepareCount == afterFirstReturn)
+        clock.seconds += 1
+        #expect(await eventually(within: .seconds(5)) { engine.prepareCount > afterFirstReturn })
+    }
+
     @Test("a download that failed on Wi-Fi isn't retried early just because Wi-Fi reported again")
     func sameWiFiAgain() async {
         let network = FakeNetworkMonitor(.wifi)

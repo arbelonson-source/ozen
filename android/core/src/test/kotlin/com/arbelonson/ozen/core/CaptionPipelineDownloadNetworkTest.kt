@@ -8,6 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -19,6 +20,7 @@ private fun TestScope.makeNetworkPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy.disabled(),
     soundDetector: FakeSoundDetector? = null,
     now: () -> Double = { virtualNow() },
+    timeSource: kotlin.time.TimeSource? = null,
 ): Pair<CaptionPipeline, FakeEngine> {
     val engine = FakeEngine()
     engine.pendingDownload = pendingDownload
@@ -30,6 +32,7 @@ private fun TestScope.makeNetworkPipeline(
         recovery = recovery,
         network = network,
         now = now,
+        timeSource = timeSource,
     )
     pipeline.networkFirstReportWaitSeconds = 0.3
     return pipeline to engine
@@ -307,6 +310,29 @@ class CaptionPipelineDownloadNetworkTest {
         assertEquals(afterFirstReturn, engine.prepareCount)
 
         delay(601_000.milliseconds)
+        assertTrue(eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test
+    fun `a held back return whose timer ends before the return clock has caught up is armed again and still starts the download`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val returnClock = kotlin.time.TestTimeSource()
+        val (pipeline, engine) = makeNetworkPipeline(network = network, timeSource = returnClock)
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        returnClock += 300.seconds
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(601_000.milliseconds)
+        assertEquals(afterFirstReturn, engine.prepareCount)
+
+        returnClock += 400.seconds
+        delay(301_000.milliseconds)
         assertTrue(eventually { engine.prepareCount > afterFirstReturn })
     }
 
