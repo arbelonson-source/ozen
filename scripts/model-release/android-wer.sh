@@ -15,6 +15,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
 MINUTES=${1:-90}
+TESTS=${WER_TESTS:-com.arbelonson.ozen.whisper.WerBaselineDeviceTest}
+REFS=$HERE/clips/refs.jsonl
+[ -n "${OZEN_WER_CLIPS:-}" ] && { export OZEN_WER_CLIPS; REFS=${OZEN_WER_CLIPS%/}/refs.jsonl; }
 BUILD=$ROOT/android/app/build
 OUT=$BUILD/wer
 RELEASE=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
@@ -44,9 +47,9 @@ cd "$ROOT" || exit 2
 rm -f "$BUILD/logcat.txt"
 started=$(date +%s)
 if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
-  $OZEN_DEVICE_TEST com.arbelonson.ozen.whisper.WerBaselineDeviceTest "$MINUTES"
+  $OZEN_DEVICE_TEST "$TESTS" "$MINUTES"
 else
-  /home/shrek/ozen-tools/env ozen-device-test com.arbelonson.ozen.whisper.WerBaselineDeviceTest "$MINUTES"
+  /home/shrek/ozen-tools/env ozen-device-test "$TESTS" "$MINUTES"
 fi
 status=$?
 echo "== device run took $(( $(date +%s) - started )) s, exit $status"
@@ -56,32 +59,34 @@ mkdir -p "$OUT"
 grep -h ' OzenWer *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWer *: //' > "$OUT/hypotheses.jsonl"
 [ -s "$OUT/hypotheses.jsonl" ] || { echo "no hypotheses in the log (exit $status)"; exit 1; }
 
+grep -h ' OzenWerTok *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWerTok *: //' > "$OUT/tokens.jsonl"
+
 expected=()
 set -- "${MODELS[@]}"
 while [ $# -ge 3 ]; do expected+=("$1"); shift 3; done
 
-python3 -I - "$OUT" "$HERE" "$MODELS_DIR" "${expected[@]}" << 'PY' | tee "$BUILD/wer-table.txt"
-import json, subprocess, sys
+python3 -I - "$OUT" "$HERE" "$REFS" "${expected[@]}" << 'PY' | tee "$BUILD/wer-table.txt"
+import json, os, subprocess, sys
 from pathlib import Path
 
-out, here = Path(sys.argv[1]), Path(sys.argv[2])
+out, here, refs_path = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 rows = {}
 for line in (out / "hypotheses.jsonl").read_text().splitlines():
     h = json.loads(line)
-    rows.setdefault((h["model"], h["language"]), {})[h["file"]] = h["text"]
-refs = [json.loads(l) for l in (here / "clips" / "refs.jsonl").read_text().splitlines() if l.strip()]
-missing = sorted(set(sys.argv[4:]) - {model for model, _ in rows})
-if missing:
+    rows.setdefault((h["model"], h["language"], h.get("pause", 0.7), h.get("variant", "app")), {})[h["file"]] = h["text"]
+refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+missing = sorted(set(sys.argv[4:]) - {key[0] for key in rows})
+if missing and len(sys.argv) > 4 and not os.environ.get("WER_TESTS"):
     sys.exit(f"no hypotheses for {missing}: its device test did not run")
-print("| model | language | fair WER | fair words | literal WER | literal words | clips |")
-print("|---|---|---|---|---|---|---|")
-for (model, language), heard in sorted(rows.items()):
-    folder = out / model.removesuffix(".bin")
+print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | clips |")
+print("|---|---|---|---|---|---|---|---|---|")
+for (model, language, pause, variant), heard in sorted(rows.items()):
+    folder = out / f"{model.removesuffix('.bin')}-pause{pause}-{variant}"
     folder.mkdir()
     for ref in refs:
         (folder / (Path(ref["file"]).stem + ".json")).write_text(json.dumps({"text": heard.get(ref["file"], "")}, ensure_ascii=False))
     done = sum(1 for ref in refs if ref["file"] in heard)
-    run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000"], capture_output=True, text=True)
+    run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000", "--refs", str(refs_path)], capture_output=True, text=True)
     (folder / "wer.txt").write_text(run.stdout)
     totals = {}
     for l in run.stdout.splitlines():
@@ -90,7 +95,7 @@ for (model, language), heard in sorted(rows.items()):
             totals[parts[-1].strip("()")] = (parts[1], parts[3])
     if set(totals) != {"fair", "literal"}:
         sys.exit(f"wer.py gave no fair and literal totals for {model}: {run.stdout}{run.stderr}")
-    print(f"| {model} | {language} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(refs)} |")
+    print(f"| {model} | {variant} | {language} | {pause} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(refs)} |")
 PY
 scored=("${PIPESTATUS[@]}")
 [ "${scored[1]}" = 0 ] || { echo "writing wer-table.txt failed (exit ${scored[1]})"; exit "${scored[1]}"; }
