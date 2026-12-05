@@ -1169,7 +1169,7 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+        try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -2462,7 +2462,7 @@ public final class LiveCaptionViewModel {
     private func speakingDidChange(_ speaking: Bool) {
         guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
