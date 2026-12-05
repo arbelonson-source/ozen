@@ -20,4 +20,12 @@ class AlertBuzzGuard(private val clock: () -> Double = { System.nanoTime() / 1_0
         from = at
         until = at + vibration.totalSeconds
     }
+
+    fun play(importance: SoundEvent.Importance, vibration: AlertVibration, buzz: (AlertVibration) -> Unit): Boolean {
+        val at = clock()
+        if (!mayBuzz(importance, at)) return false
+        started(importance, vibration, at)
+        buzz(vibration)
+        return true
+    }
 }

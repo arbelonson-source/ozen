@@ -72,4 +72,26 @@ class AlertBuzzGuardTest {
         assertFalse(guard.mayBuzz(low))
         assertFalse(guard.mayBuzz(high))
     }
+
+    @Test
+    fun `a keyword arriving during a critical buzz plays nothing`() {
+        var monotonic = 10.0
+        val guard = AlertBuzzGuard { monotonic }
+        val played = mutableListOf<AlertVibration>()
+        assertTrue(guard.play(critical, AlertVibration.pattern(critical)) { played += it })
+        monotonic += 0.5
+        assertFalse(guard.play(low, AlertVibration.pattern(low)) { played += it })
+        assertEquals(1, played.size)
+    }
+
+    @Test
+    fun `a critical buzz replaces a running low one`() {
+        var monotonic = 10.0
+        val guard = AlertBuzzGuard { monotonic }
+        val played = mutableListOf<AlertVibration>()
+        assertTrue(guard.play(low, AlertVibration.pattern(low)) { played += it })
+        monotonic += 0.1
+        assertTrue(guard.play(critical, AlertVibration.pattern(critical)) { played += it })
+        assertEquals(2, played.size)
+    }
 }

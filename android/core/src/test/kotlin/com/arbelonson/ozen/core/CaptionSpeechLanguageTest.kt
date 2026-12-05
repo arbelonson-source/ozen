@@ -71,4 +71,15 @@ class CaptionSpeechLanguageTest {
         assertEquals(true, CaptionSpeechLanguage.sameVoice("sr-Latn", "sr-Latn-RS"))
         assertEquals(false, CaptionSpeechLanguage.sameVoice("sr-Latn", "sr-Cyrl-RS"))
     }
+
+    @Test
+    fun simplifiedChineseCaptionsAreTaggedHansAndTraditionalPhonesGetTheTag() {
+        assertEquals("zh-Hans", CaptionSpeechLanguage.bcp47("你好", "zh"))
+        assertEquals("zh-CN", CaptionSpeechLanguage.bcp47("你好", "zh-CN"))
+        assertEquals("zh-Hant", CaptionSpeechLanguage.bcp47("你好", "zh-Hant"))
+        assertEquals("en", CaptionSpeechLanguage.bcp47("hello", "zh"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice(CaptionSpeechLanguage.bcp47("你好", "zh"), "zh-Hant-TW"))
+        assertEquals(true, CaptionSpeechLanguage.sameVoice(CaptionSpeechLanguage.bcp47("你好", "zh"), "zh-CN"))
+        assertEquals(false, CaptionSpeechLanguage.sameVoice("zh", "zh-Hant-TW"))
+    }
 }

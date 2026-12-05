@@ -1358,7 +1358,7 @@ class CaptionSession(
     /** On screen the banner says so with a buzz; with the app away it becomes a notification, as on the iPhone. */
     fun batteryWarningRaised(warning: BatteryWarning) {
         if (appIsActive) {
-            buzz(BATTERY_BUZZ)
+            guardedBuzz(SoundEvent.Importance.Low, BATTERY_BUZZ)
         } else if (settings.current.value.notifyWhenInBackground) {
             notifier.post(warning.notificationContent)
         }
@@ -1950,7 +1950,7 @@ class CaptionSession(
     private var untold: HeardWord? = null
 
     private fun tell(word: HeardWord) {
-        buzz(AlertVibration.keyword)
+        guardedBuzz(SoundEvent.Importance.Low, AlertVibration.keyword)
         if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.text(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName))
     }
 
@@ -2007,6 +2007,10 @@ class CaptionSession(
 
     private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
 
+    private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
+        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+    }
+
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
             heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
@@ -2014,11 +2018,7 @@ class CaptionSession(
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
-            if (alertBuzzGuard.mayBuzz(alert.event.importance)) {
-                val pattern = AlertVibration.pattern(alert.event.importance)
-                alertBuzzGuard.started(alert.event.importance, pattern)
-                buzz(pattern, alert.event.importance)
-            }
+            guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             val critical = alert.event.importance == SoundEvent.Importance.Critical
             val said = if (critical) tr("שימו לב! %1", "Attention! %1", listOf(alert.event.name)) else tr("התראה: %1", "Alert: %1", listOf(alert.event.name))
             if (ScreenReader.isOn(context)) announce(said, critical)
