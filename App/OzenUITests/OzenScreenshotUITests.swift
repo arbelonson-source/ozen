@@ -2261,3 +2261,151 @@ final class OzenScreenshotUITests: XCTestCase {
         nightAlerts(extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"], name: "night-alerts-accessibility-text")
     }
 }
+
+/// The main screens at the largest accessibility text size, English and
+/// Hebrew, checked from the frames the accessibility tree reports: nothing
+/// drawn off the side, no text or button over another, no label cut off
+/// with an ellipsis, and the controls that matter reachable by scrolling.
+extension OzenScreenshotUITests {
+    private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    private func largestTextProblems(_ app: XCUIApplication) -> [String] {
+        let textual: Set<String> = ["text", "button", "field", "switch", "link", "segments", "picker", "slider", "stepper"]
+        var found: [String] = []
+        for attempt in 0..<2 {
+            found = []
+            guard let root = try? app.snapshot() else { return ["no accessibility snapshot"] }
+            let window = root.frame
+            var leaves: [ShownElement] = []
+            var keyboards: [CGRect] = []
+            collectShown(root, inBar: false, scrolls: false, into: &leaves, keyboards: &keyboards)
+            let onScreen = leaves.compactMap { leaf -> ShownElement? in
+                guard textual.contains(leaf.kind) else { return nil }
+                let visible = leaf.frame.intersection(window)
+                guard !visible.isNull, visible.width >= 1, visible.height >= 1 else { return nil }
+                guard !keyboards.contains(where: { $0.intersects(visible) }) else { return nil }
+                var shown = leaf
+                shown.visible = visible
+                return shown
+            }
+            for (index, first) in onScreen.enumerated() {
+                if !first.scrolls, first.frame.minX < window.minX - 1 || first.frame.maxX > window.maxX + 1 {
+                    found.append("off the side: \(first)")
+                }
+                if first.label.hasSuffix("…") || first.label.hasSuffix("...") {
+                    found.append("cut off with an ellipsis: \(first)")
+                }
+                for second in onScreen[(index + 1)...] {
+                    if first.scrolls != second.scrolls { continue }
+                    if first.frame.contains(second.frame) || second.frame.contains(first.frame) { continue }
+                    let shared = first.visible.intersection(second.visible)
+                    if shared.width > 2, shared.height > 2 {
+                        found.append("overlap: \(first) over \(second)")
+                    }
+                }
+            }
+            if found.isEmpty || attempt == 1 { break }
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        return found
+    }
+
+    private func checkLargestTextLayout(_ app: XCUIApplication, _ screen: String, picture: String) {
+        capture(app, name: picture)
+        let problems = largestTextProblems(app)
+        XCTAssertTrue(problems.isEmpty, "\(screen) at the largest text size:\n" + problems.joined(separator: "\n"))
+    }
+
+    private func reachByScrolling(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < 6 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "\(what) cannot be reached by scrolling at the largest text size")
+    }
+
+    private func walkMainScreensAtLargestText(variant: String, prefix: String, historyTitle: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(prefix): the transcript never appeared")
+
+        let settingsButton = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
+        tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
+        checkLargestTextLayout(app, "\(prefix) settings, top", picture: "\(prefix)-largest-text-settings-top")
+
+        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle")
+        XCTAssertTrue(quietHours.exists && quietHours.isHittable, "\(prefix): the quiet hours switch cannot be reached by scrolling")
+        checkLargestTextLayout(app, "\(prefix) settings, quiet hours", picture: "\(prefix)-largest-text-settings-quiet-hours")
+
+        let historyRow = scrollDownUntilVisible(app, identifier: "historyRow")
+        XCTAssertTrue(historyRow.exists, "\(prefix): the history row never appeared")
+        checkLargestTextLayout(app, "\(prefix) settings, history row", picture: "\(prefix)-largest-text-settings-deep")
+        bringOffBottomEdge(app, historyRow)
+        historyRow.tap()
+        let historyScreen = app.descendants(matching: .any)["historyScreen"]
+        if !historyScreen.waitForExistence(timeout: 3), historyRow.exists { historyRow.tap() }
+        XCTAssertTrue(historyScreen.waitForExistence(timeout: 10), "\(prefix): history never appeared")
+        checkLargestTextLayout(app, "\(prefix) history, top", picture: "\(prefix)-largest-text-history-top")
+
+        let conversationRow = scrollDownUntilVisible(app, identifier: "conversationRow")
+        XCTAssertTrue(conversationRow.exists, "\(prefix): the saved conversation has no row in history")
+        checkLargestTextLayout(app, "\(prefix) history, conversation list", picture: "\(prefix)-largest-text-history-list")
+        bringOffBottomEdge(app, conversationRow)
+        conversationRow.tap()
+        let back = barControl(app, named: historyTitle)
+        if !back.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "\(prefix): the conversation never opened")
+        checkLargestTextLayout(app, "\(prefix) conversation, top", picture: "\(prefix)-largest-text-conversation-top")
+        app.swipeUp()
+        checkLargestTextLayout(app, "\(prefix) conversation, summary", picture: "\(prefix)-largest-text-conversation-summary")
+        XCTAssertTrue(back.exists, "\(prefix): the way back from the conversation is gone")
+    }
+
+    func testEnglishCaptionScreenAtLargestText() throws {
+        try checkCaptionScreenAtLargestText(variant: "galleryDark", pictures: "english-largest-text-captions")
+    }
+
+    func testEnglishMainScreensAtLargestText() throws {
+        try walkMainScreensAtLargestText(variant: "galleryDark", prefix: "english", historyTitle: "History")
+    }
+
+    func testHebrewMainScreensAtLargestText() throws {
+        try walkMainScreensAtLargestText(variant: "hebrewDefault", prefix: "hebrew", historyTitle: "היסטוריה")
+    }
+
+    private func checkOnboardingFirstPageAtLargestText(variant: String, prefix: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["onboardingScreen"].waitForExistence(timeout: 10), "\(prefix): the first page never appeared")
+        Thread.sleep(forTimeInterval: 0.5)
+        checkLargestTextLayout(app, "\(prefix) onboarding, first page", picture: "\(prefix)-largest-text-onboarding-page1")
+        let next = app.descendants(matching: .any)["onboardingNextButton"]
+        let skip = app.descendants(matching: .any)["onboardingSkipButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5) && skip.exists, "\(prefix): no Next or Skip on the first page")
+        reachByScrolling(app, next, "\(prefix): Next")
+        reachByScrolling(app, skip, "\(prefix): Skip")
+        let window = app.windows.firstMatch.frame
+        for (name, button) in [("Next", next), ("Skip", skip)] {
+            XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(button.frame), "\(prefix): \(name) runs off the screen (\(button.frame) in \(window))")
+        }
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 0.5)
+        checkLargestTextLayout(app, "\(prefix) onboarding, first page scrolled", picture: "\(prefix)-largest-text-onboarding-page1-scrolled")
+        let lastText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'What' OR label BEGINSWITH 'מה שאומרים'")).firstMatch
+        XCTAssertTrue(lastText.exists, "\(prefix): the first page's explanation is missing")
+        XCTAssertLessThanOrEqual(lastText.frame.maxY, next.frame.minY + 1, "\(prefix): the first page's explanation still runs under Next after scrolling to its end (text \(lastText.frame), Next \(next.frame))")
+    }
+
+    func testEnglishOnboardingFirstPageAtLargestText() throws {
+        try checkOnboardingFirstPageAtLargestText(variant: "onboardingEnglish", prefix: "english")
+    }
+
+    func testHebrewOnboardingFirstPageAtLargestText() throws {
+        try checkOnboardingFirstPageAtLargestText(variant: "onboarding", prefix: "hebrew")
+    }
+}

@@ -139,7 +139,9 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                         modifier = Modifier
                             .weight(1f)
                             .clickable(onClickLabel = tr("שינוי שם", "Rename")) { renaming = speaker.name }
+                            .heightIn(min = 48.dp)
                             .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Text(speaker.name, style = MaterialTheme.typography.bodyLarge)
                         // Voices saved before the September 2026 voice model are

@@ -42,3 +42,32 @@ struct BannerTitle: View {
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in room = width }
     }
 }
+
+struct BannerFrame<Content: View, Close: View>: View {
+    let content: Content
+    let close: Close
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(@ViewBuilder content: () -> Content, @ViewBuilder close: () -> Close) {
+        self.content = content()
+        self.close = close()
+    }
+
+    var body: some View {
+        if BannerIconLayout.iconAbove(at: dynamicTypeSize) {
+            ZStack(alignment: .topTrailing) {
+                content
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                close
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                content
+                    .padding(.leading, 16)
+                    .padding(.vertical, 12)
+                close
+            }
+        }
+    }
+}

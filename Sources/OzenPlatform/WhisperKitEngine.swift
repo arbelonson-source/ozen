@@ -530,6 +530,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
 
             pipe = try await settlePlacement(of: pipe)
+            let passBaseline = max(total, intake.status().count)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -605,7 +606,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 window = intake.copySamples(upTo: line.end)
             }
             let end = window.count
-            samplesAtLastPass = total
+            samplesAtLastPass = passBaseline
             let decidedAt = Date().timeIntervalSince1970
 
             // Kitchen clatter and a running tap pass the energy detector
