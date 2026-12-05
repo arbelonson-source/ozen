@@ -2750,6 +2750,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("stopping an enrollment midway ends the recording at once and brings captions back", .timeLimit(.minutes(1)))
     func enrollmentCancelled() async {
         let (pipeline, audio, _) = makePipeline()
+        pipeline.enrollmentStallSeconds = 3_600
         await pipeline.start(settings: .default)
         var heard = 0.0
         let recording = Task { @MainActor in
@@ -2759,11 +2760,11 @@ struct CaptionPipelineEnrollmentTests {
         audio.push([Float](repeating: 0.1, count: 8_000))
         #expect(await eventually { heard > 0 })
 
-        let stopped = ContinuousClock.now
+        let stopsBefore = audio.calls.filter { $0 == "stopCapture" }.count
         recording.cancel()
         let samples = await recording.value
 
-        #expect(ContinuousClock.now - stopped < .seconds(2))
+        #expect(audio.calls.filter { $0 == "stopCapture" }.count == stopsBefore + 1)
         #expect(samples.count == 8_000)
         #expect(pipeline.phase == .listening)
     }

@@ -13,7 +13,9 @@ struct ReplayHalfLineTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { 1_000 }
         )
         return (pipeline, audio, cloud, phone)
     }

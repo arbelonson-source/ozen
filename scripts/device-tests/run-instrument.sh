@@ -16,11 +16,13 @@ adb uninstall $APP.test > /dev/null 2>&1
 adb uninstall $APP > /dev/null 2>&1
 ./gradlew -q :app:installDebug :app:installDebugAndroidTest -Pandroid.injected.build.abi=x86_64 || exit $?
 
-for model in "$HOME"/ozen-models/*.bin; do
+MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
+READING_DIR=${OZEN_READING_DIR:-$HOME/ozen-reading}
+for model in "${MODELS_DIR%/}"/*.bin; do
   [ -f "$model" ] || continue
   adb push "$model" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files && cp /data/local/tmp/$(basename "$model") files/' && rm /data/local/tmp/$(basename "$model")" || exit 1
 done
-for clip in "$HOME"/ozen-reading/clip.wav "$HOME"/ozen-reading/clip.txt; do
+for clip in "${READING_DIR%/}"/clip.wav "${READING_DIR%/}"/clip.txt; do
   [ -f "$clip" ] || continue
   adb push "$clip" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files/device-test && cp /data/local/tmp/$(basename "$clip") files/device-test/' && rm /data/local/tmp/$(basename "$clip")" || exit 1
 done
