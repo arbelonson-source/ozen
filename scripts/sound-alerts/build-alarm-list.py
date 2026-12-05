@@ -86,10 +86,14 @@ def main(out):
         licence = clip["license"].split("//")[-1]
         title = re.sub(r"[\t\r\n]+", " ", clip["title"])[:80]
         who = re.sub(r"[\t\r\n]+", " ", clip["uploader"])
-        rows.append("\t".join([name + ".wav", where[name + ".wav"], label, licence, who, title, fsd50k.sha256(data), str(len(data))]))
+        rows.append("\t".join([name + ".wav", where[name + ".wav"], label, licence, who, title, fsd50k.sha256(data), str(len(data)), ""]))
+    kept = []
+    if os.path.exists(out):
+        with open(out) as handle:
+            kept = [line.rstrip("\n") for line in handle if line.split("\t")[1:2] == ["freesound"]]
     with open(out, "w") as handle:
-        handle.write("file\tsplit\tlabel\tlicence\tuploader\ttitle\tsha256\tbytes\n")
-        handle.write("\n".join(rows) + "\n")
+        handle.write("file\tsplit\tlabel\tlicence\tuploader\ttitle\tsha256\tbytes\turl\n")
+        handle.write("\n".join(rows + kept) + "\n")
 
 
 main(sys.argv[1])

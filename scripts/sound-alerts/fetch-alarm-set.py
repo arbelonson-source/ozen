@@ -1,5 +1,6 @@
 import os
 import sys
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fsd50k
@@ -17,9 +18,13 @@ def main(listing, dest):
             kept += 1
             continue
         split = row["split"]
-        if split not in archives:
-            archives[split] = fsd50k.archive(split)
-        data = archives[split].extract(row["file"])
+        if split == "freesound":
+            request = urllib.request.Request(row["url"], headers=fsd50k.AGENT)
+            data = urllib.request.urlopen(request, timeout=120).read()
+        else:
+            if split not in archives:
+                archives[split] = fsd50k.archive(split)
+            data = archives[split].extract(row["file"])
         if fsd50k.sha256(data) != row["sha256"]:
             sys.exit("checksum mismatch: " + row["file"])
         with open(path, "wb") as out:
@@ -27,8 +32,9 @@ def main(listing, dest):
     with open(os.path.join(dest, "manifest.tsv"), "w") as out:
         out.write("file\tlabel\tlicence\tattribution\n")
         for row in rows:
-            credit = "%s, \"%s\", https://freesound.org/s/%s/ (via FSD50K, Zenodo 4060432)" % (
-                row["uploader"], row["title"], row["file"][:-4])
+            via = "Freesound preview" if row["split"] == "freesound" else "via FSD50K, Zenodo 4060432"
+            credit = "%s, \"%s\", https://freesound.org/s/%s/ (%s)" % (
+                row["uploader"], row["title"], row["file"][:-4], via)
             out.write("\t".join([row["file"], row["label"], row["licence"], credit]) + "\n")
     print("%d clips in %s (%d already present)" % (len(rows), dest, kept))
 

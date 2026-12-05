@@ -3,8 +3,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 phone="${1:?android or iphone}"
-mixed="${2:?folder of mixed clips}"
-out="${3:?result file}"
+mixed="$(realpath "${2:?folder of mixed clips}")"
+out="$(realpath -m "${3:?result file}")"
 case "$phone" in
   android)
     cd "$root/android"
