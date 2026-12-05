@@ -20,16 +20,19 @@ MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
 READING_DIR=${OZEN_READING_DIR:-$HOME/ozen-reading}
 for model in "${MODELS_DIR%/}"/*.bin; do
   [ -f "$model" ] || continue
+  case "$(basename "$model")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $model"; continue;; esac
   adb push "$model" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files && cp /data/local/tmp/$(basename "$model") files/' && rm /data/local/tmp/$(basename "$model")" || exit 1
 done
 if [ -n "${OZEN_WER_CLIPS:-}" ] && [ -f "${OZEN_WER_CLIPS%/}/refs.jsonl" ]; then
   adb shell "run-as $APP sh -c 'rm -rf files/wer-clips; mkdir -p files/wer-clips'" || exit 1
   for clip in "${OZEN_WER_CLIPS%/}"/*.wav "${OZEN_WER_CLIPS%/}"/refs.jsonl; do
+    case "$(basename "$clip")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $clip"; continue;; esac
     adb push "$clip" /data/local/tmp/ && adb shell "run-as $APP sh -c 'cp /data/local/tmp/$(basename "$clip") files/wer-clips/' && rm /data/local/tmp/$(basename "$clip")" || exit 1
   done
 fi
 for clip in "${READING_DIR%/}"/clip.wav "${READING_DIR%/}"/clip.txt; do
   [ -f "$clip" ] || continue
+  case "$(basename "$clip")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $clip"; continue;; esac
   adb push "$clip" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files/device-test && cp /data/local/tmp/$(basename "$clip") files/device-test/' && rm /data/local/tmp/$(basename "$clip")" || exit 1
 done
 { adb shell "run-as $APP ls -l files" || echo "no files were copied into the app"; }
