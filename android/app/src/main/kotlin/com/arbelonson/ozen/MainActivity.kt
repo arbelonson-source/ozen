@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1241,6 +1243,7 @@ private fun CaptionScreen(
     val windowHeight = LocalConfiguration.current.screenHeightDp
     val shortWindow = windowHeight < SHORT_WINDOW_DP
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
+    val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1262,7 +1265,7 @@ private fun CaptionScreen(
             .padding(horizontal = OzenSpacing.Page, vertical = edge),
         verticalArrangement = Arrangement.spacedBy(edge),
     ) {
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = OzenSpacing.Unit)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // half the room they scroll.
@@ -1472,62 +1475,76 @@ private fun CaptionScreen(
         }
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
-        AnimatedVisibility(visible = !hidden) {
-            onScreenPartComposed?.invoke("toolbar")
-            val microphone = state.selectedInput?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
-            val choose = tr("בחירת מיקרופון", "Choose microphone")
-            val say = if (state.speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
-            // The labels grow with the phone's text size only so far: past that
-            // the five would break a few letters to a line.
-            val density = LocalDensity.current
-            // Turned sideways or in half a split screen at the largest text,
-            // the state, the pause button and the five buttons took the whole
-            // height and no line of captions showed. In a short window they
-            // stay at the labels' size, the screen's margins are halved, and
-            // past half the height they scroll.
-            val barRoom = windowHeight.dp * 0.5f
-            val barRoomPixels = with(density) { barRoom.toPx() }
-            var barOverflows by remember { mutableStateOf(false) }
-            val barScroll = rememberScrollState()
-            Surface(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = barRoom)
-                    .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                    Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
-                        StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
-                        CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
-                            Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
-                                ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
-                                ToolbarButton(
-                                    Icons.Rounded.Mic,
-                                    microphone,
-                                    onMicrophone,
-                                    Modifier.weight(toolbarShare(microphone)).semantics {
-                                        contentDescription = choose
-                                        stateDescription = state.selectedInput?.portName ?: ""
-                                    },
-                                )
-                                // While the phone talks, this stops it at once instead of
-                                // opening the Say screen, as on the iPhone: captions stay
-                                // paused for as long as it talks.
-                                ToolbarButton(
-                                    if (state.speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
-                                    tr("להגיד", "Say"),
-                                    onSay,
-                                    Modifier.weight(toolbarShare(tr("להגיד", "Say"))).semantics { contentDescription = say },
-                                    selected = state.speaking,
-                                )
-                                ToolbarButton(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), { askingToClear = true }, Modifier.weight(toolbarShare(tr("ניקוי", "Clear"))), enabled = hasLines)
-                                ToolbarButton(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings, Modifier.weight(toolbarShare(tr("הגדרות", "Settings"))))
+        val toolbar: @Composable () -> Unit = {
+            AnimatedVisibility(visible = !hidden) {
+                onScreenPartComposed?.invoke("toolbar")
+                val microphone = state.selectedInput?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
+                val choose = tr("בחירת מיקרופון", "Choose microphone")
+                val say = if (state.speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
+                // The labels grow with the phone's text size only so far: past that
+                // the five would break a few letters to a line.
+                val density = LocalDensity.current
+                // Turned sideways or in half a split screen at the largest text,
+                // the state, the pause button and the five buttons took the whole
+                // height and no line of captions showed. In a short window they
+                // stay at the labels' size, the screen's margins are halved, and
+                // past half the height they scroll.
+                val barRoom = (windowHeight.dp * 0.5f).let { half -> placement?.slot?.let { minOf(half, it) } ?: half }
+                val barRoomPixels = with(density) { barRoom.toPx() }
+                var barOverflows by remember { mutableStateOf(false) }
+                val barScroll = rememberScrollState()
+                Surface(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = barRoom)
+                        .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
+                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
+                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
+                                Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
+                                    ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
+                                    ToolbarButton(
+                                        Icons.Rounded.Mic,
+                                        microphone,
+                                        onMicrophone,
+                                        Modifier.weight(toolbarShare(microphone)).semantics {
+                                            contentDescription = choose
+                                            stateDescription = state.selectedInput?.portName ?: ""
+                                        },
+                                    )
+                                    // While the phone talks, this stops it at once instead of
+                                    // opening the Say screen, as on the iPhone: captions stay
+                                    // paused for as long as it talks.
+                                    ToolbarButton(
+                                        if (state.speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
+                                        tr("להגיד", "Say"),
+                                        onSay,
+                                        Modifier.weight(toolbarShare(tr("להגיד", "Say"))).semantics { contentDescription = say },
+                                        selected = state.speaking,
+                                    )
+                                    ToolbarButton(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), { askingToClear = true }, Modifier.weight(toolbarShare(tr("ניקוי", "Clear"))), enabled = hasLines)
+                                    ToolbarButton(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings, Modifier.weight(toolbarShare(tr("הגדרות", "Settings"))))
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+        val foldSlot = placement?.slot
+        if (placement == null) {
+            toolbar()
+        } else {
+            Box(
+                Modifier.fillMaxWidth().absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                toolbar()
+                if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
             }
         }
         if (askingToClear) {
@@ -1553,7 +1570,7 @@ private fun CaptionScreen(
                 dismissButton = { TextButton(onClick = { askingToClear = false }) { Text(tr("ביטול", "Cancel")) } },
             )
         }
-        if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
+        if (hidden && placement == null) ShowButtonsButton { lastTouchAt = secondsNow() }
     }
 }
 
