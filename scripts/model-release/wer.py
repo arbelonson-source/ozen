@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Word error rate of WhisperKit's report files against clips/refs.jsonl.
 
-  wer.py [--literal] <report-dir> [max-percent]
+  wer.py [--literal] <report-dir> [max-percent] [--refs refs.jsonl]
 
 <report-dir> holds one <clip>.json per clip, as `whisperkit-cli transcribe
 --report` writes them, or one <clip>.txt holding what the command printed. Prints each clip's words and the total, and exits
@@ -189,11 +189,16 @@ def report_text(report_dir: Path, clip: str) -> str:
 
 def main() -> None:
     args = sys.argv[1:]
+    refs_path = Path(__file__).parent / "clips" / "refs.jsonl"
+    if "--refs" in args:
+        at = args.index("--refs")
+        refs_path = Path(args[at + 1])
+        del args[at:at + 2]
     literal = "--literal" in args
     args = [a for a in args if a != "--literal"]
     report_dir = Path(args[0])
     limit = float(args[1]) if len(args) > 1 else 60.0
-    refs = [json.loads(l) for l in (Path(__file__).parent / "clips" / "refs.jsonl").read_text().splitlines() if l.strip()]
+    refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
     errors = {"fair": 0, "literal": 0}
     words = {"fair": 0, "literal": 0}
     excluded = 0
