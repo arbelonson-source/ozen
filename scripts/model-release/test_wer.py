@@ -238,6 +238,37 @@ class Review(unittest.TestCase):
             self.run_main(json.dumps({"file": "he-00.wav", "ref": "..."}) + "\n")
         self.assertIn("no words", str(stopped.exception))
 
+class CodeAnt(unittest.TestCase):
+    def test_literal_punctuation_between_letters_separates_words(self):
+        self.assertEqual(wer.normalize("שלום,עולם", literal=True), ["שלום", "עולם"])
+        self.assertEqual(wer.normalize("ג'ירף", literal=True), ["גירף"])
+
+    def test_spoken_letter_names_of_an_acronym_are_dropped_when_asked(self):
+        self.assertEqual(wer.normalize("ה סי אי פי עובד", spoken_letters=True), ["ה", "עובד"])
+        self.assertEqual(wer.normalize("או אם", spoken_letters=False), ["או", "אם"])
+        self.assertEqual(wer.normalize("זה או זה", spoken_letters=True), ["זה", "או", "זה"])
+
+    def test_main_fair_score_ignores_spoken_letters_of_a_latin_acronym(self):
+        with tempfile.TemporaryDirectory() as temp:
+            refs = Path(temp) / "refs.jsonl"
+            refs.write_text(json.dumps({"file": "he-00.wav", "ref": "ה CEP עובד"}) + "\n", encoding="utf-8")
+            (Path(temp) / "he-00.txt").write_text("ה סי אי פי עובד\n", encoding="utf-8")
+            argv, sys.argv = sys.argv, ["wer.py", temp, "--refs", str(refs)]
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    wer.main()
+            finally:
+                sys.argv = argv
+        self.assertIn("total: 0.0% of 2 words wrong (fair)", out.getvalue())
+
+    def test_the_minus_sign_is_kept(self):
+        self.assertNotEqual(wer.normalize("-5"), wer.normalize("5"))
+        self.assertEqual(wer.normalize("מינוס חמש"), wer.normalize("-5"))
+        self.assertEqual(wer.normalize("מינוס 5"), ["-5"])
+        self.assertEqual(wer.normalize("5-3"), ["5", "3"])
+        self.assertEqual(wer.normalize("מינוס"), ["מינוס"])
+
 
 if __name__ == "__main__":
     unittest.main()

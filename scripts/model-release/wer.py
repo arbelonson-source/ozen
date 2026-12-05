@@ -25,8 +25,10 @@ from pathlib import Path
 
 NIKUD = re.compile(r"[֑-ׇ]")
 PUNCT = re.compile(r"[^\w\s]|_", re.UNICODE)
-NUMBER_PUNCT = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?![.,])[^\w\s]|_", re.UNICODE)
-TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|[^\W\d_]+")
+NUMBER_PUNCT = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?![.,-])[^\w\s]|_", re.UNICODE)
+TOKEN = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?|[^\W\d_]+")
+BETWEEN_LETTERS = re.compile(r"(?<=[^\W\d_])[^\w\s'\"]+(?=[^\W\d_])")
+SIGN_HYPHEN = re.compile(r"(?<=\w)-|-(?!\d)")
 
 
 QUOTES = str.maketrans({c: "'" for c in "\u05f3\u2018\u2019\u201b\u02bc`\u00b4"} | {c: '"' for c in "\u05f4\u201c\u201d\u201f"})
@@ -53,24 +55,45 @@ for canonical, words in {
 }.items():
     UNIT_WORDS.update({w: canonical for w in words.split()})
 LETTER_NAMES = frozenset(("אן", "סי"))
+SPOKEN_LETTERS = LETTER_NAMES | frozenset(
+    "איי בי די אי אף גי גיי אייץ קיי אל אם או פי קיו אר אס טי יו וי דאבליו אקס וואי זד זי".split())
 
 
-def normalize(text: str, literal: bool = False) -> list[str]:
-    words, _ = normalize_counting(text, literal)
+def normalize(text: str, literal: bool = False, spoken_letters: bool = False) -> list[str]:
+    words, _ = normalize_counting(text, literal, spoken_letters)
     return words
 
 
-def normalize_counting(text: str, literal: bool = False) -> tuple[list[str], int]:
-    """The words of text, and how many tokens (Latin acronyms) the fair score left out."""
+def drop_letter_runs(tokens: list[str]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        j = i
+        while j < len(tokens) and tokens[j] in SPOKEN_LETTERS:
+            j += 1
+        if j - i >= 2:
+            i = j
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
+
+
+def normalize_counting(text: str, literal: bool = False, spoken_letters: bool = False) -> tuple[list[str], int]:
+    """The words of text, and how many tokens (Latin acronyms) the fair score left out.
+    spoken_letters (fair score, heard side, only when the reference holds a Latin acronym)
+    also drops runs of two or more spoken Latin letter names, as in "סי אי פי" for CEP."""
     text = unicodedata.normalize("NFC", text).translate(QUOTES)
     text = NIKUD.sub("", text.replace("־", " "))
     if literal:
-        text = text.replace("-", " ")
+        text = BETWEEN_LETTERS.sub(" ", text.replace("-", " "))
         return PUNCT.sub("", text).lower().split(), 0
     for written, spoken in ABBREVIATIONS.items():
         text = text.replace(written, spoken)
-    text = NUMBER_PUNCT.sub("", text.replace("-", " ")).lower()
+    text = NUMBER_PUNCT.sub("", SIGN_HYPHEN.sub(" ", text)).lower()
     tokens = canonical_tokens(TOKEN.findall(text))
+    if spoken_letters:
+        tokens = drop_letter_runs(tokens)
     kept = [t for t in tokens if t in UNIT_WORDS.values() or not (re.search("[a-z]", t) or t in LETTER_NAMES)]
     return kept, len(tokens) - len(kept)
 
@@ -84,15 +107,32 @@ def numeral(token: str) -> list[str]:
     return list(token) if len(token) > 1 and token[0] == "0" else [token]
 
 
+def signed(token: str) -> list[str]:
+    if token[0] != "-":
+        return numeral(token)
+    digits = numeral(token[1:])
+    return ["-" + digits[0]] + digits[1:]
+
+
 def canonical_tokens(words: list[str]) -> list[str]:
     out: list[str] = []
     i = 0
     while i < len(words):
         word = words[i]
-        if word[0].isdigit():
-            out.extend(numeral(word))
+        if word[0].isdigit() or word[0] == "-":
+            out.extend(signed(word))
             i += 1
             continue
+        if word == "מינוס":
+            if i + 1 < len(words) and (words[i + 1][0].isdigit() or words[i + 1][0] == "-"):
+                out.extend(signed("-" + words[i + 1].lstrip("-")))
+                i += 2
+                continue
+            parsed = spoken_number(words, i + 1)
+            if parsed:
+                out.extend(signed("-" + parsed[0]))
+                i = parsed[1]
+                continue
         if word not in NUMBER_WORDS and word[0] in PREFIXES and word[1:] in NUMBER_WORDS:
             out.append(word[0])
             words[i] = word = word[1:]
@@ -211,7 +251,7 @@ def main() -> None:
         print(f"{ref['file']}:")
         for mode in ("fair", "literal"):
             expected, dropped = normalize_counting(ref["ref"], mode == "literal")
-            heard = normalize(said, mode == "literal")
+            heard = normalize(said, mode == "literal", mode == "fair" and dropped > 0)
             distance = edit_distance(expected, heard)
             errors[mode] += distance
             words[mode] += len(expected)

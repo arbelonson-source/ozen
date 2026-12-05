@@ -92,6 +92,8 @@ for (model, language), heard in sorted(rows.items()):
         sys.exit(f"wer.py gave no fair and literal totals for {model}: {run.stdout}{run.stderr}")
     print(f"| {model} | {language} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(refs)} |")
 PY
-scored=${PIPESTATUS[0]}
+scored=("${PIPESTATUS[@]}")
+[ "${scored[1]}" = 0 ] || { echo "writing wer-table.txt failed (exit ${scored[1]})"; exit "${scored[1]}"; }
+scored=${scored[0]}
 [ "$scored" = 0 ] || { echo "scoring failed (exit $scored)"; exit "$scored"; }
 exit $status
