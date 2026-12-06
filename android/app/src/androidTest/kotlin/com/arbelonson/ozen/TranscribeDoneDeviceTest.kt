@@ -192,6 +192,7 @@ class TranscribeDoneDeviceTest {
             compose.onNodeWithTag("transcribe-name").assertIsDisplayed().assertTextEquals("Lecture.wav")
             compose.onNodeWithTag("transcribe-saved").assertIsDisplayed().assertTextEquals(HistorySave.Failed.message)
             compose.onAllNodesWithTag(TRANSCRIBE_LINE).onFirst().assertIsDisplayed().assert(hasContentDescription(lines.first().text, substring = true))
+            compose.onNodeWithText(lines.first().text, substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             instrumentation.removeMonitor(sheet)
             blocked.delete()

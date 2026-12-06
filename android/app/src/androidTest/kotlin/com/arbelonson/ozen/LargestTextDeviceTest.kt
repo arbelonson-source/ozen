@@ -100,6 +100,7 @@ class LargestTextDeviceTest {
         val newest = hasTestTag(TRANSCRIBE_LINE) and hasContentDescription("Line 29 of the talk", substring = true)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(newest)
         compose.onNode(newest).assertWhollyOnScreen()
+        compose.onNodeWithText("Line 29 of the talk", substring = true, useUnmergedTree = true).assertWhollyOnScreen()
     }
 
     @Test
