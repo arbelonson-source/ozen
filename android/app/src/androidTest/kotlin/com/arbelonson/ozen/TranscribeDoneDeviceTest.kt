@@ -8,7 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -123,7 +124,9 @@ class TranscribeDoneDeviceTest {
         val model = FileModelChoice.toDownload(UILanguage.English)
         val done = FileTranscription.Done("Lecture.wav", UILanguage.English, model, listOf(TranscribedLine(65.0, 67.0, "Good morning")), HistorySave.Off)
         compose.runOnUiThread { compose.activity.setContent { TranscribeScreen(app.transcriber, done, onClose = {}) } }
-        compose.onNodeWithTag(TRANSCRIBE_LINE).assert(hasText("1:05") and hasText("Good morning", substring = true))
+        compose.onAllNodesWithTag(TRANSCRIBE_LINE).assertCountEquals(1)
+        compose.onNodeWithTag(TRANSCRIBE_LINE).assert(hasContentDescription("1 minute, 5 seconds", substring = true) and hasContentDescription("Good morning", substring = true))
+        compose.onNodeWithText("1:05", useUnmergedTree = true).assertIsDisplayed()
     }
 
     // Captions turned up to 64 for weak eyes, the lines of a recording turned
@@ -188,7 +191,7 @@ class TranscribeDoneDeviceTest {
             assertEquals(emptyList<Intent>(), started.toList())
             compose.onNodeWithTag("transcribe-name").assertIsDisplayed().assertTextEquals("Lecture.wav")
             compose.onNodeWithTag("transcribe-saved").assertIsDisplayed().assertTextEquals(HistorySave.Failed.message)
-            compose.onAllNodesWithTag(TRANSCRIBE_LINE).onFirst().assertIsDisplayed().assert(hasText(lines.first().text, substring = true))
+            compose.onAllNodesWithTag(TRANSCRIBE_LINE).onFirst().assertIsDisplayed().assert(hasContentDescription(lines.first().text, substring = true))
         } finally {
             instrumentation.removeMonitor(sheet)
             blocked.delete()

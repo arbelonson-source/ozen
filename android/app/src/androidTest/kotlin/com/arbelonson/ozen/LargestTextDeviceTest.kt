@@ -97,7 +97,7 @@ class LargestTextDeviceTest {
         val fingerSize = compose.activity.resources.displayMetrics.density * 48
         assertTrue("Cancel was squeezed to ${cancel.fetchSemanticsNode().size.height} px", cancel.fetchSemanticsNode().size.height >= fingerSize)
         cancel.performScrollTo().assertWhollyOnScreen()
-        val newest = hasText("Line 29 of the talk", substring = true)
+        val newest = hasTestTag(TRANSCRIBE_LINE) and hasContentDescription("Line 29 of the talk", substring = true)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(newest)
         compose.onNode(newest).assertWhollyOnScreen()
     }
