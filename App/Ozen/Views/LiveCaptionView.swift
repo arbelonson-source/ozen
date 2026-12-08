@@ -483,6 +483,7 @@ struct LiveCaptionView: View {
         .padding(.horizontal, 16)
         .padding(.top, hasTopBanner ? 8 : 0)
         .padding(.bottom, hasTopBanner ? 4 : 0)
+        .animation(reduceMotion ? nil : .default, value: battery.notice)
     }
 
     private var hasTopBanner: Bool {
@@ -647,7 +648,6 @@ struct LiveCaptionView: View {
         // something new gone wrong.
         .sensoryFeedback(.warning, trigger: battery.notice?.id) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: fontSizeTrigger)
-        .animation(reduceMotion ? nil : .default, value: battery.notice)
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Inactive is Control Center pulled down, a call banner, or the
             // moment on the way to locking: the captions are still on

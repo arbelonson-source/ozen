@@ -491,8 +491,9 @@ public final class CaptionPipeline {
     /// it ends (the first model load can take tens of seconds), so an old
     /// `lastSpeechAt` doesn't mean the room is quiet.
     private var analyzingVoiceRun: UUID?
-    /// Chunks that queued up behind voice analysis and are not read yet.
-    private var unheardChunks = 0
+    /// Chunks of this capture the voice reader has taken. Fewer than the
+    /// capture delivered means talk may be waiting unheard.
+    private var voiceChunksRead = 0
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -917,6 +918,7 @@ public final class CaptionPipeline {
             }
         }
         fanOut = fan
+        voiceChunksRead = 0
         unheardReplayFrom = nil
         let engineAudio: AsyncStream<[Float]>
         var crossing: ReplayReader?
@@ -2585,7 +2587,6 @@ public final class CaptionPipeline {
         var heardSamples = 0
         var speechFrom: Int?
         var speechTo = 0
-        unheardChunks = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         for await chunk in audioStream {
             guard runID == run else { return }
@@ -2608,7 +2609,9 @@ public final class CaptionPipeline {
                 speechTo = heardSamples + chunk.count
             }
             heardSamples += chunk.count
-            if unheardChunks > 0 { unheardChunks -= 1 }
+            // A reader far behind has lost the oldest chunks: no more than
+            // the buffer holds can still be waiting.
+            voiceChunksRead = max(voiceChunksRead + 1, (fanOut?.delivered ?? 0) - AudioFanOut.defaultBufferLimit + 1)
             if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
             let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
             guard buffer.count >= windowSamples || partialReady else { continue }
@@ -2644,13 +2647,11 @@ public final class CaptionPipeline {
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
             analyzingVoiceRun = run
-            let arrivedBefore = chunksArrived
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
-            unheardChunks = min(unheardChunks + chunksArrived - arrivedBefore, AudioFanOut.defaultBufferLimit)
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
@@ -3618,7 +3619,7 @@ public final class CaptionPipeline {
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
         if analyzingVoiceRun == runID { return false }
-        if phase == .listening && unheardChunks > 0 { return false }
+        if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         let lineOpen = stabilizer.segments.last.map { !$0.isCommitted } ?? false

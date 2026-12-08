@@ -58,6 +58,7 @@ class CardsWaitForAlertsDeviceTest {
         ScreenReader.forgetSaid()
         AnnouncementHold.heldUntil = 0L
         NightAlerts.batteryExempt = batteryBefore
+        NightStartCheck.latch.nightStart(false)
         app.settings.change { it.appLanguage = languageBefore }
     }
 

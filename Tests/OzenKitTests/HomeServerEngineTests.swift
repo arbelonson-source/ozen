@@ -2012,6 +2012,54 @@ struct HomeServerCoverTests {
         #expect(captions.canSwitchBack(answeredChecks: 0))
     }
 
+    @Test("talk delivered before a voice analysis began counts as unheard until it has been read")
+    func talkDeliveredBeforeAnalysisIsNotSilence() async {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = ProbingClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            now: { clock.read() }
+        )
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 1000
+        captions.homeServerWaitSeconds = 1000
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        var held = false
+        clock.probe = {
+            guard !held else { return }
+            held = true
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        for _ in 0..<20 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        clock.time += 5
+        var allowed: [Bool] = []
+        clock.probe = { allowed.append(captions.canSwitchBack(answeredChecks: 0)) }
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 40 })
+        clock.probe = nil
+        #expect(!allowed.isEmpty)
+        #expect(!allowed.contains(true))
+        clock.time += 2
+        #expect(captions.canSwitchBack(answeredChecks: 0))
+    }
+
     @Test("a name added while the computer is asked whether it is back goes with the switch back")
     func nameAddedDuringTheSwitchBackCheck() async {
         let server = FakeEngine(kind: .homeServer)
