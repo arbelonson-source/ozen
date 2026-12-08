@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.NightsStay
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
@@ -196,6 +198,8 @@ import com.arbelonson.ozen.core.tr
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -879,6 +883,9 @@ private fun HomeComputerSection(
             SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), icon = Icons.Rounded.Computer, onClick = onGuide, trailing = { Chevron() })
         }
     }
+    val homeUpdates = remember { CaptionState.screen.map { it.homeUpdate }.distinctUntilChanged() }
+    val homeUpdate by homeUpdates.collectAsStateWithLifecycle(CaptionState.screen.value.homeUpdate)
+    if (homeUpdate.isOutOfDate(saved)) HomeComputerOutOfDateNote()
     var backupStatus: BackupModelStatus? = null
     if (backup != null) {
         LaunchedEffect(current.spokenLanguage, current.allowCellularModelDownload) { backup.refreshBackup() }
@@ -1818,6 +1825,28 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
 @Composable
 internal fun Warning(text: String, modifier: Modifier = Modifier) {
     Text(text, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+private fun HomeComputerOutOfDateNote() {
+    val uris = LocalUriHandler.current
+    SettingsGroup {
+        item {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    Icon(Icons.Rounded.Update, contentDescription = null, tint = cautionOrange())
+                    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                        Text(HomeServerUpdateNotice.title(), color = cautionOrange())
+                        Text(HomeServerUpdateNotice.detail(), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
 }
 
 @Composable

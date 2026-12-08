@@ -424,6 +424,15 @@ else
     token_python="$home_dir/venv/bin/python"
 fi
 cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+# What the server tells the phone it runs. Asked of git only when this file
+# belongs to that repository, not to one that merely holds this folder.
+release=""
+if git -C "$here" ls-files --error-unmatch setup.sh >/dev/null 2>&1; then
+    release="$(git -C "$here" describe --tags --always --match 'v[0-9]*' 2>/dev/null || true)"
+elif [[ -s "$here/VERSION" ]]; then
+    release="$(head -n 1 "$here/VERSION")"
+fi
+printf '%s\n' "${release:-dev}" > "$home_dir/VERSION"
 
 step "4 of 7" "downloading the speech model (about $models_gb GB, 2-15 minutes; each line is one model being downloaded)"
 if [[ $dry == 1 ]]; then

@@ -274,6 +274,12 @@ usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 
 ## Keeping it updated
 
+When the computer runs an older Ozen than the phone app needs, the phone says
+"Your home computer's Ozen is out of date. Run the setup again." on its main
+screen and in the **Home computer** (ha-machshev ba-bayit) section of
+Settings. Captions keep working meanwhile. The pairing page shows which
+release the computer runs.
+
 To update the server, run the setup again: double-click
 `Ozen-Home-Setup.cmd` again (it downloads the newest files). On Linux, first
 get the newer files (update your copy of the Ozen folder, for example with

@@ -522,7 +522,7 @@ public enum HomeServerCheck: Sendable, Equatable {
 }
 
 public enum HomeServerMessage: Sendable, Equatable {
-    case ready(model: String)
+    case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
     case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?)
@@ -534,7 +534,7 @@ public enum HomeServerMessage: Sendable, Equatable {
         else { return nil }
         switch type {
         case "ready":
-            self = .ready(model: object["model"] as? String ?? "")
+            self = .ready(model: object["model"] as? String ?? "", release: object["server"] as? String)
         case "error":
             self = .refused(code: object["code"] as? String ?? "", detail: object["detail"] as? String ?? "")
         case "report_saved":

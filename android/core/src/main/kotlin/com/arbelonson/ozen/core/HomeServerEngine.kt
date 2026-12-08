@@ -57,6 +57,8 @@ class HomeServerEngine(
     private val approvalSeconds: Double = DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val certificatePin: String? = null,
+    /** Told what release the computer says it runs, at each hello it answers. */
+    private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
@@ -486,7 +488,7 @@ class HomeServerEngine(
             val hello = HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
             val reply = firstReply(socket, handshakeSeconds, hello)
             return when (val message = HomeServerMessage.parse(reply)) {
-                is HomeServerMessage.Ready -> socket
+                is HomeServerMessage.Ready -> socket.also { onRelease(address, message.release) }
                 is HomeServerMessage.Refused ->
                     if (message.code == "unauthorized") {
                         throw EngineUnavailability.homeServerRejected("pairing code refused ${message.detail}")

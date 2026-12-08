@@ -430,6 +430,12 @@ struct LiveCaptionView: View {
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
+            if viewModel.showsHomeServerUpdateBanner {
+                HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement) {
+                    withAnimation { viewModel.dismissHomeServerUpdate() }
+                }
+                .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
             if viewModel.savingTrouble.shouldShow {
                 SavingTroubleBanner(title: viewModel.savingTrouble.shownTitle, detail: viewModel.savingTrouble.shownDetail) {
                     withAnimation { viewModel.dismissSavingTrouble() }
@@ -487,6 +493,7 @@ struct LiveCaptionView: View {
             || viewModel.repeatNotHeard != nil
             || viewModel.pipeline.soundAlertsNotWorking
             || viewModel.awayAlertsBlocked
+            || viewModel.showsHomeServerUpdateBanner
             || (awayMark != nil && viewModel.awayCatchUp.offersJump(in: viewModel.segments))
     }
 
