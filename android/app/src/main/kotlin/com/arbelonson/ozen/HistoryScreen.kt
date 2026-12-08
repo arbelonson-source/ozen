@@ -679,7 +679,10 @@ internal fun ConversationScreen(
     // The summary and the numbers go in above the lines (see placeForExtras).
     // The list is touched once a finger has been on it, it has scrolled or
     // jumped, or the screen reader is on something in it.
-    var touched by remember { mutableStateOf(false) }
+    var touched by rememberSaveable { mutableStateOf(false) }
+    // Kept with the list's saved place, which counts these rows only if they
+    // were in when it was saved.
+    var extrasIn by rememberSaveable { mutableStateOf(false) }
     var listOnScreen by remember { mutableStateOf(Rect.Zero) }
     val view = LocalView.current
     LaunchedEffect(list) {
@@ -705,6 +708,7 @@ internal fun ConversationScreen(
         val extras = now.extras
         if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
         loaded = now
+        if (now.extras != null) extrasIn = true
     }
     // Null when the file is there but can't be read just now, and the screen
     // keeps what it shows. Read as no conversation, the open one turned into
@@ -752,11 +756,11 @@ internal fun ConversationScreen(
                 rereads.read({ readBack(it) }) { newer = it }
                 newer
             } else {
-                // The lines first. A list that comes back where it was left, as
-                // after the phone turned, counts its rows with the summary in.
-                val restored = list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+                // The lines first, unless the screen comes back, as after the
+                // phone turned, to a place counted with the summary in.
+                val together = extrasIn
                 HistoryReadRetry.untilRead(unreadable = { cantRead = true }) {
-                    HistoryStars.read { OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = restored) }
+                    HistoryStars.read { OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = together) }
                 }
             }
             if (now != null) {
@@ -810,6 +814,7 @@ internal fun ConversationScreen(
             // Read again meanwhile, the newer reading has its own.
             if (loaded === reading) makeRoom(reading, extras)
             reading.extras = extras
+            extrasIn = true
         }
         withContext(Dispatchers.Default) { SavedLine.prepareAhead(reading.lines) { isActive } }
     }

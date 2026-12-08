@@ -49,7 +49,9 @@ class HistoryOpenSameResultsTest {
         val spaces = (0..0x3100).map { "ab${String(Character.toChars(it))}cd ${String(Character.toChars(it))} 的" }
         val every = (0..0x3FFFF).filter { it !in 0xD800..0xDFFF }.map { "x ${String(Character.toChars(it))} y" }
         for (text in lines(20_000) + spaces + every) {
-            assertEquals(wordsBefore(text), words(text), text.codePoints().toArray().joinToString(" ") { "U+%04X".format(it) })
+            val before = wordsBefore(text)
+            val now = words(text)
+            if (before != now) assertEquals(before, now, text.codePoints().toArray().joinToString(" ") { "U+%04X".format(it) })
         }
     }
 

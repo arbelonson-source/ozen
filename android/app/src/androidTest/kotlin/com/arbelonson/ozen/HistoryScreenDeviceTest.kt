@@ -2174,6 +2174,51 @@ class HistoryScreenDeviceTest {
         assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
     }
 
+    // The screen leaves and comes back with its saved state, as when the phone turns.
+    @Test
+    fun aPlaceSavedBeforeTheSummaryArrivedComesBackOnTheSameLine() {
+        val conversation = RacingConversation(*(0 until 60).map { "Saved place test line $it at 10:30." }.toTypedArray())
+        conversation.star(20)
+        val gate = CompletableDeferred<Unit>()
+        val shown = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val kept = rememberSaveableStateHolder()
+                if (shown.value) {
+                    kept.SaveableStateProvider("conversation") {
+                        ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                            gate.await()
+                            ConversationExtras.of(record, "", "en")
+                        }
+                    }
+                }
+            }
+        }
+        val line = "Saved place test line 20 at"
+        fun leaveAndComeBack() {
+            compose.runOnUiThread { shown.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { shown.value = true }
+            compose.waitUntil(5_000) { shownLine(line) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(5_000) { shownLine("Saved place test line 0 at") }
+        compose.onNodeWithText("To starred lines (1)").performClick()
+        compose.waitUntil(5_000) { shownLine(line) }
+        compose.waitForIdle()
+        val top = lineNode(line).getUnclippedBoundsInRoot().top
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
     // A long lecture under a name, whose summary and numbers wait for the test.
     private fun showHeldBack(opening: String): CompletableDeferred<Unit> {
         val conversation = RacingConversation(*(0 until 60).map { "$opening line $it at 10:30." }.toTypedArray())
