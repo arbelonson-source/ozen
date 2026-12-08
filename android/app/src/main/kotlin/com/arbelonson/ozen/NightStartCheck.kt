@@ -122,7 +122,7 @@ internal fun NightStartCard(soundsOnly: Boolean) {
     val shown = NightStartCheck.decode(shownText)
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     val texts = shown.map { NightStartCheck.text(it, phoneLabel) }
-    AnnounceWhenShown(shown.isNotEmpty(), (listOf(NightStartCheck.title()) + texts).joinToString(" "))
+    AnnounceWhenShown(shown.isNotEmpty(), (listOf(NightStartCheck.title()) + texts).joinToString(" "), afterAlerts = true)
     ArrivingBanner(shown.takeIf { it.isNotEmpty() }) { problems ->
         NightStartCardBody(
             problems,

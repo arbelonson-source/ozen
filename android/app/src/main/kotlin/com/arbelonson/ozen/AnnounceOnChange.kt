@@ -25,11 +25,14 @@ class AnnounceOnChange {
 }
 
 @Composable
-fun AnnounceWhenShown(shown: Boolean, text: String) {
+fun AnnounceWhenShown(shown: Boolean, text: String, afterAlerts: Boolean = false) {
     val context = LocalContext.current
     val tracker = remember { AnnounceOnChange() }
     LaunchedEffect(shown) {
-        if (tracker.observe(shown)) ScreenReader.said(context, text)
+        if (tracker.observe(shown)) {
+            if (afterAlerts) AnnouncementHold.waitOut()
+            ScreenReader.said(context, text)
+        }
     }
 }
 

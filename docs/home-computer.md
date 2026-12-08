@@ -277,10 +277,10 @@ usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 ## Keeping it updated
 
 When the computer runs an older Ozen than the phone app needs, the phone says
-"Your home computer's Ozen is out of date. Run the setup again." on its main
-screen and in the **Home computer** (ha-machshev ba-bayit) section of
-Settings. Captions keep working meanwhile. Once the computer is updated, its
-pairing page also shows which release it runs; a page made by an older Ozen
+"Your home computer's Ozen is out of date. Download the setup again and run
+it." on its main screen and in the **Home computer** (ha-machshev ba-bayit)
+section of Settings. Captions keep working meanwhile. Once the computer is
+updated, its pairing page also shows which release it runs; a page made by an older Ozen
 has no such line. On Linux the page is written again when `bash setup.sh`
 finishes successfully.
 

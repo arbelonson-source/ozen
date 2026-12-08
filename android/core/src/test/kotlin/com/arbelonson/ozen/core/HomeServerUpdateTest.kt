@@ -69,7 +69,7 @@ class HomeServerUpdateTest {
             listOf(HomeServerUpdateNotice.title(), HomeServerUpdateNotice.detail(), HomeServerUpdateNotice.helpButton())
         }
         val english = words(UILanguage.English)
-        assertEquals("Your home computer’s Ozen is out of date. Run the setup again.", english[0])
+        assertEquals("Your home computer’s Ozen is out of date. Download the setup again and run it.", english[0])
         assertEquals("If someone else set it up, ask them. On Linux, get the newer files first.", english[1])
         assertEquals("https://github.com/arbelonson-source/ozen/blob/master/docs/home-computer.md#keeping-it-updated", HomeServerUpdateNotice.HELP_URL)
         for (language in UILanguage.entries.filter { it != UILanguage.English }) {

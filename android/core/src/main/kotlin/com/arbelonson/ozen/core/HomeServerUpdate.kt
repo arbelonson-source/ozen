@@ -40,7 +40,7 @@ data class HomeServerUpdateNotice(
     companion object {
         const val HELP_URL = "https://github.com/arbelonson-source/ozen/blob/master/docs/home-computer.md#keeping-it-updated"
 
-        fun title(): String = tr("התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להריץ שוב את ההתקנה.", "Your home computer’s Ozen is out of date. Run the setup again.")
+        fun title(): String = tr("התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.", "Your home computer’s Ozen is out of date. Download the setup again and run it.")
 
         fun detail(): String = tr("אם מישהו עזר בהתקנה, כדאי לבקש עזרה שוב. ב־Linux מורידים קודם את הקבצים החדשים.", "If someone else set it up, ask them. On Linux, get the newer files first.")
 
