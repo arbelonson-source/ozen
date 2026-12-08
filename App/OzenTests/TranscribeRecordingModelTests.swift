@@ -24,10 +24,11 @@ struct TranscribeRecordingModelTests {
         host: RecordingHostFake,
         transcriber: RecordingTranscriberFake = RecordingTranscriberFake(),
         awake: RecordingAwakeFake = RecordingAwakeFake(),
+        background: RecordingBackgroundFake = RecordingBackgroundFake(),
         cleanups: CleanupCount = CleanupCount()
     ) -> TranscribeRecordingModel {
         let file = RecordingFile(url: URL(fileURLWithPath: "/tmp/Voice 12.m4a"), displayName: "Voice 12.m4a", cleanups: [{ cleanups.add() }])
-        return TranscribeRecordingModel(file: file, host: host, transcriber: transcriber, awake: awake)
+        return TranscribeRecordingModel(file: file, host: host, transcriber: transcriber, awake: awake, background: background)
     }
 
     private func ready(_ model: TranscribeRecordingModel) -> FileTranscription.Ready? {
@@ -62,6 +63,46 @@ struct TranscribeRecordingModelTests {
         #expect(english.language == .english)
         #expect(english.toDownload.variant == WhisperModelCatalog.recommendedVariant(for: .english))
         #expect(!english.toDownload.isHebrewOnly)
+    }
+
+    @Test("a phone with 3 GB of memory is offered a model it can run, in every language")
+    func readyOnASmallPhone() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        let screen = model(host: host)
+        await screen.load()
+        for language in [UILanguage.hebrew, .english] {
+            screen.setLanguage(language)
+            let page = try #require(ready(screen))
+            #expect(DeviceModelAdvisor.fitsMemory(page.toDownload, memoryBytes: 3_200_000_000), "\(language)")
+        }
+    }
+
+    @Test("a downloaded model too big for the phone is not started: the page offers the download that fits")
+    func downloadedModelTooBig() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        host.installed = [WhisperModelCatalog.recommendedVariant(for: .hebrew)]
+        let screen = model(host: host)
+        await screen.load()
+        let page = try #require(ready(screen))
+        #expect(page.model == nil)
+        #expect(DeviceModelAdvisor.fitsMemory(page.toDownload, memoryBytes: 3_200_000_000))
+    }
+
+    @Test("the models to switch between on a small phone hold only those that fit, so a choice always takes effect")
+    func switchListOnASmallPhone() async throws {
+        let host = RecordingHostFake()
+        host.deviceMemoryBytes = 3_200_000_000
+        host.installed = [WhisperModelCatalog.recommendedVariant(for: .hebrew), "base", "tiny"]
+        let screen = model(host: host)
+        await screen.load()
+        let page = try #require(ready(screen))
+        #expect(page.installed.allSatisfy { DeviceModelAdvisor.fitsMemory($0, memoryBytes: 3_200_000_000) })
+        for option in page.installed {
+            screen.setModel(option.variant)
+            #expect(try #require(ready(screen)).model?.variant == option.variant)
+        }
     }
 
     @Test("a file that cannot be opened, or has no sound, ends on a page that says so")
@@ -316,6 +357,117 @@ struct TranscribeRecordingModelTests {
         #expect(ready(screen) != nil)
         #expect(host.saved.isEmpty)
         #expect(awake.releases >= 1)
+        await screen.close()
+    }
+
+    @Test("the run asks iOS for background time when it starts and lets it go when it ends")
+    func backgroundTimeHeldForTheRun() async throws {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in .finished(lines: [first], endMissing: false) }, background: background)
+        await screen.load()
+        #expect(background.begins == 0)
+        screen.start()
+        #expect(background.begins == 1)
+        await screen.runFinished()
+        #expect(background.ends >= 1)
+        await screen.close()
+    }
+
+    @Test("when background time runs out, the lines so far are saved as cut short and the time is let go at once")
+    func backgroundTimeRunsOut() async throws {
+        let lines = [first, second]
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, report in
+            report(.init(stage: .transcribing, fraction: 0.5, lines: lines))
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        for _ in 0..<200 {
+            if case .working(let working) = screen.state, !working.lines.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let endsBefore = background.ends
+        background.timeRunsOut()
+        #expect(background.ends > endsBefore)
+        guard case .done(let done) = screen.state else {
+            Issue.record("expected the text so far to be shown, got \(screen.state)")
+            return
+        }
+        #expect(done.lines == lines)
+        #expect(done.endMissing)
+        #expect(host.saved.count == 1)
+        #expect(host.saved.first?.cutShort == true)
+        await screen.runFinished()
+        guard case .done = screen.state else {
+            Issue.record("the run ending must leave the saved text on screen")
+            return
+        }
+        #expect(host.saved.count == 1)
+        await screen.close()
+    }
+
+    @Test("lines reported just before background time runs out are saved even though the screen has not applied them yet")
+    func backgroundTimeRunsOutRightAfterAReport() async throws {
+        let lines = [first, second]
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let flags = RecordingStepFlags()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, report in
+            flags.set("started")
+            while !flags.go { try? await Task.sleep(for: .milliseconds(2)) }
+            report(.init(stage: .transcribing, fraction: 0.5, lines: lines))
+            flags.set("reported")
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        for _ in 0..<400 where !flags.started { try? await Task.sleep(for: .milliseconds(5)) }
+        flags.set("go")
+        for _ in 0..<400 where !flags.reported { usleep(5_000) }
+        #expect(flags.reported)
+        background.timeRunsOut()
+        guard case .done(let done) = screen.state else {
+            Issue.record("expected the reported lines to be saved, got \(screen.state)")
+            return
+        }
+        #expect(done.lines == lines)
+        #expect(host.saved.first?.cutShort == true)
+        await screen.runFinished()
+        await screen.close()
+    }
+
+    @Test("when background time runs out before any line, the screen goes back to the start and keeps nothing")
+    func backgroundTimeRunsOutEarly() async throws {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in
+            for _ in 0..<1_000 {
+                if Task.isCancelled { return .cancelled }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return .failed(.unexpected)
+        }, background: background)
+        await screen.load()
+        screen.start()
+        background.timeRunsOut()
+        await screen.runFinished()
+        #expect(ready(screen) != nil)
+        #expect(host.saved.isEmpty)
         await screen.close()
     }
 

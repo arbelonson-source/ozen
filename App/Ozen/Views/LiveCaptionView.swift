@@ -24,6 +24,7 @@ struct LiveCaptionView: View {
     @State private var namingSegment: TranscriptSegment?
     @State private var fixingWordFromSegment: TranscriptSegment?
     @State private var isPinnedToBottom = true
+    @State private var transcriptViewportHeight: CGFloat = 0
     /// Whether her finger is on the captions, or they're still coasting
     /// from a flick, and when that last ended. Only scrolling she does
     /// stops the captions following the newest line.
@@ -62,6 +63,7 @@ struct LiveCaptionView: View {
     @State private var battery = BatteryMonitor()
     private let installExpiry = InstallExpiryStatus.shared
     @State private var installExpiryDismissed = false
+    @State private var installExpiryAnnouncementWaiting = false
     /// What was typed on the big-letters pad opened by a Shortcut.
     @State private var bigText = ""
     @State private var showingBigText = false
@@ -203,6 +205,22 @@ struct LiveCaptionView: View {
         .ignoresSafeArea(edges: .top)
     }
 
+    /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
+    /// Sized against the bar as it shows, not hidden, so the strip holds
+    /// still while the bar slides in and out.
+    private func bannerStripHeight(screen: CGFloat) -> CGFloat {
+        let bar = foldSplit != nil ? 16 : controlBarHeight + 16
+        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
+    }
+
+    private func bannerStripMask(cutOff: Bool) -> some View {
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
+                .frame(height: cutOff ? 28 : 0)
+        }
+    }
+
     /// The screen itself: captions, banners and the control bar.
     private var screen: some View {
         ZStack(alignment: .bottom) {
@@ -214,7 +232,15 @@ struct LiveCaptionView: View {
             // A ScrollView takes all the room it is offered, so the strip is
             // sized to the banners it holds: ViewThatFits left an empty
             // strip half the screen tall over the captions.
+            // The strip also leaves the captions room for two lines above
+            // the control bar: capped at 55% of the screen alone, at the
+            // largest text on an iPhone SE it and the bar covered every
+            // line (run 46272079225). A strip shorter than its banners
+            // shows its scroll bar and fades at the bottom, so the rest
+            // of the warning reads as there to scroll to.
             GeometryReader { space in
+                let strip = bannerStripHeight(screen: space.size.height)
+                let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
                 VStack(spacing: 0) {
                     ScrollView {
                         topBanners
@@ -227,10 +253,18 @@ struct LiveCaptionView: View {
                             }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: min(bannerHeight, space.size.height * 0.55))
+                    .scrollIndicators(cutOff ? .visible : .automatic)
+                    .scrollIndicatorsFlash(trigger: cutOff)
+                    .mask(bannerStripMask(cutOff: cutOff))
+                    .frame(height: strip)
+                    // The fade keeps the top line clear of the clock; under
+                    // a banner the captions start below it, and the fade
+                    // only hid the one line there was room for.
                     transcript
                         .simultaneousGesture(pinchToResize)
-                        .mask(topScrollFadeMask)
+                        .mask {
+                            if strip > 0 { Color.black } else { topScrollFadeMask }
+                        }
                 }
             }
             .padding(captionsPadding)
@@ -295,6 +329,14 @@ struct LiveCaptionView: View {
         .announcingEachChange(of: viewModel.savingTrouble.spoken, alsoWhenFirstShown: true)
         .announcing(microphoneDropAnnouncement, whenTurningTrue: viewModel.microphoneDrop.title != nil, alsoWhenFirstShown: true)
         .announcing(routedElsewhereAnnouncement, whenTurningTrue: viewModel.routedElsewhere != nil, alsoWhenFirstShown: true)
+        .onChange(of: installExpiryToWarn != nil, initial: true) { _, due in
+            guard due else { return }
+            if scenePhase == .active {
+                Announcement.post(installExpiryAnnouncement)
+            } else {
+                installExpiryAnnouncementWaiting = true
+            }
+        }
         .announcing(viewModel.listeningCut?.text() ?? "", whenTurningTrue: viewModel.listeningCut != nil, alsoWhenFirstShown: true)
         .onChange(of: viewModel.repeatNotHeard) { _, text in
             if let text { Announcement.post(text) }
@@ -481,8 +523,9 @@ struct LiveCaptionView: View {
         .onChange(of: viewModel.pipeline.ownCueSerial) { _, _ in
             let alerts = viewModel.pipeline.takeOwnCueSoundAlerts()
             guard viewModel.isAppActive else { return }
-            let buzzing = viewModel.pipeline.isBuzzing
-            if let loudest = OwnCueBuzz.pick(from: alerts, buzzing: buzzing) { vibrate(.pattern(for: loudest.event.importance)) }
+            if let loudest = OwnCueBuzz.pick(from: alerts, mayBuzz: viewModel.pipeline.mayBuzz) {
+                vibrate(.pattern(for: loudest.event.importance), importance: loudest.event.importance)
+            }
             for alert in alerts { cueSoundAlert(alert, queued: true, buzz: false) }
         }
         // With VoiceOver the banner and pill stay until closed or replaced:
@@ -613,6 +656,10 @@ struct LiveCaptionView: View {
                 // expiry warning comes back each time the app is opened.
                 awakeClock = Date().timeIntervalSince1970
                 installExpiryDismissed = false
+                if installExpiryAnnouncementWaiting {
+                    installExpiryAnnouncementWaiting = false
+                    if installExpiryToWarn != nil { Announcement.post(installExpiryAnnouncement) }
+                }
                 // Before the retry below changes the phase: a stop seen
                 // on the way back is said as it was. Steps reached while
                 // away count as away, even when the screen hears of them
@@ -779,10 +826,28 @@ struct LiveCaptionView: View {
             }
     }
 
+    /// Stops following the newest line once the person has scrolled away
+    /// from it. A line growing, or the scroll animation itself, also moves
+    /// the end out of view for a moment; that used to stop the captions
+    /// following part way.
+    private func unpinIfReadingBack() {
+        guard isPinnedToBottom, scrolledByTheReaderJustNow else { return }
+        lineCountWhenUnpinned = viewModel.segments.count
+        withAnimation { isPinnedToBottom = false }
+    }
+
+    private var scrolledByTheReaderJustNow: Bool {
+        userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1
+    }
+
+    private var transcriptLineSpacing: CGFloat {
+        max(12, liveDisplay.fontSize * 0.6)
+    }
+
     private var transcriptScroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: max(12, liveDisplay.fontSize * 0.6)) {
+                TranscriptStack(lineCount: viewModel.segments.count, spacing: transcriptLineSpacing) {
                     if viewModel.segments.isEmpty {
                         emptyState
                     } else {
@@ -815,19 +880,34 @@ struct LiveCaptionView: View {
                     // stop yanking the view away from them.
                     // Room for the buttons above it, so following the
                     // newest line keeps that line clear of them.
+                    // Less one of the two line gaps, before this and before
+                    // the sentinel: at the largest text the two spent 77
+                    // points above the bar. Without either, the newest line
+                    // ended under the bar, which sits above the screen's
+                    // bottom edge.
                     Color.clear
-                        .frame(height: reservedBottomSpace)
+                        .frame(height: max(0, reservedBottomSpace - transcriptLineSpacing))
                     Color.clear
                         .frame(height: 1)
                         .id("bottom-sentinel")
-                        .onAppear { withAnimation { isPinnedToBottom = true } }
-                        .onDisappear {
-                            // A line growing, or the scroll animation itself,
-                            // also moves this out of view for a moment; that
-                            // used to stop the captions following part way.
-                            guard userIsScrolling || Date().timeIntervalSince1970 - userScrollEndedAt < 1 else { return }
-                            lineCountWhenUnpinned = viewModel.segments.count
-                            withAnimation { isPinnedToBottom = false }
+                        // The stack is rebuilt when the transcript grows past
+                        // the whole-list limit, and the new sentinel appears
+                        // by itself: only her own scroll back to the end
+                        // pins again then, not that.
+                        .onAppear {
+                            guard isPinnedToBottom || scrolledByTheReaderJustNow else { return }
+                            withAnimation { isPinnedToBottom = true }
+                        }
+                        .onDisappear { unpinIfReadingBack() }
+                        // A short transcript is built whole, so the sentinel
+                        // never leaves and onDisappear never comes; before
+                        // iOS 18 nothing else says she scrolled up.
+                        .onEndEdgeInViewport(height: transcriptViewportHeight) { distance, movedUp in
+                            if movedUp, distance > 40 {
+                                unpinIfReadingBack()
+                            } else if distance <= 2, !isPinnedToBottom {
+                                withAnimation { isPinnedToBottom = true }
+                            }
                         }
                 }
                 .padding(.horizontal, 20)
@@ -841,11 +921,33 @@ struct LiveCaptionView: View {
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation { isPinnedToBottom = false }
                 }
-                .frame(maxWidth: horizontalSizeClass == .regular ? 800 : .infinity)
+                .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("transcriptScroll")
             }
             .scrollIndicators(.hidden)
+            .coordinateSpace(name: transcriptViewportSpace)
+            .background(
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { transcriptViewportHeight = geometry.size.height }
+                        .onChange(of: geometry.size.height) { _, height in transcriptViewportHeight = height }
+                }
+            )
+            // The sentinel alone stopped telling: on iOS 26 and 27 the
+            // lazy list kept it alive past the screen's edge, its
+            // onDisappear never came, and each new line pulled a person
+            // reading back down to the newest (iPhone SE and Duo, runs
+            // 46292911718, 46292905767). How far the view is from the end
+            // says it directly. Only a move up counts: a new line, or the
+            // bar coming back, grows the room below without moving the view.
+            .onScrollUpFromBottom { distance, movedUp in
+                if movedUp, distance > 40 {
+                    unpinIfReadingBack()
+                } else if distance <= 2, !isPinnedToBottom {
+                    withAnimation { isPinnedToBottom = true }
+                }
+            }
             .onUserScroll { scrolling in
                 if scrolling {
                     revealControls()
@@ -1033,8 +1135,9 @@ struct LiveCaptionView: View {
         .padding(.top, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("מכאן, מה שנאמר כשהאפליקציה לא הייתה על המסך: %1", "From here, what was said while the app wasn’t on the screen: %1", args: ["\(ConversationStats.linesText(lineCount))"]))
-        // On screen, it has been seen: no need to offer the jump.
-        .onAppear { viewModel.acknowledgeAwayLines() }
+        // Seen only once it is inside the view: the list builds it
+        // before it is, and the jump must stay until she reaches it.
+        .onShownInViewport(height: max(0, transcriptViewportHeight - reservedBottomSpace)) { viewModel.acknowledgeAwayLines() }
     }
 
     /// Back at the newest line after a while away, a way up to where the
@@ -1437,7 +1540,9 @@ struct LiveCaptionView: View {
     }
 
     private func cueSoundAlert(_ alert: SoundAlert, queued: Bool = false, buzz: Bool = true) {
-        if buzz { vibrate(.pattern(for: alert.event.importance)) }
+        if buzz {
+            vibrate(.pattern(for: alert.event.importance), importance: alert.event.importance)
+        }
         let critical = alert.event.importance == .critical
         announceAlert(
             critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
@@ -1591,8 +1696,16 @@ struct LiveCaptionView: View {
             || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked
     }
 
+    /// Once as the bar starts to move, and again when it has stopped: the
+    /// first scroll ran against the sizes of the screen still changing, and
+    /// on the iPhone Duo at the largest text it left an empty stretch
+    /// between the warning and the bar, no line on the screen (run
+    /// 46317911936).
     private func scrollToLatestAfterLayout() {
         DispatchQueue.main.async { scrollToLatestIfPinned() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            if !userIsScrolling { scrollToLatestIfPinned() }
+        }
     }
 
     private func scrollToLatestIfPinned() {
@@ -1656,6 +1769,7 @@ struct LiveCaptionView: View {
         // VoiceOver reaches the pause button first, then the others in
         // their order on screen.
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("controlBar")
         .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in barWidth = width }
         // At the accessibility text sizes the buttons' padding grew past
         // their fixed width until the bar was wider than the phone, and
@@ -1916,6 +2030,10 @@ struct LiveCaptionView: View {
         (viewModel.microphoneDrop.title ?? "") + ". " + MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)
     }
 
+    private var installExpiryAnnouncement: String {
+        installExpiryToWarn.map { InstallExpiryBanner.spoken(expiresAt: $0, now: Date(timeIntervalSince1970: awakeClock)) } ?? ""
+    }
+
     private var routedElsewhereAnnouncement: String {
         viewModel.routedElsewhere.map { $0.title + ". " + $0.detail } ?? ""
     }
@@ -1931,8 +2049,8 @@ struct LiveCaptionView: View {
 
     /// Vibrates for an alert while the sound classifier looks away, so the
     /// buzz on the table isn't taken for a phone ringing.
-    private func vibrate(_ vibration: AlertVibration) {
-        viewModel.pipeline.ignoreSounds(whileVibrating: vibration)
+    private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
+        guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
         AlertHapticPlayer.shared.play(vibration)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }

@@ -108,7 +108,7 @@ class CloudSpeechEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
+            return EngineAvailability.Unavailable(CloudSpeechError.classifying(error).unavailability)
         }
         if (!provider.acceptsKeyCheck(response)) {
             return EngineAvailability.Unavailable(provider.failure(response).unavailability)
@@ -373,7 +373,7 @@ class CloudSpeechEngine(
             throw error
         } catch (error: Exception) {
             if (!currentCoroutineContext().isActive) throw CancellationException("cancelled")
-            throw if (error is java.net.SocketTimeoutException) CloudSpeechError.TimedOut else CloudSpeechError.Offline
+            throw CloudSpeechError.classifying(error)
         }
         return CloudSpeech.turns(provider.transcript(response), filter)
             .filter { !(echo?.isEcho(it) ?: false) }

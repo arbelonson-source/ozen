@@ -36,10 +36,10 @@ import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.SectionHeader as GroupHeader
 
 @Composable
-internal fun WordFixesSection(fixes: List<WordFix>, onChange: (List<WordFix>) -> Unit) {
+internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -> List<WordFix>) -> Unit) {
     var heard by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf("") }
-    val added = WordFixes.adding(WordFix(heard, written), fixes)
+    var refused by rememberSaveable { mutableStateOf(false) }
     val fits = heard.trim().length <= WordFixes.MAXIMUM_LENGTH && written.trim().length <= WordFixes.MAXIMUM_LENGTH
     val canAdd = fits && WordFixes.canAdd(WordFix(heard, written), fixes)
     Row(verticalAlignment = Alignment.Bottom) {
@@ -48,10 +48,19 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: (List<WordFix>) ->
     }
     GroupFootnote(tr("מילה שזוהתה לא נכון תיכתב תמיד כפי שתכתבו כאן.", "A word heard wrongly is always written the way you set here."))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-        OutlinedTextField(heard, { heard = it }, label = { Text(tr("מה שנשמע", "Heard")) }, singleLine = true, modifier = Modifier.weight(1f))
-        OutlinedTextField(written, { written = it }, label = { Text(tr("מה שייכתב", "Written")) }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(heard, { heard = it; refused = false }, label = { Text(tr("מה שנשמע", "Heard")) }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(written, { written = it; refused = false }, label = { Text(tr("מה שייכתב", "Written")) }, singleLine = true, modifier = Modifier.weight(1f))
     }
-    TonalButton(tr("הוספת תיקון", "Add fix"), onClick = { onChange(added); heard = ""; written = "" }, enabled = canAdd)
+    TonalButton(tr("הוספת תיקון", "Add fix"), onClick = {
+        val fix = WordFix(heard, written)
+        val watched = WatchedEdit<WordFix>(refusedWhen = { WordFixes.refusal(fix, it) == WordFixes.Refusal.Full }) { WordFixes.addingIfRoom(fix, it) }
+        onChange(watched::apply)
+        refused = watched.accepted == false
+        if (!refused) {
+            heard = ""
+            written = ""
+        }
+    }, enabled = canAdd)
     WordFixes.refusalNote(WordFixes.refusal(WordFix(heard, written), fixes))?.let {
         Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
@@ -62,7 +71,7 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: (List<WordFix>) ->
                     if (at > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${fix.heard} ${WordFixes.arrow(fix.heard)} ${fix.written}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { onChange(fixes - fix) }, modifier = Modifier.padding(0.dp)) {
+                        IconButton(onClick = { onChange { it - fix } }, modifier = Modifier.padding(0.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = tr("מחיקת התיקון %1", "Delete the fix %1", listOf("${fix.heard} ${WordFixes.arrow(fix.heard)} ${fix.written}")))
                         }
                     }

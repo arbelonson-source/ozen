@@ -154,6 +154,8 @@ private class WebSocketConnection(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connection = CompletableDeferred<Streams>()
     private val incoming = Channel<String>(Channel.UNLIMITED)
+    private val waiting = java.util.concurrent.atomic.AtomicInteger()
+    private val taken = java.util.concurrent.atomic.AtomicBoolean()
     private val random = SecureRandom()
     private val lock = Any()
     private val pongs = ArrayDeque<CompletableDeferred<Unit>>()
@@ -185,11 +187,21 @@ private class WebSocketConnection(
         }
     }
 
+    private fun enqueue(frame: String) {
+        waiting.incrementAndGet()
+        incoming.trySend(frame)
+    }
+
     override suspend fun send(text: String) = write(OPCODE_TEXT, text.toByteArray(Charsets.UTF_8))
 
     override suspend fun send(data: ByteArray) = write(OPCODE_BINARY, data)
 
-    override suspend fun receive(): String = incoming.receive()
+    override val framesWaiting: Boolean get() = waiting.get() > 0
+
+    override suspend fun receive(): String {
+        if (taken.getAndSet(false)) waiting.decrementAndGet()
+        return incoming.receive().also { taken.set(true) }
+    }
 
     override suspend fun ping() {
         val answered = CompletableDeferred<Unit>()
@@ -327,14 +339,14 @@ private class WebSocketConnection(
                     open.write(payload)
                     if (open.size() > WebSocketConnector.MAXIMUM_MESSAGE_BYTES) throw IOException("a message larger than 1 MB")
                     if (isFinal) {
-                        if (messageIsText) incoming.trySend(open.toByteArray().toString(Charsets.UTF_8))
+                        if (messageIsText) enqueue(open.toByteArray().toString(Charsets.UTF_8))
                         message = null
                     }
                 }
                 OPCODE_TEXT, OPCODE_BINARY -> {
                     if (message != null) throw IOException("a new message inside another")
                     if (isFinal) {
-                        if (opcode == OPCODE_TEXT) incoming.trySend(payload.toString(Charsets.UTF_8))
+                        if (opcode == OPCODE_TEXT) enqueue(payload.toString(Charsets.UTF_8))
                     } else {
                         message = ByteArrayOutputStream().also { it.write(payload) }
                         messageIsText = opcode == OPCODE_TEXT

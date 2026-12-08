@@ -9,6 +9,7 @@ import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
+import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
@@ -93,7 +94,7 @@ class ConversationSaver(
     private var closedLines: ClosedLines? = null
 
     /** A conversation a long quiet ended while its lines stay on screen, and how it was last written. */
-    private class Closed(val lines: IntRange, val record: TranscriptSessionRecord?)
+    private class Closed(val lines: IntRange, val record: Recording?)
     private val reading = mutableSetOf<UUID>()
     private val starred = mutableSetOf<UUID>()
 
@@ -161,18 +162,19 @@ class ConversationSaver(
      * A save after captions stopped keeps the end the stop wrote; without
      * it the conversation turned open again, or ended at that later save.
      */
-    fun save(ended: Boolean, endedAt: Double? = null): TranscriptSessionRecord? = write(ended, endedAt)?.first
+    fun save(ended: Boolean, endedAt: Double? = null): TranscriptSessionRecord? {
+        val made = java.util.concurrent.atomic.AtomicReference<TranscriptSessionRecord?>()
+        val saving = writeInTurn(ended, endedAt, made::set) ?: return null
+        saving.second()
+        return made.get()
+    }
 
-    /** [save], and whether this conversation reached the disk: another one still waiting for room may fail meanwhile. */
-    private fun write(ended: Boolean, endedAt: Double?): Pair<TranscriptSessionRecord, Boolean>? =
-        writeInTurn(ended, endedAt)?.let { (record, written) -> record to written() }
-
-    /** [write] handed to the writer now; the function returned waits for it. */
-    private fun writeInTurn(ended: Boolean, endedAt: Double?): Pair<TranscriptSessionRecord, () -> Boolean>? {
-        val record = recording(ended, endedAt, speakerName)?.invoke() ?: return null
-        val written = writer.saveInTurn(record)
+    /** [save] handed to the writer now, its record made there in turn with the other saves; the function returned waits for it. */
+    private fun writeInTurn(ended: Boolean, endedAt: Double?, made: (TranscriptSessionRecord) -> Unit = {}): Pair<Recording, () -> Boolean>? {
+        val recording = recording(ended, endedAt, speakerNames()) ?: return null
+        val written = writer.saveInTurn { recording.make().also(made) }
         deleteExpiredIfDue()
-        return record to written
+        return recording to written
     }
 
     /**
@@ -183,7 +185,7 @@ class ConversationSaver(
      */
     private fun saveInBackground() {
         val record = recording(ended = false, endedAt = null, names = speakerNames()) ?: return
-        writer.saveInBackground(record)
+        writer.saveInBackground(record::make)
         deleteExpiredIfDue()
     }
 
@@ -192,37 +194,65 @@ class ConversationSaver(
      * the record is made when the function returned is called, on any
      * thread, from nothing that can change meanwhile.
      */
-    private fun recording(ended: Boolean, endedAt: Double?, names: (TranscriptSegment) -> String?): (() -> TranscriptSessionRecord)? {
+    private fun recording(ended: Boolean, endedAt: Double?, names: (TranscriptSegment) -> String?): Recording? {
         if (!settings().saveHistory) return null
         val shown = shownSince(lines().let { if (it is ChunkedList<TranscriptSegment>) it else it.toList() })
         val startedAt = ConversationBreak.start(listeningSince = this.startedAt, firstLineAt = shown.firstOrNull()?.startTimestamp) ?: return null
         val kept = end?.takeIf { it.first == id && !isListening() }?.second
         val endsAt = if (ended) (endedAt ?: kept ?: now()).also { end = id to it } else kept
         val using = transcribing()
-        val conversation = id
-        val engine = using.engine
-        val model = using.modelDescription
-        val input = inputName()
-        val stars = starred.toSet()
-        val language = spokenLanguage?.invoke() ?: using.languageCode
-        val utcOffset = utcOffsetAt(startedAt)
-        val zone = java.time.ZoneId.systemDefault().id
-        return {
-            TranscriptSessionRecord.make(
-                from = shown,
-                speakerName = names,
-                id = conversation,
-                startedAt = startedAt,
-                endedAt = endsAt,
-                engine = engine,
-                modelVariant = model,
-                inputName = input,
-                starred = stars,
-                languageCode = language,
-                utcOffsetSeconds = utcOffset,
-                timeZoneId = zone,
-            )
-        }
+        return Recording(
+            shown = shown,
+            names = names,
+            id = id,
+            startedAt = startedAt,
+            endedAt = endsAt,
+            engine = using.engine,
+            modelVariant = using.modelDescription,
+            inputName = inputName(),
+            stars = starred.toSet(),
+            languageCode = spokenLanguage?.invoke() ?: using.languageCode,
+            utcOffsetSeconds = utcOffsetAt(startedAt),
+            timeZoneId = java.time.ZoneId.systemDefault().id,
+        )
+    }
+
+    /** What a save of a conversation is made of, read on the main thread: [make] builds the record on any thread, from nothing that can change meanwhile. */
+    private class Recording(
+        val shown: List<TranscriptSegment>,
+        val names: (TranscriptSegment) -> String?,
+        val id: UUID,
+        val startedAt: Double,
+        val endedAt: Double?,
+        val engine: TranscriptionEngineKind,
+        val modelVariant: String?,
+        val inputName: String?,
+        val stars: Set<UUID>,
+        val languageCode: String?,
+        val utcOffsetSeconds: Int?,
+        val timeZoneId: String?,
+    ) {
+        fun make(): TranscriptSessionRecord = TranscriptSessionRecord.make(
+            from = shown,
+            speakerName = names,
+            id = id,
+            startedAt = startedAt,
+            endedAt = endedAt,
+            engine = engine,
+            modelVariant = modelVariant,
+            inputName = inputName,
+            starred = stars,
+            languageCode = languageCode,
+            utcOffsetSeconds = utcOffsetSeconds,
+            timeZoneId = timeZoneId,
+        )
+
+        fun sameAs(saved: Recording): Boolean =
+            id == saved.id && startedAt == saved.startedAt && endedAt == saved.endedAt && engine == saved.engine &&
+                modelVariant == saved.modelVariant && inputName == saved.inputName && stars == saved.stars &&
+                languageCode == saved.languageCode && utcOffsetSeconds == saved.utcOffsetSeconds && timeZoneId == saved.timeZoneId &&
+                (shown === saved.shown || shown == saved.shown) &&
+                (names === saved.names || shown.all { names(it) == saved.names(it) })
     }
 
     /**
@@ -381,7 +411,7 @@ class ConversationSaver(
      */
     fun clear(keepingHistory: Boolean = false, answered: (Boolean) -> Unit = {}, clearLines: () -> Unit): Boolean {
         val saving = if (settings().saveHistory) writeInTurn(ended = true, endedAt = null) else null
-        if (saving == null || !keepingHistory || saving.first.segments.isEmpty()) {
+        if (saving == null || !keepingHistory || !TranscriptSessionRecord.hasWords(saving.first.shown)) {
             cleared(clearLines)
             saving?.let { whenWritten(it.second) }
             return true
@@ -399,18 +429,18 @@ class ConversationSaver(
      * the next only handed in, a line said meanwhile was lost when the phone
      * refused it. [asked] is how many clears there were when it was asked.
      */
-    private fun clearOnceKept(asked: Int, saved: TranscriptSessionRecord, written: () -> Boolean, answered: (Boolean) -> Unit, clearLines: () -> Unit) {
+    private fun clearOnceKept(asked: Int, saved: Recording, written: () -> Boolean, answered: (Boolean) -> Unit, clearLines: () -> Unit) {
         whenWritten(written) { kept ->
             if (asked != clears) return@whenWritten
             if (!kept) return@whenWritten answered(false)
             val endedAt = end?.takeIf { it.first == id }?.second
-            val now = recording(ended = true, endedAt = endedAt, names = speakerName)?.invoke()
-            if (now == null || now == saved) {
+            val now = recording(ended = true, endedAt = endedAt, names = speakerNames())
+            if (now == null || now.sameAs(saved)) {
                 cleared(clearLines)
                 answered(true)
                 return@whenWritten
             }
-            clearOnceKept(asked, now, writer.saveInTurn(now), answered, clearLines)
+            clearOnceKept(asked, now, writer.saveInTurn(now::make), answered, clearLines)
         }
     }
 

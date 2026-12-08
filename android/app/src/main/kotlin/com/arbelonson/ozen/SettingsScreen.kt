@@ -167,6 +167,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.BackupModel
@@ -202,9 +203,9 @@ fun SettingsScreen(
     engineSettings: EngineSettings,
     settings: SettingsHolder,
     onClose: () -> Unit,
-    onWords: (List<String>) -> Unit,
-    onWordFixes: (List<WordFix>) -> Unit,
-    onImportantWords: (List<KeywordAlert>) -> Unit,
+    onWords: ((List<String>) -> List<String>) -> Unit,
+    onWordFixes: ((List<WordFix>) -> List<WordFix>) -> Unit,
+    onImportantWords: ((List<KeywordAlert>) -> List<KeywordAlert>) -> Unit,
     canSay: (String) -> Boolean,
     onSpeak: (String) -> Unit,
     diagnostics: DiagnosticsSource,
@@ -428,6 +429,8 @@ private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Soun
 private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
     SectionHeader(tr("תצוגה", "Display"))
     var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
+    val density = LocalDensity.current
+    val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
     val lockScreenBlocked = lockScreenNotificationsBlocked()
@@ -439,7 +442,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                 Row(modifier = Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                     Text(sizeLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text(
-                        "${size.roundToInt()}",
+                        "$drawnSize",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -455,7 +458,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                         steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
                         modifier = Modifier.weight(1f).semantics {
                             contentDescription = sizeLabel
-                            stateDescription = SliderSpeech.textSize(size.roundToInt().toDouble())
+                            stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
                         },
                     )
                     Text("A", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
@@ -1001,7 +1004,9 @@ interface PhoneBackup {
     /** Looks again: the model on the phone, the room left and the network change while Settings is closed. */
     fun refreshBackup()
 
-    fun downloadBackup()
+    fun backupSizeMegabytes(): Int
+
+    fun downloadBackup(): Boolean
 }
 
 /** The iPhone's backup row: whether the phone can carry on by itself, and how the download is going. */
@@ -1017,7 +1022,7 @@ internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { PhoneBackupContent(status, onDownload) }
 }
 
-private fun backupMessage(status: BackupModelStatus): String? = when (status) {
+internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
     BackupModelStatus.NotNeeded, is BackupModelStatus.Missing -> null
     is BackupModelStatus.Downloading -> tr("מורידים את הגיבוי", "Downloading the backup")
     BackupModelStatus.Ready -> tr("הגיבוי בטלפון מוכן: כשאין חיבור למחשב, הטלפון ממשיך לבד.", "Backup on the phone is ready: when the computer can’t be reached, the phone carries on by itself.")

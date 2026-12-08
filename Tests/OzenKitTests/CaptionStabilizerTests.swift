@@ -368,3 +368,18 @@ struct CaptionStabilizerCommitAllTests {
         #expect(stabilizer.segments.map(\.text) == ["ואז הוא..."])
     }
 }
+
+@Suite("CaptionStabilizer split")
+struct CaptionStabilizerSplitTests {
+    @Test("a late update for a split line that was only provisionally finished does not reopen its first part")
+    func splitForgetsProvisionalCommit() {
+        var stabilizer = CaptionStabilizer()
+        let id = UUID()
+        stabilizer.ingest(TranscriptToken(utteranceID: id, text: "how are fine thanks", isFinal: false, timestamp: 0))
+        _ = stabilizer.commitStale(now: 100)
+        #expect(stabilizer.split(id: id, afterWords: 2, newID: UUID()) != nil)
+        stabilizer.ingest(TranscriptToken(utteranceID: id, text: "how are fine thanks a lot", isFinal: false, timestamp: 101))
+        #expect(stabilizer.segments.map(\.text) == ["how are", "fine thanks"])
+        #expect(stabilizer.segments[0].isCommitted)
+    }
+}

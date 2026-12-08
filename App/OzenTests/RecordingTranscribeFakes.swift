@@ -35,6 +35,9 @@ final class RecordingHostFake: RecordingTranscribeHost {
 
     func installedModelVariants() -> Set<String> { installed }
 
+    var deviceMemoryBytes: Int64?
+    var deviceModelCheck: DeviceModelCheck?
+
     func networkConditions() -> NetworkConditions? { network }
 
     func toggleCaptionsPause() async {
@@ -106,6 +109,35 @@ final class RecordingAwakeFake: ScreenAwakeHolding {
     func hold() { holds += 1 }
 
     func release() { releases += 1 }
+}
+
+@MainActor
+final class RecordingBackgroundFake: BackgroundWorkHolding {
+    private(set) var begins = 0
+    private(set) var ends = 0
+    private var expire: (@MainActor () -> Void)?
+
+    func begin(onExpire: @escaping @MainActor () -> Void) {
+        begins += 1
+        expire = onExpire
+    }
+
+    func end() { ends += 1 }
+
+    func timeRunsOut() { expire?() }
+}
+
+nonisolated final class RecordingStepFlags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = Set<String>()
+
+    var started: Bool { has("started") }
+    var go: Bool { has("go") }
+    var reported: Bool { has("reported") }
+
+    func set(_ name: String) { lock.withLock { _ = values.insert(name) } }
+
+    private func has(_ name: String) -> Bool { lock.withLock { values.contains(name) } }
 }
 
 actor RecordingTestGate {

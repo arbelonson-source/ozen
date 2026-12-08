@@ -33,6 +33,9 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
     @ObservationIgnored private var otherVoices: [UILanguage: AVSpeechSynthesisVoice?] = [:]
     private static let englishLanguageCode = "en-US"
     private let languageCode: String
+    /// The voice list is read with a blocking call that must not run on the
+    /// shared Swift concurrency threads, so it gets its own queue.
+    private nonisolated static let voiceLookupQueue = DispatchQueue(label: "ozen.speech.voice-lookup", qos: .utility)
 
     public init(languageCode: String = "he-IL") {
         self.languageCode = languageCode
@@ -60,11 +63,14 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
         otherVoices = [:]
         let languageCode = self.languageCode
         let englishCode = SpeechSynthesizer.englishLanguageCode
+        let voiceLookupQueue = SpeechSynthesizer.voiceLookupQueue
         Task { [weak self] in
-            let identifiers = await Task.detached(priority: .utility) {
-                (SpeechSynthesizer.bestVoiceIdentifier(for: languageCode),
-                 SpeechSynthesizer.bestVoiceIdentifier(for: englishCode))
-            }.value
+            let identifiers = await withCheckedContinuation { continuation in
+                voiceLookupQueue.async {
+                    continuation.resume(returning: (SpeechSynthesizer.bestVoiceIdentifier(for: languageCode),
+                                                    SpeechSynthesizer.bestVoiceIdentifier(for: englishCode)))
+                }
+            }
             guard let self else { return }
             if let english = identifiers.1 { self.englishVoice = AVSpeechSynthesisVoice(identifier: english) }
             guard let identifier = identifiers.0, let voice = AVSpeechSynthesisVoice(identifier: identifier) else {

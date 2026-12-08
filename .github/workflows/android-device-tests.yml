@@ -34,24 +34,6 @@ env:
   PROFILE: pixel_6
   # The Hebrew model needs about 1.7 GB to load (three times its file).
   RAM: 4096M
-  # name, URL and SHA-256 as in PhoneModelCatalog.
-  MODELS: >-
-    ggml-base-q5_1.bin
-    https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
-    422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898
-    ggml-small-q5_1.bin
-    https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin
-    ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
-    ggml-ozen-a3-q5_0.bin
-    https://github.com/arbelonson-source/ozen-models/releases/download/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/ggml-ozen-a3-q5_0.bin
-    c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af
-  # URL, SHA-256, and the seconds to cut: LibriVox's public-domain reading
-  # of Brenner's "There", whose text is scripts/device-test-reading/there.txt.
-  READING: >-
-    https://archive.org/download/in_winter_ol_librivox/inwinter_01_brenner_64kb.mp3
-    f05c7e091a6b32290a545802f6bc4222664812e417bbf030300954a4a0195f7e
-    38.6
-    102.6
   SMOKE: >-
     com.arbelonson.ozen.DiagnosticsScreenDeviceTest,
     com.arbelonson.ozen.MobileDataNoteDeviceTest,
@@ -81,7 +63,7 @@ jobs:
   smoke:
     name: Android device tests (emulator smoke subset)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.classes != '' && 150 || 50 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.classes != '') && 150 || 50 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
@@ -89,9 +71,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/master' || github.event_name != 'schedule' }}
       - name: Choose the tests
         env:
-          CLASSES: ${{ inputs.classes }}
+          CLASSES: ${{ github.event_name == 'schedule' && 'all' || inputs.classes }}
         run: |
           classes=$(printf '%s' "$CLASSES" | tr -d ' ')
           case "$classes" in
@@ -104,63 +88,35 @@ jobs:
           echo "SELECTORS=$selectors" >> "$GITHUB_ENV"
           # Under the job's own limit: a job that runs out is cancelled, and
           # then neither instrument.txt nor logcat.txt is uploaded.
-          echo "INSTRUMENT_MINUTES=${{ inputs.classes != '' && 115 || 35 }}" >> "$GITHUB_ENV"
+          echo "INSTRUMENT_MINUTES=${{ (github.event_name == 'schedule' || inputs.classes != '') && 115 || 35 }}" >> "$GITHUB_ENV"
       - name: Name the model files' cache
-        if: inputs.classes != ''
+        if: (github.event_name == 'schedule' || inputs.classes != '')
         id: models-key
-        run: echo "key=phone-models-$(printf '%s' "$MODELS" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Cache the model files
-        if: inputs.classes != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        run: echo "key=device-test-assets-${{ hashFiles('scripts/device-tests/provision-assets.sh', 'scripts/device-test-reading/there.txt') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the model files and the reading
+        id: models-cache
+        if: (github.event_name == 'schedule' || inputs.classes != '')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/ozen-models
+          path: |
+            ~/ozen-models
+            ~/ozen-reading
+            ~/ozen-reading-source
           key: ${{ steps.models-key.outputs.key }}
-      - name: Check or download the model files
-        if: inputs.classes != ''
+      - name: Check or download the model files and make the reading
+        if: (github.event_name == 'schedule' || inputs.classes != '')
         run: |
-          mkdir -p ~/ozen-models
-          set -- $MODELS
-          while [ $# -ge 3 ]; do
-            file="$HOME/ozen-models/$1"
-            if ! echo "$3  $file" | sha256sum --check --status 2>/dev/null; then
-              curl --fail --location --silent --show-error --retry 3 -o "$file" "$2"
-              echo "$3  $file" | sha256sum --check
-            else
-              echo "$1: cached, checksum OK"
-            fi
-            shift 3
-          done
-      - name: Name the reading's cache
-        if: inputs.classes != ''
-        id: reading-key
-        run: echo "key=device-test-reading-$(printf '%s' "$READING" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Cache the reading
-        if: inputs.classes != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/ozen-reading-source
-          key: ${{ steps.reading-key.outputs.key }}
-      # Only archive.org not answering is let through: those tests are then
-      # skipped, as before, and the run says so. A changed file or a failed
-      # cut fails the run.
-      - name: Make the reading
-        if: inputs.classes != ''
-        run: |
-          set -- $READING
-          mkdir -p ~/ozen-reading-source ~/ozen-reading-next
-          mp3="$HOME/ozen-reading-source/reading.mp3"
-          if ! echo "$2  $mp3" | sha256sum --check --status 2>/dev/null; then
-            if ! curl --fail --location --silent --show-error --retry 3 -o "$mp3" "$1"; then
-              echo "::warning::archive.org didn't answer, so the tests that caption a recording are skipped in this run"
-              exit 0
-            fi
-            echo "$2  $mp3" | sha256sum --check
-          fi
           command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
-          ffmpeg -v error -y -i "$mp3" -ss "$3" -to "$4" -ac 1 -ar 16000 -c:a pcm_s16le ~/ozen-reading-next/clip.wav
-          cp scripts/device-test-reading/there.txt ~/ozen-reading-next/clip.txt
-          mv ~/ozen-reading-next ~/ozen-reading
-          ls -l ~/ozen-reading
+          bash scripts/device-tests/provision-assets.sh
+      - name: Keep the model files and the reading (master only, one copy)
+        if: (github.event_name == 'schedule' || inputs.classes != '') && github.ref == 'refs/heads/master' && steps.models-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/ozen-models
+            ~/ozen-reading
+            ~/ozen-reading-source
+          key: ${{ steps.models-key.outputs.key }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -169,9 +125,9 @@ jobs:
       - name: Build the app and its device tests
         working-directory: android
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Pandroid.injected.build.abi=x86_64
-      - name: Cache the emulator
+      - name: Restore the emulator
         id: avd-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.android/avd/*
@@ -190,6 +146,14 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
           script: echo "Emulator snapshot created."
+      - name: Keep the emulator (master only, one copy)
+        if: github.ref == 'refs/heads/master' && steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-google_apis-x86_64-${{ env.PROFILE }}-${{ env.RAM }}
       - name: Run the device tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:

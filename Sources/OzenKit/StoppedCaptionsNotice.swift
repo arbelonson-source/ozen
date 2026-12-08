@@ -374,6 +374,11 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
                 )
             case (_, .noInternet?) where failure.engineUnavailability?.cloudTimedOut == true:
                 return tr("התמלול בענן לא זמין כרגע. פתחו את אוזן כדי להמשיך.", "Cloud transcription isn’t available right now. Open Ozen to continue.")
+            case (_, .noInternet?) where failure.engineUnavailability?.cloudSecureLinkFailed == true:
+                return tr(
+                    "אי אפשר ליצור חיבור מאובטח לשירות התמלול. ייתכן שהרשת דורשת התחברות או חוסמת אותו. פתחו את אוזן ונסו שוב, או עברו לרשת אחרת.",
+                    "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network."
+                )
             case (_, .noInternet?):
                 return tr(
                     "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",

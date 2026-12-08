@@ -223,6 +223,9 @@ public enum CloudSpeechError: Error, Sendable, Equatable {
     /// The connection was made or assumed, and nothing came back before
     /// the request ran out of time: a captive or black-holed network.
     case timedOut
+    /// The secure handshake failed or the certificate was not trusted: a
+    /// captive portal, a filtering network or a wrong device clock.
+    case secureLinkFailed
     case serverTrouble(status: Int)
     case badReply
 
@@ -231,11 +234,12 @@ public enum CloudSpeechError: Error, Sendable, Equatable {
     public var needsPerson: Bool {
         switch self {
         case .keyMissing, .keyRejected, .outOfCredit: return true
-        case .rateLimited, .offline, .timedOut, .serverTrouble, .badReply: return false
+        case .rateLimited, .offline, .timedOut, .secureLinkFailed, .serverTrouble, .badReply: return false
         }
     }
 
     public static let timedOutDetail = "the cloud service did not answer in time"
+    public static let secureLinkFailedDetail = "the secure connection to the cloud service could not be made"
     public static let keyRejectedDetail = "the cloud service turned the key down"
 
     public var unavailability: EngineUnavailability {
@@ -245,6 +249,7 @@ public enum CloudSpeechError: Error, Sendable, Equatable {
         case .outOfCredit: return EngineUnavailability(kind: .cloudOutOfCredit, detail: "the cloud key is out of credit")
         case .offline: return EngineUnavailability(kind: .noInternet, detail: "no connection to the cloud service")
         case .timedOut: return EngineUnavailability(kind: .noInternet, detail: Self.timedOutDetail)
+        case .secureLinkFailed: return EngineUnavailability(kind: .noInternet, detail: Self.secureLinkFailedDetail)
         case .rateLimited: return EngineUnavailability(kind: .temporarilyUnavailable, detail: "the cloud service's rate limit")
         case .serverTrouble(let status): return EngineUnavailability(kind: .temporarilyUnavailable, detail: "the cloud service answered \(status)")
         case .badReply: return EngineUnavailability(kind: .temporarilyUnavailable, detail: "unreadable reply from the cloud service")
@@ -252,7 +257,27 @@ public enum CloudSpeechError: Error, Sendable, Equatable {
     }
 }
 
+extension CloudSpeechError {
+    public static func classifying(_ error: any Error) -> CloudSpeechError {
+        guard let urlError = error as? URLError else { return .offline }
+        switch urlError.code {
+        case .timedOut:
+            return .timedOut
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+             .serverCertificateNotYetValid, .clientCertificateRejected, .clientCertificateRequired:
+            return .secureLinkFailed
+        default:
+            return .offline
+        }
+    }
+}
+
 extension EngineUnavailability {
+    /// The secure connection to the cloud service could not be made, which a captive portal or a filtering network causes while the internet itself is up.
+    public var cloudSecureLinkFailed: Bool {
+        kind == .noInternet && detail == CloudSpeechError.secureLinkFailedDetail
+    }
+
     /// The cloud service did not answer in time. The phone still takes over at once, as for a lost connection, but the internet may be fine.
     public var cloudTimedOut: Bool {
         kind == .noInternet && detail == CloudSpeechError.timedOutDetail

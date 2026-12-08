@@ -12,6 +12,9 @@ public enum CaptionLayout {
     /// Sentences are gathered until a paragraph would pass this length.
     public static let paragraphCharacters = 90
 
+    /// The widest column of text on a tablet, in points; the Android app uses the same number of dp.
+    public static let tabletMaxWidth: Double = 800
+
     public static func readableText(_ text: String, paragraphCharacters: Int = CaptionLayout.paragraphCharacters) -> String {
         let sentences = splitSentences(text)
         guard sentences.count > 1, text.count > paragraphCharacters else { return text }
@@ -248,6 +251,31 @@ extension CaptionLayout {
     /// scrolls back through hundreds of lines on the live screen; older
     /// ones are in the saved conversations.
     public static let onScreenLineLimit = 300
+
+    /// Up to this many lines the caption screen builds every line at once.
+    /// A lazy list left the last lines unbuilt after the jump to the end
+    /// when each line ran taller than the screen (largest text on an
+    /// iPhone SE with a warning up): a blank screen between the warning
+    /// and the bar.
+    public static let wholeTranscriptLineLimit = 40
+
+    public static func drawsEveryLineAtOnce(lineCount: Int) -> Bool {
+        lineCount <= wholeTranscriptLineLimit
+    }
+
+    /// Whether the content offset moved up between two observations. Any step counts,
+    /// however small: slow scrolling arrives as many tiny steps, and
+    /// dropping each one below a tolerance lost the whole scroll.
+    public static func movedUp(oldOffset: Double, newOffset: Double) -> Bool {
+        newOffset < oldOffset
+    }
+
+    /// Whether any part of something at `top`...`bottom`, in the scroll
+    /// view's own coordinates, is inside the view. Before the view is
+    /// measured nothing is.
+    public static func isOnScreen(top: Double, bottom: Double, viewportHeight: Double) -> Bool {
+        viewportHeight > 0 && bottom > 0 && top < viewportHeight
+    }
 
     /// Where the lines drawn on the caption screen start.
     public static func firstOnScreenIndex(lineCount: Int) -> Int {

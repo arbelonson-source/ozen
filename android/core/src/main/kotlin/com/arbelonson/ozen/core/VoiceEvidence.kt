@@ -15,7 +15,7 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         while (pending.size >= CHUNK_SAMPLES) {
             val chunk = pending.copyOfRange(0, CHUNK_SAMPLES)
             pending = pending.copyOfRange(CHUNK_SAMPLES, pending.size)
-            val probability = score(context + chunk)
+            val probability = if (isSilent(chunk)) 0f else score(context + chunk)
             context = chunk.copyOfRange(CHUNK_SAMPLES - CONTEXT_SAMPLES, CHUNK_SAMPLES)
             chunks.add(Chunk(received - pending.size, probability?.let { it >= VOICE_THRESHOLD }))
         }
@@ -26,10 +26,30 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         return chunks.filter { it.end > start && it.end - CHUNK_SAMPLES < end }
     }
 
-    fun hasVoice(inFirst: Int): Boolean? {
+    private var tailKey = -1
+    private var tailVoice: Boolean? = null
+
+    private fun unscoredTailVoice(inFirst: Int): Boolean? {
+        val missing = minOf(pending.size, start + inFirst - (received - pending.size))
+        if (missing <= 0) return false
+        val tail = pending.copyOfRange(0, missing)
+        if (isSilent(tail)) return false
+        val key = received * 31 + missing
+        if (key != tailKey) {
+            tailKey = key
+            tailVoice = score(context + tail.copyOf(CHUNK_SAMPLES))?.let { it >= VOICE_THRESHOLD }
+        }
+        return tailVoice
+    }
+
+    fun hasVoice(inFirst: Int, countUnscoredSound: Boolean = false): Boolean? {
         val overlapping = overlapping(inFirst)
         if (overlapping.isEmpty()) return null
         if (overlapping.any { it.voiced == true }) return true
+        if (countUnscoredSound) {
+            val tail = unscoredTailVoice(inFirst)
+            if (tail != false) return tail
+        }
         return if (overlapping.any { it.voiced == null }) null else false
     }
 
@@ -54,5 +74,12 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         const val CHUNK_SAMPLES = 4096
         const val CONTEXT_SAMPLES = 64
         const val VOICE_THRESHOLD = 0.5f
+        const val SILENT_RMS = 0.0005f
+        const val QUIET_BLOCK_SAMPLES = 512
+
+        fun isSilent(chunk: FloatArray): Boolean =
+            (chunk.indices step QUIET_BLOCK_SAMPLES).all { offset ->
+                EnergyVoiceDetector.rms(chunk.copyOfRange(offset, minOf(offset + QUIET_BLOCK_SAMPLES, chunk.size))) < SILENT_RMS
+            }
     }
 }

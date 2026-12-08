@@ -7,6 +7,7 @@ import java.time.ZoneId
 
 object ListeningCut {
     const val LEAST_GAP_SECONDS = 300.0
+    const val MOST_GAP_SECONDS = 86_400.0
     private const val TAG = "listening"
     private const val LATEST_SECONDS = 32_503_680_000.0
 
@@ -44,6 +45,7 @@ object ListeningCut {
         if (record == null) return null
         val gap = now - record.aliveAt
         if (!gap.isFinite() || gap < 0) return null
+        if (gap > MOST_GAP_SECONDS) return null
         if (record.version == version && gap <= LEAST_GAP_SECONDS) return null
         return Notice(record.aliveAt, gap)
     }

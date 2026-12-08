@@ -89,7 +89,16 @@ bash setup.sh
 
 `setup.sh` installs everything into `~/ozen-server`, makes a pairing code
 once, prints it, and makes the QR page `pairing.html`. Scan it as in step 4.
-To start the server with the computer, the
+Before it downloads anything it checks the NVIDIA card (6 GB of memory, a
+GTX 16-series or RTX 20-series or newer) and the free disk space, and says in
+plain words if the computer can't do it; `bash setup.sh --cpu` uses the
+processor instead. What it did is saved in `~/ozen-server/setup.log`.
+
+To start the server with the computer, run `bash setup.sh --service`: it
+installs a user service, turns on `loginctl enable-linger` (so it starts at
+boot, before anyone signs in) and restarts itself if it stops. Running it again
+updates the files, keeps the pairing code and restarts the service. By hand,
+the
 [server README](../server/README.md#starting-with-the-computer) gives a small
 service file and these commands (the last line makes it start at boot,
 before anyone signs in):
@@ -266,7 +275,10 @@ usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 ## Keeping it updated
 
 To update the server, run the setup again: double-click
-`Ozen-Home-Setup.cmd` again, or run `bash setup.sh` again on Linux. This
+`Ozen-Home-Setup.cmd` again (it downloads the newest files). On Linux, first
+get the newer files (update your copy of the Ozen folder, for example with
+`git pull`), then run `bash setup.sh` again: it installs what is in the folder
+it runs from. This
 updates the server and keeps the pairing code, so the phone does not need
 to be paired again. On Linux, restart the service afterwards.
 
@@ -281,37 +293,67 @@ On the phone, in the **Home computer** (ha-machshev ba-bayit) section, tap
 phone's own speech recognition until the QR code is scanned again. You can
 also pick another engine under **Transcription engine** (manoa timlul).
 
-On a Windows computer, the [server README](../server/README.md#removing-it)
-lists the commands that remove the startup task, the two firewall rules and the
-`C:\ozen` folder (run in PowerShell as administrator). Then delete "Ozen -
-pair a phone" from the Start menu, and uninstall Tailscale from Windows
-Settings, under Apps, if it was only there for Ozen.
+On a Windows computer, open PowerShell as administrator and run:
 
-On Linux, stop and disable the service, delete its service file and the
-`~/ozen-server` folder (the server, its pairing code, its certificate and any
-reports a phone sent), then let systemd forget the service:
+```
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
+```
+
+The setup keeps that file in the install folder. If the computer was set up
+with an older version and the file is not there, run `setup-windows.ps1` from
+the setup files folder with `-Uninstall -Dir C:\ozen`. Do not run
+`Ozen-Home-Setup.cmd` for this: setup stops before it copies the file when the
+graphics card is missing, too old, or too small. If you installed into another
+folder with `-Dir`, run the `setup-windows.ps1` in that folder instead: it
+removes the install it sits in, so the command needs no `-Dir`.
+
+It shows what it will remove and asks first. It stops and removes the
+startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and
+the `C:\ozen` folder, and nothing else; if you run it a second time it says
+there is nothing left. The speech models (several GB) stay unless you add
+`-RemoveModels`; the message says how much space they take. Tailscale also
+stays, because other programs may use it. Uninstall it from Windows Settings,
+under Apps, if it was only there for Ozen (run `tailscale funnel reset` first).
+
+On Linux, run this in the folder with the setup files:
+
+```
+bash setup.sh --uninstall
+```
+
+It shows what it will remove and asks first (`--yes` skips the question). It
+stops and removes the service, and deletes the `~/ozen-server` folder (the
+server, its pairing code, its certificate and any reports a phone sent). If the speech-model cache is inside that folder, the uninstall removes the other files in the install folder but keeps the cache and the folder that holds it, whole (for example `cache/` with everything in it), unless you add `--remove-models`. If you
+installed into another folder by setting `OZEN_HOME`, use the same setting
+when you uninstall. Add `--remove-models` to delete the speech models Ozen
+downloaded; without it they stay, and the message says how much space they take. The uninstall finds
+the models from the cache setting saved at setup (`HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`); if you
+changed it since setup, repeat the same setting when you run the uninstall.
+
+To do the same steps by hand: stop and disable the service (and stop the
+server if you started it without `--service`), delete its service file and the
+install folder (`~/ozen-server`, or the folder you chose with `OZEN_HOME`: use
+that folder in the command below), then let systemd forget the service. Note
+that `rm -r` on the install folder also deletes any speech-model cache you put
+inside it (the uninstall command keeps it unless you add `--remove-models`):
+move it out first if other programs use it.
 
 ```
 systemctl --user disable --now ozen-server
 rm ~/.config/systemd/user/ozen-server.service
-rm -r ~/ozen-server
+rm -r ~/ozen-server    # or the folder you chose with OZEN_HOME
 systemctl --user daemon-reload
 ```
 
-If you installed the server into another folder by setting `OZEN_HOME`,
-delete that folder instead of `~/ozen-server`.
-
 If nothing else on the computer needs to start at boot before anyone signs
-in, undo the last setup command too:
+in, undo the last setup command too (the uninstall leaves it alone):
 
 ```
 sudo loginctl disable-linger "$USER"
 ```
 
-The speech models stay in `~/.cache/huggingface/hub`, in folders whose names
-start with `models--`. Delete the ones Ozen used, if nothing else uses them:
-`models--ivrit-ai--...` for the Hebrew models, and the general Whisper Turbo
-if a phone was set to another language. If you added a firewall rule for the
-phone, remove it as well, for example
+Unless you set another cache folder, the speech models live in `~/.cache/huggingface/hub`, in folders whose names
+start with `models--`. Delete the ones Ozen used only if nothing else uses
+them. If you added a firewall rule for the phone, remove it as well, for example
 `sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp` (and
 the same for port 8766).

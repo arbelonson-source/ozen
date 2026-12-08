@@ -83,7 +83,9 @@ final class OzenGalleryUITests: XCTestCase {
 
         let history = app.descendants(matching: .any)["historyRow"]
         for _ in 0..<15 where !(history.exists && history.isHittable) {
-            app.swipeUp()
+            let x = UIDevice.current.userInterfaceIdiom == .pad ? 0.5 : 0.02
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.8))
+            from.press(forDuration: 0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.2)), withVelocity: .fast, thenHoldForDuration: 0)
         }
         XCTAssertTrue(history.exists, "the history row never appeared")
         history.tap()

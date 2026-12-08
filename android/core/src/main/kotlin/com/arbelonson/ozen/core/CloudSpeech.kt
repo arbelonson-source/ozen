@@ -264,6 +264,35 @@ object CloudSpeech {
 sealed class CloudSpeechError : Exception() {
     companion object {
         const val TIMED_OUT_DETAIL = "the cloud service did not answer in time"
+        const val SECURE_LINK_FAILED_DETAIL = "the secure connection to the cloud service could not be made"
+
+        /**
+         * What a failed connection means. Only a handshake that could not be made or a certificate nobody trusts names
+         * the secure link; the platform's TLS layer also reports a connection that dropped (a Wi-Fi gone mid-stream) as an
+         * SSL exception, and that stays a lost connection.
+         */
+        fun classifying(error: Throwable): CloudSpeechError {
+            if (error is java.net.SocketTimeoutException) return TimedOut
+            var cause: Throwable? = error
+            var depth = 0
+            while (cause != null && depth < 8) {
+                if (cause is java.security.cert.CertificateException) return SecureLinkFailed
+                if (cause is javax.net.ssl.SSLException) return if (droppedConnection(cause.message)) Offline else SecureLinkFailed
+                cause = cause.cause
+                depth += 1
+            }
+            return Offline
+        }
+
+        private val droppedConnectionMarks = listOf(
+            "i/o error during system call", "connection reset", "connection closed", "closed by peer", "connection abort", "broken pipe", "timed out",
+        )
+
+        private fun droppedConnection(message: String?): Boolean {
+            val said = message?.lowercase() ?: return false
+            return droppedConnectionMarks.any { it in said }
+        }
+
         const val KEY_REJECTED_DETAIL = "the cloud service turned the key down"
     }
 
@@ -278,6 +307,12 @@ sealed class CloudSpeechError : Exception() {
      * black-holed network that accepts the connection and passes nothing.
      */
     data object TimedOut : CloudSpeechError()
+
+    /**
+     * The secure handshake failed or the certificate was not trusted: a
+     * captive portal, a filtering network or a wrong device clock.
+     */
+    data object SecureLinkFailed : CloudSpeechError()
     data class ServerTrouble(val status: Int) : CloudSpeechError()
     data object BadReply : CloudSpeechError()
 
@@ -288,7 +323,7 @@ sealed class CloudSpeechError : Exception() {
     val needsPerson: Boolean
         get() = when (this) {
             KeyMissing, KeyRejected, OutOfCredit -> true
-            RateLimited, Offline, TimedOut, is ServerTrouble, BadReply -> false
+            RateLimited, Offline, TimedOut, SecureLinkFailed, is ServerTrouble, BadReply -> false
         }
 
     val unavailability: EngineUnavailability
@@ -298,6 +333,7 @@ sealed class CloudSpeechError : Exception() {
             OutOfCredit -> EngineUnavailability(EngineUnavailability.Kind.CloudOutOfCredit, "the cloud key is out of credit")
             Offline -> EngineUnavailability(EngineUnavailability.Kind.NoInternet, "no connection to the cloud service")
             TimedOut -> EngineUnavailability(EngineUnavailability.Kind.NoInternet, CloudSpeechError.TIMED_OUT_DETAIL)
+            SecureLinkFailed -> EngineUnavailability(EngineUnavailability.Kind.NoInternet, CloudSpeechError.SECURE_LINK_FAILED_DETAIL)
             RateLimited -> EngineUnavailability(EngineUnavailability.Kind.TemporarilyUnavailable, "the cloud service's rate limit")
             is ServerTrouble -> EngineUnavailability(EngineUnavailability.Kind.TemporarilyUnavailable, "the cloud service answered $status")
             BadReply -> EngineUnavailability(EngineUnavailability.Kind.TemporarilyUnavailable, "unreadable reply from the cloud service")
@@ -350,6 +386,13 @@ private inline fun trimmingScalars(text: String, isTrimmed: (Int) -> Boolean): S
 /** The cloud service turned the key down, as opposed to there being no key. */
 val EngineUnavailability.cloudKeyWasRejected: Boolean
     get() = kind == EngineUnavailability.Kind.CloudKeyNeeded && detail == CloudSpeechError.KEY_REJECTED_DETAIL
+
+/**
+ * The secure connection to the cloud service could not be made, which a captive portal or a
+ * filtering network causes while the internet itself is up.
+ */
+val EngineUnavailability.cloudSecureLinkFailed: Boolean
+    get() = kind == EngineUnavailability.Kind.NoInternet && detail == CloudSpeechError.SECURE_LINK_FAILED_DETAIL
 
 /**
  * The cloud service did not answer in time. The phone still takes over at once, as for a lost

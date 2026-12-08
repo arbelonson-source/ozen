@@ -1147,8 +1147,9 @@ public final class LiveCaptionViewModel {
         case .stopCaptions:
             return
         case .speak(let text):
-            reportSpeak(speak(text))
-            await waitUntilSpeechEnds()
+            let spoken = speak(text)
+            reportSpeak(spoken)
+            if spoken { await waitUntilSpeechEnds() }
             await start()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.
@@ -1169,7 +1170,7 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+        try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -1665,7 +1666,14 @@ public final class LiveCaptionViewModel {
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
+        adoptFittingBackupSelection()
         persist()
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
+            status: backupModelStatus,
+            wantedVariant: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        )
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1722,6 +1730,11 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    /// Set when a new pairing leaves the phone without its own model and
+    /// one could be downloaded now: the app asks once whether to fetch it.
+    public var backupOfferedAfterPairing = false
+    /// Set when the offered download could not start any more (the network or room changed while the offer was open).
+    public var backupOfferRefused = false
     /// The model that download is fetching: another can be picked in
     /// Models meanwhile, and the progress must stay on the right row.
     public private(set) var backupModelVariant: String?
@@ -1731,22 +1744,38 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    private func adoptFittingBackupSelection() {
+        guard let fitting = BackupModel.selectionForBackup(
+            selected: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        ), fitting != settings.whisperModelVariant else { return }
+        settings.whisperModelVariant = fitting
+    }
+
+    public var backupModelOption: WhisperModelOption? {
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+    }
+
+    public var backupOfferMegabytes: Int {
+        let size = backupModelOption?.sizeMB ?? 0
+        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+    }
+
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
-        let variant = settings.whisperModelVariant
-        let option = WhisperModelCatalog.option(for: variant)
+        guard let option = backupModelOption else { return .notNeeded }
+        let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
             installed: WhisperModelStore().isInstalled(variant),
-            sizeMegabytes: option?.sizeMB ?? 0,
+            sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
-            shortfallMegabytes: option.flatMap {
-                StorageSpaceGate.shortfallMegabytes(
-                    downloadMegabytes: $0.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
-                    availableBytes: DeviceStorage.availableBytes()
-                )
-            },
+            shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
+                availableBytes: DeviceStorage.availableBytes()
+            ),
             network: pipeline.networkConditions,
             allowCellular: settings.allowCellularModelDownload
         )
@@ -1758,9 +1787,13 @@ public final class LiveCaptionViewModel {
     ///
     /// `overCellular`: this one download goes over cellular data, which the
     /// backup row asks about first; the setting for every model stays as it is.
-    public func downloadBackupModel(overCellular: Bool = false) {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return }
-        let variant = settings.whisperModelVariant
+    @discardableResult
+    public func downloadBackupModel(overCellular: Bool = false) -> Bool {
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
+        if variant != settings.whisperModelVariant {
+            adoptFittingBackupSelection()
+            persist()
+        }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0
@@ -1787,6 +1820,7 @@ public final class LiveCaptionViewModel {
             }
             backupModelChecks += 1
         }
+        return true
     }
 
     /// The home server's pairing code was saved or removed in Settings.
@@ -2429,7 +2463,7 @@ public final class LiveCaptionViewModel {
     private func speakingDidChange(_ speaking: Bool) {
         guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
@@ -2628,6 +2662,7 @@ public final class LiveCaptionViewModel {
         guard let oldName = segment.speakerClusterID.flatMap({ id in pipeline.speakerClusters.first(where: { $0.id == id })?.name }) else { return nil }
         let name = SavedPersonMerge.destination(renaming: oldName, to: name, savedNames: settings.speakerProfiles.map(\.name))
         guard oldName != name,
+              SavedPersonMerge.asksBeforeRenaming(from: oldName, to: name),
               pipeline.isRespelling(name, ofLine: segment),
               !settings.speakerProfiles.contains(where: { $0.name == name }),
               settings.speakerProfiles.contains(where: { $0.name == oldName })
@@ -3155,6 +3190,7 @@ public final class LiveCaptionViewModel {
     /// is written now, not lost with the app.
     public func handleMemoryWarning(footprintBytes: Int64?) {
         pipeline.handleMemoryWarning(footprintBytes: footprintBytes, pausedForSpeech: speechPause.isHoldingCaptions && !isInterruptedBySystem)
+        URLCache.shared.removeAllCachedResponses()
         persistHistory(ended: false)
     }
 }

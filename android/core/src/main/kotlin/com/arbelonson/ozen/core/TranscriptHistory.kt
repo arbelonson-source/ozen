@@ -144,6 +144,13 @@ data class TranscriptSessionRecord(
     /** A name the reader gave the conversation ("bikur etzel harofe" - "visit to the doctor"). */
     val title: String? = null,
     /**
+     * The title was made by the app (a transcribed recording takes its file
+     * name), not given by the person, so it does not keep the conversation
+     * from being cleared out. Renaming it removes the mark. Records saved
+     * before this existed read as named.
+     */
+    val titleIsAutomatic: Boolean = false,
+    /**
      * The language the conversation was spoken in (the spoken-language
      * setting when it was first saved). Number highlights and the reading
      * direction of its lines follow it, not whatever the setting says by
@@ -241,6 +248,7 @@ data class TranscriptSessionRecord(
         inputName?.let { put("inputName", it) }
         put("segments", JsonArray(segments.map { it.toJsonObject() }))
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         languageCode?.let { put("languageCode", it) }
         if (cutShort) put("cutShort", true)
         if (fromRecording) put("fromRecording", true)
@@ -252,6 +260,8 @@ data class TranscriptSessionRecord(
         /** Said when a cut-short conversation is opened or shared; the same words as on the iPhone. */
         val cutShortNote: String
             get() = tr("התמלול נעצר לפני סוף ההקלטה, ולכן חלק מהטקסט חסר.", "This transcript stops before the end of the recording, so some text is missing.")
+
+        fun hasWords(from: List<TranscriptSegment>): Boolean = from.any { historyTrimmed(it.text).isNotEmpty() }
 
         /**
          * Converts a live in-memory transcript into a saveable record. A
@@ -333,6 +343,7 @@ data class TranscriptSessionRecord(
                     container.optional("segments")?.asHistoryArray()?.mapNotNull { entry -> lenientHistory { SavedSegment.fromJsonElement(entry) } }
                 } ?: emptyList(),
                 title = lenientHistory { container.optional("title")?.asHistoryString() },
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 // A value the reader cannot make sense of reads as none.
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(::plausibleLanguageCode),
                 cutShort = lenientHistory { container.optional("cutShort")?.asHistoryBoolean() } ?: false,
@@ -434,6 +445,8 @@ data class TranscriptSessionSummary(
     /** Lines marked as important. */
     val starredCount: Int = 0,
     val title: String? = null,
+    /** See [TranscriptSessionRecord.titleIsAutomatic]. */
+    val titleIsAutomatic: Boolean = false,
     /**
      * When the newest line began. A conversation the app never got to
      * close (the system ended the app in the background) has no end time, and
@@ -476,6 +489,7 @@ data class TranscriptSessionSummary(
         put("speakerNames", JsonArray(speakerNames.map { JsonPrimitive(it) }))
         put("starredCount", starredCount)
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         lastLineAt?.let { put("lastLineAt", historyNumber(it)) }
         languageCode?.let { put("languageCode", it) }
         utcOffsetSeconds?.let { put("utcOffsetSeconds", it) }
@@ -501,6 +515,7 @@ data class TranscriptSessionSummary(
                 speakerNames = realNames(record.segments),
                 starredCount = record.segments.count { it.isStarred },
                 title = record.title,
+                titleIsAutomatic = record.titleIsAutomatic,
                 lastLineAt = record.segments.maxOfOrNull { it.startTimestamp },
                 languageCode = record.languageCode,
                 utcOffsetSeconds = record.utcOffsetSeconds,
@@ -519,6 +534,7 @@ data class TranscriptSessionSummary(
                 speakerNames = container.required("speakerNames").asHistoryArray().map { it.asHistoryString() },
                 starredCount = container.required("starredCount").asHistoryInt(),
                 title = container.optional("title")?.asHistoryString(),
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 lastLineAt = container.optional("lastLineAt")?.asHistoryDouble(),
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() },
                 utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(TranscriptSessionRecord.Companion::plausibleUtcOffset),
@@ -752,12 +768,19 @@ class TranscriptHistoryStore(
      * (see [TranscriptHistoryWriter.loadNow]). Throws when the file is there
      * but can't be read right now.
      */
+    private fun takesSavedTitle(record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Boolean, cleared: Boolean): Boolean {
+        if (cleared) return false
+        if (record.title == null) return true
+        return record.titleIsAutomatic && !(savedTitle != null && savedIsAutomatic)
+    }
+
     fun keepingSavedDetails(record: TranscriptSessionRecord): TranscriptSessionRecord = synchronized(lock) {
         val file = fileFor(record.id)
-        var toSave = record
+        val cleared = record.title == ""
+        var toSave = if (cleared) record.copy(title = null, titleIsAutomatic = false) else record
         val remembered = remembered(record.id, file)
         if (remembered != null) {
-            if (toSave.title == null) toSave = toSave.copy(title = remembered.title)
+            if (takesSavedTitle(toSave, remembered.title, remembered.titleIsAutomatic, cleared)) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
             val engine = remembered.engine
             if (engine != null) {
                 toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode, utcOffsetSeconds = remembered.utcOffsetSeconds, timeZoneId = remembered.timeZoneId)
@@ -765,12 +788,21 @@ class TranscriptHistoryStore(
         } else {
             val data = readConversation(file)
             if (data != null) {
-                if (toSave.title == null) {
+                if ((toSave.title == null || toSave.titleIsAutomatic) && !cleared) {
                     // A save that skipped the caches leaves the summary older than
                     // the conversation, so the next save can't trust it: the name
                     // is then read from the conversation file itself.
-                    val title = cachedSummary(file)?.title ?: lenientHistory { savedTitle(data) }
-                    toSave = toSave.copy(title = title)
+                    val cached = cachedSummary(file)
+                    if (cached != null) {
+                        if (takesSavedTitle(toSave, cached.title, cached.titleIsAutomatic, cleared)) {
+                            toSave = toSave.copy(title = cached.title, titleIsAutomatic = cached.titleIsAutomatic)
+                        }
+                    } else {
+                        val saved = lenientHistory { savedTitle(data) }
+                        if (saved != null && takesSavedTitle(toSave, saved.first, saved.second, cleared)) {
+                            toSave = toSave.copy(title = saved.first, titleIsAutomatic = saved.second)
+                        }
+                    }
                 }
                 // What wrote a conversation is what its first save said, within
                 // seconds of its first lines. Later saves (the stop after an engine
@@ -880,6 +912,7 @@ class TranscriptHistoryStore(
 
     private class Remembered(
         val title: String?,
+        val titleIsAutomatic: Boolean,
         val engine: TranscriptionEngineKind?,
         val modelVariant: String?,
         val inputName: String?,
@@ -908,7 +941,7 @@ class TranscriptHistoryStore(
     private fun remember(saved: TranscriptSessionRecord, file: File) = synchronized(memory) {
         val modifiedAt = file.lastModified()
         if (modifiedAt == 0L) return@synchronized
-        memory[saved.id] = Remembered(saved.title, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, saved.utcOffsetSeconds, saved.timeZoneId, modifiedAt, file.length(), shared.version(saved.id))
+        memory[saved.id] = Remembered(saved.title, saved.titleIsAutomatic, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, saved.utcOffsetSeconds, saved.timeZoneId, modifiedAt, file.length(), shared.version(saved.id))
     }
 
     private fun forget(id: UUID) = synchronized(memory) {
@@ -927,8 +960,11 @@ class TranscriptHistoryStore(
 
     private class SavedSource(val engine: TranscriptionEngineKind?, val modelVariant: String?, val inputName: String?, val languageCode: String?, val utcOffsetSeconds: Int?, val timeZoneId: String?)
 
-    private fun savedTitle(data: ByteArray): String? =
-        parseHistoryBytes(data).asHistoryObject().optional("title")?.asHistoryString()
+    private fun savedTitle(data: ByteArray): Pair<String?, Boolean> {
+        val container = parseHistoryBytes(data).asHistoryObject()
+        val automatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false
+        return container.optional("title")?.asHistoryString() to automatic
+    }
 
     private fun savedSource(data: ByteArray): SavedSource {
         val container = parseHistoryBytes(data).asHistoryObject()
@@ -1189,7 +1225,8 @@ class TranscriptHistoryStore(
         val trimmed = historyTrimmed(title)
         patchRecordFile(file, writeSearchText = true, throwIfUnreadable = true) { object_ ->
             read()
-            if (trimmed.isEmpty()) JsonObject(object_ - "title") else JsonObject(object_ + ("title" to JsonPrimitive(trimmed)))
+            val untouched = object_ - "titleIsAutomatic"
+            if (trimmed.isEmpty()) JsonObject(untouched - "title") else JsonObject(untouched + ("title" to JsonPrimitive(trimmed)))
         }
     }
 
@@ -1772,8 +1809,7 @@ class TranscriptHistoryStore(
          */
         fun sharedFileName(kind: SharedKind, title: String?, at: Double, utcOffsetSeconds: Int): String {
             val fallback = if (kind == SharedKind.Starred) tr("שורות מסומנות מתוך אוזן", "Starred lines from Ozen") else tr("שיחה מתוך אוזן", "Conversation from Ozen")
-            val forbidden = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-            val clean = withoutInvisible(title.orEmpty()).replace(forbidden, "_").trimEdges().let { cutToBytes(it, SHARED_TITLE_BYTES) }.trimEdges()
+            val clean = SharedFileName.clean(title.orEmpty(), SHARED_TITLE_BYTES)
             val local = Math.floor(at).toLong() + utcOffsetSeconds
             val date = CivilDate.fromDaysSinceEpoch(CivilDate.localDay(at, utcOffsetSeconds))
             val rest = Math.floorMod(local, 86_400L).toInt()
@@ -1783,66 +1819,6 @@ class TranscriptHistoryStore(
         }
 
         private const val SHARED_TITLE_BYTES = 80
-
-        private val INVISIBLE = Regex("[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\u2028\\u2029\\u200B\\uFEFF]")
-
-        private fun isPictographic(point: Int) =
-            point in 0x1F000..0x1FAFF || point in 0x2190..0x2BFF || point == 0xFE0F
-
-        private fun String.trimEdges() = trim { it == '.' || it == '\u200C' || it.isWhitespace() }
-
-        private fun isTag(point: Int) = point in 0xE0020..0xE007F
-
-        private fun canJoin(point: Int) =
-            Character.isLetter(point) || isPictographic(point) ||
-                Character.getType(point).let { it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() }
-
-        /**
-         * Direction overrides, line separators and zero-width spaces would
-         * hide in a file name (a right-to-left override can make
-         * "evil.txt.exe" look harmless). A non-joiner stays, as Persian and
-         * Hindi words need it. A joiner stays only between two letters or
-         * pictures and goes at the ends or beside spaces. Emoji tag
-         * characters go too, except in a flag's tag sequence.
-         */
-        private fun withoutInvisible(text: String): String {
-            val stripped = INVISIBLE.replace(text, "")
-            val out = StringBuilder()
-            var index = 0
-            while (index < stripped.length) {
-                val point = stripped.codePointAt(index)
-                var next = index + Character.charCount(point)
-                if (point == 0x1F3F4) {
-                    var end = next
-                    while (end < stripped.length && stripped.codePointAt(end).let { isTag(it) && it != 0xE007F }) end += 2
-                    if (end > next && end < stripped.length && stripped.codePointAt(end) == 0xE007F) next = end + 2
-                    out.append(stripped, index, next)
-                } else if (point == 0x200D) {
-                    val joins = out.isNotEmpty() && next < stripped.length &&
-                        canJoin(out.codePointBefore(out.length)) && canJoin(stripped.codePointAt(next))
-                    if (joins) out.appendCodePoint(point)
-                } else if (!isTag(point)) {
-                    out.appendCodePoint(point)
-                }
-                index = next
-            }
-            return out.toString()
-        }
-
-        private fun cutToBytes(text: String, limit: Int): String {
-            val clusters = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
-            clusters.setText(text)
-            var bytes = 0
-            var end = 0
-            var next = clusters.next()
-            while (next != java.text.BreakIterator.DONE) {
-                bytes += text.substring(end, next).toByteArray(Charsets.UTF_8).size
-                if (bytes > limit) break
-                end = next
-                next = clusters.next()
-            }
-            return text.substring(0, end)
-        }
 
         /**
          * A long conversation shared as text opens with the lines that had a

@@ -28,6 +28,7 @@ struct OzenApp: App {
         RecordingFiles.sweepCopies()
         ExportScratchFolder.standard.clear()
         RecordingFiles.sweepInboxes()
+        if !Self.isRunningTests { MetricKitDiagnostics.shared.start() }
         #if DEBUG
         if let variant = Self.screenshotVariant {
             _viewModel = State(initialValue: ScreenshotFixtures.viewModel(variant: variant))
@@ -122,6 +123,35 @@ struct OzenApp: App {
                 Button(tr("ביטול", "Cancel"), role: .cancel) {}
             } message: { pairing in
                 Text(pairing.confirmationText())
+            }
+            .alert(
+                tr("לשמור גיבוי גם בטלפון?", "Keep a backup on the phone too?"),
+                isPresented: Binding(
+                    get: { viewModel.backupOfferedAfterPairing },
+                    set: { viewModel.backupOfferedAfterPairing = $0 }
+                )
+            ) {
+                Button(tr("להוריד גיבוי", "Download the backup")) {
+                    if !viewModel.downloadBackupModel() { viewModel.backupOfferRefused = true }
+                }
+                Button(tr("לא עכשיו", "Not now"), role: .cancel) {}
+            } message: {
+                Text(tr(
+                    "הטלפון מחובר למחשב בבית. אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
+                    "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
+                    args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupOfferMegabytes))"]
+                ))
+            }
+            .alert(
+                tr("הגיבוי לא יורד", "The backup isn’t downloading"),
+                isPresented: Binding(
+                    get: { viewModel.backupOfferRefused },
+                    set: { viewModel.backupOfferRefused = $0 }
+                )
+            ) {
+                Button(tr("סגירה", "Close"), role: .cancel) {}
+            } message: {
+                Text(HomeServerBackupRow.message(viewModel.backupModelStatus) ?? tr("אפשר לנסות שוב מההגדרות.", "You can try again in Settings."))
             }
             .alert(
                 tr("החיבור למחשב בבית לא נשמר", "The connection to the home computer wasn’t saved"),

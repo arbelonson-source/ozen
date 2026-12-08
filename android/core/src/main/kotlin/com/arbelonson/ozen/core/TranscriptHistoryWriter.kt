@@ -150,7 +150,15 @@ class TranscriptHistoryWriter(
      * reached the disk. History's star is handed in by the main thread,
      * which must not wait for a slow disk, and waited for on its own thread.
      */
-    fun saveInTurn(record: TranscriptSessionRecord): () -> Boolean = queue.queued {
+    fun saveInTurn(record: TranscriptSessionRecord): () -> Boolean = saveInTurn { record }
+
+    /**
+     * [saveInTurn] of a record [make] makes on the writer's queue, in turn
+     * with the rest, so the thread that asks does not build a long
+     * conversation's record. [make] reads only what can't change meanwhile.
+     */
+    fun saveInTurn(make: () -> TranscriptSessionRecord): () -> Boolean = queue.queued {
+        val record = make()
         val saved = failure.capture { store.save(record, updateSearchCaches = false) }
         lastWritten.record = if (saved) record else null
         if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
@@ -182,7 +190,7 @@ class TranscriptHistoryWriter(
         val waiting = pendingSaves.records[id]
         if (waiting != null) {
             val trimmed = historyTrimmed(title)
-            pendingSaves.records[id] = waiting.copy(title = trimmed.ifEmpty { null })
+            pendingSaves.records[id] = waiting.copy(title = trimmed, titleIsAutomatic = false)
             kept = true
         }
         if (read) catchUp(null) else catchUpAfterFix()
@@ -212,7 +220,7 @@ class TranscriptHistoryWriter(
             try {
                 store.keepingSavedDetails(it)
             } catch (_: Exception) {
-                it
+                if (it.title == "") it.copy(title = null) else it
             }
         }
         val record = waiting ?: store.loadThrowing(id) ?: return@sync null

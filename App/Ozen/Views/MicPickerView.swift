@@ -202,6 +202,12 @@ struct LevelMeter: View {
     let level: Float
     let isActive: Bool
     @State private var peak: Float = 0
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    static func peakTickOffset(width: CGFloat, peak: Float, rightToLeft: Bool) -> CGFloat {
+        let distance = width * CGFloat(peak) - 1
+        return rightToLeft ? -distance : distance
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -216,7 +222,7 @@ struct LevelMeter: View {
                     Rectangle()
                         .fill(Color.primary.opacity(0.7))
                         .frame(width: 2)
-                        .offset(x: geometry.size.width * CGFloat(peak) - 1)
+                        .offset(x: Self.peakTickOffset(width: geometry.size.width, peak: peak, rightToLeft: layoutDirection == .rightToLeft))
                 }
             }
         }

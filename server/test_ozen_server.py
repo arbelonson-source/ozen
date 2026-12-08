@@ -396,6 +396,30 @@ class Restart(unittest.TestCase):
         self.assertEqual(finished, ["שלום לכולם"] * 5)
         self.assertEqual(sum("live model" in line for line in logged.output), 1, logged.output)
 
+    def test_a_finished_line_model_that_keeps_failing_restarts_the_server_after_ten_lines(self):
+        failures = []
+
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                failures.append(1)
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        exits = []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(12):
+                await t.transcribe(speech, "he", None, False)
+                await t.transcribe(speech, "he", None, True)
+
+        with mock.patch.object(S.os, "_exit", lambda code: exits.append((code, len(failures)))), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log):
+            asyncio.run(evening())
+        # The first restart comes on the tenth failing finished line, not before.
+        self.assertEqual(exits[:1], [(3, 10)])
+
     def test_what_the_failed_finished_line_pass_held_is_let_go_before_the_live_model_runs(self):
         # On a nearly full card the failed pass's frames keep its encoder
         # output there, and the live model then fails for want of room.
@@ -2248,6 +2272,24 @@ class OnDemand(unittest.TestCase):
             self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION})
             self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
         self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
+
+    def test_a_phone_that_only_checks_or_sends_a_report_builds_no_audio_cleaner(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            built = []
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0, lambda: built.append(1)), 5))
+            self.assertEqual(json.loads(ws.sent[0])["type"], "ready", purpose)
+            self.assertEqual(built, [], purpose)
+
+    def test_a_captions_phone_still_gets_an_audio_cleaner(self):
+        built = []
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, self.models(), "example-code-123", 1.0, lambda: built.append(1)), 5))
+        self.assertEqual(built, [1])
 
     def test_the_stand_in_offers_everything_a_session_reads_from_the_models(self):
         with open(S.__file__, encoding="utf-8") as f:

@@ -691,6 +691,22 @@ class TranscriptHistoryWriterTest {
         permissions(file, "rw-------")
     }
 
+    @Test
+    fun `clearing the name of a conversation waiting for room clears it when it is written, not restores the old one`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val writer = TranscriptHistoryWriter(store, SerialQueue("test.clear-name-waiting"))
+        val named = record(UUID.randomUUID(), 2, true).copy(title = "Old name")
+        writer.saveNow(named)
+        permissions(dir, "r-x------")
+        assertFalse(writer.saveNow(named.copy(title = null)))
+        assertTrue(writer.renameNow(named.id, ""), "the cleared name waits with the conversation")
+        permissions(dir, "rwx------")
+        writer.saveNow(record(UUID.randomUUID(), 1, true))
+        val saved = assertNotNull(store.load(named.id), "the conversation is still there after the name is cleared")
+        assertEquals(named.segments, saved.segments)
+        assertNull(saved.title)
+    }
+
     // A fix that only read the file put its own outcome in place of a save
     // that had really failed: a read error, or none at all for a line that
     // was gone, and the warning went while the phone was still full.

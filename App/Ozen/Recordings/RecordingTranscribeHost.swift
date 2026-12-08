@@ -13,6 +13,8 @@ protocol RecordingTranscribeHost: AnyObject {
     var captionsPhase: PipelinePhase { get }
     var captionsMayLoadModels: Bool { get }
     func installedModelVariants() -> Set<String>
+    var deviceMemoryBytes: Int64? { get }
+    var deviceModelCheck: DeviceModelCheck? { get }
     func networkConditions() -> NetworkConditions?
     var soundAlertsOn: Bool { get }
     func toggleCaptionsPause() async
@@ -51,6 +53,10 @@ final class LiveRecordingHost: RecordingTranscribeHost {
     func installedModelVariants() -> Set<String> {
         Set(WhisperModelStore().installedVariants())
     }
+
+    var deviceMemoryBytes: Int64? { DeviceModelTable.memoryBytes }
+
+    var deviceModelCheck: DeviceModelCheck? { viewModel.settings.deviceModelCheck }
 
     func networkConditions() -> NetworkConditions? {
         Self.network.current

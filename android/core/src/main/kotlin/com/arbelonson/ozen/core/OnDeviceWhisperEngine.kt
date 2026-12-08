@@ -56,6 +56,7 @@ class OnDeviceWhisperEngine(
     private val passDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
+    private val pauseSeconds: Double = 0.7,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
@@ -115,8 +116,6 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    private val pauseSeconds = 0.7
-
     /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
     private val trailingPadSeconds = 0.3
 
@@ -514,9 +513,12 @@ class OnDeviceWhisperEngine(
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if (!status.finished && intake.hasVoice(end) == false && lastShownText.isEmpty()) {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if ((!status.finished || yielded > 0) && intake.hasVoice(end, countUnscoredSound = status.finished) == false && lastShownText.isEmpty()) {
                 synchronized(lock) { tally.recordSkippedWithoutVoice() }
                 if (isFinal) {
                     trim(end)

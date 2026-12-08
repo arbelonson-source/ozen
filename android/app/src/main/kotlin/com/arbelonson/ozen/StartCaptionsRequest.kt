@@ -19,6 +19,8 @@ object StartCaptionsRequest {
 
     internal var shortcutWork: Executor = Executors.newSingleThreadExecutor { Thread(it, "ozen-shortcut").apply { isDaemon = true } }
 
+    private val shortcutChange = ShortcutChange()
+
     fun launchIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -43,7 +45,13 @@ object StartCaptionsRequest {
             .setIntent(Intent(context, MainActivity::class.java).setAction(ACTION))
             .build()
         val app = context.applicationContext
-        shortcutWork.execute { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) } }
+        shortcutWork.execute {
+            shortcutChange.publishIfNeeded(
+                label,
+                present = { runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false) },
+                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false) },
+            )
+        }
     }
 
     fun shouldStart(

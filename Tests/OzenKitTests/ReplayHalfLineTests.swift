@@ -13,7 +13,9 @@ struct ReplayHalfLineTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { 1_000 }
         )
         return (pipeline, audio, cloud, phone)
     }
@@ -116,6 +118,34 @@ struct ReplayHalfLineTests {
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "line B starts and ends", isFinal: true, timestamp: 2_000))
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.segments.map(\.text) == ["line B starts…", "and ends"])
+    }
+
+    @Test("a split waiting for words, finished by a final the replay trims, keeps the first person's words and does not bring the replayed ones back")
+    func splitWaitingForWordsWithReplayTrim() async {
+        let (pipeline, audio, cloud, phone) = rig()
+        await pipeline.start(settings: cloudSettings)
+        for _ in 0..<40 { audio.push([Float](repeating: 0.002, count: 1_600)) }
+        for _ in 0..<10 { audio.push([Float](repeating: 0.5, count: 1_600)) }
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.99 })
+        cloud.emit(TranscriptToken(utteranceID: UUID(), text: "good morning", isFinal: true, timestamp: 1_000))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        await dropAndReplay(pipeline, audio, cloud, phone)
+
+        let line = UUID()
+        phone.emit(TranscriptToken(utteranceID: line, text: "good morning how are", isFinal: false, timestamp: 2_000))
+        #expect(await eventually { pipeline.segments.count == 2 })
+        #expect(pipeline.segments.last?.text == "how are")
+        let quiet = [Float](repeating: 0.002, count: 1_600)
+        audio.push(quiet + [Float](repeating: 0.5, count: 24_000))
+        #expect(await eventually { pipeline.segments.last?.speakerClusterID != nil })
+        let before = pipeline.stats.audioSecondsReceived
+        audio.push(quiet + [Float](repeating: -0.5, count: 24_000))
+        audio.push(quiet + [Float](repeating: -0.5, count: 24_000))
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= before + 3.1 })
+        try? await Task.sleep(for: .milliseconds(300))
+        phone.emit(TranscriptToken(utteranceID: line, text: "good morning how are fine thanks", isFinal: true, timestamp: 2_001))
+        #expect(await eventually { pipeline.segments.last?.isCommitted == true && pipeline.segments.count >= 3 })
+        #expect(pipeline.segments.map(\.text) == ["good morning", "how are", "fine thanks"])
     }
 
     @Test("more than eight half lines inside the replayed audio are all replaced")

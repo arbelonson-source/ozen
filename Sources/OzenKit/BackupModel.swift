@@ -39,6 +39,43 @@ public enum BackupModel {
         }
     }
 
+    public static func shouldOfferAfterPairing(status: BackupModelStatus) -> Bool {
+        switch status {
+        case .missing, .failed: return true
+        default: return false
+        }
+    }
+
+    public static func variantToOffer(wanted: String, language: UILanguage, memoryBytes: Int64?) -> WhisperModelOption? {
+        if let option = WhisperModelCatalog.option(for: wanted), DeviceModelAdvisor.fitsMemory(option, memoryBytes: memoryBytes) {
+            return option
+        }
+        let fallback = FileModelChoice.toDownload(for: language, on: nil, memoryBytes: memoryBytes)
+        return DeviceModelAdvisor.fitsMemory(fallback, memoryBytes: memoryBytes) ? fallback : nil
+    }
+
+    public static func selectionForBackup(selected: String, language: UILanguage, memoryBytes: Int64?) -> String? {
+        variantToOffer(wanted: selected, language: language, memoryBytes: memoryBytes)?.variant
+    }
+
+    public static func shouldOfferAfterPairing(
+        status: BackupModelStatus,
+        wantedVariant: String,
+        language: UILanguage,
+        memoryBytes: Int64?
+    ) -> Bool {
+        guard variantToOffer(wanted: wantedVariant, language: language, memoryBytes: memoryBytes) != nil else { return false }
+        return shouldOfferAfterPairing(status: status)
+    }
+
+    public static func sizeToOffer(status: BackupModelStatus, modelMegabytes: Int) -> Int? {
+        switch status {
+        case .missing(let megabytes): return megabytes
+        case .failed: return modelMegabytes
+        default: return nil
+        }
+    }
+
     /// `overCellular`: the person asked for this one download over cellular
     /// data, past a wait for Wi-Fi, without allowing every model download
     /// there.

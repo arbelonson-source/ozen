@@ -20,6 +20,7 @@ private actor ScriptedSocket: HomeServerSocket {
     private var pingWaiters: [CheckedContinuation<Void, Error>] = []
     private var queue: [String] = []
     private var waiters: [CheckedContinuation<String, Error>] = []
+    private var changeWaiters: [(id: UUID, check: @Sendable (isolated ScriptedSocket) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(helloReply: String?, afterEnd: [String] = []) {
         self.helloReply = helloReply
@@ -30,8 +31,44 @@ private actor ScriptedSocket: HomeServerSocket {
         if waiters.isEmpty { queue.append(frame) } else { waiters.removeFirst().resume(returning: frame) }
     }
 
+    func until(_ check: @escaping @Sendable (isolated ScriptedSocket) -> Bool) async {
+        let ends: @Sendable (isolated ScriptedSocket) -> Bool = { check($0) || $0.isClosed }
+        if ends(self) { return }
+        let id = UUID()
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(60))
+            self.giveUpWaiting(id)
+        }
+        defer { watchdog.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { changeWaiters.append((id, ends, continuation)) }
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id) }
+        }
+    }
+
+    private func giveUpWaiting(_ id: UUID) {
+        guard changeWaiters.contains(where: { $0.id == id }) else { return }
+        Issue.record("the scripted socket never reached the state the test waits for")
+        stopWaiting(id)
+    }
+
+    private func stopWaiting(_ id: UUID) {
+        guard let index = changeWaiters.firstIndex(where: { $0.id == id }) else { return }
+        changeWaiters.remove(at: index).continuation.resume()
+    }
+
+    private func changed() {
+        let due = changeWaiters.filter { $0.check(self) }
+        changeWaiters.removeAll { $0.check(self) }
+        due.forEach { $0.continuation.resume() }
+    }
+
     func drop() {
         isClosed = true
+        defer { changed() }
         let pending = waiters
         waiters = []
         pending.forEach { $0.resume(throwing: Closed()) }
@@ -66,6 +103,7 @@ private actor ScriptedSocket: HomeServerSocket {
             }
         }
         sentTexts.append(text)
+        defer { changed() }
         if text.contains(#""type":"hello""#), let helloReply { deliver(helloReply) }
         if text.contains(#""type":"report""#), let reportReply { deliver(reportReply) }
         if text == HomeServer.end {
@@ -77,6 +115,7 @@ private actor ScriptedSocket: HomeServerSocket {
     func send(data: Data) async throws {
         if isClosed { throw Closed() }
         sentBytes += data.count
+        changed()
     }
 
     func receive() async throws -> String {
@@ -182,7 +221,7 @@ struct HomeServerEngineTests {
         let launcher = try String(contentsOf: root.appendingPathComponent("server").appendingPathComponent(HomeServer.setupFileName), encoding: .utf8)
         #expect(HomeServer.setupDownload.lastPathComponent == HomeServer.setupFileName)
         #expect(HomeServer.setupDownload.absoluteString == "https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd")
-        #expect(release.contains("cp server/\(HomeServer.setupFileName) ."))
+        #expect(release.contains("bash scripts/stamp-home-setup.sh server/\(HomeServer.setupFileName) \"$TAG\" ozen-home-server.zip \(HomeServer.setupFileName)"))
         #expect(release.contains("gh release create \"$TAG\" Ozen.ipa ozen-home-server.zip \(HomeServer.setupFileName)"))
         #expect(release.contains("zip -q ../ozen-home-server.zip") && release.contains("setup-windows.ps1"))
         #expect(launcher.contains("/releases/latest/download/ozen-home-server.zip"))
@@ -672,7 +711,7 @@ struct HomeServerEngineTests {
         #expect([UInt8](HomeServer.pcm16([-2])) == [0x01, 0x80])
     }
 
-    @Test("a server that stays connected but never answers speech is given up on, so the phone's own model can take over; silence alone never is")
+    @Test("a server that stays connected but never answers speech is given up on, so the phone's own model can take over; silence alone never is", .timeLimit(.minutes(1)))
     func stuckServerIsDropped() async throws {
         func run(_ chunk: [Float], replyEvery: Int?, socket: ScriptedSocket = ScriptedSocket(helloReply: ready), reply: @escaping (Int) -> String = { text($0, "", final: true) }) async throws -> Error? {
             let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
@@ -683,11 +722,7 @@ struct HomeServerEngineTests {
             for index in 0..<40 {
                 feed.yield(chunk)
                 if let every = replyEvery, index % every == 0 {
-                    var waited = 0
-                    while await socket.sentBytes < (10 + index + 1) * 3200, waited < 500 {
-                        try await Task.sleep(for: .milliseconds(2))
-                        waited += 1
-                    }
+                    await socket.until { $0.sentBytes >= (10 + index + 1) * 3200 }
                     await socket.deliver(reply(index))
                 }
             }
@@ -733,11 +768,7 @@ struct HomeServerEngineTests {
                 }
             }
             feed.yield([Float](repeating: 0.0005, count: 1600))
-            var waited = 0
-            while await socket.sentBytes == 0, waited < 500 {
-                try? await Task.sleep(for: .milliseconds(10))
-                waited += 1
-            }
+            await socket.until { $0.sentBytes > 0 }
             await socket.deliver(#"{"type":"error","code":"\#(code)","detail":""}"#)
             await socket.drop()
             let why = await reading.value as? EngineUnavailability
@@ -796,18 +827,14 @@ struct HomeServerEngineTests {
         #expect(!hello.contains("beam"))
     }
 
-    @Test("a name added while captions stream reaches the server at once, as a vocabulary frame")
+    @Test("a name added while captions stream reaches the server at once, as a vocabulary frame", .timeLimit(.minutes(1)))
     func vocabularyMidStream() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let server = engine(socket)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = server.stream(languageCode: "he", audio: audio)
         feed.yield([0.1])
-        var waited = 0
-        while await socket.sentBytes == 0, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.sentBytes > 0 }
         await server.setVocabulary(["Ruti"])
         #expect(await socket.sentTexts.last == HomeServer.vocabularyUpdate(["Ruti"]))
         #expect(HomeServer.vocabularyUpdate(["Ruti"]) == #"{"terms":["Ruti"],"type":"vocabulary"}"#)
@@ -822,20 +849,12 @@ struct HomeServerEngineTests {
         await server.setVocabulary(["Avi"])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = server.stream(languageCode: "he", audio: audio)
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         #expect(await socket.sentTexts.first?.contains("Avi") == true)
         await server.setVocabulary(["Avi", "Ruti"])
         await socket.deliver(ready)
         feed.yield([0.1])
-        waited = 0
-        while await !socket.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])), waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])) }
         #expect(await socket.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])))
         feed.finish()
         for try await _ in tokens {}
@@ -887,17 +906,13 @@ struct HomeServerEngineTests {
         #expect(await engine(ScriptedSocket(helloReply: ready), address: "http://x").checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
     }
 
-    @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly")
+    @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly", .timeLimit(.minutes(1)))
     func streams() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(1, "", final: true)])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
 
         await socket.deliver(text(0, "shalom", final: false))
         let live = try #require(try await iterator.next())
@@ -928,11 +943,7 @@ struct HomeServerEngineTests {
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         // Past 200 finished lines the oldest are forgotten, to keep the
         // memory small; the latest hundred are still recognized.
         for number in 0...200 {
@@ -997,18 +1008,14 @@ struct HomeServerEngineTests {
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0, avgLogprob: 0, compressionRatio: 1)])
     }
 
-    @Test("the server's text gets the phone's own checks: the names list read back, a TV sign-off and a thanks the model barely heard are dropped, real words stay")
+    @Test("the server's text gets the phone's own checks: the names list read back, a TV sign-off and a thanks the model barely heard are dropped, real words stay", .timeLimit(.minutes(1)))
     func serverTextIsFiltered() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let server = engine(socket)
         await server.setVocabulary(["רותי", "אבי", "דני"])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         var iterator = server.stream(languageCode: "he", audio: audio).makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "רותי, אבי, דני.", final: true))
         await socket.deliver(text(1, "תודה שצפיתם", final: true))
         await socket.deliver(#"{"type":"text","utterance":2,"text":"תודה","final":true,"segments":[{"text":"תודה","no_speech":0.5,"logprob":-0.95,"compression":1.0}]}"#)
@@ -1023,7 +1030,7 @@ struct HomeServerEngineTests {
         #expect(try await iterator.next() == nil)
     }
 
-    @Test("stopping captions mid-sentence closes the connection, even though the server never hangs up")
+    @Test("stopping captions mid-sentence closes the connection, even though the server never hangs up", .timeLimit(.minutes(1)))
     func stoppingCloses() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
@@ -1032,17 +1039,9 @@ struct HomeServerEngineTests {
             for try await _ in tokens {}
         }
         feed.yield([0.1])
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         listening.cancel()
-        waited = 0
-        while await !socket.isClosed, waited < 200 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.isClosed }
         #expect(await socket.isClosed)
         feed.finish()
     }
@@ -1061,17 +1060,13 @@ struct HomeServerEngineTests {
         feed.finish()
     }
 
-    @Test("a line the connection cut before its final ends with the cut mark; a finished line is left alone")
+    @Test("a line the connection cut before its final ends with the cut mark; a finished line is left alone", .timeLimit(.minutes(1)))
     func droppedLineMarked() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "shalom savta", final: true))
         _ = try #require(try await iterator.next())
         await socket.deliver(text(1, "tavi li et ha", final: false))
@@ -1090,17 +1085,13 @@ struct HomeServerEngineTests {
         feed.finish()
     }
 
-    @Test("after the end, a line whose final never came ends with the cut mark")
+    @Test("after the end, a line whose final never came ends with the cut mark", .timeLimit(.minutes(1)))
     func lineWithoutFinalAfterEndMarked() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "ma nishma", final: false))
         let live = try #require(try await iterator.next())
         feed.finish()

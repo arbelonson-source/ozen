@@ -449,6 +449,7 @@ private fun CaptionLineWords(
     actions: List<CustomAccessibilityAction>,
     speaker: String?,
 ) {
+    val languageCode = LocalSpokenLanguage.current
     Row(modifier = Modifier.fillMaxWidth()) {
         if (line.starred) StarMark(display.fontSize, starColour(look.isLight))
         if (line.important) BellMark(display.fontSize, look.text)
@@ -461,7 +462,7 @@ private fun CaptionLineWords(
                 doubtfulWords = doubtful,
                 linkingPhoneNumbers = line.phones.isNotEmpty(),
                 decimalComma = LocalDecimalComma.current,
-                languageCode = LocalSpokenLanguage.current,
+                languageCode = languageCode,
             ),
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
             color = colour,
@@ -479,7 +480,7 @@ private fun CaptionLineWords(
                 // beside the words are heard here, not each on its own.
                 .semantics {
                     val label = CaptionLineSpeech.label(line.spoken, speaker, line.starred, display.markUncertainLines && line.unsure)
-                    if (label != line.text) contentDescription = label
+                    CaptionSpeechText.speak(this, label, line.spoken, languageCode, line.text, describe = label != line.text)
                     CaptionLineSpeech.state(line.important, spoken)?.let { stateDescription = it }
                     customActions = actions
                 },

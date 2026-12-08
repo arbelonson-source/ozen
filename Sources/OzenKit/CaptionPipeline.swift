@@ -24,6 +24,11 @@ public final class CaptionPipeline {
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(from: oldValue)
+            if phase.isListening {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = nil
+            }
             reviewRouting()
             guard oldValue.preparationProgress == nil || phase.preparationProgress == nil else { return }
             onPhaseChange?(phase)
@@ -242,7 +247,7 @@ public final class CaptionPipeline {
     private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
-    static let replayMaxSeconds = 20.0
+    nonisolated static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
     static let replayWordsGraceSeconds = 8.0
@@ -349,6 +354,7 @@ public final class CaptionPipeline {
     private let engineFactory: @MainActor (AppSettings) -> any TranscriptionEngine
     /// The engine of the current run, so vocabulary edits reach it live.
     private var currentEngine: (any TranscriptionEngine)?
+    private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
@@ -357,6 +363,8 @@ public final class CaptionPipeline {
     private let keywordReader = KeywordAlertReader()
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private let now: @Sendable () -> TimeInterval
+    private let returnClock: @Sendable () -> TimeInterval
+    private let buzzClock: @Sendable () -> TimeInterval
     private var clusterer: EmbeddingClusterer
     private var stabilizer: CaptionStabilizer
     private var engineCache: [String: any TranscriptionEngine] = [:]
@@ -427,6 +435,32 @@ public final class CaptionPipeline {
     private var utteranceEmbeddings: [UUID: [Float]] = [:]
     private var utteranceEmbeddingOrder: [UUID] = []
     private static let utteranceEmbeddingLimit = 64
+    /// What the voice analysis has heard over each line being written, to
+    /// tell a second person starting inside it (`hear`).
+    private struct LineVoice {
+        var windows: [Int: Int] = [:]
+        var speaker: Int?
+        var boundaryWords = 0
+        var boundaryText: [String] = []
+        var suspectPrefix: [String] = []
+        var suspectStart: Int?
+        var suspectCluster: Int?
+        var suspectWindows = 0
+        var confirmed: (cluster: Int, startWords: Int)?
+        var suspectEmbedding: [Float]?
+        var suspectKnown = false
+        var claimedLate = false
+    }
+    private var lineVoices: [UUID: LineVoice] = [:]
+    /// Where the rest of a line goes once a second speaker split it: every
+    /// later update the engine sends for `engineID` carries the whole
+    /// sentence, so the words already said (`spoken`) are cut off and the
+    /// remainder goes to the line `target`.
+    private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
+    private var splitRouteOwner: [UUID: UUID] = [:]
+    private var splitSuccessors: [UUID: UUID] = [:]
+    /// Windows in a row of another known voice before a line is split.
+    static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
     private var chunksArrived: Int { chunksArrivedCounter.value }
@@ -506,6 +540,8 @@ public final class CaptionPipeline {
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
     private var networkRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
+    @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
     /// The run whose microphone opened before its model finished loading
     /// (a takeover), so a microphone the phone gives up on meanwhile ends
@@ -535,8 +571,12 @@ public final class CaptionPipeline {
         audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
         network: (any NetworkMonitoring)? = nil,
         availableStorageBytes: (@Sendable () -> Int64?)? = nil,
-        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
+        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        buzzClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.returnClock = returnClock
+        self.buzzClock = buzzClock
         self.recovery = recovery
         self.audioWatchdog = audioWatchdog
         self.audio = audio
@@ -813,6 +853,7 @@ public final class CaptionPipeline {
         guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
         currentEngine = engine
+        currentEngineKey = engineCacheKey(settings)
 
         phase = .startingAudio
         let fan: AudioFanOut
@@ -988,19 +1029,33 @@ public final class CaptionPipeline {
     /// instead would lose the conversation already on screen. Only while
     /// captions are running does it stay, and while `pausedForSpeech`: the
     /// phone saying a reply holds them for a phrase, and loading the model
-    /// again then would miss the first words of the answer.
+    /// again then would miss the first words of the answer. Running, any
+    /// other engine kept beside the one in use (a second loaded model, say
+    /// the phone's while the cloud captions) goes without a pause in the
+    /// captions (`MemoryRelief`).
     public func handleMemoryWarning(footprintBytes: Int64? = nil, pausedForSpeech: Bool = false) {
         logEvent(.memoryWarning(footprintMegabytes: footprintBytes.map { Int($0 / StorageSpaceGate.bytesPerMegabyte) }))
+        let stopped: Bool
         switch phase {
         case .idle:
-            engineCache.removeAll()
+            stopped = true
         case .paused where !pausedForSpeech:
-            engineCache.removeAll()
+            stopped = true
         case .failed where scheduledRetry == nil:
-            engineCache.removeAll()
+            stopped = true
         default:
-            break
+            stopped = false
         }
+        var inUse: Set<String> = []
+        if !stopped {
+            guard phase == .listening || phase == .paused, !isPreparingEngine else { return }
+            guard let key = currentEngineKey ?? activeSettings.map({ engineCacheKey($0) }) else { return }
+            inUse.insert(key)
+            if waitingModelTask != nil || waitingModelReady, let covered = coveredSettings { inUse.insert(engineCacheKey(covered)) }
+        }
+        let relief = MemoryRelief.plan(cachedEngines: Array(engineCache.keys), inUse: inUse, captionsRunning: !stopped)
+        relief.enginesToDrop.forEach { engineCache[$0] = nil }
+        if let note = relief.journalNote { logEvent(.note(note)) }
     }
 
     /// `releasingAudio` is for a pause the person asked for: nothing listens
@@ -1279,6 +1334,26 @@ public final class CaptionPipeline {
         return min(alert.bannerSeconds, max(0, alert.bannerSeconds - (now() - raised)))
     }
 
+    /// Whether an alert of this importance may buzz now: nothing is
+    /// buzzing, or it is more important than the pattern playing, which it
+    /// then replaces. Same rule as Android's `AlertBuzzGuard`, timed on the
+    /// uptime clock so a wall clock set back cannot let a lower alert in.
+    public func mayBuzz(_ importance: SoundEvent.Importance) -> Bool {
+        buzzGuard.mayBuzz(importance, at: buzzClock())
+    }
+
+    private var buzzGuard = AlertBuzzGuard()
+
+    /// The one gate every phone vibration passes: true when the pattern
+    /// may play (and is then recorded as the running one), false when a
+    /// pattern of the same or a higher rank is still playing. The caller
+    /// plays the haptic only on true.
+    public func startBuzz(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) -> Bool {
+        guard mayBuzz(importance) else { return false }
+        ignoreSounds(whileVibrating: vibration, importance: importance)
+        return true
+    }
+
     /// A pattern of the phone's own is still playing (without the tail
     /// the classifier may still report it for).
     public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
@@ -1290,8 +1365,9 @@ public final class CaptionPipeline {
     /// vibration raises an alert of its own, which vibrates again. Only
     /// `SoundEventCatalog.vibrationLookalikes` are ignored; a siren, a smoke
     /// alarm or the doorbell in the same moment still comes through.
-    public func ignoreSounds(whileVibrating vibration: AlertVibration) {
+    public func ignoreSounds(whileVibrating vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         let start = now()
+        buzzGuard.started(importance, vibration: vibration, at: buzzClock())
         if (buzzingFrom..<buzzingUntil).contains(start) {
             buzzingUntil = max(buzzingUntil, start + vibration.totalSeconds)
         } else {
@@ -1983,6 +2059,7 @@ public final class CaptionPipeline {
         utteranceEmbeddings = [:]
         utteranceEmbeddingOrder = []
         correctedUtterances = []
+        lineVoices = [:]
     }
 
     #if DEBUG
@@ -2163,9 +2240,14 @@ public final class CaptionPipeline {
     /// is lined up with `cleared` word by word instead, and the cut goes
     /// where they match best, as long as no more than a third of the
     /// cleared words differ. Rewritten further than that, the line comes
-    /// back whole: a repeat is better than a loss. Also returns how many of
+    /// back whole: a repeat is better than a loss. With `dropsUnmatched`
+    /// (the rest of a line split between two speakers, whose first words are
+    /// already on the first person's line) a rewrite drops as many words
+    /// from the start as were said instead, so nothing shows twice. The cut
+    /// may move up to two words either way where the words line up better
+    /// (an old word the engine dropped). Also returns how many of
     /// the cleared words `text` accounted for.
-    private static func words(of text: String, after cleared: [String]) -> (rest: String?, clearedWordsUsed: Int) {
+    private static func words(of text: String, after cleared: [String], dropsUnmatched: Bool = false) -> (rest: String?, clearedWordsUsed: Int) {
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return (nil, 0) }
         let comparable = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
@@ -2194,7 +2276,38 @@ public final class CaptionPipeline {
         for clearedWords in 0...cleared.count {
             consider(clearedWords: clearedWords, cut: comparable.count)
         }
-        guard let best else { return (words.joined(separator: " "), cleared.count) }
+        guard let best else {
+            if dropsUnmatched {
+                let spokenJoined = cleared.joined().lowercased()
+                var joined = ""
+                for (index, word) in comparable.enumerated() {
+                    joined += word.lowercased()
+                    if joined == spokenJoined {
+                        return (index + 1 < words.count ? words[(index + 1)...].joined(separator: " ") : nil, cleared.count)
+                    }
+                    if joined.count > spokenJoined.count { break }
+                }
+                let upper = min(comparable.count, cleared.count + 2)
+                let lower = min(max(0, cleared.count - 2), upper)
+                var cut = min(cleared.count, upper)
+                var cost = edits[cleared.count][cut]
+                for candidate in lower...upper {
+                    let candidateCost = edits[cleared.count][candidate]
+                    let leavesWords = candidate < comparable.count
+                    let cutLeavesWords = cut < comparable.count
+                    let better = candidateCost < cost
+                        || (candidateCost == cost && leavesWords && !cutLeavesWords)
+                        || (candidateCost == cost && leavesWords == cutLeavesWords
+                            && abs(candidate - cleared.count) < abs(cut - cleared.count))
+                    if better {
+                        cost = candidateCost
+                        cut = candidate
+                    }
+                }
+                return (cut < words.count ? words[cut...].joined(separator: " ") : nil, cleared.count)
+            }
+            return (words.joined(separator: " "), cleared.count)
+        }
         guard best.cut < words.count else { return (nil, best.clearedWords) }
         return (words[best.cut...].joined(separator: " "), best.clearedWords)
     }
@@ -2225,6 +2338,37 @@ public final class CaptionPipeline {
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
+        var incoming = incoming
+        if incoming.isFinal {
+            let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
+            if lineVoices[line]?.confirmed != nil {
+                handle(token: TranscriptToken(
+                    utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
+                    speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                    startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                    voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+                ))
+            }
+            splitOnEndOfLine(engineID: incoming.utteranceID)
+        }
+        if let route = splitRoutes[incoming.utteranceID] {
+            if incoming.isFinal {
+                splitRoutes[incoming.utteranceID] = nil
+                splitRouteOwner[route.target] = nil
+            }
+            guard let rest = Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
+                if incoming.isFinal { commitWithoutNewWords(route.target) }
+                return
+            }
+            incoming = TranscriptToken(
+                utteranceID: route.target, text: rest, isFinal: incoming.isFinal, timestamp: incoming.timestamp,
+                speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+            )
+            cleaned = rest
+            incomingText[route.target] = incoming.isFinal ? nil : rest
+        }
         // A sentence cleared from the screen mid-way keeps arriving with all
         // of its words so far. Dropping it whole lost everything said after
         // the tap, on screen and in History; only the words that are the
@@ -2303,12 +2447,20 @@ public final class CaptionPipeline {
         upsert(segment, isNew: previously == nil)
         stats.hasOpenLine = stabilizer.hasOpenLine
         if stats.hasOpenLine { staleCommitNap?.cancel() }
-        scanForKeywords(in: withHandFixes(segment))
+        if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
+        if let successor = splitSuccessors[token.utteranceID], let kept = stabilizer.segment(id: token.utteranceID),
+           kept.isCommitted, let rest = stabilizer.segment(id: successor) {
+            scanForKeywords(in: withHandFixes(kept))
+            scanForKeywords(in: withHandFixes(rest))
+        } else {
+            scanForKeywords(in: withHandFixes(segment))
+        }
     }
 
     private func consumeEmbeddings(_ audioStream: AsyncStream<[Float]>, run: UUID) async {
         var buffer: [Float] = []
         var speechSamples = 0
+        var silentSamples = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         for await chunk in audioStream {
             guard runID == run else { return }
@@ -2328,11 +2480,23 @@ public final class CaptionPipeline {
                 speechSamples += chunk.count
                 stats.speechChunks += 1
             }
-            guard buffer.count >= windowSamples else { continue }
+            if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
+            let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
+            guard buffer.count >= windowSamples || partialReady else { continue }
             let window = buffer
+            let openLine = stabilizer.segments.last(where: { !$0.isSettled })
+            let wordsBefore = openLine.map { lineVoices[$0.id]?.boundaryWords ?? 0 } ?? 0
+            let prefixBefore = openLine.map { lineVoices[$0.id]?.boundaryText ?? [] } ?? []
+            let wordsNow = openLine.map { Self.wordCount(of: incomingText[$0.id] ?? $0.text) } ?? 0
+            if let openLine {
+                if lineVoices.count > 64 { lineVoices = lineVoices.filter { $0.key == openLine.id } }
+                lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
+                lineVoices[openLine.id]?.boundaryText = Self.comparableWords(incomingText[openLine.id] ?? openLine.text)
+            }
             let speechFraction = Double(speechSamples) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
             speechSamples = 0
+            silentSamples = 0
             guard speechFraction >= Self.minimumSpeechFractionForEmbedding else { continue }
 
             // A few hundred spectrum frames per window: real work, done off
@@ -2344,7 +2508,7 @@ public final class CaptionPipeline {
             // the first embedding loads the model and can take many seconds,
             // and asking afterwards gave the voice to whichever line had
             // started meanwhile, leaving the speaker's own line unnamed.
-            let heardDuring = stabilizer.segments.last(where: { !$0.isCommitted })?.id
+            let heardDuring = openLine?.id
             // With no line open, the newest line that exists now: lines after
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
@@ -2355,9 +2519,9 @@ public final class CaptionPipeline {
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
-            let clusterCountBefore = clusterer.clusters.count
             let clusterID = clusterer.assign(embedding: embedding)
-            if clusterer.clusters.count > clusterCountBefore {
+            let opened = clusterer.lastWindowOpened
+            if opened {
                 stats.speakerClustersOpened += 1
             }
             speakerClusters = clusterer.clusters
@@ -2371,16 +2535,231 @@ public final class CaptionPipeline {
                 // claimed is that line's speaker, not the next one's;
                 // passing it on named a short reply by someone else after
                 // the person asking.
-                if let opened = lineOpenedAfter(lastBefore) {
-                    give(embedding, clusterID: clusterID, toLine: opened.id)
+                if let openedLine = lineOpenedAfter(lastBefore) {
+                    hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
+                         line: openedLine.id, wordsBefore: 0, prefixBefore: [])
+                    lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
                 }
                 continue
             }
-            give(embedding, clusterID: clusterID, toLine: currentUtteranceID)
+            if splitSuccessors[currentUtteranceID] != nil { continue }
+            hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
+                 line: currentUtteranceID, wordsBefore: wordsBefore, prefixBefore: prefixBefore)
         }
+    }
+
+    private func retryConfirmedSplit(line: UUID) {
+        guard var voice = lineVoices[line], let confirmed = voice.confirmed, let embedding = voice.suspectEmbedding,
+              !correctedUtterances.contains(line) else { return }
+        _ = trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice)
+    }
+
+    /// The engine is ending the line: one window of another voice already
+    /// known, that no window of the first person has answered since, is a
+    /// short reply, too short for two windows. Splits on it now, before the
+    /// final reaches the line. A voice never heard before still needs two.
+    private func splitOnEndOfLine(engineID: UUID) {
+        let line = splitRoutes[engineID]?.target ?? engineID
+        if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
+           !correctedUtterances.contains(line) {
+            retryConfirmedSplit(line: line)
+            if lineVoices[line] != nil, let top = voice.windows.max(by: { $0.value < $1.value }),
+               top.key != voice.speaker, top.value > voice.windows[voice.speaker ?? -1, default: 0] {
+                lineVoices[line]?.speaker = top.key
+                give(embedding, clusterID: top.key, toLine: line)
+            }
+            return
+        }
+        guard var voice = lineVoices[line], let speaker = voice.speaker, let start = voice.suspectStart,
+              let embedding = voice.suspectEmbedding, !correctedUtterances.contains(line), voice.suspectKnown,
+              let cluster = voice.suspectCluster, cluster != speaker, start > 0 else { return }
+        _ = trySplit(line: line, at: start, toCluster: cluster, embedding: embedding, voice: &voice)
+    }
+
+    private static let partialWindowSpeechSamples = Int(0.4 * sampleRate)
+    private static let partialWindowSilenceSamples = Int(0.3 * sampleRate)
+
+    private static func wordCount(of text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    /// One window's voice over the line being written. A line's speaker is
+    /// the voice heard over most of it, not the last one: a window of
+    /// another voice only changes it once that voice has been heard for
+    /// longer. When another voice is heard in
+    /// `windowsToConfirmSpeakerChange` windows in a row (or the voice
+    /// analysis opens a new speaker for it, which already took two windows),
+    /// a second person began talking inside the line: the words said before
+    /// that voice's first window stay with the first person, and the rest
+    /// goes to a new line for the second (`splitLine`).
+    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
+        var voice = lineVoices[line] ?? LineVoice()
+        if voice.claimedLate, !doubtful {
+            voice.claimedLate = false
+            if let heard = voice.speaker, heard != c, !correctedUtterances.contains(line) {
+                var fresh = LineVoice()
+                fresh.speaker = c
+                fresh.windows = [c: 1]
+                fresh.boundaryWords = voice.boundaryWords
+                fresh.boundaryText = voice.boundaryText
+                voice = fresh
+                lineVoices[line] = voice
+                give(embedding, clusterID: c, toLine: line)
+                return
+            }
+        }
+        voice.windows[c, default: 0] += 1
+        if correctedUtterances.contains(line) {
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        guard let speaker = voice.speaker, speaker != c else {
+            if doubtful {
+                if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
+                if voice.confirmed == nil {
+                    voice.suspectCluster = nil
+                    voice.suspectWindows = 0
+                }
+            } else {
+                voice.suspectStart = nil
+                voice.suspectCluster = nil
+                voice.suspectWindows = 0
+                voice.confirmed = nil
+                voice.suspectEmbedding = nil
+            }
+            voice.speaker = voice.speaker ?? c
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        if let confirmed = voice.confirmed, c != confirmed.cluster {
+            lineVoices[line] = voice
+            return
+        }
+        if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
+        if doubtful, voice.confirmed == nil {
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            return
+        }
+        voice.suspectEmbedding = embedding
+        if voice.suspectCluster == c {
+            voice.suspectWindows += 1
+        } else {
+            if voice.suspectCluster != nil, !openedByPair {
+                voice.suspectStart = wordsBefore
+                voice.suspectPrefix = prefixBefore
+            }
+            voice.suspectCluster = c
+            voice.suspectWindows = 1
+            voice.suspectKnown = !opened
+        }
+        if openedByPair || voice.suspectWindows >= Self.windowsToConfirmSpeakerChange {
+            voice.confirmed = (c, voice.suspectStart ?? wordsBefore)
+        }
+        if let confirmed = voice.confirmed,
+           trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice) {
+            return
+        }
+        lineVoices[line] = voice
+        if voice.confirmed == nil, voice.windows[c, default: 0] > voice.windows[speaker, default: 0] {
+            voice.speaker = c
+            lineVoices[line]?.speaker = c
+            give(embedding, clusterID: c, toLine: line)
+        }
+    }
+
+    /// Moves the words from `startWords` on to a new line of voice
+    /// `cluster`. With nothing said before that point the whole line is
+    /// that voice's. False when the line can't be split yet: the engine has
+    /// not written words past `startWords`, the engine is the cloud (which
+    /// finishes a sentence as one line per speaker itself), or the line is
+    /// not the newest.
+    private func trySplit(line: UUID, at startWords: Int, toCluster cluster: Int, embedding: [Float], voice: inout LineVoice) -> Bool {
+        guard activeSettings?.engine != .cloud else { return false }
+        if startWords == 0 {
+            voice.speaker = cluster
+            voice.confirmed = nil
+            voice.suspectStart = nil
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            give(embedding, clusterID: cluster, toLine: line)
+            return true
+        }
+        let engineID = splitRouteOwner[line] ?? line
+        guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
+        let engineText = incomingText[line]
+        let engineWords = (engineText ?? before.text).split(whereSeparator: \.isWhitespace).map(String.init)
+        var cut = startWords
+        if voice.suspectPrefix.count == startWords, startWords > 0 {
+            let rest = Self.words(of: engineWords.joined(separator: " "), after: voice.suspectPrefix, dropsUnmatched: true).rest
+            cut = engineWords.count - (rest.map { Self.wordCount(of: $0) } ?? 0)
+        }
+        guard cut > 0, engineWords.count > cut else { return false }
+        var shownCut = cut
+        if engineText != nil, let fixes = activeSettings?.wordFixes, !fixes.isEmpty {
+            shownCut = Self.wordCount(of: WordFixes.apply(fixes, to: engineWords.prefix(cut).joined(separator: " ")))
+        }
+        guard Self.wordCount(of: before.text) > shownCut else { return false }
+        let newID = UUID()
+        let sent = Self.comparableWords(engineWords.joined(separator: " "))
+        guard let cutLine = stabilizer.split(id: line, afterWords: shownCut, newID: newID) else { return false }
+        var kept = cutLine.kept
+        let rest = cutLine.rest
+        let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
+        if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
+        splitRoutes[engineID] = (newID, spoken)
+        splitRouteOwner[line] = nil
+        splitRouteOwner[newID] = engineID
+        if splitSuccessors.count > 32 { splitSuccessors = [:] }
+        splitSuccessors[line] = newID
+        incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
+        let previously = segments.last { $0.id == line }
+        if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
+        upsert(kept)
+        noteFinished(kept, previously: previously)
+        upsert(rest, isNew: true)
+        stats.hasOpenLine = stabilizer.hasOpenLine
+        moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
+        lineVoices[line] = nil
+        var next = LineVoice()
+        next.windows[cluster] = max(1, voice.suspectWindows)
+        next.speaker = cluster
+        next.boundaryWords = engineWords.count - cut
+        next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
+        lineVoices[newID] = next
+        give(embedding, clusterID: cluster, toLine: newID)
+        return true
+    }
+
+    private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {
+        if keywordReader.matches(in: kept.text, with: keywordMatcher).isEmpty {
+            keywordHitSegmentIDs.remove(line)
+        }
+        let matches = keywordReader.matches(inLiveText: rest.text, with: keywordMatcher)
+        guard !matches.isEmpty else { return }
+        keywordHitSegmentIDs.insert(newID)
+        var alreadyAlerted: [KeywordMatch] = []
+        keywordHits = keywordHits.map { hit in
+            guard hit.segmentID == line, hit.match.wordIndex >= cut else { return hit }
+            var moved = hit.match
+            moved.wordIndex -= cut
+            alreadyAlerted.append(moved)
+            return KeywordHit(id: hit.id, segmentID: newID, match: moved, timestamp: hit.timestamp)
+        }
+        keywordDeduplicator.newMatches(utteranceID: newID, matches: alreadyAlerted)
     }
 
     /// The earliest line after `lastBefore` with no speaker yet. Looks from
@@ -2530,6 +2909,7 @@ public final class CaptionPipeline {
             downloadSecondsRemaining = nil
             return
         }
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction: fraction, at: time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
@@ -3346,13 +3726,42 @@ public final class CaptionPipeline {
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
         case .noInternet, .homeServerUnreachable:
-            returned = !(previous?.isConnected ?? false) && conditions.isConnected
+            returned = conditions.isConnected
         default:
             returned = false
         }
         guard returned else { return }
+        if isDownloadWait(kind), !networkReturnReset.allows(at: returnClock()) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
+    }
+
+    private func isDownloadWait(_ kind: EngineUnavailability.Kind) -> Bool {
+        kind == .waitingForWiFi || kind == .modelDownloadFailed
+    }
+
+    private func deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        deferredNetworkReturn = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let left = networkReturnReset.waitLeft(at: returnClock())
+                if left <= 0 { break }
+                try? await Task.sleep(for: .seconds(left))
+            }
+            guard !Task.isCancelled, let self else { return }
+            deferredNetworkReturn = nil
+            guard networkRetryTask == nil, !systemInterrupted,
+                  let kind = phase.failure?.engineUnavailability?.kind, isDownloadWait(kind),
+                  let network = lastNetwork,
+                  ModelDownloadGate.canRetryDownload(on: network, allowCellular: allowsCellularDownload),
+                  networkReturnReset.allows(at: returnClock())
+            else { return }
+            recovery.reset()
+            startNetworkRetry()
+        }
     }
 
     private var allowsCellularDownload: Bool {
@@ -3827,7 +4236,11 @@ public final class CaptionPipeline {
         runID = UUID()
         stats.soundDetectionRunning = false
         currentEngine = nil
+        currentEngineKey = nil
         recentSpeechCluster = nil
+        splitRoutes = [:]
+        splitSuccessors = [:]
+        splitRouteOwner = [:]
         streamTask?.cancel()
         streamTask = nil
         replayTask?.cancel()

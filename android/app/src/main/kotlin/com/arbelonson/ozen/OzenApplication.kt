@@ -38,10 +38,11 @@ class OzenApplication : Application() {
         super.onTrimMemory(level)
         if (!MemoryPressure.isWarning(level) || !session.isInitialized()) return
         val outOfSight = MemoryPressure.outOfSight(level)
+        val severity = MemoryPressure.severity(level)
         val main = Handler(mainLooper)
         Thread({
             val footprint = Debug.getPss() * 1_024
-            main.post { captions.memoryShort(footprintBytes = footprint, outOfSight = outOfSight) }
+            main.post { captions.memoryShort(footprintBytes = footprint, outOfSight = outOfSight, severity = severity) }
         }, "ozen-memory-reading").start()
     }
 }

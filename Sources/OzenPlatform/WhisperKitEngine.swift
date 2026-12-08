@@ -33,21 +33,28 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private var pipe: WhisperKit?
     /// Where the loaded model runs, and what decides it.
     ///
-    /// From iOS 27 an app in the background may use the Neural Engine only
-    /// with the `com.apple.developer.background-tasks.continued-processing.inference`
-    /// entitlement (iOS 27 release notes, Core AI, 179282606); Apple's
-    /// workaround in the beta notes was to keep models on the CPU. Ozen
-    /// doesn't take the entitlement: it is for paid developer accounts, and
-    /// people re-sign the published IPA with free Apple IDs, which can't
-    /// sign it. The GPU is no way out either: a background app gets it only
-    /// in a continued-processing task, with an entitlement of its own.
+    /// The iOS 27 release notes (Core AI, issues 174796039 and 179282606)
+    /// say the system now restricts background access to the Neural Engine,
+    /// like it does the GPU, and that it requires the
+    /// `com.apple.developer.background-tasks.continued-processing.inference`
+    /// entitlement. They do not say what a background Core ML load or pass
+    /// without it does (an error, a quiet fall back, an ended app), nor
+    /// state a workaround; running on the processor while in the background
+    /// is Ozen's own choice, as the one way sure not to depend on that.
+    /// Ozen doesn't take the entitlement: the app's provisioning profile
+    /// and capabilities would have to change, and people re-sign the
+    /// published IPA with free Apple IDs, which probably can't sign it
+    /// (not confirmed). The GPU is no way out either: a background app
+    /// gets it only in a continued-processing task with an entitlement of
+    /// its own.
     ///
     /// So with the phone locked on iOS 27 the model runs on the processor:
     /// slower, but captions and alert words keep coming. Locking moves it
-    /// at once, as Neural Engine work would fail from then on; coming back
-    /// moves it only after the app has stayed on screen a while
-    /// (`InferencePlacementPlan.foregroundSettleSeconds`), since every move
-    /// loads the model again and a glance at the phone shouldn't cost two.
+    /// before the next pass (`settlePlacement`), as Neural Engine work may
+    /// fail from then on; coming back moves it only after the app has
+    /// stayed on screen a while (`InferencePlacementPlan.foregroundSettleSeconds`),
+    /// since every move loads the model again and a glance at the phone
+    /// shouldn't cost two.
     private var loadedPlacement: InferencePlacement = .neuralEngine
     private var placementPlan = InferencePlacementPlan(osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
     private var placementMoves = 0
@@ -523,6 +530,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
 
             pipe = try await settlePlacement(of: pipe)
+            let passBaseline = max(total, intake.status().count)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -598,16 +606,19 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 window = intake.copySamples(upTo: line.end)
             }
             let end = window.count
-            samplesAtLastPass = total
+            samplesAtLastPass = passBaseline
             let decidedAt = Date().timeIntervalSince1970
 
             // Kitchen clatter and a running tap pass the energy detector
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if !status.finished && intake.hasVoice(upTo: end) == false && lastShownText.isEmpty {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end, countUnscoredSound: status.finished) == false && lastShownText.isEmpty {
                 tally.recordSkippedWithoutVoice()
                 // The half second a skipped pass keeps is only context for the
                 // next one, so it is not reported as decoded.
