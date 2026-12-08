@@ -39,6 +39,10 @@ struct HomeServerBackupRow: View {
                 Label(Self.message(status) ?? "", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.orange))
             }
+            if status != .notNeeded,
+               let languageNote = PhoneModelLanguage.note(for: viewModel.settings.whisperModelVariant, language: viewModel.settings.spokenLanguage) {
+                note(languageNote)
+            }
         }
         .accessibilityIdentifier("homeServerBackupRow")
         .confirmationDialog(tr("להוריד את המודל בחבילת הגלישה?", "Download the model over cellular data?"), isPresented: $confirmingCellular, titleVisibility: .visible) {

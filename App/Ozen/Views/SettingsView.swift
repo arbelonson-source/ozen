@@ -418,9 +418,17 @@ struct SettingsView: View {
         } header: {
             Text("Whisper")
         } footer: {
-            Text(viewModel.settings.spokenLanguage == .hebrew
-                 ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
-                 : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+            VStack(alignment: .leading, spacing: 6) {
+                if PhoneModelLanguage.anyModelWrites(viewModel.settings.spokenLanguage) {
+                    Text(viewModel.settings.spokenLanguage == .hebrew
+                         ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
+                         : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+                }
+                if let note = PhoneModelLanguage.note(for: viewModel.settings.whisperModelVariant, language: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .accessibilityIdentifier("modelLanguageNote")
+                }
+            }
         }
     }
 

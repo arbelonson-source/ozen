@@ -9,7 +9,7 @@ object ModelLoadCrash {
     ): PhoneModel? {
         val lighter = candidates.filter { it.bytes < current.bytes }
         val fitting = lighter.filter { totalMemoryBytes == null || it.comfortableRamBytes <= totalMemoryBytes }
-        return fitting.ifEmpty { lighter }.maxWithOrNull(compareBy<PhoneModel> { it.quality(language) }.thenBy { -it.bytes })
+        return fitting.ifEmpty { lighter }.maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.bytes })
     }
 
     fun marker(file: String) = "loading $file"

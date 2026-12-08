@@ -126,7 +126,7 @@ Still open:
 
 1. Time a real phone, then decide about Small.
 2. Turbo is not fixed: 22.1% against 4.9% plain. Measure the full window for the finished line (`finishedLineFullWindow`) inside the app and find why long lines still fail there.
-3. The app offers the phone models for Amharic, where none of them writes usable text, and offers Base for Hindi, which writes it in the wrong letters.
+3. Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base for Hindi, with a plain note beside them; neither is shown as recommended there, and their accuracy is rated 0. The home computer writes languages other than Hebrew with `large-v3-turbo`, the same weights that failed Amharic here, so the Amharic note does not point to it. No home computer or cloud service was measured on Amharic.
 
 ## Running it
 

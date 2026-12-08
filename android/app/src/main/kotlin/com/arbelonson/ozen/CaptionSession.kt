@@ -2186,7 +2186,7 @@ class CaptionSession(
         val unreachable = (pipeline.phase as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind
         if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
         refreshBackup()
-        return BackupModel.shouldOffer(unreachable, backupState.value)
+        return BackupModel.shouldOffer(unreachable, backupState.value, settings.current.value.spokenLanguage)
     }
 
     override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()

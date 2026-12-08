@@ -51,13 +51,13 @@ object BackupModel {
         else -> status != previous
     }
 
-    fun shouldOffer(unreachable: EngineUnavailability.Kind?, status: BackupModelStatus): Boolean {
-        if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
+    fun shouldOffer(unreachable: EngineUnavailability.Kind?, status: BackupModelStatus, spoken: UILanguage = UILanguage.Hebrew): Boolean {
+        if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable || !PhoneModelLanguage.anyModelWrites(spoken)) return false
         return status is BackupModelStatus.Missing || status == BackupModelStatus.Failed || status == BackupModelStatus.WaitingForWiFi
     }
 
-    fun shouldOfferAfterPairing(status: BackupModelStatus): Boolean =
-        status is BackupModelStatus.Missing || status == BackupModelStatus.Failed
+    fun shouldOfferAfterPairing(status: BackupModelStatus, spoken: UILanguage = UILanguage.Hebrew): Boolean =
+        PhoneModelLanguage.anyModelWrites(spoken) && (status is BackupModelStatus.Missing || status == BackupModelStatus.Failed)
 
     fun sizeToOffer(status: BackupModelStatus, modelMegabytes: Int): Int? = when (status) {
         is BackupModelStatus.Missing -> status.megabytes

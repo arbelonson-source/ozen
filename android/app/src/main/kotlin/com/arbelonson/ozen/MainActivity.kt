@@ -151,6 +151,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingIntent
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SpokenLanguageNote
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
@@ -793,7 +794,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
-            PairingDialogs(app.pairing, app.captions)
+            PairingDialogs(app.pairing, app.captions, current.spokenLanguage)
         }
     }
 }
@@ -890,7 +891,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
+private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -952,7 +953,7 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
         LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
         LaunchedEffect(Unit) {
             backup.refreshBackup()
-            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it) }
+            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken) }
         }
         val offered = offer
         AlertDialog(
