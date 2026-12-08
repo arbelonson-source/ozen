@@ -768,18 +768,39 @@ class CaptionPipeline(
 
     private fun hearAwaitedVoices(token: TranscriptToken) {
         val line = lineSplits[token.utteranceID]?.target ?: token.utteranceID
-        val awaited = awaitedVoices?.takeIf { it.line == line } ?: return
-        var later = awaited.windows
+        if (awaitedVoices?.line != line) return
         val start = token.speechStartSample
         val end = token.speechEndSample
         if (start != null && end != null) {
             val span = AudioSpan(start - replayedSamples, end - replayedSamples)
-            later = awaited.windows.filterNot { span.holds(it.speech) }
-            for (window in awaited.windows) {
-                if (span.holds(window.speech) && line !in splitSuccessors) hearOnOpenLine(window, line)
+            // Read again after each one: a split moves the rest to the new line.
+            while (true) {
+                val awaited = awaitedVoices ?: break
+                val window = awaited.windows.firstOrNull { span.holds(it.speech) } ?: break
+                awaitedVoices = AwaitedVoices(awaited.line, awaited.windows - window)
+                hearOnOpenLine(window, awaited.line)
             }
         }
-        awaitedVoices = if (token.isFinal || later.isEmpty()) null else AwaitedVoices(line, later)
+        if (token.isFinal || awaitedVoices?.windows?.isEmpty() == true) awaitedVoices = null
+    }
+
+    /**
+     * Voices still waiting for a line that was just split were heard after
+     * the voice that split it, so they wait for the new line, their word
+     * positions counted from the cut. One with no words of its own past the
+     * cut counts as heard after the words there now, as a live window would.
+     */
+    private fun moveAwaitedVoices(line: UUID, tailID: UUID, cut: Int, next: LineVoice) {
+        val awaited = awaitedVoices?.takeIf { it.line == line } ?: return
+        val moved = awaited.windows.map {
+            val past = it.wordsBefore - cut
+            VoiceWindow(
+                it.embedding, it.cluster, it.opened, it.openedByPair, it.doubtful, it.speech,
+                if (past > 0) past else next.boundaryWords,
+                if (past > 0) it.prefixBefore.drop(cut) else next.boundaryText,
+            )
+        }
+        awaitedVoices = AwaitedVoices(tailID, moved)
     }
 
     private fun awaitAudio(line: UUID, window: VoiceWindow) {
@@ -3257,6 +3278,7 @@ class CaptionPipeline(
             it.boundaryText = comparableWords(engineWords.drop(cut).joinToString(" "))
         }
         giveVoice(embedding, cluster, tailID)
+        moveAwaitedVoices(line, tailID, cut, voiceFor(tailID))
         statsData.hasOpenLine = stabilizer.hasOpenLine
         return true
     }
