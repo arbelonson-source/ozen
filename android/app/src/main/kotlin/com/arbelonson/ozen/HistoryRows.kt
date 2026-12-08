@@ -24,6 +24,9 @@ import java.time.ZoneOffset
 import java.time.format.FormatStyle
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReferenceArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 data class ConversationRow(
     val id: UUID,
@@ -129,8 +132,8 @@ data class SavedLine(
 
         /**
          * Prepares every line of [lines] not yet asked for, in order, while
-         * [keepGoing] says so: run off the main thread once a conversation is
-         * shown, so scrolling finds its lines ready.
+         * [keepGoing] says so: run off the main thread, so scrolling finds its
+         * lines ready.
          */
         fun prepareAhead(lines: List<SavedLine>, keepGoing: () -> Boolean) {
             for (index in lines.indices) {
@@ -195,6 +198,16 @@ internal class LinesPreparedWhenShown(
         return if (prepared.compareAndSet(index, null, line)) line else prepared.get(index)
     }
 }
+
+/**
+ * Reads a conversation that is already on screen again, off the main thread,
+ * and hands it back only once every one of its [lines] is prepared: swapped
+ * in with none, the lines in view were prepared again on the main thread, and
+ * the one still being captioned is read again every twenty seconds, so on a
+ * slow phone its later lines might never be ready.
+ */
+internal suspend fun <T : Any> readWithLinesPrepared(lines: (T) -> List<SavedLine>, read: () -> T?): T? =
+    withContext(Dispatchers.IO) { read()?.also { SavedLine.prepareAhead(lines(it)) { isActive } } }
 
 /** The zone a conversation's times are read in: the one it happened in, or the phone's when it was saved without one. */
 fun ownZone(utcOffsetSeconds: Int?, phone: ZoneId = ZoneId.systemDefault(), timeZoneId: String? = null): ZoneId =
