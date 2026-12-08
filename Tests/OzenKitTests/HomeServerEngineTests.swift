@@ -1858,11 +1858,13 @@ struct HomeServerCoverTests {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
         let phone = FakeEngine(kind: .whisperKit)
+        let clock = TestClock()
         let captions = CaptionPipeline(
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            now: { clock.now }
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1872,20 +1874,80 @@ struct HomeServerCoverTests {
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         let quiet = [Float](repeating: 0.0002, count: 800)
         let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
-        for _ in 0..<5 {
+        // The pipeline's clock moves only between words that have been
+        // heard, so a stalled machine cannot open a gap that counts as quiet.
+        func talk() async -> Bool {
+            let chunks = captions.stats.audioChunksReceived
+            let speech = captions.stats.speechChunks
             audio.push(quiet)
             audio.push(voice)
-            try await Task.sleep(for: .milliseconds(10))
+            return await eventually { captions.stats.audioChunksReceived >= chunks + 2 && captions.stats.speechChunks > speech }
+        }
+        for _ in 0..<5 {
+            #expect(await talk())
         }
         server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
-        let talkUntil = ContinuousClock.now + .milliseconds(800)
-        while ContinuousClock.now < talkUntil {
+        // Three seconds of talk in all, longer than the quiet asked for.
+        for _ in 0..<5 {
+            clock.advance(0.6)
+            #expect(await talk())
+            // The checks run one after the other: a second one starting
+            // means one was decided after these words were heard.
+            let asked = server.prepareCount
+            #expect(await eventually { server.prepareCount >= asked + 2 || captions.activeEngineKind != .whisperKit })
+            #expect(captions.activeEngineKind == .whisperKit)
+        }
+        clock.advance(2)
+        #expect(await eventually { captions.activeEngineKind == .homeServer })
+    }
+
+    @Test("the switch back waits while a slow voice analysis leaves the talk unheard")
+    func waitsWhileVoiceAnalysisRuns() async throws {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = TestClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            now: { clock.now }
+        )
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 0.05
+        captions.homeServerWaitSeconds = 0.05
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        server.availability = .unavailable(.homeServerUnreachable, "asleep")
+        server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        for _ in 0..<20 {
             audio.push(quiet)
             audio.push(voice)
-            try await Task.sleep(for: .milliseconds(20))
         }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        // The talk goes on, but nothing hears it until the analysis ends.
+        for _ in 0..<5 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        clock.advance(5)
+        server.availability = .available
+        let asked = server.prepareCount
+        #expect(await eventually { server.prepareCount >= asked + 3 || captions.activeEngineKind != .whisperKit })
         #expect(captions.activeEngineKind == .whisperKit)
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
+        clock.advance(2)
         #expect(await eventually { captions.activeEngineKind == .homeServer })
     }
 
