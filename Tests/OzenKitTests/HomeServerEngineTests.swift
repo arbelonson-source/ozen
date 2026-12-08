@@ -228,6 +228,20 @@ private final class SteppedClock: @unchecked Sendable {
     }
 }
 
+private final class ProbingClock: @unchecked Sendable {
+    var time: TimeInterval = 1_000
+    var probe: (@MainActor () -> Void)?
+
+    func read() -> TimeInterval {
+        if let probe {
+            self.probe = nil
+            MainActor.assumeIsolated { probe() }
+            self.probe = probe
+        }
+        return time
+    }
+}
+
 @Suite("Home server")
 struct HomeServerEngineTests {
     @Test("the setup link in the app is a file every release publishes, and that file fetches the server zip the release makes")
@@ -1949,6 +1963,53 @@ struct HomeServerCoverTests {
         #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
         clock.advance(2)
         #expect(await eventually { captions.activeEngineKind == .homeServer })
+    }
+
+    @Test("talk queued behind a voice analysis counts as unheard until it has been read")
+    func queuedTalkIsNotSilence() async {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = ProbingClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            now: { clock.read() }
+        )
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 1000
+        captions.homeServerWaitSeconds = 1000
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        for _ in 0..<20 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        for _ in 0..<5 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        clock.time += 5
+        var allowed: [Bool] = []
+        clock.probe = { allowed.append(captions.canSwitchBack(answeredChecks: 0)) }
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
+        clock.probe = nil
+        #expect(!allowed.isEmpty)
+        #expect(!allowed.contains(true))
+        clock.time += 2
+        #expect(captions.canSwitchBack(answeredChecks: 0))
     }
 
     @Test("a name added while the computer is asked whether it is back goes with the switch back")

@@ -183,6 +183,22 @@ struct SavedConversationLanguageTests {
         }
     }
 
+    @Test("a search result's preview carries the language of the line it shows")
+    func searchPreviewFollowsTheMatchedLine() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let saved = try mixed(["Good morning", "בשעה 10:30"], lineLanguages: ["en", "he"])
+            try store.save(saved)
+            for pass in ["prepared", "rebuilt"] {
+                let found = store.search("1030").first
+                #expect(found?.preview == "בשעה 10:30", "\(pass)")
+                #expect(found?.languageCode == "he", "\(pass)")
+                try FileManager.default.removeItem(at: dir.appendingPathComponent(TranscriptHistoryStore.summariesFolderName))
+            }
+            #expect(store.listSummaries().first?.languageCode == "en")
+        }
+    }
+
     @Test("the export lists numbers said in a line of another language")
     func exportFollowsTheLine() throws {
         let count = TranscriptHistoryStore.numbersBlockMinimumLines

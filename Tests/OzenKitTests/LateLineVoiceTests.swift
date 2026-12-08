@@ -84,6 +84,16 @@ struct LateLineVoiceTests {
         }
 
         @MainActor
+        func say(_ id: UUID, _ text: String, from: Int, to: Int, final: Bool) async {
+            let pipeline = self.pipeline
+            engine.emit(TranscriptToken(
+                utteranceID: id, text: text, isFinal: final, timestamp: clock.time,
+                speechStartSample: from, speechEndSample: to
+            ))
+            #expect(await eventually { pipeline.segments.contains { $0.id == id && $0.text == text && $0.isCommitted == final } })
+        }
+
+        @MainActor
         func close() async {
             for _ in 0..<4 { embedder.release() }
             pipeline.stop()
@@ -146,6 +156,64 @@ struct LateLineVoiceTests {
         await room.finishWindow()
         #expect(room.pipeline.segments.first?.speakerClusterID != nil)
         #expect(room.pipeline.segments.last?.speakerClusterID == nil)
+        await room.close()
+    }
+
+    @Test("a line still open while the next person talks does not take their voice", .timeLimit(.minutes(1)))
+    func openLineNotTheNextSpeaker() async {
+        let room = await Room()
+        let first = UUID()
+        await room.say(first, "see you", from: 0, to: 24_000, final: false)
+        await room.silence()
+        let b = await room.hear(-0.5)
+        await room.say(first, "see you at eight", from: 0, to: 24_000, final: true)
+        await room.line("make it nine", from: 24_000, to: 48_000)
+        #expect(b != nil)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [nil, b])
+        await room.close()
+    }
+
+    @Test("a named line still open while the next person talks keeps its own voice", .timeLimit(.minutes(1)))
+    func namedOpenLineKeepsItsVoice() async {
+        let room = await Room()
+        let first = UUID()
+        let a = await room.hear(0.5)
+        await room.say(first, "see you", from: 0, to: 24_000, final: false)
+        let b = await room.hear(-0.5)
+        let c = await room.hear(-0.5)
+        await room.say(first, "see you at eight", from: 0, to: 24_000, final: true)
+        await room.line("make it nine", from: 24_000, to: 72_000)
+        #expect(a != b)
+        #expect(b == c)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("a voice heard past an open line counts once the line's audio reaches it", .timeLimit(.minutes(1)))
+    func openLineTakesItsVoiceWhenItsAudioGetsThere() async {
+        let room = await Room()
+        let first = UUID()
+        await room.say(first, "see you", from: 0, to: 24_000, final: false)
+        await room.silence()
+        let a = await room.hear(0.5)
+        #expect(room.pipeline.segments.first?.speakerClusterID == nil)
+        await room.say(first, "see you at eight", from: 0, to: 48_000, final: true)
+        #expect(a != nil)
+        #expect(room.pipeline.segments.first?.speakerClusterID == a)
+        await room.close()
+    }
+
+    @Test("a line too short at first to hold its voice takes it when its audio grows", .timeLimit(.minutes(1)))
+    func grownLineTakesItsVoice() async {
+        let room = await Room()
+        await room.silence()
+        let a = await room.hear(0.5)
+        let first = UUID()
+        await room.say(first, "see you", from: 16_000, to: 32_000, final: false)
+        #expect(room.pipeline.segments.first?.speakerClusterID == nil)
+        await room.say(first, "see you at eight", from: 16_000, to: 52_800, final: true)
+        #expect(a != nil)
+        #expect(room.pipeline.segments.first?.speakerClusterID == a)
         await room.close()
     }
 }

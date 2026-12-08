@@ -661,6 +661,14 @@ class CaptionPipeline(
      * began, and a switch back in that gap lost the sentence's start.
      */
     private var lastSpeechAt: Double? = null
+
+    /**
+     * The run whose voice analysis is going on. Audio waits unheard until
+     * it ends (the first model load can take tens of seconds), so an old
+     * [lastSpeechAt] doesn't mean the room is quiet. What waited is read
+     * without suspending once it ends, before any switch back can look.
+     */
+    private var analyzingVoiceRun: UUID? = null
     private var silencePhraseGuard = SilencePhraseGuard()
     private val handFixes = HashMap<UUID, List<WordFix>>()
 
@@ -738,6 +746,51 @@ class CaptionPipeline(
      */
     private val heardVoices = HeardVoices()
     private val lineSpans = LinkedHashMap<UUID, AudioSpan>()
+
+    private class VoiceWindow(
+        val embedding: FloatArray,
+        val cluster: Int,
+        val opened: Boolean,
+        val openedByPair: Boolean,
+        val doubtful: Boolean,
+        val speech: AudioSpan,
+        val wordsBefore: Int,
+        val prefixBefore: List<String>,
+    )
+
+    private class AwaitedVoices(val line: UUID, val windows: List<VoiceWindow>)
+
+    /**
+     * Voice windows heard past the audio an open line has reported so far.
+     * The line's next words show whether they were said on it.
+     */
+    private var awaitedVoices: AwaitedVoices? = null
+
+    private fun hearAwaitedVoices(token: TranscriptToken) {
+        val line = lineSplits[token.utteranceID]?.target ?: token.utteranceID
+        val awaited = awaitedVoices?.takeIf { it.line == line } ?: return
+        var later = awaited.windows
+        val start = token.speechStartSample
+        val end = token.speechEndSample
+        if (start != null && end != null) {
+            val span = AudioSpan(start - replayedSamples, end - replayedSamples)
+            later = awaited.windows.filterNot { span.holds(it.speech) }
+            for (window in awaited.windows) {
+                if (span.holds(window.speech) && line !in splitSuccessors) hearOnOpenLine(window, line)
+            }
+        }
+        awaitedVoices = if (token.isFinal || later.isEmpty()) null else AwaitedVoices(line, later)
+    }
+
+    private fun awaitAudio(line: UUID, window: VoiceWindow) {
+        val waiting = awaitedVoices?.takeIf { it.line == line }?.windows.orEmpty()
+        awaitedVoices = AwaitedVoices(line, (waiting + window).takeLast(AWAITED_VOICE_LIMIT))
+    }
+
+    private fun hearOnOpenLine(window: VoiceWindow, line: UUID) = hearOnOpenLine(
+        window.embedding, window.cluster, line, window.wordsBefore, window.prefixBefore,
+        window.opened, window.openedByPair, window.doubtful,
+    )
 
     /** Samples of replay the engine hears before the live audio, which the voice reader never gets. */
     private var replayedSamples = 0L
@@ -1166,6 +1219,7 @@ class CaptionPipeline(
         replayedSamples = replay.size.toLong()
         heardVoices.clear()
         lineSpans.clear()
+        awaitedVoices = null
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -2452,6 +2506,7 @@ class CaptionPipeline(
         recentSpeechCluster = null
         heardVoices.clear()
         lineSpans.clear()
+        awaitedVoices = null
         utteranceClusterAssignments = HashMap()
         utteranceEmbeddings = HashMap()
         utteranceEmbeddingOrder = ArrayDeque()
@@ -2628,6 +2683,7 @@ class CaptionPipeline(
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
         var cleaned = trimmingReplayedWords(incoming, HebrewText.removingDirectionMarks(incoming.text)) ?: return
+        hearAwaitedVoices(incoming)
         if (incoming.isFinal) {
             // A final can be the first to carry words past a confirmed
             // change of speaker: show them once as an update, so the line is
@@ -2748,11 +2804,13 @@ class CaptionPipeline(
             val assigned = utteranceClusterAssignments[token.utteranceID]
             if (assigned != null) {
                 enriched = enriched.copy(speakerClusterID = assigned)
-            } else if (!isKnown && !token.startsNewSpeakerTurn) {
+            } else if (!token.startsNewSpeakerTurn) {
                 val voice = if (span != null) {
-                    heardVoices.voice(span)
-                } else {
+                    if (stabilizer.line(token.utteranceID)?.speakerClusterID == null) heardVoices.voice(span) else null
+                } else if (!isKnown) {
                     recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.id
+                } else {
+                    null
                 }
                 if (voice != null) {
                     enriched = enriched.copy(speakerClusterID = voice)
@@ -2858,9 +2916,11 @@ class CaptionPipeline(
                 // With no line open, the newest line that exists now: lines after
                 // it began after this audio was heard.
                 val lastBefore = stabilizer.lastLine?.id
+                analyzingVoiceRun = run
                 val computed = withContext(embedderContext) {
                     embedder.embed(window, SAMPLE_RATE)
                 }
+                if (analyzingVoiceRun == run) analyzingVoiceRun = null
                 if (runID != run) throw StopLoop()
                 // A glitched buffer can make NaNs; one NaN centroid would never
                 // match anything again and open a new "speaker" every window.
@@ -2875,8 +2935,18 @@ class CaptionPipeline(
                 speakerClusters = clusterer.clusters
                 heardVoices.add(clusterID, speech)
 
-                // A line whose audio began after this speech ended did not say it.
-                val saidOn = heardDuring?.takeUnless { id -> lineSpans[id]?.let { it.start >= speech.end } == true }
+                val voice = VoiceWindow(computed, clusterID, opened, openedByPair, doubtful, speech, wordsBefore, prefixBefore)
+                // A line takes only a voice heard in its own audio. An open
+                // line's audio may not have been reported that far yet.
+                var saidOn = heardDuring
+                val reported = heardDuring?.let { lineSpans[it] }
+                if (heardDuring != null && reported != null && !reported.holds(speech)) {
+                    if (speech.end > reported.end && stabilizer.line(heardDuring)?.isSettled == false) {
+                        awaitAudio(heardDuring, voice)
+                        return@collect
+                    }
+                    saidOn = null
+                }
                 if (saidOn == null) {
                     // Heard before any line was open. A line that opened while
                     // the embedding ran, and has no speaker yet, takes this
@@ -2898,7 +2968,7 @@ class CaptionPipeline(
                 }
                 // Embedded off the main thread: the line may have been split meanwhile.
                 if (saidOn in splitSuccessors) return@collect
-                hearOnOpenLine(computed, clusterID, saidOn, wordsBefore, prefixBefore, opened, openedByPair, doubtful)
+                hearOnOpenLine(voice, saidOn)
             }
         } catch (_: StopLoop) {
             return
@@ -3798,6 +3868,7 @@ class CaptionPipeline(
     }
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
+        if (analyzingVoiceRun == runID) return false
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -5141,6 +5212,7 @@ class CaptionPipeline(
         private const val RECENT_SPEECH_CLUSTER_SECONDS = 4.0
         private const val UTTERANCE_EMBEDDING_LIMIT = 64
         private const val LINE_SPAN_LIMIT = 64
+        private const val AWAITED_VOICE_LIMIT = 32
 
         /** The letters of [text] as a reader counts them, so a niqqud mark is part of its letter, as Swift counts Characters. */
         private fun letters(text: String): List<String> {

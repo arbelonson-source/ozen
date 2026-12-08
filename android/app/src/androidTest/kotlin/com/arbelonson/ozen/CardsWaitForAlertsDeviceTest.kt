@@ -8,11 +8,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.UILanguage
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -31,11 +35,18 @@ class CardsWaitForAlertsDeviceTest {
     private val announced = CopyOnWriteArrayList<Pair<Long, String>>()
     private val announceBefore = ScreenReader.announce
     private val isOnBefore = ScreenReader.isOn
+    private val batteryBefore = NightAlerts.batteryExempt
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+    private var languageBefore = AppLanguage.System
     private val look = CaptionTheme.of(Theme.Dark, systemDark = true)
     private val model = PhoneModelCatalog.all.first()
 
     @Before
     fun listen() {
+        languageBefore = app.settings.current.value.appLanguage
+        app.settings.change { it.appLanguage = AppLanguage.English }
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) { Localization.language == UILanguage.English }
         ScreenReader.isOn = { true }
         ScreenReader.announce = { _, text -> announced += SystemClock.elapsedRealtime() to text }
     }
@@ -46,6 +57,8 @@ class CardsWaitForAlertsDeviceTest {
         ScreenReader.isOn = isOnBefore
         ScreenReader.forgetSaid()
         AnnouncementHold.heldUntil = 0L
+        NightAlerts.batteryExempt = batteryBefore
+        app.settings.change { it.appLanguage = languageBefore }
     }
 
     private fun waitsForTheHold(startsWith: String, content: @Composable () -> Unit) {
@@ -89,12 +102,30 @@ class CardsWaitForAlertsDeviceTest {
     }
 
     @Test
+    fun theModelSwitchStatusSaidAfterTheHoldIsTheOneShownThen() {
+        compose.waitForIdle()
+        announced.clear()
+        var switching by mutableStateOf(PhoneModelSwitch.Downloading(model.file, 0.0))
+        AnnouncementHold.holdFor(3_000)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ModelLoadCrashCard(model, PhoneModelCatalog.all.last(), inUseBytes = null, switching = switching, onSwitch = {}, onRetry = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { switching = PhoneModelSwitch.Downloading(model.file, 1.0, checking = true) }
+        compose.waitUntil(8_000) { announced.any { it.second.endsWith("…") || it.second.endsWith("%") } }
+        assertEquals(listOf("Checking the file…"), announced.map { it.second }.filter { it.endsWith("…") || it.endsWith("%") })
+    }
+
+    @Test
     fun theListeningCutCardWaits() = waitsForTheHold("Listening stopped at noon") {
         ListeningCutCard("Listening stopped at noon", onDismiss = {})
     }
 
     @Test
     fun theBeforeYouSleepCardWaits() {
+        NightAlerts.batteryExempt = { false }
         NightStartCheck.latch.nightStart(false)
         waitsForTheHold("Before you sleep") { NightStartCard(soundsOnly = true) }
     }

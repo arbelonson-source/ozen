@@ -704,17 +704,18 @@ class TranscriptHistoryStore(
      * and "unknown speaker" labels; v3 had no lines as said, so a result's
      * preview showed "10:30" as "1030"; v4 left out a line whose optional
      * value was damaged, which is kept now; v5 kept Arabic spelling variants
-     * apart, which are folded together now.)
+     * apart, which are folded together now; v6 did not keep each line's
+     * language, so a result's preview was set in the first line's.)
      */
     private fun searchTextFile(recordFile: File): File =
-        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v6.txt")
+        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v7.txt")
 
     /**
      * Search files of earlier formats hold the conversation's words too,
      * so deleting it deletes them.
      */
     private fun olderSearchTextFiles(recordFile: File): List<File> =
-        listOf("v1", "v2", "v3", "v4", "v5").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
+        listOf("v1", "v2", "v3", "v4", "v5", "v6").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
 
     /**
      * Saves a session, overwriting any earlier save with the same id -
@@ -1161,7 +1162,7 @@ class TranscriptHistoryStore(
                     val cached = cachedSummary(file)
                     if (cached != null) {
                         val snippet = matchingSnippet(query, prepared)
-                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet) else cached
+                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet.text, languageCode = snippet.languageCode) else cached
                     }
                 }
                 // Slow path, once per conversation: read it whole and write
@@ -1175,7 +1176,7 @@ class TranscriptHistoryStore(
                 val made = preparedSearch(text) ?: return@mapNotNull null
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
                 val snippet = matchingSnippet(query, made)
-                if (snippet != null) summary.copy(preview = snippet) else summary
+                if (snippet != null) summary.copy(preview = snippet.text, languageCode = snippet.languageCode) else summary
             }
             .sortedByDescending { it.startedAt }
     }
@@ -1519,28 +1520,38 @@ class TranscriptHistoryStore(
          * them in the form searches compare (see [normalizedForSearch]),
          * then [SAID_MARK] on a line of its own, then the same lines as
          * they were said, for a result's preview. The mark is punctuation,
-         * which the searchable form never holds.
+         * which the searchable form never holds. After a second mark, each of
+         * those lines' language, empty where none is known.
          */
         internal fun searchableText(record: TranscriptSessionRecord): String {
             val said = ArrayList<String>()
-            record.title?.let { said.add(it) }
+            val languages = ArrayList<String>()
+            record.title?.let {
+                said.add(it)
+                languages.add(record.languageCode.orEmpty())
+            }
             for (segment in record.segments) {
+                val language = (segment.languageCode ?: record.languageCode).orEmpty()
                 said.add(segment.text)
+                languages.add(language)
                 // Not "speaker 2" or "unknown speaker": searching for "2" found
                 // every conversation with a numbered voice.
                 val name = segment.speakerName
                 if (name != null && !TranscriptSessionSummary.isGenericLabel(name)) {
                     said.add(name)
+                    languages.add(language)
                 }
             }
             return said.joinToString("\n") { normalizedForSearch(it) } + "\n" + SAID_MARK + "\n" +
-                said.joinToString("\n") { it.replace("\n", " ") }
+                said.joinToString("\n") { it.replace("\n", " ") } + "\n" + SAID_MARK + "\n" + languages.joinToString("\n")
         }
 
         internal const val SAID_MARK = "§"
 
-        /** A conversation's prepared search text, split back into its two halves. */
-        internal class PreparedSearch(val words: String, private val saidText: String) {
+        /** A conversation's prepared search text, split back into its parts. */
+        internal class PreparedSearch(val words: String, private val saidText: String, private val languageText: String) {
+            val languages: List<String> get() = languageText.split("\n")
+
             val said: List<String> by lazy(LazyThreadSafetyMode.NONE) {
                 saidSplitCount.incrementAndGet()
                 saidText.split("\n")
@@ -1550,9 +1561,11 @@ class TranscriptHistoryStore(
         internal val saidSplitCount = AtomicInteger()
 
         internal fun preparedSearch(text: String): PreparedSearch? {
-            val mark = text.indexOf("\n" + SAID_MARK + "\n")
-            if (mark < 0) return null
-            return PreparedSearch(text.substring(0, mark), text.substring(mark + SAID_MARK.length + 2))
+            val separator = "\n" + SAID_MARK + "\n"
+            val mark = text.indexOf(separator)
+            val languages = text.lastIndexOf(separator)
+            if (mark < 0 || mark + separator.length > languages) return null
+            return PreparedSearch(text.substring(0, mark), text.substring(mark + separator.length, languages), text.substring(languages + separator.length))
         }
 
         /**
@@ -1685,13 +1698,15 @@ class TranscriptHistoryStore(
          * like a normal preview. Read from the prepared search text, so a
          * search never reads a conversation back off disk to build it.
          */
-        internal fun matchingSnippet(query: String, prepared: PreparedSearch): String? {
+        internal class Snippet(val text: String, val languageCode: String?)
+
+        internal fun matchingSnippet(query: String, prepared: PreparedSearch): Snippet? {
             val words = searchWords(query)
             if (words.isEmpty()) return null
-            val lines = prepared.words.split("\n").zip(prepared.said).filter { it.first.isNotEmpty() }
+            val lines = prepared.words.split("\n").zip(prepared.said.zip(prepared.languages)).filter { it.first.isNotEmpty() }
             val line = lines.firstOrNull { line -> words.all { it.found(line.first) } }
                 ?: lines.firstOrNull { line -> words.any { it.found(line.first) } }
-            return line?.let { TranscriptSessionSummary.truncatedForPreview(it.second) }
+            return line?.let { Snippet(TranscriptSessionSummary.truncatedForPreview(it.second.first), it.second.second.ifEmpty { null }) }
         }
 
         /**

@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -437,9 +438,10 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
         is PhoneModelSwitch.Failed -> tr("הורדת המודל נכשלה. כדאי לבדוק את החיבור ולנסות שוב.", "The model download failed. Check the connection and try again.")
     } ?: return
     val context = LocalContext.current
+    val latest by rememberUpdatedState(text)
     LaunchedEffect(switching::class) {
         AnnouncementHold.waitOut()
-        if (ScreenReader.isOn(context)) ScreenReader.announce(context, text)
+        if (ScreenReader.isOn(context)) ScreenReader.announce(context, latest)
     }
     Text(
         text,

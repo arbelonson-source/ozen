@@ -1159,7 +1159,7 @@ class TranscriptHistorySearchCacheTest {
 
     private fun recordFile(dir: File, id: UUID) = File(dir, "${uuidString(id)}.json")
 
-    private fun searchFile(dir: File, id: UUID, version: Int = 6) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
+    private fun searchFile(dir: File, id: UUID, version: Int = 7) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
 
     @Test
     fun `deleting a conversation deletes its search words of the format before too`() {
@@ -1650,7 +1650,7 @@ class TranscriptHistoryTitleTest {
             assertEquals(listOf(id), store.search("רופא").map { it.id })
             assertTrue(store.search("סבתא").isEmpty())
             val remade = prepared.list()?.toList() ?: emptyList()
-            assertTrue(remade.any { it.endsWith(".search-v6.txt") })
+            assertTrue(remade.any { it.endsWith(".search-v7.txt") })
             assertEquals(listOf(id), store.search("רופא").map { it.id })
         }
     }
@@ -1994,7 +1994,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v7.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             previous.writeText("alpha one")
@@ -2010,7 +2010,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v7.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             assertTrue(current.mkdir())

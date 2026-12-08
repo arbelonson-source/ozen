@@ -153,7 +153,11 @@ final class TestSwitch {
 /// so engine caching across restarts is observable.
 final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     let kind: TranscriptionEngineKind
-    var availability: EngineAvailability
+    var availability: EngineAvailability {
+        get { lock.withLock { storedAvailability } }
+        set { lock.withLock { storedAvailability = newValue } }
+    }
+    private var storedAvailability: EngineAvailability
     let progressUpdates: [EnginePreparationProgress]
     /// Runs on the main actor in the middle of `prepare`, so a test can
     /// inspect pipeline state at that exact moment.
@@ -204,7 +208,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var progressSpacing: Duration?
     /// Megabytes `prepare` would still download; nil when the model is there.
     var pendingDownload: Int?
-    private(set) var prepareCount = 0
+    var prepareCount: Int { lock.withLock { prepares } }
+    private var prepares = 0
     /// Preparations parked at `prepareGate` right now. A test waiting for
     /// one to be held waits on this, not on `prepareCount`: a preparation
     /// that starts between installing the gate and reading the count is
@@ -227,7 +232,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         progressUpdates: [EnginePreparationProgress] = []
     ) {
         self.kind = kind
-        self.availability = availability
+        self.storedAvailability = availability
         self.progressUpdates = progressUpdates
     }
 
@@ -235,7 +240,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
     ) async -> EngineAvailability {
-        lock.withLock { prepareCount += 1 }
+        lock.withLock { prepares += 1 }
         if let prepareGate {
             lock.withLock { held += 1 }
             await prepareGate.wait()

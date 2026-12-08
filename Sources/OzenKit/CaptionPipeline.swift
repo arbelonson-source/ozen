@@ -491,6 +491,8 @@ public final class CaptionPipeline {
     /// it ends (the first model load can take tens of seconds), so an old
     /// `lastSpeechAt` doesn't mean the room is quiet.
     private var analyzingVoiceRun: UUID?
+    /// Chunks that queued up behind voice analysis and are not read yet.
+    private var unheardChunks = 0
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -509,6 +511,21 @@ public final class CaptionPipeline {
     private var lineSpans: [UUID: AudioSpan] = [:]
     private var lineSpanOrder: [UUID] = []
     private static let lineSpanLimit = 64
+    /// Voice windows heard past the audio an open line has reported so far.
+    /// The line's next words show whether they were said on it.
+    private var awaitedVoices: (line: UUID, windows: [VoiceWindow])?
+    private static let awaitedVoiceLimit = 32
+
+    private struct VoiceWindow {
+        let embedding: [Float]
+        let cluster: Int
+        let opened: Bool
+        let openedByPair: Bool
+        let doubtful: Bool
+        let speech: AudioSpan
+        let wordsBefore: Int
+        let prefixBefore: [String]
+    }
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
     private var replayedSamples = 0
@@ -2374,6 +2391,7 @@ public final class CaptionPipeline {
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
         var incoming = incoming
+        hearAwaitedVoices(with: incoming)
         if incoming.isFinal {
             let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
             if lineVoices[line]?.confirmed != nil {
@@ -2474,11 +2492,14 @@ public final class CaptionPipeline {
         if enriched.speakerClusterID == nil {
             if let assigned = utteranceClusterAssignments[token.utteranceID] {
                 enriched.speakerClusterID = assigned
-            } else if !isKnown, !token.startsNewSpeakerTurn {
-                let voice = if let span {
-                    heardVoices.voice(during: span)
-                } else {
+            } else if !token.startsNewSpeakerTurn {
+                let voice: Int? = if let span {
+                    stabilizer.segment(id: token.utteranceID)?.speakerClusterID == nil && !correctedUtterances.contains(token.utteranceID)
+                        ? heardVoices.voice(during: span) : nil
+                } else if !isKnown {
                     recentSpeechCluster.flatMap { now() - $0.at <= Self.recentSpeechClusterSeconds ? $0.id : nil }
+                } else {
+                    nil
                 }
                 if let voice {
                     enriched.speakerClusterID = voice
@@ -2508,6 +2529,32 @@ public final class CaptionPipeline {
         heardVoices = HeardVoices()
         lineSpans = [:]
         lineSpanOrder = []
+        awaitedVoices = nil
+    }
+
+    private func hearAwaitedVoices(with token: TranscriptToken) {
+        let line = splitRoutes[token.utteranceID]?.target ?? token.utteranceID
+        guard let awaited = awaitedVoices, awaited.line == line else { return }
+        var later = awaited.windows
+        if let start = token.speechStartSample, let end = token.speechEndSample {
+            let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
+            later = awaited.windows.filter { !span.holds($0.speech) }
+            for window in awaited.windows where span.holds(window.speech) && splitSuccessors[line] == nil {
+                hear(window, on: line)
+            }
+        }
+        awaitedVoices = token.isFinal || later.isEmpty ? nil : (line, later)
+    }
+
+    private func awaitAudio(of line: UUID, for window: VoiceWindow) {
+        var windows = awaitedVoices?.line == line ? awaitedVoices?.windows ?? [] : []
+        windows.append(window)
+        awaitedVoices = (line, Array(windows.suffix(Self.awaitedVoiceLimit)))
+    }
+
+    private func hear(_ window: VoiceWindow, on line: UUID) {
+        hear(window.embedding, clusterID: window.cluster, opened: window.opened, openedByPair: window.openedByPair,
+             doubtful: window.doubtful, line: line, wordsBefore: window.wordsBefore, prefixBefore: window.prefixBefore)
     }
 
     private func noteSpan(of token: TranscriptToken) -> AudioSpan? {
@@ -2538,6 +2585,7 @@ public final class CaptionPipeline {
         var heardSamples = 0
         var speechFrom: Int?
         var speechTo = 0
+        unheardChunks = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         for await chunk in audioStream {
             guard runID == run else { return }
@@ -2560,6 +2608,7 @@ public final class CaptionPipeline {
                 speechTo = heardSamples + chunk.count
             }
             heardSamples += chunk.count
+            if unheardChunks > 0 { unheardChunks -= 1 }
             if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
             let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
             guard buffer.count >= windowSamples || partialReady else { continue }
@@ -2595,11 +2644,13 @@ public final class CaptionPipeline {
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
             analyzingVoiceRun = run
+            let arrivedBefore = chunksArrived
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
+            unheardChunks = min(unheardChunks + chunksArrived - arrivedBefore, AudioFanOut.defaultBufferLimit)
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
@@ -2611,8 +2662,20 @@ public final class CaptionPipeline {
             speakerClusters = clusterer.clusters
             heardVoices.add(clusterID, speech: speech)
 
-            // A line whose audio began after this speech ended did not say it.
-            let saidOn = heardDuring.flatMap { id in (lineSpans[id].map { $0.start >= speech.end } ?? false) ? nil : id }
+            let voice = VoiceWindow(
+                embedding: embedding, cluster: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair,
+                doubtful: clusterer.lastWindowDoubtful, speech: speech, wordsBefore: wordsBefore, prefixBefore: prefixBefore
+            )
+            // A line takes only a voice heard in its own audio. An open
+            // line's audio may not have been reported that far yet.
+            var saidOn = heardDuring
+            if let id = heardDuring, let span = lineSpans[id], !span.holds(speech) {
+                if speech.end > span.end, stabilizer.segment(id: id)?.isSettled == false {
+                    awaitAudio(of: id, for: voice)
+                    continue
+                }
+                saidOn = nil
+            }
             guard let currentUtteranceID = saidOn else {
                 // Heard before any line was open. A line that opened while
                 // the embedding ran, and has no speaker yet, takes this
@@ -2623,7 +2686,7 @@ public final class CaptionPipeline {
                 // passing it on named a short reply by someone else after
                 // the person asking.
                 if let openedLine = lineAwaiting(speech) ?? lineOpenedAfter(lastBefore) {
-                    hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
+                    hear(embedding, clusterID: clusterID, opened: opened, openedByPair: voice.openedByPair, doubtful: voice.doubtful,
                          line: openedLine.id, wordsBefore: 0, prefixBefore: [])
                     lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
@@ -2633,8 +2696,7 @@ public final class CaptionPipeline {
                 continue
             }
             if splitSuccessors[currentUtteranceID] != nil { continue }
-            hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
-                 line: currentUtteranceID, wordsBefore: wordsBefore, prefixBefore: prefixBefore)
+            hear(voice, on: currentUtteranceID)
         }
     }
 
@@ -3554,8 +3616,9 @@ public final class CaptionPipeline {
         }
     }
 
-    private func canSwitchBack(answeredChecks: Int) -> Bool {
+    func canSwitchBack(answeredChecks: Int) -> Bool {
         if analyzingVoiceRun == runID { return false }
+        if phase == .listening && unheardChunks > 0 { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         let lineOpen = stabilizer.segments.last.map { !$0.isCommitted } ?? false

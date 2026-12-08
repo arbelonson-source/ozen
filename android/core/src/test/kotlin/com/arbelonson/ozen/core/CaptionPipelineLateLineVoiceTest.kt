@@ -74,6 +74,11 @@ class CaptionPipelineLateLineVoiceTest {
         }
     }
 
+    private suspend fun Room.say(id: UUID, text: String, from: Int, to: Int, final: Boolean) {
+        engine.emit(TranscriptToken(id, text, final, clock, speechStartSample = from, speechEndSample = to))
+        assertTrue(eventually { pipeline.segments.any { it.id == id && it.text == text && it.isCommitted == final } })
+    }
+
     private suspend fun TestScope.inRoom(body: suspend Room.() -> Unit) {
         val engine = FakeEngine()
         val audio = FakeAudioCapturer()
@@ -153,6 +158,63 @@ class CaptionPipelineLateLineVoiceTest {
             finishWindow()
             assertNotNull(pipeline.segments[0].speakerClusterID)
             assertNull(pipeline.segments[1].speakerClusterID)
+        }
+    }
+
+    @Test
+    fun `a line still open while the next person talks does not take their voice`() = runTest {
+        inRoom {
+            val first = UUID.randomUUID()
+            say(first, "see you", 0, 24_000, final = false)
+            silence()
+            val b = hear(-0.5f)
+            say(first, "see you at eight", 0, 24_000, final = true)
+            line("make it nine", 24_000, 48_000)
+            assertNull(pipeline.segments[0].speakerClusterID)
+            assertEquals(b, pipeline.segments[1].speakerClusterID)
+        }
+    }
+
+    @Test
+    fun `a named line still open while the next person talks keeps its own voice`() = runTest {
+        inRoom {
+            val first = UUID.randomUUID()
+            val a = hear(0.5f)
+            say(first, "see you", 0, 24_000, final = false)
+            val b = hear(-0.5f)
+            assertEquals(b, hear(-0.5f))
+            say(first, "see you at eight", 0, 24_000, final = true)
+            line("make it nine", 24_000, 72_000)
+            assertNotEquals(a, b)
+            assertEquals(2, pipeline.segments.size)
+            assertEquals(a, pipeline.segments[0].speakerClusterID)
+            assertEquals(b, pipeline.segments[1].speakerClusterID)
+        }
+    }
+
+    @Test
+    fun `a voice heard past an open line counts once the line's audio reaches it`() = runTest {
+        inRoom {
+            val first = UUID.randomUUID()
+            say(first, "see you", 0, 24_000, final = false)
+            silence()
+            val a = hear(0.5f)
+            assertNull(pipeline.segments[0].speakerClusterID)
+            say(first, "see you at eight", 0, 48_000, final = true)
+            assertEquals(a, pipeline.segments[0].speakerClusterID)
+        }
+    }
+
+    @Test
+    fun `a line too short at first to hold its voice takes it when its audio grows`() = runTest {
+        inRoom {
+            silence()
+            val a = hear(0.5f)
+            val first = UUID.randomUUID()
+            say(first, "see you", 16_000, 32_000, final = false)
+            assertNull(pipeline.segments[0].speakerClusterID)
+            say(first, "see you at eight", 16_000, 52_800, final = true)
+            assertEquals(a, pipeline.segments[0].speakerClusterID)
         }
     }
 }

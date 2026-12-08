@@ -672,15 +672,16 @@ public struct TranscriptHistoryStore: Sendable {
     /// and "unknown speaker" labels; v3 had no lines as said, so a result's
     /// preview showed "10:30" as "1030"; v4 left out a line whose optional
     /// value was damaged, which is kept now; v5 kept Arabic spelling variants
-    /// apart, which are folded together now.)
+    /// apart, which are folded together now; v6 did not keep each line's
+    /// language, so a result's preview was set in the first line's.)
     private func searchTextURL(forRecordFile url: URL) -> URL {
-        summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-v6.txt")
+        summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-v7.txt")
     }
 
     /// Search files of earlier formats hold the conversation's words too,
     /// so deleting it deletes them.
     private func olderSearchTextURLs(forRecordFile url: URL) -> [URL] {
-        ["v1", "v2", "v3", "v4", "v5"].map { summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-\($0).txt") }
+        ["v1", "v2", "v3", "v4", "v5", "v6"].map { summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-\($0).txt") }
     }
 
     /// Saves a session, overwriting any earlier save with the same id —
@@ -960,19 +961,25 @@ public struct TranscriptHistoryStore: Sendable {
     /// them in the form searches compare (see `normalizedForSearch`), then
     /// `saidMark` on a line of its own, then the same lines as they were
     /// said, for a result's preview. The mark is punctuation, which the
-    /// searchable form never holds.
+    /// searchable form never holds. After a second mark, each of those
+    /// lines' language, empty where none is known.
     static func searchableText(of record: TranscriptSessionRecord, normalizing normalized: (String) -> String = normalizedForSearch) -> String {
         var said: [String] = record.title.map { [$0] } ?? []
+        var languages: [String] = record.title == nil ? [] : [record.languageCode ?? ""]
         for segment in record.segments {
+            let language = segment.languageCode ?? record.languageCode ?? ""
             said.append(segment.text)
+            languages.append(language)
             // Not "speaker 2" or "unknown speaker": searching for "2" found
             // every conversation with a numbered voice.
             if let name = segment.speakerName, !TranscriptSessionSummary.isGenericLabel(name) {
                 said.append(name)
+                languages.append(language)
             }
         }
         return said.map(normalized).joined(separator: "\n") + "\n" + saidMark + "\n"
             + said.map { $0.replacingOccurrences(of: "\n", with: " ") }.joined(separator: "\n")
+            + "\n" + saidMark + "\n" + languages.joined(separator: "\n")
     }
 
     static let saidMark = "§"
@@ -984,6 +991,11 @@ public struct TranscriptHistoryStore: Sendable {
     struct PreparedSearch {
         let words: String
         let saidText: Substring
+        let languageText: Substring
+
+        var languages: [String] {
+            languageText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        }
 
         var said: [String] {
             Self.splits?.add()
@@ -1012,8 +1024,15 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     static func preparedSearch(_ text: String) -> PreparedSearch? {
-        guard let mark = text.range(of: "\n" + saidMark + "\n") else { return nil }
-        return PreparedSearch(words: String(text[..<mark.lowerBound]), saidText: text[mark.upperBound...])
+        let separator = "\n" + saidMark + "\n"
+        guard let mark = text.range(of: separator), let languages = text.range(of: separator, options: .backwards),
+              mark.upperBound <= languages.lowerBound
+        else { return nil }
+        return PreparedSearch(
+            words: String(text[..<mark.lowerBound]),
+            saidText: text[mark.upperBound..<languages.lowerBound],
+            languageText: text[languages.upperBound...]
+        )
     }
 
     /// Turns saved or typed text into the form both sides of a search are
@@ -1210,7 +1229,8 @@ public struct TranscriptHistoryStore: Sendable {
                     guard words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
                     if var summary = cachedSummary(forRecordFile: url) {
                         if let snippet = Self.matchingSnippet(for: query, in: prepared) {
-                            summary.preview = snippet
+                            summary.preview = snippet.text
+                            summary.languageCode = snippet.languageCode
                         }
                         return summary
                     }
@@ -1225,7 +1245,8 @@ public struct TranscriptHistoryStore: Sendable {
                 writeSearchText(text, forRecordFile: url, recordModifiedAt: read)
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
                 if let snippet = Self.matchingSnippet(for: query, in: prepared) {
-                    summary.preview = snippet
+                    summary.preview = snippet.text
+                    summary.languageCode = snippet.languageCode
                 }
                 return summary
             }
@@ -1237,14 +1258,14 @@ public struct TranscriptHistoryStore: Sendable {
     /// the same fallback `search` itself uses — as it was said, truncated
     /// like a normal preview. Read from the prepared search text, so a
     /// search never reads a conversation back off disk to build it.
-    static func matchingSnippet(for query: String, in prepared: PreparedSearch) -> String? {
+    static func matchingSnippet(for query: String, in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
         let searchable = prepared.words.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let lines = zip(searchable, prepared.said).filter { !$0.0.isEmpty }
+        let lines = zip(searchable, zip(prepared.said, prepared.languages)).filter { !$0.0.isEmpty }
         let line = lines.first(where: { line in words.allSatisfy { $0.found(in: line.0) } })
             ?? lines.first(where: { line in words.contains { $0.found(in: line.0) } })
-        return line.map { TranscriptSessionSummary.truncatedForPreview($0.1) }
+        return line.map { (TranscriptSessionSummary.truncatedForPreview($0.1.0), $0.1.1.isEmpty ? nil : $0.1.1) }
     }
 
     /// Every starred line in saved history, newest conversation first and

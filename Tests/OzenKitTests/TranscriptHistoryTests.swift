@@ -1206,7 +1206,7 @@ struct TranscriptHistorySearchCacheTests {
         dir.appendingPathComponent("\(id.uuidString).json")
     }
 
-    private func searchFile(_ dir: URL, _ id: UUID, version: Int = 6) -> URL {
+    private func searchFile(_ dir: URL, _ id: UUID, version: Int = 7) -> URL {
         dir.appendingPathComponent(TranscriptHistoryStore.summariesFolderName).appendingPathComponent("\(id.uuidString).search-v\(version).txt")
     }
 
@@ -1731,7 +1731,7 @@ struct TranscriptHistoryTitleTests {
         #expect(store.search("רופא").map(\.id) == [id])
         #expect(store.search("סבתא").isEmpty)
         let remade = try FileManager.default.contentsOfDirectory(atPath: prepared.path)
-        #expect(remade.contains { $0.hasSuffix(".search-v6.txt") })
+        #expect(remade.contains { $0.hasSuffix(".search-v7.txt") })
         #expect(store.search("רופא").map(\.id) == [id])
     }
 
@@ -2037,7 +2037,7 @@ struct TranscriptHistoryLenientReadTests {
         cached["summary"] = summary
         cached["format"] = 4
         try JSONSerialization.data(withJSONObject: cached).write(to: summaryFile)
-        let oldSearch = prepared.appendingPathComponent("\(id.uuidString).search-v6.txt")
+        let oldSearch = prepared.appendingPathComponent("\(id.uuidString).search-v7.txt")
         try Data("bravo two\ncharlie three\nbravo two\ncharlie three".utf8).write(to: oldSearch)
         let later = Date().addingTimeInterval(60)
         try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: summaryFile.path)

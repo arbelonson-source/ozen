@@ -170,6 +170,19 @@ class SavedConversationLanguageTest {
     }
 
     @Test
+    fun `a search result's preview carries the language of the line it shows`() = withDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        store.save(mixed(listOf("Good morning", "בשעה 10:30"), listOf(JsonPrimitive("en"), JsonPrimitive("he"))))
+        for (pass in listOf("prepared", "rebuilt")) {
+            val found = store.search("1030").first()
+            assertEquals("בשעה 10:30", found.preview, pass)
+            assertEquals("he", found.languageCode, pass)
+            File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME).deleteRecursively()
+        }
+        assertEquals("en", store.listSummaries().first().languageCode)
+    }
+
+    @Test
     fun `the export lists numbers said in a line of another language`() {
         val count = TranscriptHistoryStore.NUMBERS_BLOCK_MINIMUM_LINES
         val texts = (0 until count).map { if (it == 3) "Take three pills" else "שלום לכולם" }
