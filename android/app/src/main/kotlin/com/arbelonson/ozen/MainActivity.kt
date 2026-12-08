@@ -151,6 +151,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingIntent
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SpokenLanguageNote
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
@@ -793,7 +794,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
-            PairingDialogs(app.pairing, app.captions)
+            PairingDialogs(app.pairing, app.captions, current.spokenLanguage, current.phoneModel.variant)
         }
     }
 }
@@ -890,7 +891,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
+private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -952,7 +953,7 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup) {
         LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
         LaunchedEffect(Unit) {
             backup.refreshBackup()
-            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it) }
+            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
         }
         val offered = offer
         AlertDialog(
@@ -1124,11 +1125,12 @@ private fun CaptionScreen(
     // leaving the newest 200 the screen holds while she types.
     var fixing by rememberSaveable { mutableStateOf<String?>(null) }
     var fixingLine by rememberSaveable { mutableStateOf<UUID?>(null) }
+    var fixingLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     var fixRefused by rememberSaveable { mutableStateOf(false) }
     fixing?.let { text ->
         FixWordDialog(
             text,
-            languageCode = languageCode,
+            languageCode = fixingLanguage ?: languageCode,
             fixes = wordFixes,
             refusal = WordFixResult.LineChanged.takeIf { fixRefused },
             onSave = { heard, written, everyTime ->
@@ -1152,8 +1154,10 @@ private fun CaptionScreen(
     var naming by rememberSaveable { mutableStateOf<UUID?>(null) }
     var namingText by rememberSaveable { mutableStateOf("") }
     var namingHasVoice by rememberSaveable { mutableStateOf(false) }
+    var namingLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     val nameSpeakerOf = { line: CaptionLine ->
         namingText = line.text
+        namingLanguage = line.languageCode
         namingHasVoice = line.speakerCluster != null
         naming = line.id
     }
@@ -1164,6 +1168,7 @@ private fun CaptionScreen(
             savedNames = remember(id) { savedSpeakerNames() },
             renames = { name -> savedPersonRenamed(id, name) },
             currentName = { speakerNameOf(id) },
+            languageCode = namingLanguage ?: languageCode,
             onSave = { name, onlyThisLine -> onNameSpeaker(id, name, onlyThisLine).also { saved -> if (saved) naming = null } },
             onDismiss = { naming = null },
         )
@@ -1464,7 +1469,7 @@ private fun CaptionScreen(
                                 if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
                             }
                         }
-                        CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = { line -> markedWithCaptions = savesConversations; problemMarkedAt = secondsNow(); problemMarked = onMarkProblem(line) }, leading = leading)
+                        CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixingLanguage = it.languageCode; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = { line -> markedWithCaptions = savesConversations; problemMarkedAt = secondsNow(); problemMarked = onMarkProblem(line) }, leading = leading)
                         if (!following) {
                             JumpToLatest(jumpToLatestTitle(linesSince(lineCount, countWhenLeft)), look, Modifier.align(Alignment.BottomCenter)) {
                                 following = true

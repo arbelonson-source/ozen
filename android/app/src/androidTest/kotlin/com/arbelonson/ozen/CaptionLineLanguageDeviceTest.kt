@@ -4,8 +4,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.TranscriptSegment
+import com.arbelonson.ozen.core.UILanguage
 import java.util.Locale
 import java.util.UUID
 import org.junit.After
@@ -21,9 +23,15 @@ class CaptionLineLanguageDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+    private val spokenBefore = app.settings.current.value.spokenLanguage
+
     @After
     fun clear() {
-        compose.runOnUiThread { CaptionState.clear() }
+        compose.runOnUiThread {
+            app.settings.change { it.spokenLanguage = spokenBefore }
+            CaptionState.clear()
+        }
     }
 
     private fun show(vararg texts: String) {
@@ -32,6 +40,14 @@ class CaptionLineLanguageDeviceTest {
         }
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = lines)
+        }
+        compose.waitForIdle()
+    }
+
+    private fun showHeardIn(language: String, text: String) {
+        val line = TranscriptSegment(id = UUID.randomUUID(), text = text, isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 0.0, languageCode = language)
+        compose.runOnUiThread {
+            CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line), languageCode = "en")
         }
         compose.waitForIdle()
     }
@@ -54,5 +70,13 @@ class CaptionLineLanguageDeviceTest {
         assumeTrue(Locale.getDefault().language == "en")
         show("see you at ten")
         assertTrue(spokenLanguages("see you").isEmpty())
+    }
+
+    @Test
+    fun aLineIsReadInTheLanguageItWasHeardInAfterTheSettingChanged() {
+        assumeTrue(Locale.getDefault().language == "en")
+        compose.runOnUiThread { app.settings.change { it.spokenLanguage = UILanguage.English } }
+        showHeardIn("he", "10:30")
+        assertEquals(listOf("he"), spokenLanguages("10:30"))
     }
 }

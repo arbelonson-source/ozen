@@ -96,6 +96,8 @@ A 15 s minimum changes nothing for a line longer than 10 s, which already reads 
 
 Found and fixed on 2026-12-08, after the run above. **The cause was in whisper.cpp 1.9.5, not in the app's decoding settings: a pass with a shorter encoder window than an earlier one read leftovers of that earlier pass.** Both attention steps (the encoder's own and the decoder's look at the audio) read their buffers rounded up to a multiple of 256 rows but write only the window's rows, so the rows in between kept the longer window's values. The app changes the window with every pass, so after any longer pass the next shorter one could decode into a loop or lose words. `whisper-cli` with the same window sizes read the 14 clips correctly only because it ran each clip in a new process.
 
+What the 14 clips looked like in the 110-clip run, with the 15 s minimum: six broken up word by word with commas and misspellings, some ending in a repeat (de-05, de-08, de-09, es-09, ru-01, uk-06); six stopping early, down to a single character (fr-03, fr-07, ru-04, ru-05, uk-07, zh-05); one writing a different, repeating sentence (es-08); and one with the right words in Traditional characters (zh-04). None was empty or wholly in another language, and no names prompt was in use.
+
 The fix is `android/app/src/main/cpp/whisper-stale-window.patch`: those buffers are cleared before each encoder run (about 40 MB for Turbo), which leaves them as a newly loaded model has them. `WhisperCppWindowDeviceTest` checks that a short line decodes the same before and after a longer one; it failed without the patch.
 
 The 14 clips, Turbo, the app on builder-48gb's emulator, one run each (these 14 alone, so the passes before each clip differ from the 110-clip run, where each of them was at least 40% wrong):
@@ -151,11 +153,12 @@ What a person sees while a finished line is being read: the engine runs one pass
 
 Why Small is held back: it is the model slower phones get, and on the emulator its finished-line wait on the Hebrew clips doubled, 5.3 s to 10.2 s. What it would gain once a phone shows the wait is acceptable: Hebrew 74.1% to 57.3% of words wrong, and over the nine languages here 30.2% to 21.0%.
 
+Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base for Hindi, with a plain note beside them; neither is shown as recommended there, and their accuracy is rated 0. The home computer writes languages other than Hebrew with `large-v3-turbo`, the same weights that failed Amharic here, so the Amharic note does not point to it. No home computer or cloud service was measured on Amharic.
+
 Still open:
 
 1. Time a real phone, then decide about Small.
 2. Run these clips again with the whisper.cpp patch above, and decide whether the 15 s minimum is still needed.
-3. The app offers the phone models for Amharic, where none of them writes usable text, and offers Base for Hindi, which writes it in the wrong letters.
 
 ## Running it
 

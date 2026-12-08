@@ -1222,17 +1222,22 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(copy) }, onClick = { menu = false; copyLine() })
                 }
-                said.speakerName?.takeUnless(TranscriptSessionSummary::isGenericLabel)?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 val language = languageOf(said)
-                Row {
-                    // The row's state says it once; the mark's own label would say it twice.
-                    if (unsure) Box(Modifier.clearAndSetSemantics {}) { UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text(
-                        captionText(CaptionLayout.directed(said.text, language), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(language), languageCode = language),
-                        style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                    )
+                LineDirection(CaptionLayout.readsRightToLeft(said.text, language)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        said.speakerName?.takeUnless(TranscriptSessionSummary::isGenericLabel)?.let {
+                            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row {
+                            // The row's state says it once; the mark's own label would say it twice.
+                            if (unsure) Box(Modifier.clearAndSetSemantics {}) { UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text(
+                                captionText(CaptionLayout.directed(said.text, language), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(language), languageCode = language),
+                                style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                                modifier = Modifier.semantics { CaptionSpeechText.speak(this, said.text, said.text, language, describe = false) },
+                            )
+                        }
+                    }
                 }
             }
         }

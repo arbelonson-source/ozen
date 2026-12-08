@@ -110,6 +110,7 @@ import com.arbelonson.ozen.core.OnboardingPage
 import com.arbelonson.ozen.core.OnboardingPlan
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.SpokenLanguageNote
 import com.arbelonson.ozen.core.StorageSpaceGate
@@ -527,7 +528,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
             )
         }
         PrimaryButton(
-            tr("להישאר עם המודל המומלץ", "Keep the recommended model"),
+            PhoneModelLanguage.keepModelTitle(recommendedPhoneModel(settings.spokenLanguage, settings.effectiveGflops, models.totalMemoryBytes).variant, settings.spokenLanguage),
             onClick = {
                 // During the phone test the test's pick is the recommended
                 // model, as on the iPhone, where Keep is not counted as the

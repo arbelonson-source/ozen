@@ -2,6 +2,9 @@ package com.arbelonson.ozen
 
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -127,6 +130,21 @@ class PhoneModelSettingsDeviceTest {
         compose.onNodeWithTag("phone-model-ggml-large-v3-turbo-q5_0.bin").performScrollTo().assertIsSelected()
         assertTrue(compose.onAllNodesWithText("Hebrew only").fetchSemanticsNodes().isEmpty())
         assertTrue(PhoneModelCatalog.offered(UILanguage.English).none { it.isHebrewOnly })
+    }
+
+    @Test
+    fun aLanguageNoPhoneModelWritesIsSaidInWordsTalkBackReadsAndNothingIsRecommended() {
+        app.settings.change { it.languageCode = "am" }
+        openSection()
+        compose.onNodeWithTag("phone-model-language-note").performScrollTo().assertIsDisplayed()
+            .assert(hasText("Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."))
+        assertTrue(compose.onAllNodesWithText("Recommended").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasContentDescription("Accuracy 0 out of 5"))
+        app.settings.change { it.languageCode = "hi" }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("phone-model-language-note").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasText("This model can’t write Hindi well yet. For Hindi captions, use your home computer or the cloud."))
     }
 
     @Test

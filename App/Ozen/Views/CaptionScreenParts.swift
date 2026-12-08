@@ -160,10 +160,11 @@ struct NameSpeakerSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(CaptionLayout.displayText(segment.text, languageCode: viewModel.settings.languageCode))
+                    Text(CaptionLayout.displayText(segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)))
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
+                        .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode))))
                 } header: {
                     Text(tr("מי אמר את זה?", "Who said this?"))
                 }

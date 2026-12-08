@@ -156,7 +156,7 @@ struct LiveCaptionView: View {
             coverReason: viewModel.pipeline.coverReason,
             coverDetail: viewModel.pipeline.coverDetail,
             offerBackup: viewModel.phase.failure?.engineUnavailability?.kind == .homeServerUnreachable
-                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus),
+                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus, spoken: viewModel.settings.spokenLanguage, variant: viewModel.settings.whisperModelVariant, memoryBytes: DeviceModelTable.memoryBytes),
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,
@@ -759,7 +759,7 @@ struct LiveCaptionView: View {
                 .pageSized()
         }
         .sheet(item: $fixingWordFromSegment) { segment in
-            FixWordSheet(text: segment.text, languageCode: viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
+            FixWordSheet(text: segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode), fixes: viewModel.wordFixes) { fix, always in
                 return viewModel.applyWordFix(fix, always: always, toLine: segment) ? .saved : .lineChanged
             }
                 .alertOverlay(for: viewModel)
@@ -988,7 +988,7 @@ struct LiveCaptionView: View {
             isStarred: viewModel.starredSegmentIDs.contains(segment.id),
             isUncertain: viewModel.display.markUncertainLines && CaptionConfidence.isUncertain(segment, engine: viewModel.transcribingSettings.engine, model: viewModel.transcribingSettings.whisperModelVariant),
             marksUncertainWords: viewModel.display.markUncertainLines,
-            languageCode: viewModel.settings.languageCode
+            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)
         )
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
@@ -1539,7 +1539,7 @@ struct LiveCaptionView: View {
         let announcement = NSMutableAttributedString()
         for piece in pieces {
             announcement.append(piece.isCaption
-                ? CaptionSpeechText.announcement(caption: piece.text, languageCode: viewModel.settings.languageCode)
+                ? CaptionSpeechText.announcement(caption: piece.text, languageCode: piece.languageCode ?? viewModel.settings.languageCode)
                 : NSAttributedString(string: piece.text))
         }
         announcement.addAttribute(.accessibilitySpeechQueueAnnouncement, value: true, range: NSRange(location: 0, length: announcement.length))

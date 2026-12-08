@@ -94,6 +94,19 @@ struct LateLineVoiceTests {
         }
 
         @MainActor
+        func words(_ id: UUID, _ text: String, to: Int = 24_000) async {
+            let pipeline = self.pipeline
+            for _ in 0..<2 {
+                let expected = pipeline.stats.tokensReceived + 1
+                engine.emit(TranscriptToken(
+                    utteranceID: id, text: text, isFinal: false, timestamp: clock.time,
+                    speechStartSample: 0, speechEndSample: to
+                ))
+                #expect(await eventually { pipeline.stats.tokensReceived == expected })
+            }
+        }
+
+        @MainActor
         func close() async {
             for _ in 0..<4 { embedder.release() }
             pipeline.stop()
@@ -214,6 +227,130 @@ struct LateLineVoiceTests {
         await room.say(first, "see you at eight", from: 16_000, to: 52_800, final: true)
         #expect(a != nil)
         #expect(room.pipeline.segments.first?.speakerClusterID == a)
+        await room.close()
+    }
+
+    private static let three = "one two three"
+    private static let six = "one two three four five six"
+    private static let nine = "one two three four five six seven eight nine"
+    private static let thirds = ["one two three", "four five six", "seven eight nine"]
+
+    @MainActor
+    private func questionAnswerAndBack(_ room: Room, _ id: UUID) async -> (a: Int?, b: Int?) {
+        await room.words(id, Self.three)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        await room.words(id, Self.six)
+        await room.silence()
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        await room.words(id, Self.nine)
+        return (a, b)
+    }
+
+    @Test("a held voice that splits a line leaves the voices held after it to the new line", .timeLimit(.minutes(1)))
+    func splitKeepsTheOtherHeldVoices() async {
+        let room = await Room()
+        let id = UUID()
+        let (a, b) = await questionAnswerAndBack(room, id)
+        await room.words(id, Self.nine, to: 160_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == Self.thirds)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
+        await room.close()
+    }
+
+    @Test("voices still waiting when a line splits move on to the new line", .timeLimit(.minutes(1)))
+    func splitCarriesTheVoicesStillWaiting() async {
+        let room = await Room()
+        let id = UUID()
+        let (a, b) = await questionAnswerAndBack(room, id)
+        await room.words(id, Self.nine, to: 72_003)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.words(id, Self.nine, to: 160_000)
+        #expect(room.pipeline.segments.map(\.text) == Self.thirds)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
+        await room.close()
+    }
+
+    @Test("a held voice said before the cut stays on the first half", .timeLimit(.minutes(1)))
+    func heldVoiceBeforeTheCutStaysFirst() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three, to: 1_000)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        await room.words(id, Self.six, to: 1_000)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [nil])
+        await room.words(id, Self.six, to: 80_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == ["one two three", "four five six"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("a held voice with no words of its own does not rename the new half", .timeLimit(.minutes(1)))
+    func heldVoiceWithoutWordsDoesNotRenameTheNewHalf() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        await room.words(id, Self.six)
+        await room.words(id, Self.six, to: 160_000)
+        #expect(room.pipeline.segments.map(\.text) == ["one two three", "four five six"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("voices with no words of their own do not take the new half when the line ends", .timeLimit(.minutes(1)))
+    func heldVoicesWithoutWordsDoNotWinAtTheEnd() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        await room.words(id, Self.six)
+        await room.words(id, Self.six, to: 180_000)
+        room.engine.emit(TranscriptToken(
+            utteranceID: id, text: Self.six, isFinal: true, timestamp: room.clock.time,
+            speechStartSample: 0, speechEndSample: 180_000
+        ))
+        let pipeline = room.pipeline
+        #expect(await eventually { pipeline.segments.last?.isCommitted == true })
+        #expect(a != b)
+        #expect(pipeline.segments.map(\.text) == ["one two three", "four five six"])
+        #expect(pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("a held voice still splits after its own words when the sentence is rewritten", .timeLimit(.minutes(1)))
+    func rewrittenSentenceKeepsTheHeldVoicesPlace() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, "cannot go")
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        await room.words(id, "cannot go yes")
+        await room.silence()
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        let revised = "can not go yes I am back"
+        await room.words(id, revised)
+        await room.words(id, revised, to: 160_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == ["can not go", "yes", "I am back"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
         await room.close()
     }
 }

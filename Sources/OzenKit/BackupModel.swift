@@ -31,8 +31,9 @@ public enum BackupModel {
         }
     }
 
-    public static func shouldOffer(after unreachable: EngineUnavailability.Kind?, status: BackupModelStatus) -> Bool {
-        guard unreachable == .homeServerUnreachable else { return false }
+    public static func shouldOffer(after unreachable: EngineUnavailability.Kind?, status: BackupModelStatus, spoken: UILanguage = .hebrew, variant: String = "", memoryBytes: Int64? = nil) -> Bool {
+        let offered = variantToOffer(wanted: variant, language: spoken, memoryBytes: memoryBytes)?.variant ?? variant
+        guard unreachable == .homeServerUnreachable, PhoneModelLanguage.writes(offered, language: spoken) else { return false }
         switch status {
         case .missing, .failed, .waitingForWiFi: return true
         default: return false
@@ -64,7 +65,9 @@ public enum BackupModel {
         language: UILanguage,
         memoryBytes: Int64?
     ) -> Bool {
-        guard variantToOffer(wanted: wantedVariant, language: language, memoryBytes: memoryBytes) != nil else { return false }
+        guard let offered = variantToOffer(wanted: wantedVariant, language: language, memoryBytes: memoryBytes),
+              PhoneModelLanguage.writes(offered.variant, language: language)
+        else { return false }
         return shouldOfferAfterPairing(status: status)
     }
 
