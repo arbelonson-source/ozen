@@ -8,7 +8,7 @@ files="${files%)*}"
 fails=0
 unpacked="$(mktemp -d)"
 trap 'rm -rf "$unpacked"' EXIT
-stamp_at="$(grep -nF 'echo "$TAG" > server/VERSION' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
+stamp_at="$(grep -nF "echo \"\$TAG\" > server/VERSION" "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
 zip_at="$(grep -nF 'zip -q ../ozen-home-server.zip' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
 if [[ -n "$stamp_at" && -n "$zip_at" ]] && (( stamp_at < zip_at )) && [[ " $files " == *" VERSION "* ]]; then
     echo "ok   the release stamps its tag into VERSION and zips it"

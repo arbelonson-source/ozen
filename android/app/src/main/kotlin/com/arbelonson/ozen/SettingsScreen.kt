@@ -122,6 +122,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -198,8 +199,6 @@ import com.arbelonson.ozen.core.tr
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -883,8 +882,8 @@ private fun HomeComputerSection(
             SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), icon = Icons.Rounded.Computer, onClick = onGuide, trailing = { Chevron() })
         }
     }
-    val homeUpdates = remember { CaptionState.screen.map { it.homeUpdate }.distinctUntilChanged() }
-    val homeUpdate by homeUpdates.collectAsStateWithLifecycle(CaptionState.screen.value.homeUpdate)
+    val captions = CaptionState.screen.collectAsStateWithLifecycle()
+    val homeUpdate by remember(captions) { derivedStateOf { captions.value.homeUpdate } }
     if (homeUpdate.isOutOfDate(saved)) HomeComputerOutOfDateNote()
     var backupStatus: BackupModelStatus? = null
     if (backup != null) {
