@@ -13,7 +13,6 @@ data class PhoneModel(
     val otherQuality: Int,
     val passGflop: Double,
     val stateBytes: Long,
-    val finishedLineMinimumWindowSeconds: Double = 0.0,
 ) {
     val displayName: String get() = nameText()
 
@@ -96,15 +95,6 @@ object PhoneModelCatalog {
     private const val SMALL_STATE_BYTES = 175_000_000L
     private const val BASE_STATE_BYTES = 104_000_000L
 
-    /**
-     * The Ozen Hebrew model turns many lines into garbage, or nothing, when
-     * the encoder is shown only the line and a short margin: 81% of words
-     * wrong on 36 FLEURS Hebrew clips, 22.8% with the finished-line pass
-     * reading at least this long (docs/android-wer-fleurs.md). Live passes
-     * stay short. No other model was measured.
-     */
-    private const val OZEN_FINISHED_LINE_MINIMUM_WINDOW_SECONDS = 15.0
-
     private const val OZEN_MODELS = "https://github.com/arbelonson-source/ozen-models/releases/download"
     private const val WHISPER_CPP = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
     private const val IVRIT = "https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/2130c78e4a9cb4914cc4df91a1c3031407789705"
@@ -117,7 +107,6 @@ object PhoneModelCatalog {
             noteText = { tr("אומן גם על דיבור מרחוק, ברעש וכשטלוויזיה פועלת ברקע. המדויק ביותר בעברית.", "Trained further on speech from across a room, in noise and over a TV. The most accurate in Hebrew.") },
             source = PhoneModelSource(URI("$OZEN_MODELS/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/$OZEN_HEBREW_FILE"), 574_041_195, "c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af"),
             isHebrewOnly = true, hebrewQuality = 5, otherQuality = 0, passGflop = 470.0, stateBytes = TURBO_STATE_BYTES,
-            finishedLineMinimumWindowSeconds = OZEN_FINISHED_LINE_MINIMUM_WINDOW_SECONDS,
         ),
         PhoneModel(
             file = "ggml-ivrit-large-v3-turbo.bin",

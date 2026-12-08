@@ -4,7 +4,7 @@ The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 r
 
 ## Result
 
-Since 2026-12-08 the app reads the Ozen Hebrew model's finished lines with at least 15 s of encoder window and scores 22.8% fair / 24.7% literal here (see D32 below). The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
+Since 2026-12-08 the app reads every on-device model's finished lines with at least 15 s of encoder window (D32 for the Ozen Hebrew model, D35 for all, both below). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
 
 | pipeline | fair WER | literal WER |
 |---|---|---|
@@ -16,7 +16,7 @@ Since 2026-12-08 the app reads the Ozen Hebrew model's finished lines with at le
 | app, pause 0.7 s, result filter's cutoffs and voice check off | 107.1% | 107.5% |
 | app, pause 0.7 s, encoder window forced to the full 30 s | 21.8% | 23.8% |
 
-Plain whisper.cpp for the other two models (literal): Base 75.1%, Small 53.6%. The app was run with Ozen Hebrew only.
+Plain whisper.cpp for the other two models (literal): Base 75.1%, Small 53.6%. The app was run with Ozen Hebrew only at that time; Small came later (D35).
 
 The app is far worse than plain whisper.cpp, and the cause is not the pause. It is the length of audio the encoder is shown. Every pass of the app's engine shortens whisper's encoder window to the audio it holds plus a margin (`WhisperAudioContext.frames`: samples/320 + 50 frames for a live pass, + 250 for the finished-line pass) instead of 30 s. The Ozen model decodes about 40% of these clips into garbage with that shortened window:
 
@@ -84,11 +84,24 @@ Option C (`finishedLineMinimumWindowSeconds`, 15 s, run `ozenFinishedLineMinimum
 
 ### C is the default for the Ozen Hebrew model
 
-Decided 2026-12-08: option C is on whenever Android runs `ggml-ozen-a3-q5_0` (`PhoneModel.finishedLineMinimumWindowSeconds` in `PhoneModelCatalog`). Live captions get it from the engine's model name, and turning a recording into text (`FileLinePass`) uses the same minimum. Live passes are unchanged. Base, Small, Turbo and the ivrit.ai file keep the short window, since none of them was measured on these Hebrew clips. Base, Small and Turbo were measured later in the other eleven languages: [android-wer-fleurs-languages.md](android-wer-fleurs-languages.md).
+Decided 2026-12-08: option C is on whenever Android runs `ggml-ozen-a3-q5_0`, in live captions and in turning a recording into text (`FileLinePass`). Live passes are unchanged. At first Base, Small, Turbo and the ivrit.ai file kept the short window, since none of them had been measured; D35 below changed that. Base, Small and Turbo were measured later in the other eleven languages: [android-wer-fleurs-languages.md](android-wer-fleurs-languages.md).
 
 Confirming run of the app's default path (`WerBaselineDeviceTest#ozen`, which sets no window argument), 2026-12-08, same clips and emulator, about 39 minutes: 22.8% fair / 24.7% literal, 36 of 36 clips with a line, median 42 s from end of speech to finished line (min 39, max 81). Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run7-d32-default/`. Recording-to-text was not run over these clips; it is covered by JVM tests of the window it asks for.
 
 A finished line may come a little later on a slow phone. The owner's timing check on a real Android phone follows, as a confirmation.
+
+### D35: the 15 s finished line for every model
+
+Decided 2026-12-08: every on-device Whisper model on Android reads a finished line with at least 15 s of encoder window, in live captions and in turning a recording into text. The per-model setting is gone; it is the engine's default (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`). Live passes are unchanged. The reason is [the eleven-language run](android-wer-fleurs-languages.md): over nine languages, words wrong went from 54.7% to 22.1% with Turbo, 30.2% to 21.0% with Small and 39.7% to 33.3% with Base.
+
+Hebrew check with Small, 36 clips, builder-48gb emulator, 2026-12-08, one run holding both `small` (the default) and `smallWithoutFinishedLineMinimum` (as before):
+
+| Small (`ggml-small-q5_1`) | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|
+| before: no minimum | 74.1% | 74.7% | 0 | 5.3 s (min 1.8, max 13.2) |
+| now: finished line at least 15 s | 57.3% | 58.6% | 0 | 10.2 s (min 4.0, max 20.3) |
+
+Plain whisper.cpp with Small gets 53.6% literal. Hebrew improves. The delay about doubled on this set of mostly short sentences; these are emulator seconds on two cores, not what a person would wait. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run9-d35-small-hebrew/`.
 
 ### iPhone
 
