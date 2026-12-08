@@ -69,13 +69,13 @@ class FileLinePassTest {
     }
 
     @Test
-    fun aRecordingFollowsItsModelAndSmallAsksForNoMinimum() = runBlocking {
+    fun aRecordingAsksForItsModelsOwnFinishedLineMinimum() = runBlocking {
         val asked = PhoneModelCatalog.all.associate { model ->
             val passes = RecordingPasses { said("hello there") }
             FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = model.file).text(quiet, voicedChunks = 4)
             model.variant to passes.optionsSeen.single().minFrames
         }
-        assertEquals(PhoneModelCatalog.all.associate { it.variant to if (it.variant == "small") 0 else 15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME }, asked)
+        assertEquals(PhoneModelCatalog.all.associate { it.variant to WhisperAudioContext.framesIn(it.finishedLineMinimumWindowSeconds) }, asked)
     }
 
     @Test

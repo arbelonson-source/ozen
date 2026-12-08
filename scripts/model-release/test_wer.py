@@ -134,6 +134,22 @@ class OtherLanguages(unittest.TestCase):
     def test_decimal_comma_and_thousands_marks_are_one_number_in_the_fair_score(self):
         self.assertScore("de", "um 2,5 Prozent von 1.000", "um 2.5 Prozent von 1000", "0/5", "2/5")
 
+    def test_a_minus_sign_is_part_of_the_number(self):
+        self.assertScore("en", "it is -5 outside", "it is 5 outside", "1/4")
+        self.assertScore("en", "it is -5 outside", "it is \u22125 outside", "0/4")
+        self.assertScore("zh", "气温是-5度", "气温是5度", "1/5")
+        self.assertScore("en", "COVID-19 from 5-10", "COVID 19 from 5 10", "0/5")
+
+    def test_a_dot_before_three_digits_is_thousands_only_where_dots_group_thousands(self):
+        self.assertScore("en", "pi is 1.234", "pi is 1234", "1/3")
+        self.assertScore("en", "about 1,234.5 people", "about 1234.5 people", "0/3", "1/3")
+        self.assertScore("de", "etwa 1.234,5 Leute", "etwa 1234,5 Leute", "0/3", "1/3")
+        for language in ("es", "pt"):
+            self.assertScore(language, "son 1.000", "son 1000", "0/2", "1/2")
+        self.assertScore("de", "nur 1,234 Liter", "nur 1234 Liter", "1/3")
+        self.assertScore("fr", "environ 1,234 litre", "environ 1234 litre", "1/3")
+        self.assertScore("en", "pi is 0.125", "pi is 0125", "1/3")
+
     def test_hyphenated_words_split_like_spaced_ones(self):
         self.assertScore("pt", "bem-vindo ao Brasil", "bem vindo ao Brasil", "0/4")
 

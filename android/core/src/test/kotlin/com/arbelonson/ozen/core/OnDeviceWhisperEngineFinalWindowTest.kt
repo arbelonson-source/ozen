@@ -74,6 +74,20 @@ private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean 
     return engine to passes
 }
 
+private suspend fun TestScope.shippedPhone(msPerFrame: Double, modelName: String = "fake-model"): Pair<OnDeviceWhisperEngine, PhonePasses> {
+    val passes = PhonePasses({ testScheduler.currentTime }, msPerFrame)
+    val engine = OnDeviceWhisperEngine(
+        modelName = modelName,
+        loader = PhoneLoader(passes),
+        timeSource = testScheduler.timeSource,
+        wallClockSeconds = { testScheduler.currentTime / 1000.0 },
+        passDispatcher = StandardTestDispatcher(testScheduler),
+    )
+    assertEquals(EngineAvailability.Available, engine.prepare("he") {})
+    passes.reads.clear()
+    return engine to passes
+}
+
 class OnDeviceWhisperEngineFinalWindowTest {
     @Test
     fun a_fast_phone_reads_a_finished_line_with_the_whole_thirty_second_window() = runTest {
@@ -161,7 +175,7 @@ class OnDeviceWhisperEngineFinalWindowTest {
     @Test
     fun option_c_reads_at_least_fifteen_seconds_in_the_finished_line_pass_and_keeps_live_passes_short() = runTest {
         val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
-        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, finishedLineMinimumWindowSeconds = 15.0)
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, finishedLineMinimumWindowSeconds = 15.0, modelName = "ggml-small-q5_1.bin")
         engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
         assertTrue(passes.finals().single().frames >= minimumFrames, "the finished line read ${passes.finals().map { it.frames }}")
         val live = passes.reads.filter { !it.isFinal }
@@ -169,23 +183,33 @@ class OnDeviceWhisperEngineFinalWindowTest {
     }
 
     @Test
-    fun every_model_but_small_reads_at_least_fifteen_seconds_in_the_finished_line_pass_without_being_asked() = runTest {
-        val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
+    fun only_small_is_held_back_from_the_fifteen_second_finished_line_minimum() {
+        assertEquals(
+            PhoneModelCatalog.all.associate { it.variant to if (it.variant == "small") 0.0 else 15.0 },
+            PhoneModelCatalog.all.associate { it.variant to it.finishedLineMinimumWindowSeconds },
+        )
+    }
+
+    @Test
+    fun every_model_reads_its_own_finished_line_minimum_without_being_asked() = runTest {
+        val threeSecondLineAndItsMargin = 416
         val finishedLineFrames = LinkedHashMap<String, Int>()
         for (model in PhoneModelCatalog.all) {
-            val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, modelName = model.file)
+            val (engine, passes) = shippedPhone(EMULATOR_MS_PER_FRAME, modelName = model.file)
             engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
             finishedLineFrames[model.file] = passes.finals().single().frames
             val live = passes.reads.filter { !it.isFinal }
-            assertTrue(live.isNotEmpty() && live.all { it.frames < minimumFrames }, "${model.file} live passes read ${live.map { it.frames }}")
+            assertTrue(live.isNotEmpty() && live.all { it.frames < threeSecondLineAndItsMargin }, "${model.file} live passes read ${live.map { it.frames }}")
         }
-        val threeSecondLineAndItsMargin = 416
-        assertEquals(PhoneModelCatalog.all.associate { it.file to if (it.variant == "small") threeSecondLineAndItsMargin else minimumFrames }, finishedLineFrames)
+        assertEquals(
+            PhoneModelCatalog.all.associate { it.file to maxOf(threeSecondLineAndItsMargin, WhisperAudioContext.framesIn(it.finishedLineMinimumWindowSeconds)) },
+            finishedLineFrames,
+        )
     }
 
     @Test
     fun the_shipped_default_still_shortens_a_slow_phones_live_windows() = runTest {
-        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME)
+        val (engine, passes) = shippedPhone(EMULATOR_MS_PER_FRAME)
         engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
         val live = passes.reads.filter { !it.isFinal }
         assertTrue(live.isNotEmpty() && live.all { it.frames < WhisperAudioContext.FULL_FRAMES / 2 }, "live passes read ${live.map { it.frames }}")

@@ -20,8 +20,8 @@ one with --literal.
 A reference may name its "language" (default "he"). The number words, units
 and Latin-token rules above are Hebrew's alone. Other languages are lowercased
 and lose punctuation but keep their letters and vowel signs; their fair score
-also unifies compatibility forms, digits of any script, thousands marks and
-the decimal comma, Arabic vowel marks and alef forms, and Russian "yo".
+also unifies compatibility forms, digits of any script, the language's own
+thousands mark and the decimal comma, Arabic vowel marks and alef forms, and Russian "yo".
 Number words are not turned into digits there. Chinese ("zh") is scored by
 character, so its "words" are characters.
 """
@@ -70,15 +70,37 @@ SPOKEN_LETTERS = LETTER_NAMES | frozenset(
 HAN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])")
 ARABIC_MARKS = re.compile(r"[\u0640\u064b-\u065f\u0670]")
 ALEF_FORMS = str.maketrans({"\u0622": "\u0627", "\u0623": "\u0627", "\u0625": "\u0627"})
-THOUSANDS = re.compile(r"(?<=\d)[.,\u066c](?=\d{3}(?!\d))")
+DOT_THOUSANDS_LANGUAGES = frozenset(("de", "es", "pt"))
+SPACE_THOUSANDS_LANGUAGES = frozenset(("fr", "ru", "uk"))
 DECIMAL_MARK = re.compile(r"(?<=\d)[.,\u066b](?=\d)")
+
+
+def without_thousands_marks(text: str, language: str) -> str:
+    """"1.000" is a thousand in German, Spanish and Portuguese, "1,000" in
+    English; French, Russian and Ukrainian group with spaces, so both marks
+    are decimal there. The Arabic thousands mark always groups."""
+    mark = "." if language in DOT_THOUSANDS_LANGUAGES else "" if language in SPACE_THOUSANDS_LANGUAGES else ","
+    marks = "[" + mark + "\u066c]"
+    grouped = rf"(?<!\d)(?<!\d[.,])[1-9]\d{{0,2}}(?:{marks}\d{{3}})+(?!{marks}?\d)"
+    return re.sub(grouped, lambda number: re.sub(marks, "", number.group()), text)
+
+
+def is_minus_sign(text: str, i: int) -> bool:
+    """A hyphen or minus right before a digit and not joined to a word or
+    number before it, so "-5" keeps it and "COVID-19" and "5-10" do not.
+    Chinese is written without spaces, so a character before it joins nothing."""
+    if text[i] not in "-\u2212" or not text[i + 1:i + 2].isdigit():
+        return False
+    return i == 0 or unicodedata.category(text[i - 1])[0] not in "LMN" or bool(HAN.match(text[i - 1]))
 
 
 def without_punctuation(text: str) -> str:
     out = []
     for i, c in enumerate(text):
         category = unicodedata.category(c)
-        if category == "Pd":
+        if is_minus_sign(text, i):
+            out.append("-")
+        elif category == "Pd":
             out.append(" ")
         elif c in "'\"" or category == "Cf":
             continue
@@ -94,7 +116,7 @@ def other_words(text: str, literal: bool, language: str) -> list[str]:
     text = unicodedata.normalize("NFC" if literal else "NFKC", text).translate(QUOTES).lower()
     if not literal:
         text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
-        text = DECIMAL_MARK.sub(".", THOUSANDS.sub("", text))
+        text = DECIMAL_MARK.sub(".", without_thousands_marks(text, language))
         if language == "ar":
             text = ARABIC_MARKS.sub("", text).translate(ALEF_FORMS)
         if language == "ru":
