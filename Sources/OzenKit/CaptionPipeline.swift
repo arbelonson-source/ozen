@@ -487,6 +487,10 @@ public final class CaptionPipeline {
     /// model writes a sentence's first word a second or two after it
     /// began, and a switch back in that gap lost the sentence's start.
     private var lastSpeechAt: TimeInterval?
+    /// The run whose voice analysis is going on. Audio waits unheard until
+    /// it ends (the first model load can take tens of seconds), so an old
+    /// `lastSpeechAt` doesn't mean the room is quiet.
+    private var analyzingVoiceRun: UUID?
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -2527,9 +2531,11 @@ public final class CaptionPipeline {
             // With no line open, the newest line that exists now: lines after
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
+            analyzingVoiceRun = run
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
+            if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
@@ -3481,6 +3487,7 @@ public final class CaptionPipeline {
     }
 
     private func canSwitchBack(answeredChecks: Int) -> Bool {
+        if analyzingVoiceRun == runID { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         let lineOpen = stabilizer.segments.last.map { !$0.isCommitted } ?? false
