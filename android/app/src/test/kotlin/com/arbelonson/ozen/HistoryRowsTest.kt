@@ -496,16 +496,22 @@ class HistoryRowsTest {
     }
 
     @Test
-    fun `rows that arrive late go in above the lines without moving what is on screen`() {
+    fun `rows that arrive in a list nobody has touched show at its top, however late`() {
+        assertEquals(ListPlace(0, 0), placeForExtras(2, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(0, 0), placeForExtras(1, untouched = true, focused = null, visible = listOf(RowOnScreen("name", 0, 0), RowOnScreen("when", 1, 90))))
+        assertNull(placeForExtras(0, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+    }
+
+    @Test
+    fun `rows that arrive in a touched list go in above the lines without moving what is on screen or under the screen reader`() {
         val name = RowOnScreen("name", 0, 0)
         val date = RowOnScreen("when", 1, 90)
         val line = RowOnScreen("a line", 40, -12)
-        assertEquals(ListPlace(0, 0), placeForExtras(2, untouched = true, shownForMillis = 50, visible = listOf(RowOnScreen("when", 0, 0))))
-        assertNull(placeForExtras(2, untouched = true, shownForMillis = JUST_OPENED_MS, visible = listOf(RowOnScreen("when", 0, 0))))
-        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = true, shownForMillis = 4_000, visible = listOf(name, date)))
-        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, shownForMillis = 50, visible = listOf(name, date)))
-        assertNull(placeForExtras(2, untouched = false, shownForMillis = 50, visible = listOf(line)))
-        assertNull(placeForExtras(2, untouched = false, shownForMillis = 4_000, visible = listOf(name)))
-        assertNull(placeForExtras(0, untouched = true, shownForMillis = 50, visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date)))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = "when", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "name", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "a line", visible = listOf(line)))
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(name)))
     }
 }

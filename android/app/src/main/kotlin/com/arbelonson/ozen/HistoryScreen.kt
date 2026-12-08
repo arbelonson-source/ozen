@@ -4,7 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -73,24 +74,29 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -108,6 +114,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CaptionConfidence
@@ -669,15 +676,23 @@ internal fun ConversationScreen(
     // A new mark ends the one before it, which would otherwise take the new
     // one away early.
     var arrival by remember { mutableStateOf<Job?>(null) }
-    // The summary and the numbers go in above the lines without moving what
-    // is being read (see placeForExtras).
-    fun makeRoom(into: OpenConversation, extras: ConversationExtras, shownForMillis: Long) {
-        val untouched = line == null && into.matches.isEmpty() && !jumpedToStar && !list.isScrollInProgress &&
-            list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
-        val visible = list.layoutInfo.visibleItemsInfo.map { RowOnScreen(it.key, it.index, it.offset) }
-        placeForExtras(extras.rows, untouched, shownForMillis, visible)?.let { list.requestScrollToItem(it.index, it.offset) }
+    // The summary and the numbers go in above the lines (see placeForExtras).
+    // The list is touched once a finger has been on it, it has scrolled or
+    // jumped, or the screen reader is on something in it.
+    var touched by remember { mutableStateOf(false) }
+    var listOnScreen by remember { mutableStateOf(Rect.Zero) }
+    val view = LocalView.current
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress || list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 }
+            .collect { if (it) touched = true }
     }
-    var shownSince by remember { mutableLongStateOf(0L) }
+    fun makeRoom(into: OpenConversation, extras: ConversationExtras) {
+        val visible = list.layoutInfo.visibleItemsInfo.map { RowOnScreen(it.key, it.index, it.offset, it.size) }
+        val reader = screenReaderPlace(view)?.takeIf { listOnScreen.contains(it) }
+        val focused = reader?.let { at -> visible.firstOrNull { at.y - listOnScreen.top < it.offset + it.height }?.key }
+        val untouched = !touched && reader == null && line == null && into.matches.isEmpty() && !list.isScrollInProgress
+        placeForExtras(extras.rows, untouched, focused, visible)?.let { list.requestScrollToItem(it.index, it.offset) }
+    }
     // Read again, the button stays on the line it showed while that is
     // still one of them; otherwise its next tap starts from the first.
     fun show(now: OpenConversation) {
@@ -686,12 +701,9 @@ internal fun ConversationScreen(
         val star = SearchMatches.position(starAt, before?.starred ?: emptyList(), now.starred)
         starAt = star ?: 0
         if (star == null) jumpedToStar = false
-        if (before == null) shownSince = SystemClock.elapsedRealtime()
         // Read again before the first reading's summary was ready.
         val extras = now.extras
-        if (before?.record != null && before.extras == null && extras != null) {
-            makeRoom(now, extras, SystemClock.elapsedRealtime() - shownSince)
-        }
+        if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
         loaded = now
     }
     // Null when the file is there but can't be read just now, and the screen
@@ -796,7 +808,7 @@ internal fun ConversationScreen(
         if (shownRecord != null && reading.extras == null) {
             val extras = workOutExtras(shownRecord)
             // Read again meanwhile, the newer reading has its own.
-            if (loaded === reading) makeRoom(reading, extras, SystemClock.elapsedRealtime() - shownSince)
+            if (loaded === reading) makeRoom(reading, extras)
             reading.extras = extras
         }
         withContext(Dispatchers.Default) { SavedLine.prepareAhead(reading.lines) { isActive } }
@@ -810,6 +822,7 @@ internal fun ConversationScreen(
     fun jumpTo(shown: OpenConversation, target: UUID) {
         val index = shown.indexOfLine(target)
         if (index < 0) return
+        touched = true
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
             // A safety alert said a moment ago is not cut off: the line waits
@@ -962,7 +975,14 @@ internal fun ConversationScreen(
                         }
                         LazyColumn(
                             state = list,
-                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding()
+                                .onGloballyPositioned { listOnScreen = Rect(it.positionOnScreen(), it.size.toSize()) }
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        touched = true
+                                    }
+                                },
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -1151,6 +1171,13 @@ private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit
  * the lines' own times.
  */
 @OptIn(ExperimentalLayoutApi::class)
+/** The middle, on the display, of what the screen reader is on in this app's window, or null when it is on nothing here. */
+private fun screenReaderPlace(view: View): Offset? {
+    val node = view.accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) ?: return null
+    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+    return Offset(bounds.exactCenterX(), bounds.exactCenterY())
+}
+
 @Composable
 private fun SummarySection(stats: ConversationStats, slots: SpeakerColorSlots) {
     GroupCard(tr("סיכום", "Summary")) {

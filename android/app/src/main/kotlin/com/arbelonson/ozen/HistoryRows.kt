@@ -401,27 +401,26 @@ internal class OpenConversation(
     }
 }
 
-/** A row on screen: its key, where it is in the list, and how far below the list's top it starts. */
-internal data class RowOnScreen(val key: Any, val index: Int, val offset: Int)
+/** A row on screen: its key, where it is in the list, how far below the list's top it starts, and how tall it is. */
+internal data class RowOnScreen(val key: Any, val index: Int, val offset: Int, val height: Int = 0)
 
 /** Where to put the list: the row at its top, and how far past that row's start. */
 internal data class ListPlace(val index: Int, val offset: Int)
 
-/** Not long enough to have started reading. */
-internal const val JUST_OPENED_MS = 1_000L
-
 /**
  * Where the list must be put as [added] rows go in under the name and above
  * the date, or null where it keeps its place by itself, which a list does for
- * the row at its top. Opened a moment ago and not touched, it shows them at
- * its top. Later, nothing the person is reading moves: with the name at the
- * top, the rows below it would be pushed down, so the first of those is held
- * where it is instead.
+ * the row at its top. [untouched] since it opened, it shows them at its top,
+ * however late they are: the person is there, and they matter. Otherwise
+ * nothing being read moves: with the name at the top, the rows below it would
+ * be pushed down, so the first of those is held where it is instead. With the
+ * screen reader on the name ([focused]), the name is held, as scrolling it
+ * away would take the screen reader's place with it.
  */
-internal fun placeForExtras(added: Int, untouched: Boolean, shownForMillis: Long, visible: List<RowOnScreen>): ListPlace? {
+internal fun placeForExtras(added: Int, untouched: Boolean, focused: Any?, visible: List<RowOnScreen>): ListPlace? {
     if (added == 0) return null
-    if (untouched && shownForMillis < JUST_OPENED_MS) return ListPlace(0, 0)
-    if (visible.firstOrNull()?.key != "name") return null
+    if (untouched) return ListPlace(0, 0)
+    if (focused == "name" || visible.firstOrNull()?.key != "name") return null
     val below = visible.getOrNull(1) ?: return null
     return ListPlace(below.index + added, -below.offset)
 }

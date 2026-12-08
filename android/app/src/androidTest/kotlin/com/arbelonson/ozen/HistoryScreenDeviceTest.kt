@@ -1,11 +1,14 @@
 package com.arbelonson.ozen
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -15,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.onNodeWithTag
 import com.arbelonson.ozen.core.DisplayPreferences
 import androidx.compose.ui.semantics.SemanticsActions
@@ -2170,10 +2174,10 @@ class HistoryScreenDeviceTest {
         assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
     }
 
-    @Test
-    fun aSummaryThatArrivesLateDoesNotPushDownTheLinesUnderTheConversationsName() {
-        val conversation = RacingConversation(*(0 until 60).map { "Name rows test line $it at 10:30." }.toTypedArray())
-        conversation.rename(conversation.id, "Name rows rounds")
+    // A long lecture under a name, whose summary and numbers wait for the test.
+    private fun showHeldBack(opening: String): CompletableDeferred<Unit> {
+        val conversation = RacingConversation(*(0 until 60).map { "$opening line $it at 10:30." }.toTypedArray())
+        conversation.rename(conversation.id, "$opening rounds")
         val gate = CompletableDeferred<Unit>()
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -2183,15 +2187,71 @@ class HistoryScreenDeviceTest {
                 }
             }
         }
-        compose.waitUntil(5_000) { shownLine("Name rows test line 0 at") }
+        compose.waitUntil(5_000) { shownLine("$opening line 0 at") }
+        compose.waitForIdle()
+        return gate
+    }
+
+    @Test
+    fun aSummaryThatArrivesLateShowsAtTheTopOfAListNobodyHasTouched() {
+        val gate = showHeldBack("Untouched rows test")
+        Thread.sleep(1_500)
+        compose.onNodeWithText("Summary").assertDoesNotExist()
+
+        gate.complete(Unit)
+        waitFor("Summary")
+        compose.onNodeWithText("Summary").assertIsDisplayed()
+        compose.onNodeWithText("Untouched rows test rounds").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSummaryThatArrivesAfterTheListWasTouchedDoesNotPushDownTheLinesUnderTheConversationsName() {
+        val gate = showHeldBack("Name rows test")
+        lineNode("Name rows test line 0 at").performTouchInput { click() }
         compose.waitForIdle()
         val top = lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top
-        Thread.sleep(JUST_OPENED_MS + 200)
 
         gate.complete(Unit)
         waitFor("Numbers mentioned")
         compose.waitForIdle()
         assertEquals(top.value, lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun theScreenReaderStaysOnTheLineItWasOnAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader line test") { "$it line 0 at" }
+
+    @Test
+    fun theScreenReaderStaysOnTheConversationsNameAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader name test") { "$it rounds" }
+
+    private fun screenReaderStaysAsTheSummaryArrives(opening: String, on: (String) -> String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val manager = app.getSystemService(AccessibilityManager::class.java)
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+        try {
+            compose.waitUntil(5_000) { manager.isTouchExplorationEnabled }
+            val gate = showHeldBack(opening)
+            val said = on(opening)
+            val node = lineNode(said).fetchSemanticsNode()
+            val provider = (node.root as ViewRootForTest).view.accessibilityNodeProvider
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread { provider.performAction(node.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+            }
+            compose.waitForIdle()
+            val top = lineNode(said).getUnclippedBoundsInRoot().top
+
+            gate.complete(Unit)
+            compose.waitUntil(5_000) { listOf("Summary", "Numbers mentioned").any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitForIdle()
+            val focused = compose.runOnUiThread { provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }
+            val heard = "${focused?.contentDescription} ${focused?.text}"
+            assertTrue("the screen reader is on: $heard", heard.contains(said))
+            assertEquals(top.value, lineNode(said).getUnclippedBoundsInRoot().top.value, 1f)
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+            compose.waitUntil(5_000) { !manager.isTouchExplorationEnabled }
+        }
     }
 
     private fun showRacing(conversation: RacingConversation) {
@@ -2706,6 +2766,8 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Delete").performClick()
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        // The file is deleted off the main thread, which waitForIdle doesn't wait for.
+        compose.waitUntil(5_000) { store.load(id) == null }
         compose.waitForIdle()
         assertNull(store.load(id))
         compose.onNodeWithText("History").assertExists()
