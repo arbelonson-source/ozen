@@ -131,6 +131,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -153,6 +154,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -471,6 +473,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             }
         }
         item {
+            var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
             Text(
                 captionText(
                     tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
@@ -478,7 +481,9 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                     look.numberText,
                     decimalComma = LocalDecimalComma.current,
                     languageCode = Localization.language.languageCode,
+                    boxNumbers = look.boxesNumbers,
                 ),
+                onTextLayout = { sample = it },
                 color = look.text,
                 fontSize = size.sp,
                 lineHeight = (size * 1.25f).sp,
@@ -488,7 +493,8 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .background(look.background, MaterialTheme.shapes.medium)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
             )
         }
     }

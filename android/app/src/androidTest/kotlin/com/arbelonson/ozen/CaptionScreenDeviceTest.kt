@@ -268,6 +268,34 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun yellowOnBlackBoxesATimeInAFinishedLineInWhite() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val before = app.settings.current.value.display
+        try {
+            app.settings.change { it.display = it.display.copy(theme = DisplayPreferences.Theme.HighContrast, emphasizeNumbers = true, fontSize = 48.0) }
+            showLine("Meet at 10:30 by the door")
+            compose.waitForIdle()
+            val layout = layoutOf("Meet at")
+            val text = layout.layoutInput.text
+            assertEquals(Color.White, text.spanStyles.single().item.color)
+            val start = text.indexOf("10:30")
+            val line = layout.getLineForOffset(start)
+            val left = layout.getBoundingBox(start).left.toInt()
+            val right = layout.getBoundingBox(start + "10:30".length - 1).right.toInt()
+            val baseline = layout.getLineBaseline(line)
+            val em = with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() }
+            val pixels = compose.onNodeWithText("Meet at", substring = true).captureToImage().toPixelMap()
+            fun ruled(from: Float, to: Float) = (from.toInt().coerceAtLeast(0)..to.toInt().coerceAtMost(pixels.height - 1)).any { y ->
+                (left + (em / 4).toInt() until right - (em / 4).toInt()).all { x -> pixels[x, y].let { it.red > 0.8f && it.green > 0.8f && it.blue > 0.8f } }
+            }
+            assertTrue("no box edge above the time", ruled(baseline - em * 1.1f, baseline - em * 0.8f))
+            assertTrue("no box edge below the time", ruled(baseline + em * 0.15f, baseline + em * 0.35f))
+        } finally {
+            app.settings.change { it.display = before }
+        }
+    }
+
+    @Test
     fun blackOnWhiteDrawsDarkWordsUnderDarkBarIconsAndWhiteOnBlackTheOpposite() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
