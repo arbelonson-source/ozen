@@ -1,10 +1,9 @@
 package com.arbelonson.ozen.core
 
 internal data class AudioSpan(val start: Long, val end: Long) {
-    fun holds(speech: AudioSpan): Boolean {
-        val shared = minOf(end, speech.end) - maxOf(start, speech.start)
-        return shared > 0 && shared * 2 >= speech.end - speech.start
-    }
+    fun shared(speech: AudioSpan): Long = maxOf(0L, minOf(end, speech.end) - maxOf(start, speech.start))
+
+    fun holds(speech: AudioSpan): Boolean = shared(speech) > 0 && shared(speech) * 2 >= speech.end - speech.start
 }
 
 internal class HeardVoices {
@@ -20,7 +19,7 @@ internal class HeardVoices {
     fun voice(during: AudioSpan): Int? {
         val inside = heard.filter { during.holds(it.speech) }
         val samples = HashMap<Int, Long>()
-        for (one in inside) samples[one.cluster] = (samples[one.cluster] ?: 0L) + one.speech.end - one.speech.start
+        for (one in inside) samples[one.cluster] = (samples[one.cluster] ?: 0L) + during.shared(one.speech)
         return inside.asReversed().maxByOrNull { samples.getValue(it.cluster) }?.cluster
     }
 

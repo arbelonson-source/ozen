@@ -114,6 +114,16 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
+    @Test("a later voice that runs past the line does not outvote the voice heard through it", .timeLimit(.minutes(1)))
+    func overlapDecides() async {
+        let room = await Room()
+        let a = await room.hear(0.5)
+        _ = await room.hear(-0.5)
+        await room.line("see you at eight", from: 0, to: 37_000)
+        #expect(room.pipeline.segments.first?.speakerClusterID == a)
+        await room.close()
+    }
+
     @Test("a voice still being read when a late line appears stays off it when it was said later", .timeLimit(.minutes(1)))
     func laterVoiceNotClaimed() async {
         let room = await Room()

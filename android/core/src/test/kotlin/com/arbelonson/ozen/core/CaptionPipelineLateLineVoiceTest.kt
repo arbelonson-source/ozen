@@ -122,6 +122,16 @@ class CaptionPipelineLateLineVoiceTest {
     }
 
     @Test
+    fun `a later voice that runs past the line does not outvote the voice heard through it`() = runTest {
+        inRoom {
+            val a = hear(0.5f)
+            hear(-0.5f)
+            line("see you at eight", 0, 37_000)
+            assertEquals(a, pipeline.segments[0].speakerClusterID)
+        }
+    }
+
+    @Test
     fun `a voice still being read when a late line appears stays off it when it was said later`() = runTest {
         inRoom {
             silence()
