@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -2668,7 +2669,10 @@ class SettingsScreenDeviceTest {
             shell("dumpsys battery unplug")
             shell("dumpsys battery set level 37")
             shell("cmd thermalservice override-status 3")
-            shell("cmd power set-mode 1")
+            // Asked right after the unplug, Android can still count the phone
+            // as charging and refuse Battery Saver, so it is asked until on.
+            val power = app.getSystemService(PowerManager::class.java)
+            assertTrue("Android never turned Battery Saver on", within(10_000) { shell("cmd power set-mode 1"); power.isPowerSaveMode })
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.waitUntil(10_000) { shown("Battery", "37%") && shown("Battery Saver", "On") }
@@ -2944,11 +2948,6 @@ class SettingsScreenDeviceTest {
     private fun hour(title: String, shown: String) =
         compose.onNode(hasText(title) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, shown))
 
-    /**
-     * Typing raises the keyboard, and while it slides in the screen above it
-     * moves: a click on a button below the field landed where the button had
-     * been and did nothing, about one full run in three.
-     */
     // The app gives a computer HomeServerEngine.DEFAULT_HANDSHAKE_SECONDS
     // to answer and then says so. GitHub's emulator, drawing the progress
     // bar at about two frames a second, was seen still "Checking…" after 30
@@ -2961,15 +2960,33 @@ class SettingsScreenDeviceTest {
             compose.waitUntil(timeoutMillis = waitMillis) { answer() }
         } catch (error: ComposeTimeoutException) {
             val checking = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Checking…")).fetchSemanticsNodes().isNotEmpty()
-            throw AssertionError("no \"No answer from the computer\" in $waitMillis ms; the app was ${if (checking) "still checking" else "not checking"}", error)
+            // A tap that reaches the button saves the typed address first.
+            val saved = app.settings.current.value.homeServerAddress
+            throw AssertionError("no \"No answer from the computer\" in $waitMillis ms; the app was ${if (checking) "still checking" else "not checking"}, saved address \"$saved\"", error)
         }
     }
 
+    /**
+     * Typing raises the keyboard, and while it slides the screen above it
+     * moves: a click on a button below the field lands where the button had
+     * been and does nothing. The insets read zero as soon as hiding is asked
+     * for, and a show asked for by the last field can still arrive after
+     * that, so the keyboard has to stay away for a while.
+     */
     private fun keyboardAway() {
         val window = compose.activity.window
-        compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
-        compose.waitUntil(5_000) {
-            compose.runOnUiThread { ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom == 0 }
+        val hide = { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        compose.runOnUiThread { hide() }
+        var awaySince: Long? = null
+        compose.waitUntil(10_000) {
+            val up = compose.runOnUiThread {
+                val shown = ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom != 0
+                if (shown) hide()
+                shown
+            }
+            val now = SystemClock.uptimeMillis()
+            if (up) awaySince = null else if (awaySince == null) awaySince = now
+            awaySince?.let { now - it >= 1_000 } == true
         }
         compose.waitForIdle()
     }
