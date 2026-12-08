@@ -61,6 +61,16 @@ struct HomeServerUpdateTests {
         #expect(!afterReconnect)
     }
 
+    @Test("behind Settings the banner stays quiet and keeps its turn")
+    func quietBehindSettings() {
+        var notice = HomeServerUpdateNotice()
+        notice.heard(address: "10.0.0.5", release: nil)
+        let behindSettings = notice.claimAnnouncement(address: "10.0.0.5", behindSettings: true)
+        let afterClosing = notice.claimAnnouncement(address: "10.0.0.5")
+        #expect(!behindSettings)
+        #expect(afterClosing)
+    }
+
     @Test("closing the banner keeps it closed through reconnects, and Settings still says it")
     func dismissed() {
         var notice = HomeServerUpdateNotice()

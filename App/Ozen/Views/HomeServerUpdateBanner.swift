@@ -2,7 +2,8 @@ import SwiftUI
 import OzenKit
 
 struct HomeServerUpdateBanner: View {
-    let claim: () -> Bool
+    let claim: (Bool) -> Bool
+    let behindSettings: Bool
     let onDismiss: () -> Void
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
@@ -55,6 +56,8 @@ struct HomeServerUpdateBanner: View {
         .background(Color.orange.deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-        .onAppear { if claim() { Announcement.post(HomeServerUpdateNotice.spoken()) } }
+        .onChange(of: behindSettings, initial: true) { _, behind in
+            if claim(behind) { Announcement.post(HomeServerUpdateNotice.spoken()) }
+        }
     }
 }

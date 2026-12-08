@@ -72,10 +72,10 @@ fun captionText(
 
 private fun boxSpans(ranges: List<OpenEndRange<Int>>, text: String): List<Pair<Int, Int>> {
     val boxes = mutableListOf<Pair<Int, Int>>()
-    for (range in ranges) {
+    for (range in ranges.sortedBy { it.start }) {
         val last = boxes.lastOrNull()
-        if (last != null && last.second <= range.start && text.substring(last.second, range.start).all { it == ' ' || it == Char(0xA0) }) {
-            boxes[boxes.lastIndex] = last.first to range.endExclusive
+        if (last != null && (range.start < last.second || text.substring(last.second, range.start).all { it == ' ' || it == Char(0xA0) })) {
+            boxes[boxes.lastIndex] = last.first to maxOf(last.second, range.endExclusive)
         } else {
             boxes.add(range.start to range.endExclusive)
         }

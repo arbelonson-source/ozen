@@ -431,8 +431,8 @@ struct LiveCaptionView: View {
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsHomeServerUpdateBanner {
-                HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement) {
-                    withAnimation { viewModel.dismissHomeServerUpdate() }
+                HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement, behindSettings: showingSettings) {
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissHomeServerUpdate() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }

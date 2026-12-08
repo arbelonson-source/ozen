@@ -237,10 +237,13 @@ internal fun homeUpdateSaidKey(address: String) = "home-computer-out-of-date:$ad
 
 /** The home computer runs an older Ozen than this app needs. Read out once, not at each reconnect; a tap opens how to update it, the close button puts it away. */
 @Composable
-internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, onDismiss: () -> Unit) {
+internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, onDismiss: () -> Unit, talkBack: Boolean = screenReaderOn()) {
     val context = LocalContext.current
     val spoken = HomeServerUpdateNotice.spoken()
-    LaunchedEffect(address) { ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken) }
+    LaunchedEffect(address, talkBack) {
+        AnnouncementHold.waitOut()
+        ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken)
+    }
     NoticeBanner(
         Icons.Rounded.Update,
         NoticeTone.Warning,

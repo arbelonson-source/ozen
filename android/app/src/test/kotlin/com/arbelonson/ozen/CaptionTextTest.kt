@@ -51,6 +51,13 @@ class CaptionTextTest {
     }
 
     @Test
+    fun `numbers found over each other get one box around all of them`() {
+        val line = "\u4E00\u5C0F\u65F63\u6B21"
+        val text = captionText(line, languageCode = "zh", emphasizeNumbers = true, numberColor = Color.White, boxNumbers = true)
+        assertEquals(listOf(line), text.getStringAnnotations(BOXED_NUMBER, 0, line.length).map { line.substring(it.start, it.end) })
+    }
+
+    @Test
     fun `no box on a line still being written, or with bold numbers switched off`() {
         assertTrue(boxed(captionText(shown, languageCode = "he", emphasizeNumbers = true, numberColor = null, boxNumbers = true)).isEmpty())
         assertTrue(boxed(captionText(shown, languageCode = "he", emphasizeNumbers = false, numberColor = Color.White, boxNumbers = true)).isEmpty())

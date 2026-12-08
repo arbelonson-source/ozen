@@ -716,7 +716,10 @@ struct SettingsView: View {
                         guard generation == homeServerCheckGeneration else { return }
                         homeServerCheck = check
                         var said = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
-                        if case .connected = check, viewModel.homeServerOutOfDate { said += ". " + HomeServerUpdateNotice.title() }
+                        if case .connected = check, viewModel.homeServerOutOfDate {
+                            said += ". " + HomeServerUpdateNotice.title()
+                            _ = viewModel.claimHomeServerUpdateAnnouncement()
+                        }
                         UIAccessibility.post(notification: .announcement, argument: said)
                     }
                 } label: {

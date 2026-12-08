@@ -177,8 +177,8 @@ public final class LiveCaptionViewModel {
         homeServerUpdate.showsBanner(engine: settings.engine, address: settings.homeServerAddress)
     }
 
-    public func claimHomeServerUpdateAnnouncement() -> Bool {
-        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress)
+    public func claimHomeServerUpdateAnnouncement(behindSettings: Bool = false) -> Bool {
+        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress, behindSettings: behindSettings)
     }
 
     public func dismissHomeServerUpdate() {

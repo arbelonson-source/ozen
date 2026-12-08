@@ -1625,7 +1625,7 @@ private const val TOOLBAR_FONT_SCALE = 1.3f
 private const val SHORT_WINDOW_DP = 480
 
 @Composable
-private fun screenReaderOn(): Boolean {
+internal fun screenReaderOn(): Boolean {
     val context = LocalContext.current
     val manager = context.getSystemService(AccessibilityManager::class.java)
     var on by remember(manager) { mutableStateOf(ScreenReader.isOn(context)) }

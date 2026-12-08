@@ -46,8 +46,8 @@ public struct HomeServerUpdateNotice: Sendable, Equatable {
         dismissed.insert(address)
     }
 
-    public mutating func claimAnnouncement(address: String) -> Bool {
-        isOutOfDate(address: address) && announced.insert(address).inserted
+    public mutating func claimAnnouncement(address: String, behindSettings: Bool = false) -> Bool {
+        !behindSettings && isOutOfDate(address: address) && announced.insert(address).inserted
     }
 
     public static let helpURL = URL(string: "https://github.com/arbelonson-source/ozen/blob/master/docs/home-computer.md#keeping-it-updated")!
