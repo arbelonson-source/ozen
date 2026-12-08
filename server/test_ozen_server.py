@@ -1113,6 +1113,34 @@ def swift_source(*parts):
         return f.read()
 
 
+class ServerRelease(unittest.TestCase):
+    def test_a_stamped_install_reports_its_release_and_any_other_dev(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(S.link_status.server_release(folder), "dev")
+            stamp = os.path.join(folder, "VERSION")
+            for written, expected in (("v0.4.130\n", "v0.4.130"), ("v0.4.130-3-g1a2b3c4\r\n", "v0.4.130-3-g1a2b3c4"),
+                                      ("\ufeffv0.4.131\n", "v0.4.131"), ("\n", "dev"), ("x" * 500, "x" * 64)):
+                with open(stamp, "w", encoding="utf-8") as f:
+                    f.write(written)
+                self.assertEqual(S.link_status.server_release(folder), expected, written[:20])
+            with open(stamp, "wb") as f:
+                f.write(b"\xff\xfe\x00")
+            self.assertEqual(S.link_status.server_release(folder), "dev")
+
+    def test_a_server_run_from_the_repository_is_dev(self):
+        self.assertEqual(S.SERVER_RELEASE, "dev")
+
+    def test_both_phones_need_the_same_release(self):
+        swift = swift_source("OzenKit", "HomeServerUpdate.swift")
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android", "core", "src", "main", "kotlin",
+                               "com", "arbelonson", "ozen", "core", "HomeServerUpdate.kt"), encoding="utf-8") as f:
+            kotlin = f.read()
+        needed = r'OLDEST_CURRENT = "(v[0-9.]+)"|oldestCurrent = "(v[0-9.]+)"'
+        self.assertEqual([next(filter(None, m)) for m in re.findall(needed, swift)],
+                         [next(filter(None, m)) for m in re.findall(needed, kotlin)])
+        self.assertEqual(len(re.findall(needed, swift)), 1)
+
+
 class CutLikeThePhone(unittest.TestCase):
     """The server cuts lines with the numbers the phone's own Whisper
     engine was measured with; these read them from the Swift files."""
@@ -2269,9 +2297,15 @@ class OnDemand(unittest.TestCase):
             with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
                     self.assertLogs(S.log, "INFO"):
                 asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
-            self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION})
+            self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION, "server": S.SERVER_RELEASE})
             self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
         self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
+
+    def test_ready_says_which_release_the_computer_runs(self):
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"}, [])
+        with mock.patch.object(S, "SERVER_RELEASE", "v0.4.130"), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, self.models(), "example-code-123", 1.0), 5))
+        self.assertEqual(json.loads(ws.sent[0])["server"], "v0.4.130")
 
     def test_a_phone_that_only_checks_or_sends_a_report_builds_no_audio_cleaner(self):
         models = self.models()

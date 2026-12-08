@@ -162,6 +162,29 @@ public final class LiveCaptionViewModel {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
     }
 
+    /// Which home computers last said they run an Ozen older than this app needs.
+    public private(set) var homeServerUpdate = HomeServerUpdateNotice()
+
+    public func homeServerAnswered(address: String, release: String?) {
+        homeServerUpdate.heard(address: address, release: release)
+    }
+
+    public var homeServerOutOfDate: Bool {
+        homeServerUpdate.isOutOfDate(address: settings.homeServerAddress)
+    }
+
+    public var showsHomeServerUpdateBanner: Bool {
+        homeServerUpdate.showsBanner(engine: settings.engine, address: settings.homeServerAddress)
+    }
+
+    public func claimHomeServerUpdateAnnouncement() -> Bool {
+        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress)
+    }
+
+    public func dismissHomeServerUpdate() {
+        homeServerUpdate.dismiss(address: settings.homeServerAddress)
+    }
+
     @ObservationIgnored private var soundAlertsWarning = ProblemAnnouncement()
     @ObservationIgnored private var awayAlertsWarning = ProblemAnnouncement()
 
@@ -289,6 +312,7 @@ public final class LiveCaptionViewModel {
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
+        let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = SessionJournal(fileURL: support.appendingPathComponent("ozen-journal.log"))
         let pipeline = CaptionPipeline(
@@ -313,7 +337,8 @@ public final class LiveCaptionViewModel {
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
-                        certificatePin: settings.homeServerCertificatePin
+                        certificatePin: settings.homeServerCertificatePin,
+                        onRelease: { heardRelease.yield(($0, $1)) }
                     )
                 }
             },
@@ -353,6 +378,11 @@ public final class LiveCaptionViewModel {
             modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
+        Task { @MainActor [weak self] in
+            for await (address, release) in releases {
+                self?.homeServerAnswered(address: address, release: release)
+            }
+        }
     }
 
     /// Test wiring: any pipeline (typically one built on fakes).
@@ -1709,18 +1739,26 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { HomeServerCodeStore.read() },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
-            certificatePin: settings.homeServerCertificatePin
+            certificatePin: settings.homeServerCertificatePin,
+            onRelease: { answered.yield(($0, $1)) }
         )
         let clock = ContinuousClock()
         let start = clock.now
         let availability = await engine.checkAvailability(languageCode: settings.languageCode)
         let elapsed = start.duration(to: clock.now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Taken in before returning: Settings says "out of date" along
+        // with the result it is about to speak.
+        answered.finish()
+        for await (address, release) in releases {
+            homeServerAnswered(address: address, release: release)
+        }
         return HomeServerCheck(availability: availability, seconds: seconds)
     }
 

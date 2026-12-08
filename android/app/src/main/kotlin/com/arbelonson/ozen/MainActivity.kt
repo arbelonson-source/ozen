@@ -103,6 +103,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -136,6 +137,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.MicrophoneAsk
@@ -149,6 +151,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingIntent
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SpokenLanguageNote
+import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
@@ -766,6 +769,7 @@ private fun OzenApp(
                                 clearQuestion = { HistoryTexts.clearQuestion(current.saveHistory, app.captions.savedConversations.lastSaveFailure != null) },
                                 awayAlertsOn = current.notifyWhenInBackground,
                                 soundAlertsOn = current.soundAlerts.isEnabled,
+                                homeComputer = current.homeServerAddress.takeIf { current.engine == TranscriptionEngineKind.HomeServer },
                             )
                         }
                     }
@@ -1030,6 +1034,7 @@ private fun CaptionScreen(
     clearQuestion: () -> ClearQuestion,
     awayAlertsOn: Boolean,
     soundAlertsOn: Boolean,
+    homeComputer: String? = null,
 ) {
     onScreenPartComposed?.invoke("screen")
     // A new word composes the lines, not the screen around them: that reads
@@ -1337,6 +1342,14 @@ private fun CaptionScreen(
                         }
                     }
                     ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
+                    ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
+                        val uris = LocalUriHandler.current
+                        HomeComputerOutOfDateBanner(
+                            address,
+                            onHelp = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } },
+                            onDismiss = { CaptionState.dismissHomeComputerUpdate(address) },
+                        )
+                    }
                     ArrivingBanner(state.dropped) { lost ->
                         MicrophoneDropBanner(
                             title = MicrophoneDropNotice.titleFor(lost),

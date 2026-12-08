@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
@@ -65,6 +66,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.HebrewTime
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelSwitch
@@ -229,6 +231,25 @@ internal fun AwayAlertsBlockedBanner(onOpenSettings: () -> Unit) {
             .clickable(onClickLabel = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"), role = Role.Button, onClick = onOpenSettings)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+internal fun homeUpdateSaidKey(address: String) = "home-computer-out-of-date:$address"
+
+/** The home computer runs an older Ozen than this app needs. Read out once, not at each reconnect; a tap opens how to update it, the close button puts it away. */
+@Composable
+internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val spoken = HomeServerUpdateNotice.spoken()
+    LaunchedEffect(address) { ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken) }
+    NoticeBanner(
+        Icons.Rounded.Update,
+        NoticeTone.Warning,
+        HomeServerUpdateNotice.title(),
+        HomeServerUpdateNotice.detail(),
+        Modifier
+            .clickable(onClickLabel = HomeServerUpdateNotice.helpButton(), role = Role.Button, onClick = onHelp)
+            .semantics(mergeDescendants = true) {},
+    ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
 /** "Battery at 19%", as the iPhone's: deeper red when the phone may shut down, the close button puts it away. */

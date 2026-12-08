@@ -326,6 +326,12 @@ if ($dryRun) {
 }
 Step 5 'setting up the server to start with Windows...'
 Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
+# What the server tells the phone it runs: the release zip carries it, a copy of the repository does not.
+if (Test-Path -LiteralPath (Join-Path $here 'VERSION')) {
+    Copy-Item (Join-Path $here 'VERSION') $Dir -Force
+} else {
+    Set-Content -Encoding ascii -LiteralPath (Join-Path $Dir 'VERSION') -Value 'dev'
+}
 
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {
