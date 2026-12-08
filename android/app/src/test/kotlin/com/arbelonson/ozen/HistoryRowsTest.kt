@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SavedSegment
@@ -19,6 +20,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class HistoryRowsTest {
     private val jerusalem = ZoneId.of("Asia/Jerusalem")
@@ -420,5 +422,29 @@ class HistoryRowsTest {
         var asked = 0
         SavedLine.prepareAhead(left) { asked++ < 20 }
         assertEquals(20, left.preparedCount)
+    }
+
+    @Test
+    fun `a conversation read again replaces the one on screen with every line already prepared`() = runBlocking {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val rereads = HistoryRereads()
+        var preparedWhenPublished: Int? = null
+        val read = rereads.read<LinesPreparedWhenShown>(
+            { reads ->
+                readWithLinesPrepared({ it }) {
+                    reads()
+                    SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+                }
+            },
+        ) { preparedWhenPublished = it.preparedCount }
+        assertTrue(read)
+        assertEquals(200, preparedWhenPublished)
+        assertNull(readWithLinesPrepared<LinesPreparedWhenShown>({ it }) { null })
     }
 }

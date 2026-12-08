@@ -732,7 +732,7 @@ internal fun ConversationScreen(
     // time: the newest change's takes the place of the one before it, which
     // each tap of a star while the file stayed unreadable added to.
     val rereads = remember { HistoryRereads() }
-    suspend fun readBack(reads: () -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun readBack(reads: () -> Unit) = readWithLinesPrepared<OpenConversation>({ it.lines }) {
         reads()
         readAgain()
     }
@@ -796,7 +796,8 @@ internal fun ConversationScreen(
         }
     }
     // Once the conversation is on screen, the rest of its lines are prepared
-    // off the main thread, so scrolling seldom has to. Keyed by the reading,
+    // off the main thread, so scrolling seldom has to; one read again comes
+    // with them all prepared already (see readBack). Keyed by the reading,
     // not by its list of lines: comparing two lists would prepare them all,
     // here on the main thread.
     val reading = loaded
