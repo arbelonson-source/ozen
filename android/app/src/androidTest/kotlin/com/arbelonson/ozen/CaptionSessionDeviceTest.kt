@@ -1351,8 +1351,14 @@ class CaptionSessionDeviceTest {
         assumeTrue("put the model at ${model.path}", model.exists())
         val work = File(context.cacheDir, "name-speaker-test").apply { deleteRecursively(); mkdirs() }
         val pair = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
-        val speech = pair + pair + pair
-        val audio = ClipAudio(FloatArray(8_000) + speech + FloatArray(32_000) + speech + FloatArray(32_000))
+        val turn = pair + pair + pair + FloatArray(32_000)
+        // The talking outlasts the wait. No screen is in front here, so a line
+        // appears only once finished, and takes the voice only if one was heard
+        // just before: on a slow emulator that is long after its own sentence.
+        // Silence at the end of the clip was exact zeros, which captions take
+        // for a dead microphone and restart on, dropping the line being read.
+        val talking = FloatArray(turn.size * 16) { turn[it % turn.size] }
+        val audio = ClipAudio(FloatArray(8_000) + talking)
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()

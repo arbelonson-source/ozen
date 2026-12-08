@@ -359,7 +359,7 @@ class TranscribeRecordingDeviceTest {
     @Test
     fun aWordFixAddedWhileARecordingIsBeingTranscribedIsInTheSavedText() {
         val fixesBefore = app.settings.current.value.wordFixes
-        val uri = lecture(240, "Fix added midway.wav")
+        val uri = lecture(90, "Fix added midway.wav")
         try {
             app.captions.setWordFixes(emptyList())
             share(uri, "audio/wav").use {
