@@ -98,11 +98,11 @@ data class SavedLine(
             languageCode: String,
             slots: SpeakerColorSlots = slotsOf(record.segments),
         ): List<SavedLine> {
-            val language = record.languageCode(languageCode)
             val here = ownZone(record.utcOffsetSeconds, zone, record.timeZoneId)
             val timed = CaptionLayout.timeMarkedLineIDs(record.segments)
             return LinesPreparedWhenShown(record.segments) { index, segment ->
                 val previous = record.segments.getOrNull(index - 1)
+                val language = record.languageCode(segment, languageCode)
                 val offset = segment.startTimestamp - record.startedAt
                 val time = if (segment.id !in timed) null
                 else if (record.fromRecording) TranscriptFormats.clock(offset)
@@ -320,8 +320,11 @@ class NumbersMentioned(val listed: List<SavedSegment>, val moreText: String?) {
     companion object {
         const val LISTED = 12
 
-        fun of(record: TranscriptSessionRecord, languageCode: String, decimalComma: Boolean = false): NumbersMentioned {
-            val numbered = record.segments.filter { NumberEmphasis.hasListableNumber(it.text, record.languageCode(languageCode), decimalComma) }
+        fun of(record: TranscriptSessionRecord, languageCode: String): NumbersMentioned {
+            val numbered = record.segments.filter {
+                val said = record.languageCode(it, languageCode)
+                NumberEmphasis.hasListableNumber(it.text, said, usesDecimalComma(said))
+            }
             val more = numbered.size - LISTED
             return NumbersMentioned(
                 listed = numbered.take(LISTED),

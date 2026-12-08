@@ -59,6 +59,8 @@ public struct TranscriptToken: Sendable, Equatable {
     public var speechStartSample: Int?
     /// Set by the pipeline, which knows which engine and model are running.
     public var scoredBy: CaptionConfidence.Scorer? = nil
+    /// Set by the pipeline: the spoken language the engine was listening in.
+    public var languageCode: String? = nil
 
     public init(
         utteranceID: UUID,

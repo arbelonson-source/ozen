@@ -2715,7 +2715,10 @@ class CaptionPipeline(
                 utteranceClusterAssignments[token.utteranceID] = recent.id
             }
         }
-        enriched = enriched.copy(scoredBy = settingsInUse?.let { CaptionConfidence.Scorer(it.engine, it.whisperModelVariant) })
+        enriched = enriched.copy(
+            scoredBy = settingsInUse?.let { CaptionConfidence.Scorer(it.engine, it.whisperModelVariant) },
+            languageCode = settingsInUse?.languageCode,
+        )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
         noteFinished(segment, previously)

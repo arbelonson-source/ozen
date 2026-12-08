@@ -90,7 +90,7 @@ struct HistoryDetailView: View {
                         segment: segment,
                         isUncertain: viewModel.display.markUncertainLines
                             && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
-                        languageCode: record.languageCode(orCurrent: viewModel.settings.languageCode)
+                        languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
                     )
                 }
                 .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
@@ -141,7 +141,7 @@ struct HistoryDetailView: View {
                             fontSize: viewModel.display.fontSize,
                             emphasizeNumbers: viewModel.display.emphasizeNumbers,
                             isMatch: isMatch,
-                            languageCode: record.languageCode(orCurrent: viewModel.settings.languageCode)
+                            languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
                         )
                         .listRowBackground(isMatch || segment.id == arrivedLineID ? Color.yellow.opacity(0.3) : nil)
                         .accessibilityFocused($focusedLineID, equals: segment.id)
@@ -323,7 +323,7 @@ struct HistoryDetailView: View {
             exportedText = text
         }
         .sheet(item: $fixingLine) { line in
-            FixWordSheet(text: line.text, languageCode: record?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
+            FixWordSheet(text: line.text, languageCode: record?.languageCode(of: line, orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
                 let result = viewModel.applyWordFix(fix, always: always, lineID: line.id, sessionID: sessionID)
                 onHistoryChanged()
                 refreshAfterChange()
@@ -488,7 +488,7 @@ struct HistoryDetailView: View {
                 matches = TranscriptHistoryStore.matchingSegmentIDs(in: loaded, query: query)
             }
             timeMarks = CaptionLayout.timeMarkedLineIDs(in: loaded.segments)
-            numberLineIDs = loaded.segments.filter { NumberEmphasis.hasListableNumber($0.text, languageCode: loaded.languageCode(orCurrent: languageCode)) }.map(\.id)
+            numberLineIDs = loaded.segments.filter { NumberEmphasis.hasListableNumber($0.text, languageCode: loaded.languageCode(of: $0, orCurrent: languageCode)) }.map(\.id)
         }
     }
 

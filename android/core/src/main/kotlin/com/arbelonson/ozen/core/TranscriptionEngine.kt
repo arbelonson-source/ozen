@@ -68,6 +68,8 @@ data class TranscriptToken(
     val uncertainWords: List<String> = emptyList(),
     /** Set by the pipeline, which knows which engine and model are running. */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /** Set by the pipeline: the spoken language the engine was listening in. */
+    val languageCode: String? = null,
     /**
      * How many of the voice model's 0.256 s chunks heard a voice in the
      * audio behind this text, when the phone's own Whisper scored it (see

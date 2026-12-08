@@ -175,6 +175,23 @@ class HistoryRowsTest {
     }
 
     @Test
+    fun `a line heard in another language is laid out, read and listed in its own`() {
+        val saved = TranscriptSessionRecord(
+            startedAt = morning, endedAt = null, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+            segments = listOf(line("בוקר טוב", at = morning), line("10:30", at = morning + 10), line("Take three pills", at = morning + 20)),
+            languageCode = "he",
+        ).toJson()
+        val record = TranscriptSessionRecord.fromJson(
+            saved.replace("\"text\":\"10:30\"", "\"text\":\"10:30\",\"languageCode\":\"en\"")
+                .replace("\"text\":\"Take three pills\"", "\"text\":\"Take three pills\",\"languageCode\":\"en\""),
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he")
+        assertEquals(listOf("he", "en", "en"), lines.map { it.languageCode })
+        assertEquals(listOf(true, false, false), lines.map { it.rightToLeft })
+        assertTrue(NumbersMentioned.of(record, "he").listed.any { it.text == "Take three pills" })
+    }
+
+    @Test
     fun `a named conversation keeps its name`() = Localization.withLanguage(UILanguage.English) {
         assertEquals("Doctor's visit", ConversationRow.of(summary(title = "Doctor's visit"), jerusalem, languageCode = "he").title)
     }
