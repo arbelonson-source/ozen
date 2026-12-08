@@ -42,13 +42,15 @@ struct PhoneModelLanguageTests {
         }
     }
 
-    @Test("a phone model is not offered as a backup for Amharic, unasked")
+    @Test("a model that can't write the language is not offered as a backup, unasked")
     func noUnaskedBackup() {
         let missing = BackupModelStatus.missing(megabytes: 626)
         #expect(!BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .amharic))
         #expect(!BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "base", language: .amharic, memoryBytes: 8_000_000_000))
-        #expect(BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .hindi))
-        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "base", language: .hindi, memoryBytes: 8_000_000_000))
+        #expect(!BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .hindi, variant: "base"))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "base", language: .hindi, memoryBytes: 8_000_000_000))
+        #expect(BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .hindi, variant: "small"))
+        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "small", language: .hindi, memoryBytes: 8_000_000_000))
         #expect(BackupModel.canStart(missing))
     }
 }

@@ -156,7 +156,7 @@ struct LiveCaptionView: View {
             coverReason: viewModel.pipeline.coverReason,
             coverDetail: viewModel.pipeline.coverDetail,
             offerBackup: viewModel.phase.failure?.engineUnavailability?.kind == .homeServerUnreachable
-                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus, spoken: viewModel.settings.spokenLanguage),
+                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus, spoken: viewModel.settings.spokenLanguage, variant: viewModel.settings.whisperModelVariant),
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,

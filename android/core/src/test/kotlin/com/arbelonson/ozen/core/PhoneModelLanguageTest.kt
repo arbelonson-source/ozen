@@ -61,13 +61,15 @@ class PhoneModelLanguageTest {
     }
 
     @Test
-    fun `a phone model is not offered as a backup for Amharic, unasked`() {
+    fun `a model that can't write the language is not offered as a backup, unasked`() {
         val missing = BackupModelStatus.Missing(626)
         val unreachable = EngineUnavailability.Kind.HomeServerUnreachable
         assertFalse(BackupModel.shouldOffer(unreachable, missing, UILanguage.Amharic))
         assertFalse(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Amharic))
-        assertTrue(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi))
-        assertTrue(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi))
+        assertFalse(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "base"))
+        assertFalse(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "base"))
+        assertTrue(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "small"))
+        assertTrue(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "small"))
         assertTrue(BackupModel.canStart(missing))
     }
 }
