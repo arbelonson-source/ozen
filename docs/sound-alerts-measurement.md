@@ -73,3 +73,93 @@ Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 
 - The timer and microwave groups are picked by title and search terms. Many of the microwave clips are hums or door sounds around one or two beeps, and the timer clips are mostly a ring or a ding, so few beep three times in the alarm band.
 - Alarms are looped to 24 s or more, and the join can break the beat once per loop; a clip shorter than about 8 s can lose its second round.
 - The Freesound clips are MP3 previews, not the original files.
+
+## Kitchen timers and the sound classifier (2026-12-08, master eb77bf2e8)
+
+The figures above are for the beat detector. On Android a Critical smoke alert also comes from the sound classifier (YAMNet): one 0.975 s window scoring 0.6 or more as "Smoke detector, smoke alarm" or "Fire alarm". With higher sensitivity turned on for the smoke detector the floor is 0.4. This replay runs the bundled `yamnet.tflite` over the same mixed set, with windows every 7800 samples as `SoundWindows` cuts them.
+
+| Android, floor 0.6 | tests | classifier | beat | either |
+|---|---|---|---|---|
+| real alarms alone | 58 | 29 | 13 | 30 |
+| real alarms + background, equal loudness | 812 | 262 | 167 | 307 |
+| real alarms 6 dB below background | 812 | 208 | 122 | 253 |
+| non-alarm sounds alone | 295 | 9 | 0 | 9 |
+| non-alarm sounds + background | 295 | 1 | 0 | 1 |
+
+At floor 0.4 the classifier alerts on 38, 333 and 274 real alarm tests and falsely on 22 alone and 3 mixed (22 different clips). For the 15 three-beep alarms the beat detector hears 13 alone, 167 of 210 at equal loudness (80%) and 122 of 210 at 6 dB below (58%). The two phones' beat detectors agree on all 2272 tests, with no false alert on any of the 590 non-alarm ones.
+
+The iPhone's classifier is Apple's SoundAnalysis, which does not run on Linux, so nothing here measures it. Only its beat detector is replayed.
+
+### What raises the false Critical alerts at 0.6
+
+Nine clips (10 tests): five kitchen timers, two microwaves, two other beepers.
+
+| clip | what it is | main pitch | pattern |
+|---|---|---|---|
+| `134952` | oven alarm | 2.41 kHz | one 4 s tone |
+| `149506` | kitchen timer, done | 3.59 kHz | one 2.3 s tone |
+| `219246` | egg boiler alarm | 2.44 kHz | beeps of 0.44 s, 0.27 s apart |
+| `489598` | ringing timer (also with background) | 3.16 kHz | 5 s of continuous ringing |
+| `651011` | countdown timer | 2.72 kHz | beeps of 0.26 s, uneven gaps |
+| `488697` | microwave ping | 3.69 kHz | one 0.47 s ping |
+| `628793` | microwave | 2.06 kHz | three beeps of 0.53 s, 0.48 s apart, one round |
+| `198612` | moped horn | 2.22 kHz | uneven blasts |
+| `49166` | four beeps | 3.56 kHz | beeps of 1.04 s, 0.95 s apart |
+
+The 29 real alarms the classifier hears alone span the same ground: pitch 1.5 to 4.7 kHz, sound present from 14% to 100% of the window, second harmonic from none to nearly as loud as the pitch, steady tones as well as beeps. With backgrounds the measured ranges are wider still.
+
+### No safe veto
+
+Tried: a rule that discards a classifier window from its own audio and the 4 s before it, using one or two of pitch, share of tonal frames, duty cycle, beep length, gap, number of beeps, energy in 2 to 4.5 kHz, below 1 kHz and above 4.5 kHz, pitch spread, second harmonic, energy at a third of the pitch, spectral flatness, level spread, tone prominence, and the classifier's own "Alarm", "Alarm clock", "Beep", smoke and fire scores. Every threshold was searched against all 499 real detections at 0.6 (645 at 0.4).
+
+- No single measure that discards all 10 false tests keeps the real ones: the best one loses 190 of 499.
+- Rules after which every real alarm test still alerts at some point discard at most 4 of 10 false tests, and each of the best ones makes at least one real alert come later, by 1 to 4.9 s.
+- One kind of rule leaves every real alarm window in the set untouched and discards 3 of 10 (`134952`, `219246`, `628793`): pitch no higher than 2.47 kHz and practically nothing below 1 kHz (0.02% of the energy), or nothing at a third of the pitch (-63 dB). It is not used:
+  - It is fitted to those three clips and asks for near-silence around the tone. With room noise added 40 dB below the clip, `134952` alerts again and so does part of `219246`; at 30 dB below, `219246` fires in 14 windows and none is discarded.
+  - What it describes, a clean tone at 2 to 2.5 kHz in a quiet room, is also how a real alarm of that pitch would sound. The set has no such recording that scores 0.6 there to test it against.
+  - It would have to be applied to the iPhone's classifier, which cannot be measured.
+
+So the classifier's smoke alert stays as it is. A missed or late fire alarm costs far more than a false one.
+
+What would change this: more recordings of real alarms pitched 1.5 to 2.5 kHz in quiet rooms, recordings of timers through a phone's microphone rather than clean files, and a way to run the iPhone's classifier over the set.
+
+### Replaying the classifier
+
+With `numpy` and `ai-edge-litert` installed, save this as `replay-yamnet.py` and run it as `python3 -I replay-yamnet.py android/app/src/main/assets/yamnet.tflite android/app/src/main/assets/yamnet_labels.txt <mixed> yamnet.tsv`. A test alerts when any of its rows has `smoke` or `fire_alarm` at the floor or above.
+
+```python
+import os
+import sys
+
+import numpy
+from ai_edge_litert.interpreter import Interpreter
+
+WINDOW = 15600
+HOP = 7800
+WANTED = ["Smoke detector, smoke alarm", "Fire alarm", "Alarm", "Alarm clock", "Beep, bleep"]
+
+
+def main(model, labels, mixed, out):
+    with open(labels) as handle:
+        names = handle.read().splitlines()
+    columns = [names.index(name) for name in WANTED]
+    interpreter = Interpreter(model_path=model, num_threads=1)
+    interpreter.allocate_tensors()
+    source = interpreter.get_input_details()[0]["index"]
+    target = interpreter.get_output_details()[0]["index"]
+    with open(out, "w") as handle:
+        handle.write("name\tstart\tsmoke\tfire_alarm\talarm\talarm_clock\tbeep\n")
+        for file in sorted(os.listdir(mixed)):
+            if not file.endswith(".pcm"):
+                continue
+            sound = numpy.fromfile(os.path.join(mixed, file), dtype="<i2").astype(numpy.float32) / 32768
+            for start in range(0, len(sound) - WINDOW + 1, HOP):
+                interpreter.set_tensor(source, sound[start:start + WINDOW])
+                interpreter.invoke()
+                scores = interpreter.get_tensor(target).reshape(-1)
+                values = "\t".join("%.4f" % scores[column] for column in columns)
+                handle.write("%s\t%.4f\t%s\n" % (file[:-4], start / 16000, values))
+
+
+main(*sys.argv[1:5])
+```
