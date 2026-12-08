@@ -14,12 +14,13 @@ struct CaptionNumberBoxTests {
         return [resolved.red, resolved.green, resolved.blue].map { (Double($0) * 100).rounded() / 100 }
     }
 
-    private func lit(_ text: Text, boxes: Bool) throws -> [[Bool]] {
+    private func lit(_ text: Text, boxes: Bool, words: Color = .white, direction: LayoutDirection = .leftToRight) throws -> [[Bool]] {
         let view = text
             .font(.system(size: size, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(words)
             .boxingNumbers(boxes, color: .white, fontSize: size)
             .fixedSize()
+            .environment(\.layoutDirection, direction)
             .padding(16)
             .background(Color.black)
         let renderer = ImageRenderer(content: view)
@@ -34,7 +35,26 @@ struct CaptionNumberBoxTests {
     }
 
     private func ruledRows(_ pixels: [[Bool]]) -> [Int] {
-        pixels.indices.filter { row in pixels[row].filter { $0 }.count > pixels[row].count / 2 }
+        pixels.indices.filter { row in
+            let longest = pixels[row].split(separator: false).map(\.count).max() ?? 0
+            return longest > pixels[row].count / 2
+        }
+    }
+
+    private func extent(_ pixels: [[Bool]], except other: [[Bool]]? = nil) throws -> (columns: ClosedRange<Int>, rows: ClosedRange<Int>) {
+        var columns: [Int] = []
+        var rows: [Int] = []
+        for row in pixels.indices {
+            for column in pixels[row].indices where pixels[row][column] && other?[row][column] != true {
+                columns.append(column)
+                rows.append(row)
+            }
+        }
+        let left = try #require(columns.min(), "nothing was drawn")
+        let right = try #require(columns.max())
+        let top = try #require(rows.min())
+        let bottom = try #require(rows.max())
+        return (left...right, top...bottom)
     }
 
     private func caption(_ shown: String, boxing: Bool, numberColor: Color? = .white, doubtful: [String] = []) -> Text {
@@ -62,6 +82,24 @@ struct CaptionNumberBoxTests {
     @Test("no box on a line still being written")
     func unfinished() throws {
         #expect(ruledRows(try lit(caption("10:30", boxing: true, numberColor: nil), boxes: true)).isEmpty)
+    }
+
+    @Test("the box goes round the number itself, in Hebrew from the right too", arguments: [
+        ("Meet at 10:30 by the door", "en", LayoutDirection.leftToRight),
+        ("\u{05E0}\u{05D9}\u{05E4}\u{05D2}\u{05E9} \u{05D1}-10:30 \u{05DC}\u{05D9}\u{05D3} \u{05D4}\u{05D3}\u{05DC}\u{05EA}", "he", LayoutDirection.rightToLeft),
+    ])
+    func aroundTheNumber(line: String, language: String, direction: LayoutDirection) throws {
+        let text = Text(caption: CaptionLayout.displayText(line, languageCode: language), emphasizingNumbers: true, languageCode: language, size: size, numberColor: .white, boxingNumbers: true)
+        let dim = Color(white: 0.25)
+        let plain = try lit(text, boxes: false, words: dim, direction: direction)
+        let boxed = try lit(text, boxes: true, words: dim, direction: direction)
+        try #require(plain.count == boxed.count && plain.first?.count == boxed.first?.count)
+        let number = try extent(plain)
+        let box = try extent(boxed, except: plain)
+        let reach = Int(size)
+        #expect(box.columns.lowerBound <= number.columns.lowerBound && box.columns.lowerBound > number.columns.lowerBound - reach, "box \(box.columns), number \(number.columns)")
+        #expect(box.columns.upperBound >= number.columns.upperBound && box.columns.upperBound < number.columns.upperBound + reach, "box \(box.columns), number \(number.columns)")
+        #expect(box.rows.lowerBound < number.rows.lowerBound && box.rows.upperBound > number.rows.upperBound, "box \(box.rows), number \(number.rows)")
     }
 
     @Test("the box only adds: the words and the dots under a doubted word are still drawn")

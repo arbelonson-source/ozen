@@ -59,41 +59,36 @@ nonisolated struct NumberBox: TextAttribute {
     let index: Int
 }
 
-nonisolated struct NumberBoxRenderer: TextRenderer {
-    let color: Color
-    let fontSize: Double
-
-    private var lineWidth: Double { max(2, fontSize / 16) }
-
-    var displayPadding: EdgeInsets {
-        let room = lineWidth
-        return EdgeInsets(top: room, leading: room, bottom: room, trailing: room)
-    }
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        for line in layout {
-            var boxes: [Int: CGRect] = [:]
-            for run in line {
-                guard let number = run[NumberBox.self] else { continue }
-                let bounds = run.typographicBounds.rect
-                boxes[number.index] = boxes[number.index]?.union(bounds) ?? bounds
+extension View {
+    func boxingNumbers(_ boxes: Bool, color: Color, fontSize: Double) -> some View {
+        backgroundPreferenceValue(Text.LayoutKey.self) { texts in
+            if boxes {
+                GeometryReader { proxy in
+                    Path { path in
+                        for text in texts {
+                            let origin = proxy[text.origin]
+                            for line in text.layout {
+                                for box in numberBoxes(in: line) {
+                                    path.addRoundedRect(in: box.offsetBy(dx: origin.x, dy: origin.y), cornerSize: CGSize(width: 4, height: 4))
+                                }
+                            }
+                        }
+                    }
+                    .stroke(color, lineWidth: max(2, fontSize / 16))
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .accessibilityHidden(true)
             }
-            for box in boxes.values {
-                let path = Path(roundedRect: box, cornerRadius: 4)
-                context.stroke(path, with: .color(color), lineWidth: lineWidth)
-            }
-            context.draw(line)
         }
     }
 }
 
-extension View {
-    @ViewBuilder
-    func boxingNumbers(_ boxes: Bool, color: Color, fontSize: Double) -> some View {
-        if boxes {
-            textRenderer(NumberBoxRenderer(color: color, fontSize: fontSize))
-        } else {
-            self
-        }
+private func numberBoxes(in line: Text.Layout.Line) -> [CGRect] {
+    var boxes: [Int: CGRect] = [:]
+    for run in line {
+        guard let number = run[NumberBox.self] else { continue }
+        let bounds = run.typographicBounds.rect
+        boxes[number.index] = boxes[number.index]?.union(bounds) ?? bounds
     }
+    return Array(boxes.values)
 }
