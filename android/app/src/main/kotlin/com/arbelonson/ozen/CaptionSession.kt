@@ -17,6 +17,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
@@ -1381,12 +1383,12 @@ class CaptionSession(
             announcer.skipLinesSoFar(segments)
             return
         }
-        val text = announcer.announcement(
+        val pieces = announcer.announcementPieces(
             segments,
             speakerName = { if (display.showSpeakerNames && it.speakerClusterID != null) pipeline.displayName(it) else null },
             isUncertain = { display.markUncertainLines && CaptionConfidence.isUncertain(it, transcribing.engine, transcribing.whisperModelVariant) },
         ) ?: return
-        announce(text)
+        announce(CaptionSpeechText.announcement(pieces, transcribing.languageCode))
     }
 
     /**
@@ -1955,7 +1957,7 @@ class CaptionSession(
         if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.text(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName))
     }
 
-    private val held = mutableListOf<String>()
+    private val held = mutableListOf<AnnotatedString>()
     private var holding: Job? = null
 
     /**
@@ -1965,20 +1967,27 @@ class CaptionSession(
      * after a safety sound everything else waits, then is said together;
      * the iPhone gives the alarm a high priority instead.
      */
-    private fun announce(text: String, critical: Boolean = false) {
+    private fun announce(text: String, critical: Boolean = false) = announce(AnnotatedString(text), critical)
+
+    private fun announce(text: AnnotatedString, critical: Boolean = false) {
         if (critical) AnnouncementHold.holdFor(CRITICAL_ANNOUNCEMENT_MILLIS)
         if (critical || (AnnouncementHold.remaining() == 0L && held.isEmpty())) {
-            ScreenReader.announce(context, text)
+            ScreenReader.speak(context, text)
             return
         }
         held += text
         if (holding == null) holding = scope.launch {
             AnnouncementHold.waitOut()
-            val waiting = held.joinToString(". ")
+            val waiting = buildAnnotatedString {
+                held.forEachIndexed { index, said ->
+                    if (index > 0) append(". ")
+                    append(said)
+                }
+            }
             held.clear()
             holding = null
             // Left the app meanwhile: what waited was about the screen she left.
-            if (appIsActive && ScreenReader.isOn(context)) ScreenReader.announce(context, waiting)
+            if (appIsActive && ScreenReader.isOn(context)) ScreenReader.speak(context, waiting)
         }
     }
 

@@ -3,9 +3,14 @@ package com.arbelonson.ozen
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.ui.text.AnnotatedString
 import com.arbelonson.ozen.core.tr
+import java.util.Locale
 
 object ScreenReader {
     var isOn: (Context) -> Boolean = { context ->
@@ -46,7 +51,22 @@ object ScreenReader {
 
     fun saidAdded(context: Context, word: String) = said(context, tr("נוסף: %1", "Added: %1", listOf(word)))
 
-    var announce: (Context, String) -> Unit = { context, text ->
+    var announce: (Context, String) -> Unit = { context, text -> send(context, text) }
+
+    var speak: (Context, AnnotatedString) -> Unit = { context, line ->
+        if (line.spanStyles.isEmpty()) announce(context, line.text) else send(context, withLanguages(line))
+    }
+
+    private fun withLanguages(line: AnnotatedString): CharSequence {
+        val spoken = SpannableString(line.text)
+        for (span in line.spanStyles) {
+            val locale = span.item.localeList?.firstOrNull() ?: continue
+            spoken.setSpan(LocaleSpan(Locale.forLanguageTag(locale.toLanguageTag())), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return spoken
+    }
+
+    private fun send(context: Context, text: CharSequence) {
         val manager = context.getSystemService(AccessibilityManager::class.java)
         if (manager?.isEnabled == true) {
             val event = if (Build.VERSION.SDK_INT >= 30) {

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.tr
 
 @Composable
@@ -103,7 +104,9 @@ internal fun NameSpeakerDialog(
                 Text(tr("מי אמר את זה?", "Who said this?"), style = MaterialTheme.typography.labelLarge)
                 val spokenAs = CaptionSpeechText.tag(shown, languageCode)
                 val line = spokenAs?.let { CaptionSpeechText.label(shown, shown, it) } ?: AnnotatedString(shown)
-                Text(line, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LineDirection(CaptionLayout.readsRightToLeft(shown, languageCode)) {
+                    Text(line, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

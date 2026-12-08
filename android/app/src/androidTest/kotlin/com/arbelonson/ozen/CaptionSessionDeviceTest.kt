@@ -690,6 +690,8 @@ class CaptionSessionDeviceTest {
         val announceBefore = ScreenReader.announce
         ScreenReader.isOn = { true }
         ScreenReader.announce = { _, text -> announced += text }
+        val speakBefore = ScreenReader.speak
+        ScreenReader.speak = { _, line -> announced += line.text }
         val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -718,6 +720,49 @@ class CaptionSessionDeviceTest {
             withContext(Dispatchers.Main) { session.close() }
             ScreenReader.isOn = readerBefore
             ScreenReader.announce = announceBefore
+            ScreenReader.speak = speakBefore
+        }
+    }
+
+    @Test
+    fun aFinishedHebrewLineIsAnnouncedInHebrew(): Unit = runBlocking {
+        val clip = File(File(context.filesDir, "device-test"), "clip.wav")
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put clip.wav in device-test and the model at ${model.path}", clip.exists() && model.exists())
+        assumeTrue(java.util.Locale.getDefault().language == "en")
+        val work = File(context.cacheDir, "caption-announce-language-test").apply { deleteRecursively(); mkdirs() }
+        val spoken = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val readerBefore = ScreenReader.isOn
+        val speakBefore = ScreenReader.speak
+        ScreenReader.isOn = { true }
+        ScreenReader.speak = { _, line -> spoken += line }
+        val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            ).also { it.appIsActive = true }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            val started = SystemClock.elapsedRealtime()
+            fun hebrew() = spoken.firstOrNull { line -> line.text.any { it in '\u05d0'..'\u05ea' } && !line.text.startsWith("Captions") }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && hebrew() == null) {
+                delay(500)
+                if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
+            }
+            val line = checkNotNull(hebrew()) { "no Hebrew line was announced: $spoken, ${CaptionState.screen.value.phase}" }
+            val voice = line.spanStyles.firstOrNull()?.item?.localeList?.firstOrNull()?.language
+            assertTrue("announced \"${line.text}\" in $voice", voice == "he" || voice == "iw")
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            ScreenReader.isOn = readerBefore
+            ScreenReader.speak = speakBefore
         }
     }
 

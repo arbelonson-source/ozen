@@ -9,6 +9,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.withStyle
+import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionSpeechLanguage
 
 object CaptionSpeechText {
@@ -24,6 +25,14 @@ object CaptionSpeechText {
 
     fun tag(basis: String, languageCode: String): String? =
         CaptionSpeechLanguage.bcp47(basis, languageCode).takeUnless { CaptionSpeechLanguage.sameVoice(it, java.util.Locale.getDefault().toLanguageTag()) }
+
+    fun announcement(pieces: List<CaptionAnnouncer.Piece>, languageCode: String): AnnotatedString =
+        buildAnnotatedString {
+            for (piece in pieces) {
+                val tag = if (piece.isCaption) tag(piece.text, piece.languageCode ?: languageCode) else null
+                append(if (tag == null) AnnotatedString(piece.text) else label(piece.text, piece.text, tag))
+            }
+        }
 
     fun speak(scope: SemanticsPropertyReceiver, whole: String, caption: String, languageCode: String, basis: String = caption, describe: Boolean = true) {
         val tag = tag(basis, languageCode)
