@@ -524,8 +524,8 @@ public final class CaptionPipeline {
         let openedByPair: Bool
         let doubtful: Bool
         let speech: AudioSpan
-        let wordsBefore: Int
-        let prefixBefore: [String]
+        var wordsBefore: Int
+        var prefixBefore: [String]
     }
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
@@ -2536,16 +2536,18 @@ public final class CaptionPipeline {
 
     private func hearAwaitedVoices(with token: TranscriptToken) {
         let line = splitRoutes[token.utteranceID]?.target ?? token.utteranceID
-        guard let awaited = awaitedVoices, awaited.line == line else { return }
-        var later = awaited.windows
+        guard awaitedVoices?.line == line else { return }
         if let start = token.speechStartSample, let end = token.speechEndSample {
             let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
-            later = awaited.windows.filter { !span.holds($0.speech) }
-            for window in awaited.windows where span.holds(window.speech) && splitSuccessors[line] == nil {
-                hear(window, on: line)
+            // Read again after each one: a split moves the rest to the new line.
+            while let awaited = awaitedVoices, let index = awaited.windows.firstIndex(where: { span.holds($0.speech) }) {
+                var rest = awaited.windows
+                let window = rest.remove(at: index)
+                awaitedVoices = (awaited.line, rest)
+                hear(window, on: awaited.line)
             }
         }
-        awaitedVoices = token.isFinal || later.isEmpty ? nil : (line, later)
+        if token.isFinal || awaitedVoices?.windows.isEmpty == true { awaitedVoices = nil }
     }
 
     private func awaitAudio(of line: UUID, for window: VoiceWindow) {
@@ -2891,7 +2893,23 @@ public final class CaptionPipeline {
         next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
         lineVoices[newID] = next
         give(embedding, clusterID: cluster, toLine: newID)
+        moveAwaitedVoices(from: line, to: newID, cut: cut, otherwise: next)
         return true
+    }
+
+    /// Voices still waiting for a line that was just split were heard after
+    /// the voice that split it, so they wait for the new line, their word
+    /// positions counted from the cut. One with no words of its own past the
+    /// cut counts as heard after the words there now, as a live window would.
+    private func moveAwaitedVoices(from line: UUID, to newID: UUID, cut: Int, otherwise next: LineVoice) {
+        guard let awaited = awaitedVoices, awaited.line == line else { return }
+        awaitedVoices = (newID, awaited.windows.map { window in
+            var moved = window
+            let past = window.wordsBefore - cut
+            moved.wordsBefore = past > 0 ? past : next.boundaryWords
+            moved.prefixBefore = past > 0 ? Array(window.prefixBefore.dropFirst(cut)) : next.boundaryText
+            return moved
+        })
     }
 
     private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {

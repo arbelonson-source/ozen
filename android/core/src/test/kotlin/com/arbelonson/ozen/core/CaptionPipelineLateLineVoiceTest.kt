@@ -79,6 +79,32 @@ class CaptionPipelineLateLineVoiceTest {
         assertTrue(eventually { pipeline.segments.any { it.id == id && it.text == text && it.isCommitted == final } })
     }
 
+    private suspend fun Room.words(id: UUID, text: String, to: Int = 24_000) {
+        repeat(2) {
+            val expected = pipeline.stats.tokensReceived + 1
+            engine.emit(TranscriptToken(id, text, false, clock, speechStartSample = 0, speechEndSample = to))
+            assertTrue(eventually { pipeline.stats.tokensReceived == expected })
+        }
+    }
+
+    private val three = "one two three"
+    private val six = "one two three four five six"
+    private val nine = "one two three four five six seven eight nine"
+    private val thirds = listOf("one two three", "four five six", "seven eight nine")
+
+    private suspend fun Room.questionAnswerAndBack(id: UUID): Pair<Int, Int> {
+        words(id, three)
+        val a = hear(0.5f)
+        val b = hear(-0.5f)
+        hear(-0.5f)
+        words(id, six)
+        silence()
+        hear(0.5f)
+        hear(0.5f)
+        words(id, nine)
+        return a to b
+    }
+
     private suspend fun TestScope.inRoom(body: suspend Room.() -> Unit) {
         val engine = FakeEngine()
         val audio = FakeAudioCapturer()
@@ -215,6 +241,65 @@ class CaptionPipelineLateLineVoiceTest {
             assertNull(pipeline.segments[0].speakerClusterID)
             say(first, "see you at eight", 16_000, 52_800, final = true)
             assertEquals(a, pipeline.segments[0].speakerClusterID)
+        }
+    }
+
+    @Test
+    fun `a held voice that splits a line leaves the voices held after it to the new line`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            val (a, b) = questionAnswerAndBack(id)
+            words(id, nine, 160_000)
+            assertNotEquals(a, b)
+            assertEquals(thirds, pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `voices still waiting when a line splits move on to the new line`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            val (a, b) = questionAnswerAndBack(id)
+            words(id, nine, 72_003)
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+            words(id, nine, 160_000)
+            assertEquals(thirds, pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `a held voice said before the cut stays on the first half`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, three, 1_000)
+            val a = hear(0.5f)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            words(id, six, 1_000)
+            assertEquals(listOf<Int?>(null), pipeline.segments.map { it.speakerClusterID })
+            words(id, six, 80_000)
+            assertNotEquals(a, b)
+            assertEquals(listOf("one two three", "four five six"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `a held voice with no words of its own does not rename the new half`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, three)
+            val a = hear(0.5f)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            hear(0.5f)
+            hear(0.5f)
+            words(id, six)
+            words(id, six, 160_000)
+            assertEquals(listOf("one two three", "four five six"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
         }
     }
 }
