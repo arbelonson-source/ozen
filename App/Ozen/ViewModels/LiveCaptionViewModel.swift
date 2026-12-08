@@ -1738,21 +1738,26 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { HomeServerCodeStore.read() },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin,
-            onRelease: { address, release in
-                Task { @MainActor in self.homeServerAnswered(address: address, release: release) }
-            }
+            onRelease: { answered.yield(($0, $1)) }
         )
         let clock = ContinuousClock()
         let start = clock.now
         let availability = await engine.checkAvailability(languageCode: settings.languageCode)
         let elapsed = start.duration(to: clock.now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Taken in before returning: Settings says "out of date" along
+        // with the result it is about to speak.
+        answered.finish()
+        for await (address, release) in releases {
+            homeServerAnswered(address: address, release: release)
+        }
         return HomeServerCheck(availability: availability, seconds: seconds)
     }
 
