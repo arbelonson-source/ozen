@@ -46,6 +46,11 @@ data class TranscriptSegment(
      * computer, doesn't re-judge the lines written before it.
      */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /**
+     * The spoken language the line was heard in. The setting can change
+     * while the line is still on screen and in the same conversation.
+     */
+    val languageCode: String? = null,
 ) {
     /**
      * Final because the engine said so, not by `commitStale`'s guess:
@@ -350,6 +355,7 @@ class CaptionStabilizer(
             confidence = token.confidence,
             uncertainWords = token.uncertainWords,
             scoredBy = if (token.confidence == null) null else token.scoredBy,
+            languageCode = token.languageCode,
         )
         stored.add(segment)
         if (!segment.isCommitted) openIndices.add(stored.size - 1)

@@ -25,6 +25,10 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
     /// See `TranscriptSegment.scoredBy`. Lines saved before it existed are
     /// judged by the conversation's engine and model.
     public var scoredBy: CaptionConfidence.Scorer?
+    /// The spoken language this line was heard in, which can differ from
+    /// its conversation's when the setting changed partway. Lines saved
+    /// before it existed follow the conversation's.
+    public var languageCode: String?
 
     public init(
         id: UUID,
@@ -35,7 +39,8 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         isCommitted: Bool,
         isStarred: Bool = false,
         confidence: Float? = nil,
-        scoredBy: CaptionConfidence.Scorer? = nil
+        scoredBy: CaptionConfidence.Scorer? = nil,
+        languageCode: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -46,10 +51,11 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         self.isStarred = isStarred
         self.confidence = confidence.flatMap { $0.isFinite ? $0 : nil }
         self.scoredBy = scoredBy
+        self.languageCode = languageCode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy
+        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode
     }
 
     /// Lines saved before stars existed load as not starred. A value the
@@ -65,6 +71,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         isStarred = container.lenient(Bool.self, forKey: .isStarred) ?? false
         confidence = container.lenient(Float.self, forKey: .confidence).flatMap { $0.isFinite ? $0 : nil }
         scoredBy = try? container.decodeIfPresent(CaptionConfidence.Scorer.self, forKey: .scoredBy)
+        languageCode = container.lenient(String.self, forKey: .languageCode).flatMap(TranscriptSessionRecord.plausibleLanguageCode)
     }
 }
 
@@ -167,6 +174,12 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         languageCode ?? current
     }
 
+    /// The language to show and export one line in: its own, or else the
+    /// conversation's.
+    public func languageCode(of segment: SavedSegment, orCurrent current: String) -> String {
+        segment.languageCode ?? languageCode(orCurrent: current)
+    }
+
     /// The offset to read this conversation's times by: its own, or the
     /// phone's at that moment when it was saved without one.
     public func utcOffsetSeconds(orPhone phone: (TimeInterval) -> Int, at time: TimeInterval) -> Int {
@@ -217,7 +230,8 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
                 isCommitted: segment.isCommitted,
                 isStarred: starred.contains(segment.id),
                 confidence: segment.confidence,
-                scoredBy: segment.scoredBy
+                scoredBy: segment.scoredBy,
+                languageCode: segment.languageCode
             )
         }
         return TranscriptSessionRecord(
@@ -343,10 +357,10 @@ public struct StarredLine: Sendable, Equatable, Identifiable {
         TranscriptSessionRecord.zoneOffset(timeZoneIdentifier, at: time) ?? utcOffsetSeconds
     }
 
-    /// The language to show this line in: its conversation's, or the
-    /// current setting when that conversation did not keep one.
+    /// The language to show this line in: its own, else its
+    /// conversation's, or the current setting when neither was kept.
     public func languageCode(orCurrent current: String) -> String {
-        languageCode ?? current
+        segment.languageCode ?? languageCode ?? current
     }
 
     /// Whether the line carried the question mark on screen.
@@ -418,7 +432,7 @@ public struct TranscriptSessionSummary: Codable, Sendable, Equatable, Identifiab
     /// close (iOS ended the app in the background) has no end time, and
     /// this is the closest thing to one.
     public var lastLineAt: TimeInterval?
-    /// See `TranscriptSessionRecord.languageCode`.
+    /// The language of the preview line, else the conversation's.
     public var languageCode: String?
     /// See `TranscriptSessionRecord.utcOffsetSeconds`.
     public var utcOffsetSeconds: Int?
@@ -495,7 +509,7 @@ extension TranscriptSessionSummary {
             title: record.title,
             titleIsAutomatic: record.titleIsAutomatic,
             lastLineAt: record.segments.map(\.startTimestamp).max(),
-            languageCode: record.languageCode,
+            languageCode: firstNonEmpty?.languageCode ?? record.languageCode,
             utcOffsetSeconds: record.utcOffsetSeconds
         )
     }
@@ -1474,9 +1488,8 @@ public struct TranscriptHistoryStore: Sendable {
         let heading = namedHeading(title: record.title, date: date) ?? tr("שיחה מתאריך %1", "Conversation from %1", args: ["\(date)"])
         guard !formatted.isEmpty else { return heading }
         let transcript = formatted.joined(separator: "\n")
-        let language = record.languageCode(orCurrent: currentLanguageCode)
         let numbered = record.segments.count < numbersBlockMinimumLines ? [] : zip(record.segments, formatted)
-            .filter { NumberEmphasis.hasListableNumber($0.0.text, languageCode: language) }
+            .filter { NumberEmphasis.hasListableNumber($0.0.text, languageCode: record.languageCode(of: $0.0, orCurrent: currentLanguageCode)) }
             .prefix(numbersBlockLimit)
             .map(\.1)
         guard !numbered.isEmpty else { return "\(heading)\n\n\(transcript)" }

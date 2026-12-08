@@ -34,6 +34,9 @@ public struct TranscriptSegment: Identifiable, Sendable, Equatable {
     /// switch to another model, or the phone's own covering for the home
     /// computer, doesn't re-judge the lines written before it.
     public var scoredBy: CaptionConfidence.Scorer? = nil
+    /// The spoken language the line was heard in. The setting can change
+    /// while the line is still on screen and in the same conversation.
+    public var languageCode: String? = nil
 }
 
 /// When a caption line should say "this may not be what was said".
@@ -280,7 +283,8 @@ public struct CaptionStabilizer: Sendable {
             lastUpdateTimestamp: token.timestamp,
             confidence: token.confidence,
             uncertainWords: token.uncertainWords,
-            scoredBy: token.confidence == nil ? nil : token.scoredBy
+            scoredBy: token.confidence == nil ? nil : token.scoredBy,
+            languageCode: token.languageCode
         )
         indexByID[segment.id] = segments.count
         segments.append(segment)
@@ -356,7 +360,8 @@ public struct CaptionStabilizer: Sendable {
             startTimestamp: segments[index].lastUpdateTimestamp,
             lastUpdateTimestamp: segments[index].lastUpdateTimestamp,
             confidence: segments[index].confidence,
-            scoredBy: segments[index].scoredBy
+            scoredBy: segments[index].scoredBy,
+            languageCode: segments[index].languageCode
         )
         indexByID[newID] = segments.count
         segments.append(tail)

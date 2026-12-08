@@ -633,8 +633,6 @@ private class OpenConversation(
     val stats: ConversationStats?,
     /** Who gets which colour, the same for the lines and the summary's bars. */
     val slots: SpeakerColorSlots = SpeakerColorSlots(emptyList()),
-    /** The language the conversation is shown in: its own, or the setting's when it has none. */
-    val languageCode: String = "he",
 ) {
     /** The name, the summary and the numbers come first in the list, before the lines a jump is aimed at. */
     val headerItems: Int get() = (if (record?.title != null) 1 else 0) + (if (stats != null) 1 else 0) + (if (numbers?.listed?.isNotEmpty() == true) 1 else 0) + 1
@@ -650,11 +648,10 @@ private fun opened(
     record = record,
     lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
     matches = if (record == null || query.isBlank()) emptyList() else TranscriptHistoryStore.matchingSegmentIDs(record, query),
-    numbers = record?.takeIf { query.isBlank() }?.let { NumbersMentioned.of(it, languageCode, usesDecimalComma(it.languageCode(languageCode))) },
+    numbers = record?.takeIf { query.isBlank() }?.let { NumbersMentioned.of(it, languageCode) },
     starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
     stats = record?.let { ConversationStats.compute(it) }?.takeIf { it.totalWords > 0 },
     slots = slots,
-    languageCode = record?.languageCode(languageCode) ?: languageCode,
 )
 
 /**
@@ -968,7 +965,7 @@ internal fun ConversationScreen(
                             shown.stats?.let { stats -> item(key = "summary") { SummarySection(stats, shown.slots) } }
                             if (numbers != null) {
                                 item(key = "numbers") {
-                                    NumbersSection(numbers, shown.languageCode, isUncertain = { marksUncertain && CaptionConfidence.isUncertain(it, shown.record.engine, shown.record.modelVariant) }) { said ->
+                                    NumbersSection(numbers, languageOf = { shown.record.languageCode(it, languageCode) }, isUncertain = { marksUncertain && CaptionConfidence.isUncertain(it, shown.record.engine, shown.record.modelVariant) }) { said ->
                                         jumpTo(shown, said.id)
                                     }
                                 }
@@ -1178,7 +1175,7 @@ private fun SummaryRow(label: String, value: String) {
 
 /** Above the conversation, as on the iPhone: each line with a number in it, a tap away from where it was said. */
 @Composable
-private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUncertain: (SavedSegment) -> Boolean, onJump: (SavedSegment) -> Unit) {
+private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment) -> String, isUncertain: (SavedSegment) -> Boolean, onJump: (SavedSegment) -> Unit) {
     val jump = tr("מעבר לשורה בשיחה", "Jump to this line in the conversation")
     val copy = tr("העתקה", "Copy")
     val unsureLabel = tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim()
@@ -1210,11 +1207,12 @@ private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUn
                 said.speakerName?.takeUnless(TranscriptSessionSummary::isGenericLabel)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                val language = languageOf(said)
                 Row {
                     // The row's state says it once; the mark's own label would say it twice.
                     if (unsure) Box(Modifier.clearAndSetSemantics {}) { UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant) }
                     Text(
-                        captionText(CaptionLayout.directed(said.text, languageCode), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(languageCode), languageCode = languageCode),
+                        captionText(CaptionLayout.directed(said.text, language), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(language), languageCode = language),
                         style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                     )
                 }

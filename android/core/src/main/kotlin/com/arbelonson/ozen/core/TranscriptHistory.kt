@@ -46,6 +46,12 @@ class SavedSegment(
      * judged by the conversation's engine and model.
      */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /**
+     * The spoken language this line was heard in, which can differ from its
+     * conversation's when the setting changed partway. Lines saved before it
+     * existed follow the conversation's.
+     */
+    val languageCode: String? = null,
 ) {
     /**
      * The engine's confidence in the line when it was saved. Only a real
@@ -64,16 +70,17 @@ class SavedSegment(
         isStarred: Boolean = this.isStarred,
         confidence: Float? = this.confidence,
         scoredBy: CaptionConfidence.Scorer? = this.scoredBy,
-    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy)
+        languageCode: String? = this.languageCode,
+    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode)
 
     override fun equals(other: Any?): Boolean =
         other is SavedSegment && id == other.id && text == other.text && speakerName == other.speakerName &&
             speakerClusterID == other.speakerClusterID && startTimestamp == other.startTimestamp &&
             isCommitted == other.isCommitted && isStarred == other.isStarred && confidence == other.confidence &&
-            scoredBy == other.scoredBy
+            scoredBy == other.scoredBy && languageCode == other.languageCode
 
     override fun hashCode(): Int =
-        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy).hashCode()
+        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode).hashCode()
 
     override fun toString(): String = "SavedSegment(id=$id, text=$text, speakerName=$speakerName, isStarred=$isStarred)"
 
@@ -95,6 +102,7 @@ class SavedSegment(
                 },
             )
         }
+        languageCode?.let { put("languageCode", it) }
     }
 
     companion object {
@@ -111,6 +119,7 @@ class SavedSegment(
                 isStarred = lenientHistory { container.optional("isStarred")?.asHistoryBoolean() } ?: false,
                 confidence = lenientHistory { container.optional("confidence")?.asHistoryFloat() },
                 scoredBy = lenientHistory { container.optional("scoredBy")?.let { decodedScorer(it) } },
+                languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(TranscriptSessionRecord.Companion::plausibleLanguageCode),
             )
         }
 
@@ -203,6 +212,9 @@ data class TranscriptSessionRecord(
      * the current setting for one saved before the language was kept.
      */
     fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
+
+    /** The language to show and export one line in: its own, or else the conversation's. */
+    fun languageCode(segment: SavedSegment, orCurrent: String): String = segment.languageCode ?: languageCode(orCurrent)
 
     /**
      * The details line under a saved conversation: what wrote it, and
@@ -298,6 +310,7 @@ data class TranscriptSessionRecord(
                         isStarred = segment.id in starred,
                         confidence = segment.confidence,
                         scoredBy = segment.scoredBy,
+                        languageCode = segment.languageCode,
                     )
                 }
             }
@@ -395,8 +408,8 @@ data class StarredLine(
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     fun utcOffsetSeconds(at: Double): Int? = TranscriptSessionRecord.zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
 
-    /** See [TranscriptSessionRecord.languageCode]. */
-    fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
+    /** The line's own language, else its conversation's, or the current setting when neither was kept. */
+    fun languageCode(orCurrent: String): String = segment.languageCode ?: languageCode ?: orCurrent
 
     /** Whether the line carried the question mark on screen. */
     val isUncertain: Boolean get() = CaptionConfidence.isUncertain(segment, engine, model)
@@ -517,7 +530,7 @@ data class TranscriptSessionSummary(
                 title = record.title,
                 titleIsAutomatic = record.titleIsAutomatic,
                 lastLineAt = record.segments.maxOfOrNull { it.startTimestamp },
-                languageCode = record.languageCode,
+                languageCode = firstNonEmpty?.languageCode ?: record.languageCode,
                 utcOffsetSeconds = record.utcOffsetSeconds,
             )
         }
@@ -1708,8 +1721,6 @@ class TranscriptHistoryStore(
         }
 
         private fun exportBody(record: TranscriptSessionRecord, utcOffsetAt: (Double) -> Int, marksUncertain: Boolean, decimalComma: Boolean, currentLanguageCode: String): String {
-            val language = record.languageCode(currentLanguageCode)
-            val comma = record.languageCode?.let { NumberText.usesDecimalComma(UILanguage.match(it) ?: UILanguage.Hebrew) } ?: decimalComma
             val formatted = record.segments.map { segment ->
                 val time = record.timeText(segment, record.utcOffsetSeconds(utcOffsetAt, segment.startTimestamp))
                 val star = if (segment.isStarred) "★ " else ""
@@ -1740,7 +1751,11 @@ class TranscriptHistoryStore(
                 emptyList()
             } else {
                 record.segments.zip(formatted)
-                    .filter { NumberEmphasis.hasListableNumber(it.first.text, language, comma) }
+                    .filter { (segment, _) ->
+                        val said = segment.languageCode ?: record.languageCode
+                        val comma = said?.let { NumberText.usesDecimalComma(UILanguage.match(it) ?: UILanguage.Hebrew) } ?: decimalComma
+                        NumberEmphasis.hasListableNumber(segment.text, said ?: currentLanguageCode, comma)
+                    }
                     .take(NUMBERS_BLOCK_LIMIT)
                     .map { it.second }
             }

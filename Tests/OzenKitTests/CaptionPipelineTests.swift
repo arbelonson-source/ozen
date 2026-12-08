@@ -3268,6 +3268,32 @@ struct CaptionPipelineAlertTests {
         ])
     }
 
+    @Test("each saved line carries the language it was heard in when the spoken language changes mid-way")
+    func lineKeepsItsLanguage() async throws {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        var hebrew = AppSettings.default
+        hebrew.languageCode = "he"
+        var english = hebrew
+        english.languageCode = "en"
+
+        await pipeline.start(settings: hebrew)
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "בוקר טוב", isFinal: true, timestamp: 100))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        await pipeline.restart(settings: english)
+        #expect(await eventually { pipeline.phase.isListening })
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Good morning", isFinal: true, timestamp: 110))
+        #expect(await eventually { pipeline.segments.count == 2 })
+
+        let record = TranscriptSessionRecord.make(
+            from: pipeline.segments, speakerName: { _ in nil }, id: UUID(), startedAt: 100, endedAt: nil,
+            engine: .whisperKit, modelVariant: nil, inputName: nil, languageCode: "he"
+        )
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        let lines = try #require(object["segments"] as? [[String: Any]])
+        #expect(lines.map { $0["languageCode"] as? String } == ["he", "en"])
+    }
+
     @Test("a lesser sound heard during a siren's banner still buzzes and is read out, but the siren keeps the banner and the rest of its time")
     func lesserSoundLeavesTheBanner() async throws {
         let clock = TestClock()

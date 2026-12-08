@@ -253,6 +253,7 @@ final class TranscriptEncodedLines: @unchecked Sendable {
             && a.text.utf8.elementsEqual(b.text.utf8)
             && sameLetters(a.speakerName, b.speakerName)
             && sameLetters(a.scoredBy?.model, b.scoredBy?.model)
+            && sameLetters(a.languageCode, b.languageCode)
             && a.startTimestamp.bitPattern == b.startTimestamp.bitPattern
             && a.confidence?.bitPattern == b.confidence?.bitPattern
     }
