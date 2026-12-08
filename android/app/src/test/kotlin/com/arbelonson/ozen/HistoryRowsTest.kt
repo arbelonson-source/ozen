@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SavedSegment
@@ -17,7 +18,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class HistoryRowsTest {
     private val jerusalem = ZoneId.of("Asia/Jerusalem")
@@ -371,5 +374,68 @@ class HistoryRowsTest {
         assertTrue(old[1].time!!.contains("3:30"), old[1].time)
         val starred = StarredLine(UUID.randomUUID(), before, line("after", after), utcOffsetSeconds = 10_800, timeZoneId = "Asia/Jerusalem")
         assertTrue(SavedLine.of(starred, phone, languageCode = "en").time!!.contains("2:30"))
+    }
+
+    @Test
+    fun `a long conversation's lines are prepared as they are shown, not all before the screen opens`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 5_000).map { line("Take 2 pills at 10:30, then call 050-1234567 about line $it", morning + it * 3) },
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        assertEquals(5_000, lines.size)
+        assertEquals(0, lines.preparedCount)
+        assertSame(lines[4_321], lines[4_321])
+        assertEquals(1, lines.preparedCount)
+        assertEquals(record.segments[4_321].id, lines[4_321].id)
+    }
+
+    @Test
+    fun `opening prepares no line, and preparing ahead prepares every one until it is told to stop`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        assertEquals(0, lines.preparedCount)
+        val shown = lines[150]
+        SavedLine.prepareAhead(lines) { true }
+        assertEquals(200, lines.preparedCount)
+        assertSame(shown, lines[150])
+
+        val left = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        var asked = 0
+        SavedLine.prepareAhead(left) { asked++ < 20 }
+        assertEquals(20, left.preparedCount)
+    }
+
+    @Test
+    fun `a conversation read again replaces the one on screen with every line already prepared`() = runBlocking {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val rereads = HistoryRereads()
+        var preparedWhenPublished: Int? = null
+        val read = rereads.read<LinesPreparedWhenShown>(
+            { reads ->
+                readWithLinesPrepared({ it }) {
+                    reads()
+                    SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+                }
+            },
+        ) { preparedWhenPublished = it.preparedCount }
+        assertTrue(read)
+        assertEquals(200, preparedWhenPublished)
+        assertNull(readWithLinesPrepared<LinesPreparedWhenShown>({ it }) { null })
     }
 }

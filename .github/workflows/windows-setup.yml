@@ -90,7 +90,7 @@ jobs:
           $r = Run 'RTX 2080 Ti, 11 GB' $big
           $r0 = $r
           Expect ($r.Code -eq 0) 'big card: setup exits 0'
-          foreach ($f in 'run.cmd', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+          foreach ($f in 'run.cmd', 'VERSION', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
               Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
           }
           Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
@@ -161,12 +161,16 @@ jobs:
           $zipFiles = ($zipLine -replace '^.*ozen-home-server\.zip\s+', '' -replace '\)\s*$', '') -split '\s+' | Where-Object { $_ }
           $unpacked = Join-Path $env:RUNNER_TEMP 'unpacked-zip'
           New-Item -ItemType Directory $unpacked | Out-Null
-          foreach ($f in $zipFiles) { Copy-Item (Join-Path 'server' $f) $unpacked }
+          foreach ($f in $zipFiles) {
+              if ($f -eq 'VERSION') { Set-Content -Encoding ascii (Join-Path $unpacked $f) 'v0.0.0' }
+              else { Copy-Item (Join-Path 'server' $f) $unpacked }
+          }
           $env:OZEN_SETUP_LOG = $goodLog
           $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $unpacked 'setup-windows.ps1') -Quiet -Dir 'C:\ozen-ci-zip' 2>&1 | Out-String
           Write-Host $out
           Expect ($LASTEXITCODE -eq 0) 'the files release.yml zips are enough: setup run from the unpacked folder exits 0'
           Expect (Test-Path 'C:\ozen-ci-zip\wait_ready.py') 'unpacked zip: setup copied wait_ready.py'
+          Expect ((Get-Content 'C:\ozen-ci-zip\VERSION') -eq 'v0.0.0') 'unpacked zip: setup copied the release it came from'
           Expect (Test-Path 'C:\ozen-ci-zip\download_models.py') 'unpacked zip: setup copied download_models.py'
 
           if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }

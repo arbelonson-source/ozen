@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
 import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
@@ -2087,6 +2088,10 @@ class CaptionSession(
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,
+        onRelease = { address, release ->
+            if (!HomeServerRelease.isOutOfDate(release)) ScreenReader.forgetSaid(homeUpdateSaidKey(address))
+            CaptionState.homeComputerAnswered(address, release)
+        },
     )
 
     internal fun engine(settings: AppSettings): TranscriptionEngine = when (settings.engine) {

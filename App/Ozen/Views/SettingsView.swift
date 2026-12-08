@@ -617,6 +617,22 @@ struct SettingsView: View {
                 Label(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), systemImage: "questionmark.circle")
             }
             .accessibilityIdentifier("homeServerGuideRow")
+            if viewModel.homeServerOutOfDate {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(HomeServerUpdateNotice.title())
+                            .foregroundStyle(.readable(.orange))
+                        Text(HomeServerUpdateNotice.detail())
+                            .font(.footnote)
+                    }
+                } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.readable(.orange))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("homeServerUpdateNote")
+                Link(HomeServerUpdateNotice.helpButton(), destination: HomeServerUpdateNotice.helpURL)
+            }
             TextField(tr("כתובת המחשב", "Computer address"), text: $homeServerAddressDraft)
                 .keyboardType(.URL)
                 .textContentType(.URL)
@@ -699,7 +715,12 @@ struct SettingsView: View {
                         isCheckingHomeServer = false
                         guard generation == homeServerCheckGeneration else { return }
                         homeServerCheck = check
-                        UIAccessibility.post(notification: .announcement, argument: Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage))
+                        var said = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
+                        if case .connected = check, viewModel.homeServerOutOfDate {
+                            said += ". " + HomeServerUpdateNotice.title()
+                            _ = viewModel.claimHomeServerUpdateAnnouncement()
+                        }
+                        UIAccessibility.post(notification: .announcement, argument: said)
                     }
                 } label: {
                     HStack {
@@ -1142,9 +1163,11 @@ struct SettingsView: View {
                     emphasizingNumbers: viewModel.display.emphasizeNumbers,
                     languageCode: Localization.language.speechVoiceCode,
                     size: viewModel.display.fontSize,
-                    numberColor: previewTheme.numberText
+                    numberColor: previewTheme.numberText,
+                    boxingNumbers: previewTheme.boxesNumbers
                 )
                     .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
+                    .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 10))

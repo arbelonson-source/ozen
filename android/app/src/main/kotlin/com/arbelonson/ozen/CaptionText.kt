@@ -1,14 +1,21 @@
 package com.arbelonson.ozen
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.NumberEmphasis
 import com.arbelonson.ozen.core.PhoneNumbers
 import com.arbelonson.ozen.core.UILanguage
@@ -30,6 +37,8 @@ val LocalSpokenLanguage = staticCompositionLocalOf { "he" }
 
 const val DOUBTFUL_WORD = "doubtful"
 
+const val BOXED_NUMBER = "boxed-number"
+
 fun captionText(
     shown: String,
     emphasizeNumbers: Boolean,
@@ -38,6 +47,7 @@ fun captionText(
     linkingPhoneNumbers: Boolean = false,
     decimalComma: Boolean = false,
     languageCode: String,
+    boxNumbers: Boolean = false,
 ): AnnotatedString {
     val ranges = if (emphasizeNumbers) NumberEmphasis.ranges(shown, languageCode, decimalComma) else emptyList()
     val doubted = if (doubtfulWords.isEmpty()) emptyList() else UncertainWords.ranges(shown, doubtfulWords)
@@ -48,11 +58,44 @@ fun captionText(
         for (range in ranges) {
             addStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = numberColor ?: Color.Unspecified), range.start, range.endExclusive)
         }
+        if (boxNumbers && numberColor != null) {
+            for ((start, end) in boxSpans(ranges, shown)) addStringAnnotation(BOXED_NUMBER, "", start, end)
+        }
         for (range in doubted) {
             addStringAnnotation(DOUBTFUL_WORD, "", range.start, range.endExclusive)
         }
         for (phone in phones) {
             addLink(LinkAnnotation.Url(phone.url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))), phone.start, phone.end)
+        }
+    }
+}
+
+private fun boxSpans(ranges: List<OpenEndRange<Int>>, text: String): List<Pair<Int, Int>> {
+    val boxes = mutableListOf<Pair<Int, Int>>()
+    for (range in ranges.sortedBy { it.start }) {
+        val last = boxes.lastOrNull()
+        if (last != null && (range.start < last.second || text.substring(last.second, range.start).all { it == ' ' || it == Char(0xA0) })) {
+            boxes[boxes.lastIndex] = last.first to maxOf(last.second, range.endExclusive)
+        } else {
+            boxes.add(range.start to range.endExclusive)
+        }
+    }
+    return boxes
+}
+
+fun DrawScope.drawNumberBoxes(layout: TextLayoutResult, colour: Color) {
+    val text = layout.layoutInput.text
+    val em = layout.layoutInput.style.fontSize.toPx()
+    val stroke = maxOf(2.dp.toPx(), em / 16)
+    for (number in text.getStringAnnotations(BOXED_NUMBER, 0, text.length)) {
+        (number.start until number.end).groupBy { layout.getLineForOffset(it) }.forEach { (row, offsets) ->
+            val letters = offsets.map { layout.getBoundingBox(it) }
+            val left = letters.minOf { it.left }
+            val right = letters.maxOf { it.right }
+            val baseline = layout.getLineBaseline(row)
+            val top = maxOf(baseline - em * 0.95f, layout.getLineTop(row) + stroke / 2)
+            val bottom = minOf(baseline + em * 0.25f, layout.getLineBottom(row) - stroke / 2)
+            drawRoundRect(colour, Offset(left, top), Size(right - left, bottom - top), CornerRadius(4.dp.toPx()), Stroke(stroke))
         }
     }
 }

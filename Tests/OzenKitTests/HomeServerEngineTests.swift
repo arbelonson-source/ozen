@@ -141,6 +141,22 @@ private let ready = #"{"type":"ready","model":"ivrit","version":1}"#
 private let answeredSeconds: Double = 30
 private let unansweredSeconds: Double = 1
 
+private struct HeardRelease: Equatable {
+    let address: String
+    let release: String?
+}
+
+private final class HeardReleases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [HeardRelease] = []
+
+    func add(_ address: String, _ release: String?) {
+        lock.withLock { list.append(HeardRelease(address: address, release: release)) }
+    }
+
+    var all: [HeardRelease] { lock.withLock { list } }
+}
+
 private func text(_ utterance: Int, _ words: String, final: Bool) -> String {
     #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#
 }
@@ -232,6 +248,31 @@ struct HomeServerEngineTests {
         let setup = try String(contentsOf: root.appendingPathComponent("server/setup-windows.ps1"), encoding: .utf8)
         #expect(launcher.unicodeScalars.allSatisfy { $0.isASCII })
         #expect(setup.unicodeScalars.allSatisfy { $0.isASCII })
+    }
+
+    @Test("what release the computer says it runs reaches the app at each hello, and an old one saying none too")
+    func releaseReported() async {
+        for (reply, expected) in [(#"{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"#, "v0.4.130" as String?), (ready, nil)] {
+            let heard = HeardReleases()
+            let engine = HomeServerEngine(
+                address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: ScriptedSocket(helloReply: reply)),
+                handshakeSeconds: answeredSeconds, onRelease: { heard.add($0, $1) }
+            )
+            #expect(await engine.checkAvailability(languageCode: "he") == .available)
+            #expect(heard.all == [HeardRelease(address: "10.0.0.5", release: expected)])
+        }
+    }
+
+    @Test("a computer that refuses the code says nothing about its release")
+    func refusedReportsNothing() async {
+        let heard = HeardReleases()
+        let engine = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" },
+            connector: Connector(socket: ScriptedSocket(helloReply: #"{"type":"error","code":"unauthorized","detail":""}"#)),
+            handshakeSeconds: answeredSeconds, onRelease: { heard.add($0, $1) }
+        )
+        _ = await engine.checkAvailability(languageCode: "he")
+        #expect(heard.all.isEmpty)
     }
 
     @Test("a hello that never finishes sending (a computer gone to sleep mid-connect) gives up within the handshake wait, not the system's minute")

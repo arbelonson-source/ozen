@@ -23,6 +23,10 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.FormatStyle
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReferenceArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 data class ConversationRow(
     val id: UUID,
@@ -78,7 +82,15 @@ data class SavedLine(
     val words: String = text,
 ) {
     companion object {
-        /** [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone. */
+        /**
+         * [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone.
+         *
+         * Each line is prepared when it is first asked for, and kept: an hour's
+         * lecture has a thousand lines and the screen shows a handful, and
+         * preparing them all first kept the person waiting to read any. Find a
+         * line by its place in [record]'s segments, which is the same here,
+         * not by searching this list, which would prepare every line before it.
+         */
         fun of(
             record: TranscriptSessionRecord,
             zone: ZoneId = ZoneId.systemDefault(),
@@ -89,7 +101,7 @@ data class SavedLine(
             val language = record.languageCode(languageCode)
             val here = ownZone(record.utcOffsetSeconds, zone, record.timeZoneId)
             val timed = CaptionLayout.timeMarkedLineIDs(record.segments)
-            return record.segments.mapIndexed { index, segment ->
+            return LinesPreparedWhenShown(record.segments) { index, segment ->
                 val previous = record.segments.getOrNull(index - 1)
                 val offset = segment.startTimestamp - record.startedAt
                 val time = if (segment.id !in timed) null
@@ -115,6 +127,18 @@ data class SavedLine(
                     languageCode = language,
                     words = segment.text,
                 )
+            }
+        }
+
+        /**
+         * Prepares every line of [lines] not yet asked for, in order, while
+         * [keepGoing] says so: run off the main thread, so scrolling finds its
+         * lines ready.
+         */
+        fun prepareAhead(lines: List<SavedLine>, keepGoing: () -> Boolean) {
+            for (index in lines.indices) {
+                if (!keepGoing()) return
+                lines[index]
             }
         }
 
@@ -156,6 +180,34 @@ data class SavedLine(
         }
     }
 }
+
+/** A conversation's lines, each prepared when first asked for and then kept; safe to read from two threads at once. */
+internal class LinesPreparedWhenShown(
+    private val segments: List<SavedSegment>,
+    private val prepare: (Int, SavedSegment) -> SavedLine,
+) : AbstractList<SavedLine>() {
+    private val prepared = AtomicReferenceArray<SavedLine>(segments.size)
+
+    override val size: Int get() = segments.size
+
+    val preparedCount: Int get() = (0 until prepared.length()).count { prepared.get(it) != null }
+
+    override fun get(index: Int): SavedLine {
+        prepared.get(index)?.let { return it }
+        val line = prepare(index, segments[index])
+        return if (prepared.compareAndSet(index, null, line)) line else prepared.get(index)
+    }
+}
+
+/**
+ * Reads a conversation that is already on screen again, off the main thread,
+ * and hands it back only once every one of its [lines] is prepared: swapped
+ * in with none, the lines in view were prepared again on the main thread, and
+ * the one still being captioned is read again every twenty seconds, so on a
+ * slow phone its later lines might never be ready.
+ */
+internal suspend fun <T : Any> readWithLinesPrepared(lines: (T) -> List<SavedLine>, read: () -> T?): T? =
+    withContext(Dispatchers.IO) { read()?.also { SavedLine.prepareAhead(lines(it)) { isActive } } }
 
 /** The zone a conversation's times are read in: the one it happened in, or the phone's when it was saved without one. */
 fun ownZone(utcOffsetSeconds: Int?, phone: ZoneId = ZoneId.systemDefault(), timeZoneId: String? = null): ZoneId =

@@ -148,13 +148,28 @@ public final class CaptionPipeline {
     /// being captioned meanwhile, and a computer that woke up just after a
     /// check left her without captions for most of a minute more (44 s in
     /// a drill with the real server). A check is one connection attempt.
+    /// After two minutes out of sight the checks come further apart (see
+    /// `WaitingPace`).
     public var homeServerWaitSeconds: Double = 15
     /// The cloud counterpart of `homeServerWaitSeconds`: with a cloud engine
     /// chosen, no model on the phone to take over and the quick retries used
     /// up, the cloud is asked this often and captions start once it answers.
     /// Calmer than the home computer's 15 s: the cloud is asked over the
-    /// internet, and an outage there rarely ends within seconds.
+    /// internet, and an outage there rarely ends within seconds. Out of
+    /// sight it too is asked less often after two minutes.
     public var cloudWaitSeconds: Double = 30
+    var waitingSteadySeconds = WaitingPace.steadySeconds
+    var waitingLongestSeconds = WaitingPace.longestSeconds
+    /// The captions are on screen, as the app reports it. Waiting captions
+    /// then keep asking at their first, quick pace, and coming back in
+    /// sight asks at once (see `sleepBeforeNextCheck`).
+    public var watched = false {
+        didSet {
+            if watched, !oldValue { cutWaitShort() }
+        }
+    }
+    private var waitNudges = 0
+    private var waitSleep: Task<Void, Never>?
 
     private static let cloudProblemsForAPerson: Set<EngineUnavailability.Kind> = [.cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered]
     /// While the phone covers for the cloud after losing the internet, how
@@ -3730,7 +3745,12 @@ public final class CaptionPipeline {
         default:
             returned = false
         }
-        guard returned else { return }
+        guard returned else {
+            // The cloud wait has no retry of its own on a connection
+            // change, and its checks may be minutes apart by now.
+            if conditions.isConnected { cutWaitShort() }
+            return
+        }
         if isDownloadWait(kind), !networkReturnReset.allows(at: returnClock()) {
             deferNetworkReturn()
             return
@@ -4129,10 +4149,15 @@ public final class CaptionPipeline {
         // quick retry straight to "answers again" a minute later, and a
         // computer that never answered left no sign the phone was waiting.
         logEvent(.note("waiting for the home computer, asking it every \(String(format: "%g", homeServerWaitSeconds)) s"))
+        let nudgedAtFailure = waitNudges
         homeServerRecheck = Task { [weak self] in
+            guard var pace = self?.waitingPace(from: self?.homeServerWaitSeconds) else { return }
+            var seen = nudgedAtFailure
             while !Task.isCancelled {
-                guard let seconds = self?.homeServerWaitSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+                self?.startOverIfCutShort(&pace, since: seen, asking: "the home computer")
+                seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 // Read again on every pass: a backup model picked, a name
                 // added or a microphone chosen during the wait reached
@@ -4175,10 +4200,15 @@ public final class CaptionPipeline {
         else { return false }
         homeServerRecheck?.cancel()
         logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        let nudgedAtFailure = waitNudges
         homeServerRecheck = Task { [weak self] in
+            guard var pace = self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
+            var seen = nudgedAtFailure
             while !Task.isCancelled {
-                guard let seconds = self?.cloudWaitSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+                self?.startOverIfCutShort(&pace, since: seen, asking: "the cloud")
+                seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 guard let chosen = self.activeSettings, chosen.engine == .cloud else { return }
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
@@ -4204,6 +4234,39 @@ public final class CaptionPipeline {
             }
         }
         return true
+    }
+
+    private func waitingPace(from first: Double?) -> WaitingPace? {
+        first.map { WaitingPace(firstSeconds: $0, steadySeconds: waitingSteadySeconds, longestSeconds: waitingLongestSeconds) }
+    }
+
+    /// The wait before the next check of `waitForHomeServer` or
+    /// `waitForCloud`. Asked every 15 s (or 30 s) for as long as it took,
+    /// with the microphone on for sound alerts keeping the app running, a
+    /// computer left off at home or a cloud that stayed down kept waking
+    /// the radio all day. While someone watches the captions (`watched`)
+    /// that pace stays; out of sight it lasts two minutes, then the checks
+    /// come further apart, up to five minutes. A new connection or the
+    /// captions coming back in sight cut the wait short, so joining home
+    /// Wi-Fi or opening the app asks at once, and the pace starts over.
+    /// The caller awaits the sleep itself, so a long wait doesn't keep
+    /// the pipeline alive.
+    private func sleepBeforeNextCheck(_ pace: inout WaitingPace, since seen: Int) -> Task<Void, Never> {
+        let seconds = waitNudges == seen ? pace.next(watched: watched) : 0
+        let sleep = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        waitSleep = sleep
+        return sleep
+    }
+
+    private func startOverIfCutShort(_ pace: inout WaitingPace, since seen: Int, asking asked: String) {
+        guard waitNudges != seen, !Task.isCancelled else { return }
+        pace.startOver()
+        logEvent(.note("a new connection or the captions back in sight, asking \(asked) again now"))
+    }
+
+    private func cutWaitShort() {
+        waitNudges += 1
+        waitSleep?.cancel()
     }
 
     /// The phone's backup can finish downloading while captions wait for

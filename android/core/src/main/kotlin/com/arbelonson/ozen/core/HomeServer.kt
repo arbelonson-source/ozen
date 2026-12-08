@@ -636,7 +636,7 @@ sealed class HomeServerCheck {
 }
 
 sealed class HomeServerMessage {
-    data class Ready(val model: String) : HomeServerMessage()
+    data class Ready(val model: String, val release: String? = null) : HomeServerMessage()
 
     data class Refused(val code: String, val detail: String) : HomeServerMessage()
 
@@ -661,7 +661,7 @@ sealed class HomeServerMessage {
             } ?: return null
             val type = text(root["type"]) ?: return null
             return when (type) {
-                "ready" -> Ready(text(root["model"]) ?: "")
+                "ready" -> Ready(text(root["model"]) ?: "", text(root["server"]))
                 "error" -> Refused(text(root["code"]) ?: "", text(root["detail"]) ?: "")
                 "report_saved" -> ReportSaved(text(root["name"]) ?: "")
                 "text" -> {

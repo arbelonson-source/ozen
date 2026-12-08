@@ -11,6 +11,7 @@ struct CaptionTheme {
     /// Numbers in a finished line (see `NumberEmphasis`): a second colour
     /// as easy to read on the background as the text itself.
     let numberText: Color
+    let boxesNumbers: Bool
     let chrome: Color
     let colorScheme: ColorScheme
     /// What the screen asks the system for. Nil for "match the phone": the
@@ -29,6 +30,7 @@ struct CaptionTheme {
         let resolved: DisplayPreferences.Theme = theme == .matchPhone ? (system == .light ? .light : .dark) : theme
         let increased = contrast == .increased
         cardFill = increased ? 0.2 : 0.1
+        boxesNumbers = resolved == .highContrast
         switch resolved {
         case .dark, .matchPhone:
             background = .black
@@ -42,7 +44,7 @@ struct CaptionTheme {
             background = .black
             text = Color(red: 1.0, green: 0.88, blue: 0.2)
             pendingText = increased ? Color(red: 1.0, green: 0.88, blue: 0.2) : Color(red: 1.0, green: 0.88, blue: 0.2).opacity(0.78)
-            // White is the one colour brighter than this yellow on black.
+            // White keeps 7:1 on black; the box tells it from the yellow.
             numberText = .white
             chrome = Color(red: 1.0, green: 0.88, blue: 0.2)
             colorScheme = .dark
