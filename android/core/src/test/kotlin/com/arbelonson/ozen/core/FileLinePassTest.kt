@@ -51,21 +51,31 @@ class FileLinePassTest {
     }
 
     @Test
-    fun aRecordingReadByTheOzenHebrewModelGetsAtLeastFifteenSecondsOfWindow() = runBlocking {
+    fun aRecordingGetsAtLeastFifteenSecondsOfWindow() = runBlocking {
         val passes = RecordingPasses { said("שלום לכם") }
-        FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = PhoneModelCatalog.OZEN_HEBREW_FILE).text(quiet, voicedChunks = 4)
+        FileLinePass(passes, "he", emptyList(), Dispatchers.Default).text(quiet, voicedChunks = 4)
         val options = passes.optionsSeen.single()
         val frames = WhisperAudioContext.frames(quiet.size, options.isFinal, options.fullWindow, options.minFrames)
         assertEquals(15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME, frames)
     }
 
     @Test
-    fun aRecordingReadByAnyOtherModelKeepsItsShortWindow() = runBlocking {
-        for (model in PhoneModelCatalog.all.filter { it.file != PhoneModelCatalog.OZEN_HEBREW_FILE }) {
+    fun aRecordingInAnyOtherLanguageGetsAtLeastFifteenSecondsOfWindowToo() = runBlocking {
+        for (language in listOf("en", "fr", "ru", "zh")) {
+            val passes = RecordingPasses { said("hello there") }
+            FileLinePass(passes, language, emptyList(), Dispatchers.Default).text(quiet, voicedChunks = 4)
+            assertEquals(15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME, passes.optionsSeen.single().minFrames, language)
+        }
+    }
+
+    @Test
+    fun aRecordingAsksForItsModelsOwnFinishedLineMinimum() = runBlocking {
+        val asked = PhoneModelCatalog.all.associate { model ->
             val passes = RecordingPasses { said("hello there") }
             FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = model.file).text(quiet, voicedChunks = 4)
-            assertEquals(0, passes.optionsSeen.single().minFrames, model.file)
+            model.variant to passes.optionsSeen.single().minFrames
         }
+        assertEquals(PhoneModelCatalog.all.associate { it.variant to WhisperAudioContext.framesIn(it.finishedLineMinimumWindowSeconds) }, asked)
     }
 
     @Test

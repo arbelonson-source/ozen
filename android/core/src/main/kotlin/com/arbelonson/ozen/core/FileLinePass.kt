@@ -22,7 +22,9 @@ class FileLinePass(
     private val prompt: List<Int>? = promptTokens(vocabulary)
     private val options = WhisperPassOptions.final(languageCode).copy(
         promptTokens = prompt,
-        minFrames = WhisperAudioContext.framesIn(PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds ?: 0.0),
+        minFrames = WhisperAudioContext.framesIn(
+            PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds ?: WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS,
+        ),
     )
 
     val promptTokenCount: Int get() = prompt?.size ?: 0

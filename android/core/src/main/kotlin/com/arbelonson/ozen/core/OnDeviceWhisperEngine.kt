@@ -63,8 +63,9 @@ class OnDeviceWhisperEngine(
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
-    private val finishedLineMinimumWindowSeconds: Double =
-        finishedLineMinimumWindowSeconds ?: PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds ?: 0.0
+    private val finishedLineMinimumWindowSeconds: Double = finishedLineMinimumWindowSeconds
+        ?: PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds
+        ?: WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS
 
     class NotPrepared : IllegalStateException("the on-device model is not prepared")
 

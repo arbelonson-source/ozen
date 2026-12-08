@@ -13,7 +13,7 @@ data class PhoneModel(
     val otherQuality: Int,
     val passGflop: Double,
     val stateBytes: Long,
-    val finishedLineMinimumWindowSeconds: Double = 0.0,
+    val finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS,
 ) {
     val displayName: String get() = nameText()
 
@@ -97,13 +97,14 @@ object PhoneModelCatalog {
     private const val BASE_STATE_BYTES = 104_000_000L
 
     /**
-     * The Ozen Hebrew model turns many lines into garbage, or nothing, when
-     * the encoder is shown only the line and a short margin: 81% of words
-     * wrong on 36 FLEURS Hebrew clips, 22.8% with the finished-line pass
-     * reading at least this long (docs/android-wer-fleurs.md). Live passes
-     * stay short. No other model was measured.
+     * Small is held back from the finished-line minimum the other models get.
+     * The engine runs one pass at a time, so a longer finished-line pass
+     * holds up the live text behind it, Small is what slower phones get, and
+     * on the emulator its finished-line wait doubled (5.3 s to 10.2 s,
+     * docs/android-wer-fleurs.md, D35). It would gain a lot (Hebrew 74.1% to
+     * 57.3% of words wrong) once a real phone shows the wait is acceptable.
      */
-    private const val OZEN_FINISHED_LINE_MINIMUM_WINDOW_SECONDS = 15.0
+    private const val SMALL_FINISHED_LINE_MINIMUM_WINDOW_SECONDS = 0.0
 
     private const val OZEN_MODELS = "https://github.com/arbelonson-source/ozen-models/releases/download"
     private const val WHISPER_CPP = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
@@ -117,7 +118,6 @@ object PhoneModelCatalog {
             noteText = { tr("אומן גם על דיבור מרחוק, ברעש וכשטלוויזיה פועלת ברקע. המדויק ביותר בעברית.", "Trained further on speech from across a room, in noise and over a TV. The most accurate in Hebrew.") },
             source = PhoneModelSource(URI("$OZEN_MODELS/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/$OZEN_HEBREW_FILE"), 574_041_195, "c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af"),
             isHebrewOnly = true, hebrewQuality = 5, otherQuality = 0, passGflop = 470.0, stateBytes = TURBO_STATE_BYTES,
-            finishedLineMinimumWindowSeconds = OZEN_FINISHED_LINE_MINIMUM_WINDOW_SECONDS,
         ),
         PhoneModel(
             file = "ggml-ivrit-large-v3-turbo.bin",
@@ -142,6 +142,7 @@ object PhoneModelCatalog {
             noteText = { tr("קל יותר, לטלפון איטי. מובן, אבל עם טעויות. חלש יותר בעברית.", "Lighter for a slower phone. Understandable, with mistakes. Weaker in Hebrew.") },
             source = PhoneModelSource(URI("$WHISPER_CPP/ggml-small-q5_1.bin"), 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
             isHebrewOnly = false, hebrewQuality = 2, otherQuality = 3, passGflop = 76.0, stateBytes = SMALL_STATE_BYTES,
+            finishedLineMinimumWindowSeconds = SMALL_FINISHED_LINE_MINIMUM_WINDOW_SECONDS,
         ),
         PhoneModel(
             file = "ggml-base-q5_1.bin",

@@ -5,6 +5,7 @@ object WhisperAudioContext {
     const val SAMPLES_PER_FRAME = 320
     const val MARGIN_FRAMES = 50
     const val FINAL_MARGIN_FRAMES = 250
+    const val FINISHED_LINE_MINIMUM_SECONDS = 15.0
     private const val SAMPLE_RATE = 16_000
 
     fun framesIn(seconds: Double): Int = (seconds * SAMPLE_RATE / SAMPLES_PER_FRAME).toInt()

@@ -10,7 +10,10 @@
 # through the whole engine (voice check, finished-line pass, result filter) as live
 # captions do, takes the hypotheses back out of the log, scores them with wer.py and
 # prints model x language. With OZEN_WER_CLIPS (a folder of wav clips and their
-# refs.jsonl), name the tests in WER_TESTS or give the minutes.
+# refs.jsonl), name the tests in WER_TESTS or give the minutes. A reference may
+# name its "language" (default he); the table has one row per language. Turbo is
+# downloaded only when WER_TESTS names a turbo test: point OZEN_MODELS_DIR away
+# from ~/ozen-models then, or every later device test pushes it too.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -37,6 +40,10 @@ MODELS=(
   ggml-ozen-a3-q5_0.bin https://github.com/arbelonson-source/ozen-models/releases/download/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/ggml-ozen-a3-q5_0.bin c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af
 )
 
+case "${TESTS,,}" in
+  *turbo*) MODELS+=(ggml-large-v3-turbo-q5_0.bin "$RELEASE/ggml-large-v3-turbo-q5_0.bin" 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2) ;;
+esac
+
 mkdir -p "$MODELS_DIR"
 set -- "${MODELS[@]}"
 while [ $# -ge 3 ]; do
@@ -53,7 +60,7 @@ while [ $# -ge 3 ]; do
 done
 
 cd "$ROOT" || exit 2
-rm -f "$BUILD/logcat.txt"
+rm -f "$BUILD/logcat.txt" "$BUILD/instrument.txt"
 started=$(date +%s)
 if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
   $OZEN_DEVICE_TEST "$TESTS" "$MINUTES"
@@ -65,7 +72,10 @@ echo "== device run took $(( $(date +%s) - started )) s, exit $status"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-grep -h ' OzenWer *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWer *: //' > "$OUT/hypotheses.jsonl"
+{
+  grep -h ' OzenWer *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWer *: //'
+  grep -h '^INSTRUMENTATION_STATUS: ozenwer={' "$BUILD/instrument.txt" 2> /dev/null | sed 's/^INSTRUMENTATION_STATUS: ozenwer=//' | tr -d '\r'
+} | awk '!seen[$0]++' > "$OUT/hypotheses.jsonl"
 [ -s "$OUT/hypotheses.jsonl" ] || { echo "no hypotheses in the log (exit $status)"; exit 1; }
 
 grep -h ' OzenWerTok *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWerTok *: //' > "$OUT/tokens.jsonl"
@@ -87,15 +97,19 @@ refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines(
 missing = sorted(set(sys.argv[4:]) - {key[0] for key in rows})
 if missing and len(sys.argv) > 4 and not os.environ.get("WER_TESTS"):
     sys.exit(f"no hypotheses for {missing}: its device test did not run")
-print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | clips |")
-print("|---|---|---|---|---|---|---|---|---|")
+print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | clips | empty |")
+print("|---|---|---|---|---|---|---|---|---|---|")
 for (model, language, pause, variant), heard in sorted(rows.items()):
-    folder = out / f"{model.removesuffix('.bin')}-pause{pause}-{variant}"
+    folder = out / f"{model.removesuffix('.bin')}-pause{pause}-{variant}-{language}"
     folder.mkdir()
-    for ref in refs:
+    for ref in [r for r in refs if r.get("language", "he") == language]:
         (folder / (Path(ref["file"]).stem + ".json")).write_text(json.dumps({"text": heard.get(ref["file"], "")}, ensure_ascii=False))
-    done = sum(1 for ref in refs if ref["file"] in heard)
-    run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000", "--refs", str(refs_path)], capture_output=True, text=True)
+    spoken = [ref for ref in refs if ref.get("language", "he") == language]
+    done = sum(1 for ref in spoken if ref["file"] in heard)
+    empty = sum(1 for ref in spoken if ref["file"] in heard and not heard[ref["file"]])
+    asked = folder / "refs.jsonl"
+    asked.write_text("".join(json.dumps(ref, ensure_ascii=False) + "\n" for ref in spoken), encoding="utf-8")
+    run = subprocess.run([sys.executable, "-I", str(here / "wer.py"), str(folder), "1000", "--refs", str(asked)], capture_output=True, text=True)
     (folder / "wer.txt").write_text(run.stdout)
     totals = {}
     for l in run.stdout.splitlines():
@@ -104,7 +118,7 @@ for (model, language, pause, variant), heard in sorted(rows.items()):
             totals[parts[-1].strip("()")] = (parts[1], parts[3])
     if set(totals) != {"fair", "literal"}:
         sys.exit(f"wer.py gave no fair and literal totals for {model}: {run.stdout}{run.stderr}")
-    print(f"| {model} | {variant} | {language} | {pause} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(refs)} |")
+    print(f"| {model} | {variant} | {language} | {pause} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(spoken)} | {empty} |")
 PY
 scored=("${PIPESTATUS[@]}")
 [ "${scored[1]}" = 0 ] || { echo "writing wer-table.txt failed (exit ${scored[1]})"; exit "${scored[1]}"; }
