@@ -966,9 +966,10 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor(opening)
         compose.onNodeWithText(opening, substring = true).performClick()
-        waitFor("Share")
+        // A thousand lines read by an app only just started: up to 18 s seen on a two-core emulator.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Share").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Share").performClick()
-        compose.waitUntil(5_000) { started.isNotEmpty() }
+        compose.waitUntil(10_000) { started.isNotEmpty() }
     }
 
     @Test

@@ -78,7 +78,15 @@ data class SavedLine(
     val words: String = text,
 ) {
     companion object {
-        /** [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone. */
+        /**
+         * [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone.
+         *
+         * Each line is prepared when it is first asked for, and kept: an hour's
+         * lecture has a thousand lines and the screen shows a handful, and
+         * preparing them all first kept the person waiting to read any. Find a
+         * line by its place in [record]'s segments, which is the same here,
+         * not by searching this list, which would prepare every line before it.
+         */
         fun of(
             record: TranscriptSessionRecord,
             zone: ZoneId = ZoneId.systemDefault(),
@@ -89,7 +97,7 @@ data class SavedLine(
             val language = record.languageCode(languageCode)
             val here = ownZone(record.utcOffsetSeconds, zone, record.timeZoneId)
             val timed = CaptionLayout.timeMarkedLineIDs(record.segments)
-            return record.segments.mapIndexed { index, segment ->
+            return preparedWhenShown(record.segments) { index, segment ->
                 val previous = record.segments.getOrNull(index - 1)
                 val offset = segment.startTimestamp - record.startedAt
                 val time = if (segment.id !in timed) null
@@ -115,6 +123,15 @@ data class SavedLine(
                     languageCode = language,
                     words = segment.text,
                 )
+            }
+        }
+
+        private fun preparedWhenShown(segments: List<SavedSegment>, prepare: (Int, SavedSegment) -> SavedLine): List<SavedLine> {
+            val prepared = arrayOfNulls<SavedLine>(segments.size)
+            return object : AbstractList<SavedLine>() {
+                override val size: Int get() = segments.size
+
+                override fun get(index: Int): SavedLine = prepared[index] ?: prepare(index, segments[index]).also { prepared[index] = it }
             }
         }
 

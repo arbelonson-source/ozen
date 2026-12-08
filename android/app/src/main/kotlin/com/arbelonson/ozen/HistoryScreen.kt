@@ -636,6 +636,9 @@ private class OpenConversation(
     /** The language the conversation is shown in: its own, or the setting's when it has none. */
     val languageCode: String = "he",
 ) {
+    /** Where a line is among [lines], found without preparing any of them. */
+    fun indexOfLine(id: UUID?): Int = record?.segments?.indexOfFirst { it.id == id } ?: -1
+
     /** The name, the summary and the numbers come first in the list, before the lines a jump is aimed at. */
     val headerItems: Int get() = (if (record?.title != null) 1 else 0) + (if (stats != null) 1 else 0) + (if (numbers?.listed?.isNotEmpty() == true) 1 else 0) + 1
 }
@@ -762,9 +765,9 @@ internal fun ConversationScreen(
                 if (!jumped && now.matches.isNotEmpty()) {
                     jumped = true
                     withFrameNanos {}
-                    list.scrollToItem(now.headerItems + now.lines.indexOfFirst { it.id == now.matches.first() }.coerceAtLeast(0))
+                    list.scrollToItem(now.headerItems + now.indexOfLine(now.matches.first()).coerceAtLeast(0))
                 }
-                val held = now.lines.indexOfFirst { it.id == line }
+                val held = now.indexOfLine(line)
                 if (!jumped && held >= 0) {
                     jumped = true
                     // As on the iPhone: "next starred" goes on from the line she
@@ -798,7 +801,7 @@ internal fun ConversationScreen(
     // list and looked like nothing had happened, and the screen reader
     // stayed on the button or lost its place with the numbers row.
     fun jumpTo(shown: OpenConversation, target: UUID) {
-        val index = shown.lines.indexOfFirst { it.id == target }
+        val index = shown.indexOfLine(target)
         if (index < 0) return
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
@@ -878,7 +881,7 @@ internal fun ConversationScreen(
             answered(fixOpening, it)
         }
     }
-    val fixingLine = fixingID?.let { wanted -> loaded?.lines?.firstOrNull { it.id.toString() == wanted } }
+    val fixingLine = fixingID?.let { wanted -> loaded?.let { it.lines.getOrNull(it.indexOfLine(UUID.fromString(wanted))) } }
     fixingLine?.let { line ->
         FixWordDialog(
             fixingText,
@@ -990,7 +993,10 @@ internal fun ConversationScreen(
                                     )
                                 }
                             }
-                            items(shown.lines, key = { it.id.toString() }) { line ->
+                            // Keyed from the record: the list asks for the keys of a
+                            // couple of hundred lines around the ones it shows.
+                            items(shown.lines.size, key = { shown.record.segments[it].id.toString() }) { index ->
+                                val line = shown.lines[index]
                                 SavedLineView(line, isMatch = line.id in matched, arrived = line.id == arrived, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onFix = { fixOpening = UUID.randomUUID().toString(); fixingID = line.id.toString(); fixingText = line.text; fixRefusal = null }) {
                                     // A star is saved off the main thread: on a phone slow
                                     // to write, saved on it, the screen froze until the

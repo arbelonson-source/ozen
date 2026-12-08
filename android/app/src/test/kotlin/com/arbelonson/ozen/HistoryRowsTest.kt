@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class HistoryRowsTest {
@@ -371,5 +372,31 @@ class HistoryRowsTest {
         assertTrue(old[1].time!!.contains("3:30"), old[1].time)
         val starred = StarredLine(UUID.randomUUID(), before, line("after", after), utcOffsetSeconds = 10_800, timeZoneId = "Asia/Jerusalem")
         assertTrue(SavedLine.of(starred, phone, languageCode = "en").time!!.contains("2:30"))
+    }
+
+    @Test
+    fun `a long conversation's lines are prepared as they are shown, not all before the screen opens`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 5_000).map { line("Take 2 pills at 10:30, then call 050-1234567 about line $it", morning + it * 3) },
+        )
+        fun openedAndRead(): Pair<Long, Long> {
+            val from = System.nanoTime()
+            val lines = SavedLine.of(record, jerusalem, languageCode = "he")
+            val opened = System.nanoTime()
+            for (line in lines) assertTrue(line.text.isNotEmpty())
+            return opened - from to System.nanoTime() - opened
+        }
+        openedAndRead()
+        val (opening, reading) = openedAndRead()
+        assertTrue(opening < reading, "opening took ${opening / 1_000_000} ms, reading every line afterwards ${reading / 1_000_000} ms")
+
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he")
+        assertEquals(5_000, lines.size)
+        assertSame(lines[4_321], lines[4_321])
+        assertEquals(record.segments[4_321].id, lines[4_321].id)
     }
 }
