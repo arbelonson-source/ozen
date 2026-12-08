@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import java.util.Locale
+import org.junit.Assume.assumeTrue
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
@@ -249,6 +251,36 @@ class HistoryScreenDeviceTest {
         assertFalse(shownLine("Come back at 10:30 on Sunday"))
         compose.onNodeWithText("Come back at 10:30", substring = true).performClick()
         compose.waitUntil(5_000) { shownLine("Come back at 10:30 on Sunday") }
+    }
+
+    @Test
+    fun aNumberRowIsReadAndLaidOutInTheLanguageItsLineWasHeardIn() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf("Row language 11:15" to "en", "בשעה 10:30" to "he", "10:45" to "he").mapIndexed { index, (text, language) ->
+                SavedSegment(UUID.randomUUID(), text, null, null, startedAt + index, true, languageCode = language)
+            },
+            languageCode = "en",
+        )
+        store.save(record)
+        seeded += record.id
+        compose.onNodeWithText("History").performClick()
+        waitFor("Row language 11:15")
+        compose.onNodeWithText("Row language 11:15", substring = true).performClick()
+        waitFor("Numbers mentioned")
+
+        fun row(words: String) = compose.onNode(hasText(words, substring = true) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true).fetchSemanticsNode()
+        fun languages(words: String) = row(words).config[SemanticsProperties.Text].single().spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language }
+        assertEquals(listOf("he"), languages("10:30"))
+        assertEquals(listOf("he"), languages("10:45"))
+        assertTrue(languages("11:15").isEmpty())
+        assertTrue(row("10:30").boundsInRoot.left > row("11:15").boundsInRoot.left)
     }
 
     // A jump only scrolled: a line near the end hardly moved the list, it

@@ -60,6 +60,8 @@ data class CaptionLine(
     val showsSpeaker: Boolean = false,
     /** Laid out from the right, as `CaptionLayout.readsRightToLeft` says for its words, as on the iPhone. */
     val rightToLeft: Boolean = true,
+    /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
+    val languageCode: String? = null,
 )
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
@@ -429,6 +431,7 @@ object CaptionState {
                     speakerSlot = slot,
                     showsSpeaker = showsSpeaker,
                     rightToLeft = shape.rightToLeft,
+                    languageCode = segment.languageCode,
                 )
                 val earlier = old ?: if (moved) (byId ?: before.associateBy { it.id }.also { byId = it })[segment.id] else null
                 earlier?.takeIf { it == made } ?: made
