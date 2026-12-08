@@ -53,4 +53,21 @@ struct PhoneModelLanguageTests {
         #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "small", language: .hindi, memoryBytes: 8_000_000_000))
         #expect(BackupModel.canStart(missing))
     }
+
+    @Test("the backup offer goes by the model a small phone would really get, not the one selected")
+    func noUnaskedBackupForTheFallback() {
+        let missing = BackupModelStatus.missing(megabytes: 146)
+        #expect(!BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .hindi, variant: "small", memoryBytes: 3_000_000_000))
+        #expect(BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .hindi, variant: "small", memoryBytes: 8_000_000_000))
+        #expect(BackupModel.shouldOffer(after: .homeServerUnreachable, status: missing, spoken: .english, variant: "small", memoryBytes: 3_000_000_000))
+    }
+
+    @Test("the walkthrough's button calls a model recommended only where it can write the language")
+    func keepModelTitle() {
+        Localization.$override.withValue(.english) {
+            #expect(PhoneModelLanguage.keepModelTitle(for: "small", language: .hindi) == "Keep the recommended model")
+            #expect(PhoneModelLanguage.keepModelTitle(for: "base", language: .hindi) == "Let Ozen choose the model")
+            #expect(PhoneModelLanguage.keepModelTitle(for: "large-v3-v20240930_626MB", language: .amharic) == "Let Ozen choose the model")
+        }
+    }
 }

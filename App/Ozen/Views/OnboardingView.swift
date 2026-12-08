@@ -285,7 +285,7 @@ struct OnboardingView: View {
                 Task { await viewModel.setWhisperModel(viewModel.settings.recommendedWhisperVariant) }
                 withAnimation(reduceMotion ? nil : .default) { page += 1 }
             } label: {
-                Label(tr("להישאר עם המודל המומלץ", "Keep the recommended model"), systemImage: "checkmark")
+                Label(PhoneModelLanguage.keepModelTitle(for: viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage), systemImage: "checkmark")
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

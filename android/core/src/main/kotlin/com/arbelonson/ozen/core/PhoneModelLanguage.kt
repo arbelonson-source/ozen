@@ -16,6 +16,13 @@ object PhoneModelLanguage {
             )
         }
 
+    fun keepModelTitle(variant: String, language: UILanguage): String =
+        if (writes(variant, language)) {
+            tr("להישאר עם המודל המומלץ", "Keep the recommended model")
+        } else {
+            tr("לתת לאוזן לבחור את המודל", "Let Ozen choose the model")
+        }
+
     fun note(variant: String, language: UILanguage): String? =
         if (writes(variant, language)) {
             null

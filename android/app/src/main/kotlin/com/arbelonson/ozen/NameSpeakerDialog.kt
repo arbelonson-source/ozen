@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +48,7 @@ internal fun NameSpeakerDialog(
     onDismiss: () -> Unit,
     renames: (String) -> String? = { null },
     currentName: () -> String? = { null },
+    languageCode: String = "",
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var tooOld by rememberSaveable { mutableStateOf(false) }
@@ -99,7 +101,9 @@ internal fun NameSpeakerDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(tr("מי אמר את זה?", "Who said this?"), style = MaterialTheme.typography.labelLarge)
-                Text(shown, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val spokenAs = CaptionSpeechText.tag(shown, languageCode)
+                val line = spokenAs?.let { CaptionSpeechText.label(shown, shown, it) } ?: AnnotatedString(shown)
+                Text(line, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

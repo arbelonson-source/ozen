@@ -13,6 +13,12 @@ public enum PhoneModelLanguage {
         )
     }
 
+    public static func keepModelTitle(for variant: String, language: UILanguage) -> String {
+        writes(variant, language: language)
+            ? tr("להישאר עם המודל המומלץ", "Keep the recommended model")
+            : tr("לתת לאוזן לבחור את המודל", "Let Ozen choose the model")
+    }
+
     public static func note(for variant: String, language: UILanguage) -> String? {
         guard !writes(variant, language: language) else { return nil }
         return everyModelNote(for: language) ?? tr(

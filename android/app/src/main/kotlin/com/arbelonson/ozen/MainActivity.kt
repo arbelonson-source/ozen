@@ -1154,8 +1154,10 @@ private fun CaptionScreen(
     var naming by rememberSaveable { mutableStateOf<UUID?>(null) }
     var namingText by rememberSaveable { mutableStateOf("") }
     var namingHasVoice by rememberSaveable { mutableStateOf(false) }
+    var namingLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     val nameSpeakerOf = { line: CaptionLine ->
         namingText = line.text
+        namingLanguage = line.languageCode
         namingHasVoice = line.speakerCluster != null
         naming = line.id
     }
@@ -1166,6 +1168,7 @@ private fun CaptionScreen(
             savedNames = remember(id) { savedSpeakerNames() },
             renames = { name -> savedPersonRenamed(id, name) },
             currentName = { speakerNameOf(id) },
+            languageCode = namingLanguage ?: languageCode,
             onSave = { name, onlyThisLine -> onNameSpeaker(id, name, onlyThisLine).also { saved -> if (saved) naming = null } },
             onDismiss = { naming = null },
         )

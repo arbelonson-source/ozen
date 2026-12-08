@@ -1,6 +1,9 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import org.junit.Assume.assumeTrue
+import java.util.Locale
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +33,18 @@ class NameSpeakerDialogDeviceTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     private fun chip(name: String) = compose.onNode(hasText(name) and hasClickAction() and !hasSetTextAction())
+
+    @Test
+    fun aHebrewLineIsHandedToTheScreenReaderInHebrew() {
+        assumeTrue(Locale.getDefault().language == "en")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                NameSpeakerDialog(shown = "שלום לכולם", hasVoice = true, savedNames = emptyList(), onSave = { _, _ -> true }, onDismiss = {}, languageCode = "he")
+            }
+        }
+        val spoken = compose.onNodeWithText("שלום לכולם").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals(listOf("he"), spoken.spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language })
+    }
 
     @Test
     fun aSavedNameOnlyFillsTheNameAndSaveCommitsIt() {

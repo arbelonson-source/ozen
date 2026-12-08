@@ -72,4 +72,13 @@ class PhoneModelLanguageTest {
         assertTrue(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "small"))
         assertTrue(BackupModel.canStart(missing))
     }
+
+    @Test
+    fun `the walkthrough's button calls a model recommended only where it can write the language`() {
+        Localization.withLanguage(UILanguage.English) {
+            assertEquals("Keep the recommended model", PhoneModelLanguage.keepModelTitle("small", UILanguage.Hindi))
+            assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("base", UILanguage.Hindi))
+            assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("large-v3-v20240930_626MB", UILanguage.Amharic))
+        }
+    }
 }
