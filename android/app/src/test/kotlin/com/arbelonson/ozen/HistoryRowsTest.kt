@@ -513,5 +513,7 @@ class HistoryRowsTest {
         assertNull(placeForExtras(2, untouched = false, focused = "name", visible = listOf(name, date)))
         assertNull(placeForExtras(2, untouched = false, focused = "a line", visible = listOf(line)))
         assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(name)))
+        // The name taken away in the same reading: the date is one row higher in the new list.
+        assertEquals(ListPlace(2, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date), nameGone = true))
     }
 }

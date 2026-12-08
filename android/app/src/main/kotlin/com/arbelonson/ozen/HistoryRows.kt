@@ -415,14 +415,15 @@ internal data class ListPlace(val index: Int, val offset: Int)
  * nothing being read moves: with the name at the top, the rows below it would
  * be pushed down, so the first of those is held where it is instead. With the
  * screen reader on the name ([focused]), the name is held, as scrolling it
- * away would take the screen reader's place with it.
+ * away would take the screen reader's place with it. [nameGone] when the
+ * same reading took the name away, so the rows below it are one higher.
  */
-internal fun placeForExtras(added: Int, untouched: Boolean, focused: Any?, visible: List<RowOnScreen>): ListPlace? {
+internal fun placeForExtras(added: Int, untouched: Boolean, focused: Any?, visible: List<RowOnScreen>, nameGone: Boolean = false): ListPlace? {
     if (added == 0) return null
     if (untouched) return ListPlace(0, 0)
     if (focused == "name" || visible.firstOrNull()?.key != "name") return null
     val below = visible.getOrNull(1) ?: return null
-    return ListPlace(below.index + added, -below.offset)
+    return ListPlace(below.index + added - (if (nameGone) 1 else 0), -below.offset)
 }
 
 data class ClearQuestion(val text: String, val keepsHistory: Boolean)

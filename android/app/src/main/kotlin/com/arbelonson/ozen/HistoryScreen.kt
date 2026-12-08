@@ -694,7 +694,8 @@ internal fun ConversationScreen(
         val reader = screenReaderPlace(view)?.takeIf { listOnScreen.contains(it) }
         val focused = reader?.let { at -> visible.firstOrNull { at.y - listOnScreen.top < it.offset + it.height }?.key }
         val untouched = !touched && reader == null && line == null && into.matches.isEmpty() && !list.isScrollInProgress
-        placeForExtras(extras.rows, untouched, focused, visible)?.let { list.requestScrollToItem(it.index, it.offset) }
+        val nameGone = loaded?.record?.title != null && into.record?.title == null
+        placeForExtras(extras.rows, untouched, focused, visible, nameGone)?.let { list.requestScrollToItem(it.index, it.offset) }
     }
     // Read again, the button stays on the line it showed while that is
     // still one of them; otherwise its next tap starts from the first.
