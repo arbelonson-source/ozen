@@ -729,6 +729,37 @@ class CaptionPipeline(
     private var recentSpeechCluster: RecentSpeechCluster? = null
 
     /**
+     * Every voice window of this run with where its speech was, and where
+     * each recent line's audio was, both counted in samples of the live
+     * audio. A line that appears late (a slow phone, the app in the
+     * background) takes the voice heard in its own audio, never whoever
+     * spoke last. Engines that don't say where a line's audio was leave it
+     * to [recentSpeechCluster].
+     */
+    private val heardVoices = HeardVoices()
+    private val lineSpans = LinkedHashMap<UUID, AudioSpan>()
+
+    /** Samples of replay the engine hears before the live audio, which the voice reader never gets. */
+    private var replayedSamples = 0L
+
+    private fun noteSpan(token: TranscriptToken): AudioSpan? {
+        val start = token.speechStartSample ?: return null
+        val end = token.speechEndSample ?: return null
+        val span = AudioSpan(start - replayedSamples, end - replayedSamples)
+        lineSpans[token.utteranceID] = span
+        if (lineSpans.size > LINE_SPAN_LIMIT) lineSpans.remove(lineSpans.keys.first())
+        return span
+    }
+
+    /** The earliest line still without a speaker whose own audio holds [speech]. */
+    private fun lineAwaiting(speech: AudioSpan): TranscriptSegment? =
+        lineSpans.filterValues { it.holds(speech) }.keys.firstNotNullOfOrNull { id ->
+            segments.lastOrNull { it.id == id }?.takeIf {
+                it.speakerClusterID == null && utteranceClusterAssignments[id] == null && id !in correctedUtterances
+            }
+        }
+
+    /**
      * Every `start()` gets a fresh run id; async continuations from an
      * earlier run (a progress callback arriving after a restart, say)
      * compare against it and drop themselves instead of clobbering state.
@@ -1132,6 +1163,9 @@ class CaptionPipeline(
         }
         // The engine call above can suspend; a stop meanwhile must not start a stale stream.
         if (runID != run) return abandon(fan)
+        replayedSamples = replay.size.toLong()
+        heardVoices.clear()
+        lineSpans.clear()
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -2416,6 +2450,8 @@ class CaptionPipeline(
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = null
+        heardVoices.clear()
+        lineSpans.clear()
         utteranceClusterAssignments = HashMap()
         utteranceEmbeddings = HashMap()
         utteranceEmbeddingOrder = ArrayDeque()
@@ -2681,6 +2717,8 @@ class CaptionPipeline(
                 startsNewSpeakerTurn = incoming.startsNewSpeakerTurn,
                 uncertainWords = WordFixes.applyToUncertain(fixes, heardText, incoming.uncertainWords.map { HebrewText.removingDirectionMarks(it) }),
                 voicedChunks = incoming.voicedChunks,
+                speechStartSample = incoming.speechStartSample,
+                speechEndSample = incoming.speechEndSample,
             )
         }
         statsData.lastTokenAt = now()
@@ -2702,17 +2740,24 @@ class CaptionPipeline(
             return
         }
         dropLinesTheReplayRewrites()
+        val span = noteSpan(token)
         var enriched = token
         if (token.utteranceID in correctedUtterances) {
             enriched = enriched.copy(speakerClusterID = utteranceClusterAssignments[token.utteranceID])
         } else if (enriched.speakerClusterID == null) {
             val assigned = utteranceClusterAssignments[token.utteranceID]
-            val recent = recentSpeechCluster
             if (assigned != null) {
                 enriched = enriched.copy(speakerClusterID = assigned)
-            } else if (!isKnown && !token.startsNewSpeakerTurn && recent != null && now() - recent.at <= RECENT_SPEECH_CLUSTER_SECONDS) {
-                enriched = enriched.copy(speakerClusterID = recent.id)
-                utteranceClusterAssignments[token.utteranceID] = recent.id
+            } else if (!isKnown && !token.startsNewSpeakerTurn) {
+                val voice = if (span != null) {
+                    heardVoices.voice(span)
+                } else {
+                    recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.id
+                }
+                if (voice != null) {
+                    enriched = enriched.copy(speakerClusterID = voice)
+                    utteranceClusterAssignments[token.utteranceID] = voice
+                }
             }
         }
         enriched = enriched.copy(scoredBy = settingsInUse?.let { CaptionConfidence.Scorer(it.engine, it.whisperModelVariant) })
@@ -2743,6 +2788,9 @@ class CaptionPipeline(
         var buffer = FloatList()
         var speechSamples = 0
         var silentSamples = 0
+        var heardSamples = 0L
+        var speechFrom: Long? = null
+        var speechTo = 0L
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         try {
             audioStream.collect { chunk ->
@@ -2763,7 +2811,10 @@ class CaptionPipeline(
                     lastSpeechAt = now()
                     speechSamples += chunk.size
                     statsData.speechChunks += 1
+                    if (speechFrom == null) speechFrom = heardSamples
+                    speechTo = heardSamples + chunk.size
                 }
+                heardSamples += chunk.size
                 if (isSpeech) silentSamples = 0 else silentSamples += chunk.size
                 // Speech that stopped also closes a window, so a reply shorter
                 // than one window still gets its voice before the engine ends it.
@@ -2788,6 +2839,8 @@ class CaptionPipeline(
                 val speechFraction = speechSamples.toDouble() / window.size.toDouble()
                 buffer = FloatList()
                 speechSamples = 0
+                val speech = AudioSpan(speechFrom ?: heardSamples, speechTo)
+                speechFrom = null
                 if (speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) return@collect
 
                 // A few hundred spectrum frames per window: real work, done off
@@ -2817,8 +2870,11 @@ class CaptionPipeline(
                     statsData.speakerClustersOpened += 1
                 }
                 speakerClusters = clusterer.clusters
+                heardVoices.add(clusterID, speech)
 
-                if (heardDuring == null) {
+                // A line whose audio began after this speech ended did not say it.
+                val saidOn = heardDuring?.takeUnless { id -> lineSpans[id]?.let { it.start >= speech.end } == true }
+                if (saidOn == null) {
                     // Heard before any line was open. A line that opened while
                     // the embedding ran, and has no speaker yet, takes this
                     // voice (the earliest such line); a slow first embedding
@@ -2827,7 +2883,7 @@ class CaptionPipeline(
                     // claimed is that line's speaker, not the next one's;
                     // passing it on named a short reply by someone else after
                     // the person asking.
-                    val openedLine = lineOpenedAfter(lastBefore)
+                    val openedLine = lineAwaiting(speech) ?: lineOpenedAfter(lastBefore)
                     if (openedLine != null) {
                         hearOnOpenLine(computed, clusterID, openedLine.id, 0, emptyList(), opened, openedByPair, doubtful)
                         lineVoices[openedLine.id]?.claimedLate = true
@@ -2838,8 +2894,8 @@ class CaptionPipeline(
                     return@collect
                 }
                 // Embedded off the main thread: the line may have been split meanwhile.
-                if (heardDuring in splitSuccessors) return@collect
-                hearOnOpenLine(computed, clusterID, heardDuring, wordsBefore, prefixBefore, opened, openedByPair, doubtful)
+                if (saidOn in splitSuccessors) return@collect
+                hearOnOpenLine(computed, clusterID, saidOn, wordsBefore, prefixBefore, opened, openedByPair, doubtful)
             }
         } catch (_: StopLoop) {
             return
@@ -2847,7 +2903,8 @@ class CaptionPipeline(
     }
 
     /**
-     * The earliest line after [lastBefore] with no speaker yet. Looks from
+     * The earliest line after [lastBefore] with no speaker yet and no word
+     * on where its audio was (see [lineAwaiting] for those). Looks from
      * the end, where new lines are. When [lastBefore] is no longer in the
      * list (a replay dropped it), nothing is claimed: the voice then waits
      * for the line about to start, as before.
@@ -2862,7 +2919,7 @@ class CaptionPipeline(
         for (i in start until segments.size) {
             val line = segments[i]
             if (line.speakerClusterID == null && utteranceClusterAssignments[line.id] == null &&
-                line.id !in correctedUtterances
+                line.id !in correctedUtterances && line.id !in lineSpans
             ) {
                 return line
             }
@@ -5080,6 +5137,7 @@ class CaptionPipeline(
         private const val PARTIAL_WINDOW_SILENCE_SAMPLES = 4_800
         private const val RECENT_SPEECH_CLUSTER_SECONDS = 4.0
         private const val UTTERANCE_EMBEDDING_LIMIT = 64
+        private const val LINE_SPAN_LIMIT = 64
 
         /** The letters of [text] as a reader counts them, so a niqqud mark is part of its letter, as Swift counts Characters. */
         private fun letters(text: String): List<String> {

@@ -82,6 +82,12 @@ data class TranscriptToken(
      * nothing is said, and the words count as before the grace.
      */
     val speechStartSample: Int? = null,
+    /**
+     * Where the audio this text was read from ends, counted as
+     * [speechStartSample] is. With both, a line that appears late takes
+     * the voice heard in its own audio.
+     */
+    val speechEndSample: Int? = null,
 )
 
 /**
