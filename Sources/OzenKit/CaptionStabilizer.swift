@@ -37,6 +37,12 @@ public struct TranscriptSegment: Identifiable, Sendable, Equatable {
     /// The spoken language the line was heard in. The setting can change
     /// while the line is still on screen and in the same conversation.
     public var languageCode: String? = nil
+
+    /// The language to show and read this line in: the one it was heard
+    /// in, or the setting's when it carries none.
+    public func languageCode(orCurrent current: String) -> String {
+        languageCode ?? current
+    }
 }
 
 /// When a caption line should say "this may not be what was said".

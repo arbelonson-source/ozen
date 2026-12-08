@@ -58,6 +58,9 @@ data class TranscriptSegment(
      * phone number in it.
      */
     val isSettled: Boolean get() = isCommitted && !isProvisionalCommit
+
+    /** The language to show and read this line in: the one it was heard in, or the setting's when it carries none. */
+    fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
 }
 
 /**

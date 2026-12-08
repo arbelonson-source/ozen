@@ -91,7 +91,7 @@ public enum LockScreenCaptions {
                 // the mark, a line ending in a Latin brand or medication
                 // name reorders under the system's bidi algorithm instead
                 // of reading right to left.
-                text: CaptionLayout.directed(tail(of: segment.text, maximumCharacters: room), languageCode: languageCode),
+                text: CaptionLayout.directed(tail(of: segment.text, maximumCharacters: room), languageCode: segment.languageCode(orCurrent: languageCode)),
                 isFinal: segment.isCommitted,
                 lastUpdate: segment.lastUpdateTimestamp,
                 sameSpeakerAsAbove: sameSpeakerAsAbove[offset]

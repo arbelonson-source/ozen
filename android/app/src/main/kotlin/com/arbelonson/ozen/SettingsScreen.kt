@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenSpacing
@@ -145,6 +146,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -973,7 +975,7 @@ private fun HomeComputerSection(
         }
         if (backupShown) {
             item {
-                Box(modifier = Modifier.padding(16.dp).bringIntoViewRequester(shown)) { PhoneBackupRow(backupStatus!!, onDownload = backup!!::downloadBackup) }
+                Box(modifier = Modifier.padding(16.dp).bringIntoViewRequester(shown)) { PhoneBackupRow(backupStatus!!, onDownload = backup!!::downloadBackup, languageNote = PhoneModelLanguage.note(current.phoneModel.variant, current.spokenLanguage)) }
             }
         }
         item { HomeComputerBeam(engineSettings, current.homeServerBeam, onMoved = forgetCheck) }
@@ -1023,7 +1025,7 @@ interface PhoneBackup {
 
 /** The iPhone's backup row: whether the phone can carry on by itself, and how the download is going. */
 @Composable
-internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit) {
+internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit, languageNote: String? = null) {
     val context = LocalContext.current
     var previous by remember { mutableStateOf(status) }
     LaunchedEffect(status) {
@@ -1031,7 +1033,10 @@ internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit) {
         if (text != null && BackupModel.announces(status, previous)) ScreenReader.said(context, text)
         previous = status
     }
-    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { PhoneBackupContent(status, onDownload) }
+    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+        PhoneBackupContent(status, onDownload)
+        languageNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("backup-language-note")) }
+    }
 }
 
 internal fun backupMessage(status: BackupModelStatus): String? = when (status) {

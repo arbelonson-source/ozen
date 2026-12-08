@@ -82,17 +82,19 @@ struct HistoryDetailView: View {
             // uses the line IDs, and a second view with the same ID would
             // be the one a tap scrolls to.
             ForEach(Array(lines.enumerated()), id: \.offset) { _, segment in
+                let line = NumberLineLabel(
+                    segment: segment,
+                    isUncertain: viewModel.display.markUncertainLines
+                        && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
+                    languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
+                )
                 Button {
                     withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(segment.id, anchor: .center) }
                     focusLine(segment.id)
                 } label: {
-                    NumberLineLabel(
-                        segment: segment,
-                        isUncertain: viewModel.display.markUncertainLines
-                            && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
-                        languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
-                    )
+                    line
                 }
+                .accessibilityLabel(Text(line.accessibilityText))
                 .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
                 .contextMenu { copyButton(segment.text) }
                 .accessibilityActions { copyButton(segment.text) }
@@ -558,7 +560,6 @@ private struct NumberLineLabel: View {
                 if isUncertain {
                     Image(systemName: "questionmark.circle")
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. "))
                 }
                 Text(
                     caption: CaptionLayout.directed(segment.text, languageCode: languageCode),
@@ -573,6 +574,18 @@ private struct NumberLineLabel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+    }
+
+    var accessibilityText: AttributedString {
+        var spokenLine = segment
+        spokenLine.isStarred = false
+        if let name = segment.speakerName, TranscriptSessionSummary.isGenericLabel(name) { spokenLine.speakerName = nil }
+        return CaptionSpeechText.label(
+            whole: SavedLineSpeech.label(for: spokenLine, time: nil, uncertain: isUncertain),
+            endingWith: segment.text,
+            languageCode: languageCode
+        )
     }
 }
 

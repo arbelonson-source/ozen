@@ -95,7 +95,11 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                                     last = now?.last ?: -1
                                 }
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .clearAndSetSemantics { contentDescription = word; selected = on; role = Role.Checkbox },
+                                .clearAndSetSemantics {
+                                    CaptionSpeechText.speak(this, word, word, languageCode)
+                                    selected = on
+                                    role = Role.Checkbox
+                                },
                         )
                     }
                 }

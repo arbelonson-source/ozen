@@ -465,6 +465,10 @@ public final class CaptionPipeline {
         var suspectEmbedding: [Float]?
         var suspectKnown = false
         var claimedLate = false
+        /// Windows of other voices that were held, then moved here by a
+        /// split with no words of their own past `wordlessFrom`.
+        var wordless: [Int: Int] = [:]
+        var wordlessFrom = 0
     }
     private var lineVoices: [UUID: LineVoice] = [:]
     /// Where the rest of a line goes once a second speaker split it: every
@@ -524,8 +528,9 @@ public final class CaptionPipeline {
         let openedByPair: Bool
         let doubtful: Bool
         let speech: AudioSpan
-        let wordsBefore: Int
-        let prefixBefore: [String]
+        var wordsBefore: Int
+        var prefixBefore: [String]
+        var wordless = false
     }
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
@@ -2536,16 +2541,18 @@ public final class CaptionPipeline {
 
     private func hearAwaitedVoices(with token: TranscriptToken) {
         let line = splitRoutes[token.utteranceID]?.target ?? token.utteranceID
-        guard let awaited = awaitedVoices, awaited.line == line else { return }
-        var later = awaited.windows
+        guard awaitedVoices?.line == line else { return }
         if let start = token.speechStartSample, let end = token.speechEndSample {
             let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
-            later = awaited.windows.filter { !span.holds($0.speech) }
-            for window in awaited.windows where span.holds(window.speech) && splitSuccessors[line] == nil {
-                hear(window, on: line)
+            // Read again after each one: a split moves the rest to the new line.
+            while let awaited = awaitedVoices, let index = awaited.windows.firstIndex(where: { span.holds($0.speech) }) {
+                var rest = awaited.windows
+                let window = rest.remove(at: index)
+                awaitedVoices = (awaited.line, rest)
+                hear(window, on: awaited.line)
             }
         }
-        awaitedVoices = token.isFinal || later.isEmpty ? nil : (line, later)
+        if token.isFinal || awaitedVoices?.windows.isEmpty == true { awaitedVoices = nil }
     }
 
     private func awaitAudio(of line: UUID, for window: VoiceWindow) {
@@ -2556,7 +2563,8 @@ public final class CaptionPipeline {
 
     private func hear(_ window: VoiceWindow, on line: UUID) {
         hear(window.embedding, clusterID: window.cluster, opened: window.opened, openedByPair: window.openedByPair,
-             doubtful: window.doubtful, line: line, wordsBefore: window.wordsBefore, prefixBefore: window.prefixBefore)
+             doubtful: window.doubtful, line: line, wordsBefore: window.wordsBefore, prefixBefore: window.prefixBefore,
+             wordless: window.wordless)
     }
 
     private func noteSpan(of token: TranscriptToken) -> AudioSpan? {
@@ -2716,8 +2724,12 @@ public final class CaptionPipeline {
         if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
            !correctedUtterances.contains(line) {
             retryConfirmedSplit(line: line)
-            if lineVoices[line] != nil, let top = voice.windows.max(by: { $0.value < $1.value }),
-               top.key != voice.speaker, top.value > voice.windows[voice.speaker ?? -1, default: 0] {
+            // A voice with no words of its own on the line takes none of them.
+            let written = Self.wordCount(of: incomingText[line] ?? stabilizer.segment(id: line)?.text ?? "")
+            let votes = written > voice.wordlessFrom
+                ? voice.windows : voice.windows.merging(voice.wordless.mapValues { -$0 }, uniquingKeysWith: +)
+            if lineVoices[line] != nil, let top = votes.max(by: { $0.value < $1.value }),
+               top.key != voice.speaker, top.value > votes[voice.speaker ?? -1, default: 0] {
                 lineVoices[line]?.speaker = top.key
                 give(embedding, clusterID: top.key, toLine: line)
             }
@@ -2745,7 +2757,7 @@ public final class CaptionPipeline {
     /// a second person began talking inside the line: the words said before
     /// that voice's first window stay with the first person, and the rest
     /// goes to a new line for the second (`splitLine`).
-    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String]) {
+    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String], wordless: Bool = false) {
         var voice = lineVoices[line] ?? LineVoice()
         if voice.claimedLate, !doubtful {
             voice.claimedLate = false
@@ -2762,6 +2774,10 @@ public final class CaptionPipeline {
             }
         }
         voice.windows[c, default: 0] += 1
+        if wordless, c != voice.speaker {
+            voice.wordless[c, default: 0] += 1
+            voice.wordlessFrom = wordsBefore
+        }
         if correctedUtterances.contains(line) {
             lineVoices[line] = voice
             give(embedding, clusterID: c, toLine: line)
@@ -2852,11 +2868,7 @@ public final class CaptionPipeline {
         guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
         let engineText = incomingText[line]
         let engineWords = (engineText ?? before.text).split(whereSeparator: \.isWhitespace).map(String.init)
-        var cut = startWords
-        if voice.suspectPrefix.count == startWords, startWords > 0 {
-            let rest = Self.words(of: engineWords.joined(separator: " "), after: voice.suspectPrefix, dropsUnmatched: true).rest
-            cut = engineWords.count - (rest.map { Self.wordCount(of: $0) } ?? 0)
-        }
+        let cut = Self.position(of: startWords, prefix: voice.suspectPrefix, in: engineWords)
         guard cut > 0, engineWords.count > cut else { return false }
         var shownCut = cut
         if engineText != nil, let fixes = activeSettings?.wordFixes, !fixes.isEmpty {
@@ -2891,7 +2903,32 @@ public final class CaptionPipeline {
         next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
         lineVoices[newID] = next
         give(embedding, clusterID: cluster, toLine: newID)
+        moveAwaitedVoices(from: line, to: newID, cut: cut, in: engineWords, otherwise: next)
         return true
+    }
+
+    /// Where the `count` words heard earlier (`prefix`) end in the line's
+    /// words now: a revised "can not" / "cannot" moves the count.
+    private static func position(of count: Int, prefix: [String], in engineWords: [String]) -> Int {
+        guard prefix.count == count, count > 0 else { return count }
+        let rest = words(of: engineWords.joined(separator: " "), after: prefix, dropsUnmatched: true).rest
+        return engineWords.count - (rest.map { wordCount(of: $0) } ?? 0)
+    }
+
+    /// Voices still waiting for a line that was just split were heard after
+    /// the voice that split it, so they wait for the new line, their word
+    /// positions counted from the cut. One with no words of its own past the
+    /// cut counts as heard after the words there now, as a live window would.
+    private func moveAwaitedVoices(from line: UUID, to newID: UUID, cut: Int, in engineWords: [String], otherwise next: LineVoice) {
+        guard let awaited = awaitedVoices, awaited.line == line else { return }
+        awaitedVoices = (newID, awaited.windows.map { window in
+            var moved = window
+            let end = Self.position(of: window.wordsBefore, prefix: window.prefixBefore, in: engineWords)
+            moved.wordless = end <= cut || end >= engineWords.count
+            moved.wordsBefore = moved.wordless ? next.boundaryWords : end - cut
+            moved.prefixBefore = moved.wordless ? next.boundaryText : Array(next.boundaryText.prefix(end - cut))
+            return moved
+        })
     }
 
     private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {

@@ -449,7 +449,8 @@ private fun CaptionLineWords(
     actions: List<CustomAccessibilityAction>,
     speaker: String?,
 ) {
-    val languageCode = LocalSpokenLanguage.current
+    val languageCode = line.languageCode ?: LocalSpokenLanguage.current
+    val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     Row(modifier = Modifier.fillMaxWidth()) {
         if (line.starred) StarMark(display.fontSize, starColour(look.isLight))
         if (line.important) BellMark(display.fontSize, look.text)
@@ -461,7 +462,7 @@ private fun CaptionLineWords(
                 numberColor = if (line.isFinal) look.numberText else null,
                 doubtfulWords = doubtful,
                 linkingPhoneNumbers = line.phones.isNotEmpty(),
-                decimalComma = LocalDecimalComma.current,
+                decimalComma = decimalComma,
                 languageCode = languageCode,
                 boxNumbers = look.boxesNumbers,
             ),

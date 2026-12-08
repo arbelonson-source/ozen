@@ -38,7 +38,11 @@ data class PhoneModel(
 
     val megabytes: Int get() = ((source.bytes + 999_999) / 1_000_000).toInt()
 
-    fun quality(language: UILanguage): Int = if (language == UILanguage.Hebrew) hebrewQuality else otherQuality
+    /** The accuracy shown to people: 0 where the model can't write the language; see [PhoneModelLanguage]. */
+    fun quality(language: UILanguage): Int = if (PhoneModelLanguage.writes(variant, language)) rank(language) else 0
+
+    /** Which model is picked ahead of which. It stays above 0 where no model can write the language, so Amharic still gets the most accurate one that keeps up. */
+    fun rank(language: UILanguage): Int = if (language == UILanguage.Hebrew) hebrewQuality else otherQuality
 }
 
 object PhoneModelCatalog {
@@ -161,7 +165,7 @@ object PhoneModelCatalog {
     fun offered(language: UILanguage): List<PhoneModel> {
         val usable = all.filter { language == UILanguage.Hebrew || !it.isHebrewOnly }
         val first = recommended(language)
-        return listOf(first) + usable.filter { it != first }.sortedByDescending { it.quality(language) }
+        return listOf(first) + usable.filter { it != first }.sortedByDescending { it.rank(language) }
     }
 
     fun effective(language: UILanguage, chosenFile: String?): PhoneModel =
@@ -212,7 +216,7 @@ object PhoneModelEstimate {
         val offered = PhoneModelCatalog.offered(language)
         for (wanted in listOf(PhoneModelFit.KeepsUp, PhoneModelFit.ALittleBehind)) {
             offered.filter { fit(it, measuredGflops, totalMemoryBytes) == wanted }
-                .maxWithOrNull(compareBy<PhoneModel> { it.quality(language) }.thenBy { -it.passGflop })
+                .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.passGflop })
                 ?.let { return it }
         }
         return offered.minBy { it.passGflop }
@@ -238,7 +242,7 @@ object PhoneModelEstimate {
         val small = PhoneModelCatalog.all.first { it.variant == "small" }
         val runnable = if (totalMemoryBytes < LIGHT_WITHOUT_SPEED_BELOW_BYTES) offered.filter { it.passGflop <= small.passGflop } else offered
         return runnable.filter { it.comfortableRamBytes <= totalMemoryBytes }
-            .maxWithOrNull(compareBy<PhoneModel> { it.quality(language) }.thenBy { -it.bytes })
+            .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.bytes })
             ?: offered.minBy { it.bytes }
     }
 
@@ -252,5 +256,5 @@ object PhoneModelEstimate {
      * write better ones.
      */
     fun onlyLightModelsFit(language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long? = null): Boolean =
-        recommend(language, measuredGflops, totalMemoryBytes).quality(language) <= LIGHT_QUALITY
+        recommend(language, measuredGflops, totalMemoryBytes).rank(language) <= LIGHT_QUALITY
 }

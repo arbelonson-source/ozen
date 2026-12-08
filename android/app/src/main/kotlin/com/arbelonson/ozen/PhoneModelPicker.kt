@@ -45,6 +45,7 @@ import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelFit
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelShelf
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -77,6 +78,9 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         PhoneTest(check, tested = speed != null, captionsBusy = busy) { models.runCheck(chooseBestAfterTest) }
         val hidden = PhoneModelShelf.notOffered(language, installed, partial)
         val listed = PhoneModelCatalog.offered(language) + hidden
+        PhoneModelLanguage.everyModelNote(language)?.let {
+            Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("phone-model-language-note"))
+        }
         SettingsGroup(modifier = Modifier.selectableGroup().testTag("phone-model-list")) {
             val downloading = (switching as? PhoneModelSwitch.Downloading)?.file
             for (model in listed) {
@@ -94,7 +98,7 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         // and nothing said that a computer at home or a cloud service would
         // do far better.
         val phoneOwn = settings.engine == TranscriptionEngineKind.WhisperKit || settings.engine == TranscriptionEngineKind.AppleSpeech
-        if (speed != null && phoneOwn && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
+        if (speed != null && phoneOwn && PhoneModelLanguage.writes(best.variant, language) && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
             Text(
                 tr(
                     "בטלפון הזה המודלים המדויקים כבדים מדי, והקלים טועים לא מעט. מחשב בבית או שירות ענן יכולים לכתוב כתוביות מדויקות יותר. אפשר לחבר אחד מהם בהגדרות.",
@@ -170,7 +174,7 @@ private fun ModelRow(
     onSelect: () -> Unit,
 ) {
     val tag = when {
-        best.file != model.file -> null
+        best.file != model.file || !PhoneModelLanguage.writes(model.variant, language) -> null
         speed != null -> tr("מומלץ לטלפון הזה", "Recommended for this phone")
         else -> tr("מומלץ", "Recommended")
     }
@@ -207,6 +211,10 @@ private fun ModelRow(
                         Text(tr("מתאים לעברית בלבד, ולכן אי אפשר לבחור בו בשפה הזו.", "For Hebrew only, so it can’t be chosen in this language."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("phone-model-hebrew-only-note-" + model.file))
                     }
                     Text(model.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Where no phone model can write the language, the note above the list says it once.
+                    if (choosable && PhoneModelLanguage.anyModelWrites(language)) {
+                        PhoneModelLanguage.note(model.variant, language)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    }
                     if (choosable) Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
                     if (choosable) speed?.let { FitLabel(PhoneModelEstimate.fit(model, it, memory)) }
                 }
