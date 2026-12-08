@@ -1405,6 +1405,61 @@ class CaptionSessionDeviceTest {
     }
 
     @Test
+    fun aLineFinishedLongAfterItsWordsStillCarriesTheVoiceThatSaidThem() = runBlocking {
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put the model at ${model.path}", model.exists())
+        val work = File(context.cacheDir, "late-line-voice-test").apply { deleteRecursively(); mkdirs() }
+        val speech = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(FloatArray(8_000) + speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            )
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            var speechChunks = 0
+            var lastSpeechAt = 0L
+            var lines = emptyList<TranscriptSegment>()
+            var lineAt = 0L
+            withTimeoutOrNull(240_000) {
+                while (lines.isEmpty() || SystemClock.elapsedRealtime() - lineAt < 30_000) {
+                    withContext(Dispatchers.Main) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (session.pipeline.stats.speechChunks != speechChunks) {
+                            speechChunks = session.pipeline.stats.speechChunks
+                            lastSpeechAt = now
+                        }
+                        if (session.pipeline.segments.size != lines.size) lineAt = now
+                        lines = session.pipeline.segments.toList()
+                    }
+                    delay(100)
+                }
+            }
+            val late = lineAt - lastSpeechAt
+            Log.i("OzenSession", "last line %d ms after the last speech, voices %s".format(late, lines.map { it.speakerClusterID }))
+            assertTrue("no line: ${CaptionState.screen.value.phase}", lines.isNotEmpty())
+            assumeTrue("the line came only $late ms after the speech, too soon to test", late > 5_000)
+            val voices = withContext(Dispatchers.Main) { session.pipeline.speakerClusters.map { it.id } }
+            assertTrue(
+                "the only person's voices $voices, lines ${lines.map { it.text to it.speakerClusterID }}, the last $late ms late",
+                lines.all { it.speakerClusterID in voices },
+            )
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aVoiceRecordedInSettingsIsSavedUnderItsNameAndListenedForAndOneTooShortIsNot() = runBlocking {
         val work = File(context.cacheDir, "record-speaker-test").apply { deleteRecursively(); mkdirs() }
         val first = DeviceClips.asset("speakerA_clip1.wav")

@@ -495,6 +495,19 @@ public final class CaptionPipeline {
     private var recentSpeechCluster: (id: Int, at: TimeInterval)?
     private static let minimumSpeechFractionForEmbedding = 0.4
     private static let recentSpeechClusterSeconds: TimeInterval = 4
+    /// Every voice window of this run with where its speech was, and where
+    /// each recent line's audio was, both counted in samples of the live
+    /// audio. A line that appears late (a slow phone, the app in the
+    /// background) takes the voice heard in its own audio, never whoever
+    /// spoke last. Engines that don't say where a line's audio was leave it
+    /// to `recentSpeechCluster`.
+    private var heardVoices = HeardVoices()
+    private var lineSpans: [UUID: AudioSpan] = [:]
+    private var lineSpanOrder: [UUID] = []
+    private static let lineSpanLimit = 64
+    /// Samples of replay the engine hears before the live audio, which the
+    /// voice reader never gets.
+    private var replayedSamples = 0
     /// Every `start()` gets a fresh run id; async continuations from an
     /// earlier run (a progress callback arriving after a restart, say)
     /// compare against it and drop themselves instead of clobbering state.
@@ -897,6 +910,8 @@ public final class CaptionPipeline {
             await engine.setDecodeProgress(replayed.report)
             guard runID == run else { return }
         }
+        replayedSamples = replay.count
+        forgetHeardVoices()
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -2070,6 +2085,7 @@ public final class CaptionPipeline {
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = nil
+        forgetHeardVoices()
         utteranceClusterAssignments = [:]
         utteranceEmbeddings = [:]
         utteranceEmbeddingOrder = []
@@ -2361,7 +2377,8 @@ public final class CaptionPipeline {
                     utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
                     speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
-                    voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+                    voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+                    speechEndSample: incoming.speechEndSample
                 ))
             }
             splitOnEndOfLine(engineID: incoming.utteranceID)
@@ -2379,7 +2396,8 @@ public final class CaptionPipeline {
                 utteranceID: route.target, text: rest, isFinal: incoming.isFinal, timestamp: incoming.timestamp,
                 speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
                 startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
-                voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample
+                voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+                speechEndSample: incoming.speechEndSample
             )
             cleaned = rest
             incomingText[route.target] = incoming.isFinal ? nil : rest
@@ -2425,7 +2443,8 @@ public final class CaptionPipeline {
             confidence: incoming.confidence,
             startsNewSpeakerTurn: incoming.startsNewSpeakerTurn,
             uncertainWords: WordFixes.applyToUncertain(fixes, text: heardText, incoming.uncertainWords.map(HebrewText.removingDirectionMarks)),
-            voicedChunks: incoming.voicedChunks
+            voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+            speechEndSample: incoming.speechEndSample
         )
         stats.lastTokenAt = now()
         // A brand-new utterance with nothing to show yet isn't worth an
@@ -2446,13 +2465,21 @@ public final class CaptionPipeline {
             return
         }
         dropLinesTheReplayRewrites()
+        let span = noteSpan(of: token)
         var enriched = token
         if enriched.speakerClusterID == nil {
             if let assigned = utteranceClusterAssignments[token.utteranceID] {
                 enriched.speakerClusterID = assigned
-            } else if !isKnown, !token.startsNewSpeakerTurn, let recent = recentSpeechCluster, now() - recent.at <= Self.recentSpeechClusterSeconds {
-                enriched.speakerClusterID = recent.id
-                utteranceClusterAssignments[token.utteranceID] = recent.id
+            } else if !isKnown, !token.startsNewSpeakerTurn {
+                let voice = if let span {
+                    heardVoices.voice(during: span)
+                } else {
+                    recentSpeechCluster.flatMap { now() - $0.at <= Self.recentSpeechClusterSeconds ? $0.id : nil }
+                }
+                if let voice {
+                    enriched.speakerClusterID = voice
+                    utteranceClusterAssignments[token.utteranceID] = voice
+                }
             }
         }
         enriched.scoredBy = activeSettings.map { CaptionConfidence.Scorer(engine: $0.engine, model: $0.whisperModelVariant) }
@@ -2473,10 +2500,40 @@ public final class CaptionPipeline {
         }
     }
 
+    private func forgetHeardVoices() {
+        heardVoices = HeardVoices()
+        lineSpans = [:]
+        lineSpanOrder = []
+    }
+
+    private func noteSpan(of token: TranscriptToken) -> AudioSpan? {
+        guard let start = token.speechStartSample, let end = token.speechEndSample else { return nil }
+        let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
+        if lineSpans.updateValue(span, forKey: token.utteranceID) == nil {
+            lineSpanOrder.append(token.utteranceID)
+            if lineSpanOrder.count > Self.lineSpanLimit { lineSpans[lineSpanOrder.removeFirst()] = nil }
+        }
+        return span
+    }
+
+    /// The earliest line still without a speaker whose own audio holds `speech`.
+    private func lineAwaiting(_ speech: AudioSpan) -> TranscriptSegment? {
+        for id in lineSpanOrder where lineSpans[id]?.holds(speech) == true {
+            if let line = segments.last(where: { $0.id == id }), line.speakerClusterID == nil,
+               utteranceClusterAssignments[id] == nil, !correctedUtterances.contains(id) {
+                return line
+            }
+        }
+        return nil
+    }
+
     private func consumeEmbeddings(_ audioStream: AsyncStream<[Float]>, run: UUID) async {
         var buffer: [Float] = []
         var speechSamples = 0
         var silentSamples = 0
+        var heardSamples = 0
+        var speechFrom: Int?
+        var speechTo = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         for await chunk in audioStream {
             guard runID == run else { return }
@@ -2495,7 +2552,10 @@ public final class CaptionPipeline {
                 lastSpeechAt = now()
                 speechSamples += chunk.count
                 stats.speechChunks += 1
+                speechFrom = speechFrom ?? heardSamples
+                speechTo = heardSamples + chunk.count
             }
+            heardSamples += chunk.count
             if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
             let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
             guard buffer.count >= windowSamples || partialReady else { continue }
@@ -2513,6 +2573,8 @@ public final class CaptionPipeline {
             buffer.removeAll(keepingCapacity: true)
             speechSamples = 0
             silentSamples = 0
+            let speech = AudioSpan(start: speechFrom ?? heardSamples, end: speechTo)
+            speechFrom = nil
             guard speechFraction >= Self.minimumSpeechFractionForEmbedding else { continue }
 
             // A few hundred spectrum frames per window: real work, done off
@@ -2541,8 +2603,11 @@ public final class CaptionPipeline {
                 stats.speakerClustersOpened += 1
             }
             speakerClusters = clusterer.clusters
+            heardVoices.add(clusterID, speech: speech)
 
-            guard let currentUtteranceID = heardDuring else {
+            // A line whose audio began after this speech ended did not say it.
+            let saidOn = heardDuring.flatMap { id in (lineSpans[id].map { $0.start >= speech.end } ?? false) ? nil : id }
+            guard let currentUtteranceID = saidOn else {
                 // Heard before any line was open. A line that opened while
                 // the embedding ran, and has no speaker yet, takes this
                 // voice (the earliest such line); a slow first embedding
@@ -2551,7 +2616,7 @@ public final class CaptionPipeline {
                 // claimed is that line's speaker, not the next one's;
                 // passing it on named a short reply by someone else after
                 // the person asking.
-                if let openedLine = lineOpenedAfter(lastBefore) {
+                if let openedLine = lineAwaiting(speech) ?? lineOpenedAfter(lastBefore) {
                     hear(embedding, clusterID: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair, doubtful: clusterer.lastWindowDoubtful,
                          line: openedLine.id, wordsBefore: 0, prefixBefore: [])
                     lineVoices[openedLine.id]?.claimedLate = true
@@ -2778,7 +2843,8 @@ public final class CaptionPipeline {
         keywordDeduplicator.newMatches(utteranceID: newID, matches: alreadyAlerted)
     }
 
-    /// The earliest line after `lastBefore` with no speaker yet. Looks from
+    /// The earliest line after `lastBefore` with no speaker yet and no word
+    /// on where its audio was (see `lineAwaiting` for those). Looks from
     /// the end, where new lines are. When `lastBefore` is no longer in the
     /// list (a replay dropped it), nothing is claimed: the voice then waits
     /// for the line about to start, as before.
@@ -2790,6 +2856,7 @@ public final class CaptionPipeline {
         }
         return segments[start...].first {
             $0.speakerClusterID == nil && utteranceClusterAssignments[$0.id] == nil && !correctedUtterances.contains($0.id)
+                && lineSpans[$0.id] == nil
         }
     }
 

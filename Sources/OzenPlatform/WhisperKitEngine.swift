@@ -755,7 +755,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     confidence: shownConfidence,
                     uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
                     voicedChunks: text.isEmpty ? nil : voicedChunks,
-                    speechStartSample: status.firstSpeechStart.map { gone + $0 }
+                    speechStartSample: status.firstSpeechStart.map { gone + $0 },
+                    speechEndSample: gone + end
                 ))
                 yielded += 1
                 lastShownText = shown

@@ -59,6 +59,13 @@ class OnDeviceWhisperEngineSpeechStartTest {
     }
 
     @Test
+    fun a_finished_line_says_its_audio_ends_just_after_the_speech_did() = runTest {
+        val last = said(0f to 40, 0.2f to 30, 0f to 20).last { it.isFinal }
+        val end = last.speechEndSample ?: error("no end on ${last.text}")
+        assertTrue(end in 112_000..128_000, "audio end was $end")
+    }
+
+    @Test
     fun speech_from_the_first_moment_says_it_began_at_the_start() = runTest {
         val tokens = said(0.2f to 30, 0f to 20)
         assertTrue(tokens.isNotEmpty())

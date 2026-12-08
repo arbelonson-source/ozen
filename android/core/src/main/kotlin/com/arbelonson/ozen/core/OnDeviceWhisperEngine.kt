@@ -671,6 +671,7 @@ class OnDeviceWhisperEngine(
                         uncertainWords = if (text.isEmpty()) emptyList() else outcome.uncertainWords,
                         voicedChunks = if (text.isEmpty()) null else outcome.voicedChunks,
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
+                        speechEndSample = gone + end,
                     ),
                 )
                 yielded += 1
