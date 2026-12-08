@@ -15,11 +15,15 @@ class FileLinePass(
     private val passDispatcher: CoroutineDispatcher,
     filter: WhisperResultFilter = WhisperResultFilter(),
     private val retryDelayMillis: Long = 250,
+    modelName: String = "",
 ) {
     private val speechFilter = filter.forSpeech(languageCode)
     private val echo = PromptEchoDetector(vocabulary).takeUnless { it.isEmpty }
     private val prompt: List<Int>? = promptTokens(vocabulary)
-    private val options = WhisperPassOptions.final(languageCode).copy(promptTokens = prompt)
+    private val options = WhisperPassOptions.final(languageCode).copy(
+        promptTokens = prompt,
+        minFrames = WhisperAudioContext.framesIn(PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds ?: 0.0),
+    )
 
     val promptTokenCount: Int get() = prompt?.size ?: 0
 

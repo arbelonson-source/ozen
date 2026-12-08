@@ -55,11 +55,11 @@ private fun sound(vararg parts: Pair<Float, Double>): Flow<FloatArray> = flow {
 private fun speech(seconds: Double) = LOUD to seconds
 private fun silence(seconds: Double) = 0f to seconds
 
-private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = 0.0): Pair<OnDeviceWhisperEngine, PhonePasses> {
+private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double? = null, modelName: String = "fake-model"): Pair<OnDeviceWhisperEngine, PhonePasses> {
     val passes = PhonePasses({ testScheduler.currentTime }, msPerFrame)
     val dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler)
     val engine = OnDeviceWhisperEngine(
-        modelName = "fake-model",
+        modelName = modelName,
         loader = PhoneLoader(passes),
         lowPowerMode = lowPower,
         timeSource = testScheduler.timeSource,
@@ -166,6 +166,25 @@ class OnDeviceWhisperEngineFinalWindowTest {
         assertTrue(passes.finals().single().frames >= minimumFrames, "the finished line read ${passes.finals().map { it.frames }}")
         val live = passes.reads.filter { !it.isFinal }
         assertTrue(live.isNotEmpty() && live.all { it.frames < minimumFrames }, "live passes read ${live.map { it.frames }}")
+    }
+
+    @Test
+    fun the_ozen_hebrew_model_reads_at_least_fifteen_seconds_in_the_finished_line_pass_without_being_asked() = runTest {
+        val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
+        val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, modelName = PhoneModelCatalog.OZEN_HEBREW_FILE)
+        engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+        assertTrue(passes.finals().single().frames >= minimumFrames, "the finished line read ${passes.finals().map { it.frames }}")
+        val live = passes.reads.filter { !it.isFinal }
+        assertTrue(live.isNotEmpty() && live.all { it.frames < minimumFrames }, "live passes read ${live.map { it.frames }}")
+    }
+
+    @Test
+    fun every_other_model_keeps_the_short_finished_line_window() = runTest {
+        for (model in PhoneModelCatalog.all.filter { it.file != PhoneModelCatalog.OZEN_HEBREW_FILE }) {
+            val (engine, passes) = phone(EMULATOR_MS_PER_FRAME, modelName = model.file)
+            engine.stream("he", sound(speech(3.0), silence(2.0))).toList()
+            assertTrue(passes.finals().single().frames < WhisperAudioContext.FULL_FRAMES / 2, "${model.file} read ${passes.finals().map { it.frames }}")
+        }
     }
 
     @Test

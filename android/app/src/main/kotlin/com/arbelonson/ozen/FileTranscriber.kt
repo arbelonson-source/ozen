@@ -265,7 +265,7 @@ class FileTranscriber(
         try {
             scorer = SileroVoiceScorer.fromAssets(context) ?: throw Problem(FileTranscriptionProblem.ModelFailed)
             val terms = VocabularyHints.combining(current.vocabulary, current.keywordAlerts)
-            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher())
+            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher(), modelName = model.file)
             val transcript = transcribe(uri, model, scorer, linePass)
             val lines = withFixesNow(transcript.lines)
             val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode, cutShort = transcript.endMissing)

@@ -51,6 +51,24 @@ class FileLinePassTest {
     }
 
     @Test
+    fun aRecordingReadByTheOzenHebrewModelGetsAtLeastFifteenSecondsOfWindow() = runBlocking {
+        val passes = RecordingPasses { said("שלום לכם") }
+        FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = PhoneModelCatalog.OZEN_HEBREW_FILE).text(quiet, voicedChunks = 4)
+        val options = passes.optionsSeen.single()
+        val frames = WhisperAudioContext.frames(quiet.size, options.isFinal, options.fullWindow, options.minFrames)
+        assertEquals(15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME, frames)
+    }
+
+    @Test
+    fun aRecordingReadByAnyOtherModelKeepsItsShortWindow() = runBlocking {
+        for (model in PhoneModelCatalog.all.filter { it.file != PhoneModelCatalog.OZEN_HEBREW_FILE }) {
+            val passes = RecordingPasses { said("hello there") }
+            FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = model.file).text(quiet, voicedChunks = 4)
+            assertEquals(0, passes.optionsSeen.single().minFrames, model.file)
+        }
+    }
+
+    @Test
     fun theNamesAndImportantWordsGoInAsThePrompt() = runBlocking {
         val passes = RecordingPasses { said("Dana is here") }
         val pass = FileLinePass(passes, "en", listOf("Dana", "Omer"), Dispatchers.Default)

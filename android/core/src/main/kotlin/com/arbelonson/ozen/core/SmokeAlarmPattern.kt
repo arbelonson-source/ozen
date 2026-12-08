@@ -21,9 +21,10 @@ import kotlin.math.sin
  * The timing is held close to the standard signal (beeps and gaps of half a
  * second, rounds four seconds apart, each within about 10%; an echo lengthens
  * a beep and shortens the gap after it, so beeps up to 0.72 s and gaps of
- * 0.3 to 0.65 s are kept), and every other clear tone counts: three beeps
- * followed by a long tone, a short blip or a low chime (down to 300 Hz) are
- * not three beeps and a pause.
+ * 0.3 to 0.65 s are kept; some alarms run up to about 20% fast, beeps 0.8 s
+ * apart and rounds 3.2 s apart, as two recorded alarms do), and every other
+ * clear tone counts: three beeps followed by a long tone, a short blip or a
+ * low chime (down to 300 Hz) are not three beeps and a pause.
  *
  * Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
  * the sound and starts the count again. It answers true once it has heard
@@ -253,11 +254,11 @@ class SmokeAlarmPattern {
         private const val OTHER_SOUND_SECONDS = 0.1
         private const val LOW_SOUND_SECONDS = 0.25
         private const val STEADY_PITCH = 1.1
-        private val SPACING_SECONDS = 0.85..1.15
+        private val SPACING_SECONDS = 0.80..1.15
         private val GAP_SECONDS = 0.3..0.65
         private const val SAME_PITCH = 1.06
         private const val PAUSE_SECONDS = 1.6
-        private val CYCLE_SECONDS = 3.5..4.6
+        private val CYCLE_SECONDS = 3.2..4.6
         private const val KEPT_SECONDS = 14.0
     }
 }

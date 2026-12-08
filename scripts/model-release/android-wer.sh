@@ -9,7 +9,8 @@
 # runs WerBaselineDeviceTest, which feeds every clip of scripts/model-release/clips
 # through the whole engine (voice check, finished-line pass, result filter) as live
 # captions do, takes the hypotheses back out of the log, scores them with wer.py and
-# prints model x language.
+# prints model x language. With OZEN_WER_CLIPS (a folder of wav clips and their
+# refs.jsonl), name the tests in WER_TESTS or give the minutes.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -17,7 +18,15 @@ MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
 MINUTES=${1:-90}
 TESTS=${WER_TESTS:-com.arbelonson.ozen.whisper.WerBaselineDeviceTest}
 REFS=$HERE/clips/refs.jsonl
-[ -n "${OZEN_WER_CLIPS:-}" ] && { export OZEN_WER_CLIPS; REFS=${OZEN_WER_CLIPS%/}/refs.jsonl; }
+if [ -n "${OZEN_WER_CLIPS:-}" ]; then
+  OZEN_WER_CLIPS=$(cd "$OZEN_WER_CLIPS" && pwd) || exit 2
+  export OZEN_WER_CLIPS
+  REFS=$OZEN_WER_CLIPS/refs.jsonl
+  [ -n "${WER_TESTS:-}" ] || [ $# -gt 0 ] || {
+    echo "every test over the clips in OZEN_WER_CLIPS would take hours and be cut off at $MINUTES minutes: name the tests in WER_TESTS (about 30 minutes each for 36 clips) or give the minutes"
+    exit 2
+  }
+fi
 BUILD=$ROOT/android/app/build
 OUT=$BUILD/wer
 RELEASE=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1

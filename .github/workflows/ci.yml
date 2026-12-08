@@ -104,6 +104,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       # Compiling whisper.cpp for both processors takes about three and a
       # half minutes of all four cores and never changes between runs, so
       # its objects are kept (2026-12-05: the job took 10 to 15 minutes,

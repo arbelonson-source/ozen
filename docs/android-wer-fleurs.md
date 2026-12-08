@@ -4,21 +4,23 @@ The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 r
 
 ## Result
 
+Since 2026-12-08 the app reads the Ozen Hebrew model's finished lines with at least 15 s of encoder window and scores 22.8% fair / 24.7% literal here (see D32 below). The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
+
 | pipeline | fair WER | literal WER |
 |---|---|---|
 | plain whisper.cpp (beam search, whole clip) | 19.5% | 21.5% |
 | app, as shipped (pause 0.7 s) | 81.3% | 81.8% |
 | app, pause 0.5 s | 77.8% | 78.5% |
 | app, pause 1.0 s | 70.5% | 71.1% |
-| app, pause 0.7 s, result filter off | 118.9% | 119.5% |
-| app, pause 0.7 s, result filter and voice check off | 107.1% | 107.5% |
+| app, pause 0.7 s, result filter's cutoffs off | 118.9% | 119.5% |
+| app, pause 0.7 s, result filter's cutoffs and voice check off | 107.1% | 107.5% |
 | app, pause 0.7 s, encoder window forced to the full 30 s | 21.8% | 23.8% |
 
 Plain whisper.cpp for the other two models (literal): Base 75.1%, Small 53.6%. The app was run with Ozen Hebrew only.
 
 The app is far worse than plain whisper.cpp, and the cause is not the pause. It is the length of audio the encoder is shown. Every pass of the app's engine shortens whisper's encoder window to the audio it holds plus a margin (`WhisperAudioContext.frames`: samples/320 + 50 frames for a live pass, + 250 for the finished-line pass) instead of 30 s. The Ozen model decodes about 40% of these clips into garbage with that shortened window:
 
-- 14 of 36 clips (15 at 0.5 s) end with no line at all. The result filter throws the decode away, which is what it is for: with the filter off the same clips come back as runs like one syllable repeated, one word repeated, or a single letter, and the WER passes 100% (a decode that long counts every extra word as an error). With the voice check off as well it is not better, so the voice check is not the cause.
+- 14 of 36 clips (15 at 0.5 s) end with no line at all. The result filter throws the decode away, which is what it is for: with the filter's three cutoffs (no-speech, confidence, repetition) turned off the same clips come back as runs like one syllable repeated, one word repeated, or a single letter, and the WER passes 100% (a decode that long counts every extra word as an error). With the voice check off as well it is not better, so the voice check is not the cause.
 - Forcing the full window in every pass (a temporary local change, not committed) brings the same pipeline to 21.8% fair / 23.8% literal, level with plain whisper.cpp (19.5 / 21.5), with no empty clip left.
 - 13 clips are empty at all three pause values (he-04, 05, 07, 12, 16, 17, 21, 23, 28, 29, 30, 34, 35) and he-08 and he-09 at two of them; every one of them reads with 0 to 5 errors (he-23 and he-34 3 and 5, cut at a comma) when the window is full. Four more clips (he-02, 14, 20, 26) come back as wrong text, not empty, and are right with the full window too.
 
@@ -36,7 +38,7 @@ Under the shipped pipeline the comparison is confounded: with 14 clips empty at 
 
 The one clean reading is the run with the full window (pause 0.7 s only; 0.5 s and 1.0 s were not run with it, each takes about 107 minutes on the emulator):
 
-- 3 of 36 clips were cut into two lines at 0.7 s, each at a comma: he-23 ("... 30% of Machu Picchu" / "was restored and the restoration continues until today"), he-32 (after "... entering the cave"), he-34 (after "... you might think"). Each cut costs a little: he-23 3 errors against 2 for plain, he-32 5 against 3, he-34 5 against 0 (the second line starts without the first one, and the start of "treasure map" comes out as a different word). Total cost of the three cuts: 7 words of 518, 1.4 points of the 2.3 between the full-window run (21.8%) and plain whisper.cpp (19.5%).
+- 3 of 36 clips were cut into two lines at 0.7 s, each at a comma: he-23 ("... 30% of Machu Picchu" / "was restored and the restoration continues until today"), he-32 (after "... entering the cave"), he-34 (after "... you might think"). Each cut costs a little: he-23 3 errors against 2 for plain, he-32 5 against 3, he-34 5 against 0 (the second line starts without the first one, and the start of "treasure map" comes out as a different word). Total cost of the three cuts: 8 words of 518, 1.5 points of the 2.3 between the full-window run (21.8%) and plain whisper.cpp (19.5%).
 - The other 33 clips each stayed one line.
 
 The 36 clips are single sentences, so they cannot show what a long pause setting costs: the reason for 0.7 s is in the source comment on `pauseSeconds` (at 1.0 s two speakers' turns run into one line, 8.9% to 10.0% of words wrong on 764 broadcast turns; at 0.5 s lectures got worse, 13.3% to 14.2%).
@@ -61,7 +63,7 @@ Under the shipped settings the worst clips are the 14 empty ones (every word dro
 
 ## D32: full window for the finished line, or a 15 s minimum
 
-Two ways to stop the shortened window from wrecking the Ozen model, built behind engine constructor arguments (defaults unchanged, so the app still ships as before): `finishedLineFullWindow` (option A: the finished-line pass always reads the full 30 s, live passes keep the short window) and `minimumWindowSeconds` (option B: every pass reads at least that long, 15 s here). Same 36 clips, builder-24gb emulator, 2026-12-05, pause 0.7 s, one run each (`ozenFinishedLineFullWindow`, `ozenMinimumWindow15`, 118 minutes together).
+Two ways to stop the shortened window from wrecking the Ozen model, first built behind engine constructor arguments and measured with the defaults unchanged: `finishedLineFullWindow` (option A: the finished-line pass always reads the full 30 s, live passes keep the short window) and `minimumWindowSeconds` (option B: every pass reads at least that long, 15 s here). Same 36 clips, builder-24gb emulator, 2026-12-05, pause 0.7 s, one run each (`ozenFinishedLineFullWindow`, `ozenMinimumWindow15`, 118 minutes together).
 
 | run | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
 |---|---|---|---|---|
@@ -80,7 +82,13 @@ Only the Ozen model was run, since the question is the Ozen model. Both flags wo
 
 Option C (`finishedLineMinimumWindowSeconds`, 15 s, run `ozenFinishedLineMinimum15`, same emulator, one run of about 60 minutes): the finished-line pass alone reads at least 15 s and live passes keep the short window. It is 1.2 points behind A (22.8% against 21.6%) and 0.6 behind B, with no empty clip, and the finished line came out in about half the time of B and A on the emulator (order only: C < B < A). Unlike B it leaves every live pass as it is.
 
-Recommendation for the Ozen model if C stays within about 1 point of A: C (the 1.2 points measured here are at that edge), once the owner has timed a finished line on their Android phone. Earlier recommendation (D32): A for the finished-line pass, live text keeps the short window, once the owner has timed a finished line on their Android phone with the Ozen model. B costs less on the emulator and is a little less accurate (22.2% against 21.6%), but it also makes every live pass longer, so it would slow live text on every phone.
+### C is the default for the Ozen Hebrew model
+
+Decided 2026-12-08: option C is on whenever Android runs `ggml-ozen-a3-q5_0` (`PhoneModel.finishedLineMinimumWindowSeconds` in `PhoneModelCatalog`). Live captions get it from the engine's model name, and turning a recording into text (`FileLinePass`) uses the same minimum. Live passes are unchanged. Base, Small, Turbo and the ivrit.ai file keep the short window, since none of them was measured.
+
+Confirming run of the app's default path (`WerBaselineDeviceTest#ozen`, which sets no window argument), 2026-12-08, same clips and emulator, about 39 minutes: 22.8% fair / 24.7% literal, 36 of 36 clips with a line, median 42 s from end of speech to finished line (min 39, max 81). Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run7-d32-default/`. Recording-to-text was not run over these clips; it is covered by JVM tests of the window it asks for.
+
+A finished line may come a little later on a slow phone. The owner's timing check on a real Android phone follows, as a confirmation.
 
 ### iPhone
 
@@ -127,7 +135,7 @@ The iPhone does not shorten the encoder window for any model, Ozen Hebrew includ
 | he-34 | 16 | 0 | 16 | 16 | 16 | 5 |
 | he-35 | 16 | 0 | 16 | 16 | 16 | 0 |
 
-Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two filter-off variants, run4-fullwindow).
+Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two cutoffs-off variants, tagged `nofilter` there, run4-fullwindow).
 
 ## Running it
 
@@ -138,6 +146,8 @@ Put the clips on the device and name the tests:
     STALL_MINUTES=150 \
     remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=... WER_TESTS=... STALL_MINUTES=150 bash scripts/model-release/android-wer.sh 200
 
-`run-instrument.sh` pushes `OZEN_WER_CLIPS` (the wav files and its `refs.jsonl`) to the app's `files/wer-clips`, which the test reads in place of the bundled five clips. `ozenWithoutFilter` and `ozenWithoutFilterOrVoiceCheck` are the two filter-off variants. The three pause values take about 90 minutes; a longer run than the 20-minute no-output limit needs STALL_MINUTES, since a test method prints nothing until it ends.
+`run-instrument.sh` pushes `OZEN_WER_CLIPS` (the wav files and its `refs.jsonl`) to the app's `files/wer-clips`, which the test reads in place of the bundled five clips. `ozenWithoutCutoffs` and `ozenWithoutCutoffsOrVoiceCheck` are the two cutoffs-off variants: they turn off the filter's no-speech, confidence and repetition cutoffs, while its lists of phrases the model invents on silence (credits, thank-yous) still apply. The three pause values take about 90 minutes; a longer run than the 20-minute no-output limit needs STALL_MINUTES, since a test method prints nothing until it ends.
+
+`ozen` sets no window argument, so it runs the app's default for the model (C since 2026-12-08); `ozenFinishedLineMinimum15` names that value outright.
 
 The pause is now a constructor argument of `OnDeviceWhisperEngine` (default 0.7 s, unchanged), so the test can set it. The full-window run used a local change to `WhisperAudioContext.frames` (always return `FULL_FRAMES`) that is not part of this change.

@@ -59,9 +59,12 @@ class OnDeviceWhisperEngine(
     private val pauseSeconds: Double = 0.7,
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
-    private val finishedLineMinimumWindowSeconds: Double = 0.0,
+    finishedLineMinimumWindowSeconds: Double? = null,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
+
+    private val finishedLineMinimumWindowSeconds: Double =
+        finishedLineMinimumWindowSeconds ?: PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds ?: 0.0
 
     class NotPrepared : IllegalStateException("the on-device model is not prepared")
 
@@ -544,7 +547,7 @@ class OnDeviceWhisperEngine(
             }
 
             var options = if (isFinal) finalPass else livePass
-            options = options.copy(promptTokens = prompt, minFrames = (maxOf(minimumWindowSeconds, if (isFinal) finishedLineMinimumWindowSeconds else 0.0) * sampleRate / WhisperAudioContext.SAMPLES_PER_FRAME).toInt())
+            options = options.copy(promptTokens = prompt, minFrames = WhisperAudioContext.framesIn(maxOf(minimumWindowSeconds, if (isFinal) finishedLineMinimumWindowSeconds else 0.0)))
             val windowSeconds = window.size.toDouble() / sampleRate
             // Live words already on screen stay if this pass comes back empty, so a short line can skip
             // the slow retries; with nothing shown yet, the retries are the line's only chance.
