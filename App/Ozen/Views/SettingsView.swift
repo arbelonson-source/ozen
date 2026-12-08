@@ -1160,9 +1160,11 @@ struct SettingsView: View {
                     emphasizingNumbers: viewModel.display.emphasizeNumbers,
                     languageCode: Localization.language.speechVoiceCode,
                     size: viewModel.display.fontSize,
-                    numberColor: previewTheme.numberText
+                    numberColor: previewTheme.numberText,
+                    boxingNumbers: previewTheme.boxesNumbers
                 )
                     .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
+                    .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 10))

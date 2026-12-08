@@ -66,13 +66,15 @@ struct CaptionRow: View {
                     uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
                     // Only once the engine says the line is final: a
                     // number still being heard can change under her finger.
-                    linkingPhoneNumbers: segment.isSettled
+                    linkingPhoneNumbers: segment.isSettled,
+                    boxingNumbers: theme.boxesNumbers
                 )
                     .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
                     .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
                     // A tappable number takes the theme's own number colour,
                     // not the system blue, which is dim on the light theme.
                     .tint(theme.numberText)
+                    .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
                     .multilineTextAlignment(.leading)
                     .lineSpacing(display.fontSize * 0.15)
                     .fixedSize(horizontal: false, vertical: true)
