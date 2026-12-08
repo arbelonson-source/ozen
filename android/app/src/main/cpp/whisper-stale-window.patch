@@ -1,0 +1,13 @@
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -2423,6 +2423,10 @@
+ 
+     wstate.enc_valid = false;
+ 
++    for (struct ggml_tensor * cache : { wstate.kv_pad.k, wstate.kv_pad.v, wstate.kv_cross.k, wstate.kv_cross.v }) {
++        ggml_backend_tensor_memset(cache, 0, 0, ggml_nbytes(cache));
++    }
++
+     // conv
+     {
+         auto & sched = wstate.sched_conv.sched;

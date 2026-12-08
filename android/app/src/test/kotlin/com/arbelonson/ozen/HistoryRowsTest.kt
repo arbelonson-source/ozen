@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.Localization
@@ -454,5 +455,65 @@ class HistoryRowsTest {
         assertTrue(read)
         assertEquals(200, preparedWhenPublished)
         assertNull(readWithLinesPrepared<LinesPreparedWhenShown>({ it }) { null })
+    }
+
+    private fun lecture(title: String? = null, cutShort: Boolean = false) = TranscriptSessionRecord(
+        startedAt = morning,
+        engine = TranscriptionEngineKind.HomeServer,
+        modelVariant = "home server",
+        inputName = null,
+        title = title,
+        cutShort = cutShort,
+        segments = (0 until 300).map { line(if (it % 3 == 0) "Take 2 pills at 10:30, line $it" else "שלום לכולם, היום נדבר על הרפואה", morning + it * 3) },
+    )
+
+    @Test
+    fun `a conversation opens with its lines before its summary and numbers, which then count in a jump`() {
+        val record = lecture(title = "Rounds", cutShort = true)
+        val open = OpenConversation.of(record, "", marksUncertain = false, languageCode = "he", withExtras = false)
+        assertEquals(300, open.lines.size)
+        assertNull(open.extras)
+        assertEquals(0, (open.lines as LinesPreparedWhenShown).preparedCount)
+        assertEquals(3, open.headerItems)
+
+        open.extras = ConversationExtras.of(record, "", "he")
+        assertEquals(2, open.extras!!.rows)
+        assertEquals(5, open.headerItems)
+        assertEquals(150, open.indexOfLine(record.segments[150].id))
+    }
+
+    @Test
+    fun `filled in afterwards, the summary and the numbers are the same as read with the conversation`() {
+        val record = lecture()
+        val together = OpenConversation.of(record, "", marksUncertain = false, languageCode = "he", withExtras = true).extras!!
+        assertEquals(ConversationStats.compute(record), together.stats)
+        assertEquals(NumbersMentioned.of(record, "he").listed, together.numbers!!.listed)
+        assertEquals(NumbersMentioned.of(record, "he").moreText, together.numbers!!.moreText)
+
+        val searched = ConversationExtras.of(record, "pills", "he")
+        assertNull(searched.numbers)
+        assertEquals(1, searched.rows)
+    }
+
+    @Test
+    fun `rows that arrive in a list nobody has touched show at its top, however late`() {
+        assertEquals(ListPlace(0, 0), placeForExtras(2, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(0, 0), placeForExtras(1, untouched = true, focused = null, visible = listOf(RowOnScreen("name", 0, 0), RowOnScreen("when", 1, 90))))
+        assertNull(placeForExtras(0, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+    }
+
+    @Test
+    fun `rows that arrive in a touched list go in above the lines without moving what is on screen or under the screen reader`() {
+        val name = RowOnScreen("name", 0, 0)
+        val date = RowOnScreen("when", 1, 90)
+        val line = RowOnScreen("a line", 40, -12)
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date)))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = "when", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "name", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "a line", visible = listOf(line)))
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(name)))
+        // The name taken away in the same reading: the date is one row higher in the new list.
+        assertEquals(ListPlace(2, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date), nameGone = true))
     }
 }

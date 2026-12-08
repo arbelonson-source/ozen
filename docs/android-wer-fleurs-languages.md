@@ -90,7 +90,38 @@ A typical failure (Small, French, no minimum): the sentence about Romanticism an
 | 10 s or shorter | 34 | 6.2% | 56.3% | 9.5% |
 | longer than 10 s | 56 | 4.1% | 53.9% | 28.7% |
 
-A 15 s minimum changes nothing for a line longer than 10 s, which already reads its length plus 5 s. So the setting reaches short lines well and long lines only where the app cut the clip into shorter ones. 14 clips stayed at least 40% wrong with the 15 s finished line while plain whisper.cpp got at most 15% wrong; all are longer than 10 s. `whisper-cli` given the app's window sizes for the whole clip (`-ac`) reads those 14 correctly, both with beam search (5.3% wrong, 3.8% at 30 s) and greedy (4.1%, 4.1% at 30 s). So the window length alone does not explain what is left; something about how the app decodes or cuts the line adds to it, and this run did not find what. Neither a longer minimum nor the full window was run inside the app.
+A 15 s minimum changes nothing for a line longer than 10 s, which already reads its length plus 5 s. So the setting reaches short lines well and long lines only where the app cut the clip into shorter ones. 14 clips stayed at least 40% wrong with the 15 s finished line while plain whisper.cpp got at most 15% wrong; all are longer than 10 s. `whisper-cli` given the app's window sizes for the whole clip (`-ac`) reads those 14 correctly, both with beam search (5.3% wrong, 3.8% at 30 s) and greedy (4.1%, 4.1% at 30 s). So the window length alone does not explain what is left; the cause was found afterwards (see below). Neither a longer minimum nor the full window was run inside the app.
+
+## Why long lines still failed
+
+Found and fixed on 2026-12-08, after the run above. **The cause was in whisper.cpp 1.9.5, not in the app's decoding settings: a pass with a shorter encoder window than an earlier one read leftovers of that earlier pass.** Both attention steps (the encoder's own and the decoder's look at the audio) read their buffers rounded up to a multiple of 256 rows but write only the window's rows, so the rows in between kept the longer window's values. The app changes the window with every pass, so after any longer pass the next shorter one could decode into a loop or lose words. `whisper-cli` with the same window sizes read the 14 clips correctly only because it ran each clip in a new process.
+
+What the 14 clips looked like in the 110-clip run, with the 15 s minimum: six broken up word by word with commas and misspellings, some ending in a repeat (de-05, de-08, de-09, es-09, ru-01, uk-06); six stopping early, down to a single character (fr-03, fr-07, ru-04, ru-05, uk-07, zh-05); one writing a different, repeating sentence (es-08); and one with the right words in Traditional characters (zh-04). None was empty or wholly in another language, and no names prompt was in use.
+
+The fix is `android/app/src/main/cpp/whisper-stale-window.patch`: those buffers are cleared before each encoder run (about 40 MB for Turbo), which leaves them as a newly loaded model has them. `WhisperCppWindowDeviceTest` checks that a short line decodes the same before and after a longer one; it failed without the patch.
+
+The 14 clips, Turbo, the app on builder-48gb's emulator, one run each (these 14 alone, so the passes before each clip differ from the 110-clip run, where each of them was at least 40% wrong):
+
+| | words wrong (fair) | clips with no text before the finished line | median delay, end of speech to finished line |
+|---|---|---|---|
+| before the patch | 17.9% | 7 of 14 | 55.7 s |
+| with the patch | 3.8% | 3 of 14 | 55.6 s |
+
+`whisper-cli` decoding greedily with the app's window sizes got 4.1% of these words wrong. With the patch, the first words of 7 clips appeared while the clip was still playing, against 1 before: live passes had been looping and their text was thrown away.
+
+The other differences from plain whisper.cpp were ruled out by repeating the finished-line pass natively on the laptop, one pass per clip on a model that had just done a full-window pass. Without the patch, words wrong were 193% as the app decodes, 200% without the volume boost (`SpeechGain`), 193% allowing several segments, 176% with timestamps and 4.1% with the full 30 s window. With the patch, the app's settings gave 4.4%. The runs had no names prompt, the finished line has no token limit, and every clip stayed one line, so neither the prompt, a token limit nor a cut at a pause was involved.
+
+**The 15 s minimum was mostly working around this**, because it keeps most finished lines at one window size. A native check of single finished-line passes, short and 15 s windows taken in turn (no voice check, retries or result filter, so not the app's numbers):
+
+| model and clips | own length + 5 s, before | at least 15 s, before | own length + 5 s, patched | at least 15 s, patched |
+|---|---|---|---|---|
+| Ozen Hebrew, 36 Hebrew clips | 237.8% | 20.4% | 20.8% | 20.8% |
+| Small, 36 Hebrew clips | 84.2% | 57.2% | 57.6% | 55.9% |
+| Turbo, 23 clips of 10 s or shorter (de, es, fr, ru, uk, zh) | not run | not run | 6.3% | 14.3% (one French clip repeats itself) |
+
+Not done: the 110-clip tables above have not been run again with the patch, the minimum has not been run without it in the patched app on short clips, and no real phone was timed.
+
+**Recommendation:** run the short clips in the patched app with and without the 15 s minimum. If they match, as the native check suggests, drop the minimum: finished lines would come sooner, and Small gets its Hebrew gain without the wait it was held back for.
 
 ## Delay
 
@@ -127,8 +158,7 @@ Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base fo
 Still open:
 
 1. Time a real phone, then decide about Small.
-2. Turbo is not fixed: 22.1% against 4.9% plain. Measure the full window for the finished line (`finishedLineFullWindow`) inside the app and find why long lines still fail there.
-
+2. Run these clips again with the whisper.cpp patch above, and decide whether the 15 s minimum is still needed.
 
 ## Running it
 

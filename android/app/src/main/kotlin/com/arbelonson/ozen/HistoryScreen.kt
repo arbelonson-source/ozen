@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -77,18 +79,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -106,6 +114,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CaptionConfidence
@@ -625,39 +634,6 @@ private fun ConversationRowContent(row: ConversationRow, onOpen: () -> Unit, onH
     }
 }
 
-private class OpenConversation(
-    val record: TranscriptSessionRecord?,
-    val lines: List<SavedLine>,
-    val matches: List<UUID>,
-    val numbers: NumbersMentioned?,
-    val starred: List<UUID>,
-    val stats: ConversationStats?,
-    /** Who gets which colour, the same for the lines and the summary's bars. */
-    val slots: SpeakerColorSlots = SpeakerColorSlots(emptyList()),
-) {
-    /** Where a line is among [lines], found without preparing any of them. */
-    fun indexOfLine(id: UUID?): Int = record?.segments?.indexOfFirst { it.id == id } ?: -1
-
-    /** The name, the summary and the numbers come first in the list, before the lines a jump is aimed at. */
-    val headerItems: Int get() = (if (record?.title != null) 1 else 0) + (if (stats != null) 1 else 0) + (if (numbers?.listed?.isNotEmpty() == true) 1 else 0) + 1
-}
-
-private fun opened(
-    record: TranscriptSessionRecord?,
-    query: String,
-    marksUncertain: Boolean,
-    languageCode: String,
-    slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
-) = OpenConversation(
-    record = record,
-    lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
-    matches = if (record == null || query.isBlank()) emptyList() else TranscriptHistoryStore.matchingSegmentIDs(record, query),
-    numbers = record?.takeIf { query.isBlank() }?.let { NumbersMentioned.of(it, languageCode) },
-    starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
-    stats = record?.let { ConversationStats.compute(it) }?.takeIf { it.totalWords > 0 },
-    slots = slots,
-)
-
 /**
  * One saved conversation read back; the one still being captioned is read
  * again every twenty seconds, as it keeps growing on disk. Opened from a
@@ -681,6 +657,9 @@ internal fun ConversationScreen(
     onClose: () -> Unit,
     line: UUID? = null,
     languageCode: String,
+    workOutExtras: suspend (TranscriptSessionRecord) -> ConversationExtras = { record ->
+        withContext(Dispatchers.Default) { ConversationExtras.of(record, query, languageCode) }
+    },
 ) {
     BackHandler(onBack = onClose)
     DisposableEffect(id) {
@@ -697,6 +676,27 @@ internal fun ConversationScreen(
     // A new mark ends the one before it, which would otherwise take the new
     // one away early.
     var arrival by remember { mutableStateOf<Job?>(null) }
+    // The summary and the numbers go in above the lines (see placeForExtras).
+    // The list is touched once a finger has been on it, it has scrolled or
+    // jumped, or the screen reader is on something in it.
+    var touched by rememberSaveable { mutableStateOf(false) }
+    // Kept with the list's saved place, which counts these rows only if they
+    // were in when it was saved.
+    var extrasIn by rememberSaveable { mutableStateOf(false) }
+    var listOnScreen by remember { mutableStateOf(Rect.Zero) }
+    val view = LocalView.current
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress || list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 }
+            .collect { if (it) touched = true }
+    }
+    fun makeRoom(into: OpenConversation, extras: ConversationExtras) {
+        val visible = list.layoutInfo.visibleItemsInfo.map { RowOnScreen(it.key, it.index, it.offset, it.size) }
+        val reader = screenReaderPlace(view)?.takeIf { listOnScreen.contains(it) }
+        val focused = reader?.let { at -> visible.firstOrNull { at.y - listOnScreen.top < it.offset + it.height }?.key }
+        val untouched = !touched && reader == null && line == null && into.matches.isEmpty() && !list.isScrollInProgress
+        val nameGone = loaded?.record?.title != null && into.record?.title == null
+        placeForExtras(extras.rows, untouched, focused, visible, nameGone)?.let { list.requestScrollToItem(it.index, it.offset) }
+    }
     // Read again, the button stays on the line it showed while that is
     // still one of them; otherwise its next tap starts from the first.
     fun show(now: OpenConversation) {
@@ -705,14 +705,18 @@ internal fun ConversationScreen(
         val star = SearchMatches.position(starAt, before?.starred ?: emptyList(), now.starred)
         starAt = star ?: 0
         if (star == null) jumpedToStar = false
+        // Read again before the first reading's summary was ready.
+        val extras = now.extras
+        if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
         loaded = now
+        if (now.extras != null) extrasIn = true
     }
     // Null when the file is there but can't be read just now, and the screen
     // keeps what it shows. Read as no conversation, the open one turned into
     // "Conversation not found" after a star or a name it refused, and there
     // was nothing left to try again from without leaving it.
     fun readAgain(): OpenConversation? = try {
-        opened(conversations.load(id), query, marksUncertain, languageCode)
+        OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = true)
     } catch (_: IOException) {
         null
     }
@@ -753,8 +757,11 @@ internal fun ConversationScreen(
                 rereads.read({ readBack(it) }) { newer = it }
                 newer
             } else {
+                // The lines first, unless the screen comes back, as after the
+                // phone turned, to a place counted with the summary in.
+                val together = extrasIn
                 HistoryReadRetry.untilRead(unreadable = { cantRead = true }) {
-                    HistoryStars.read { opened(conversations.load(id), query, marksUncertain, languageCode) }
+                    HistoryStars.read { OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = together) }
                 }
             }
             if (now != null) {
@@ -792,8 +799,9 @@ internal fun ConversationScreen(
             delay(20_000)
         }
     }
-    // Once the conversation is on screen, the rest of its lines are prepared
-    // off the main thread, so scrolling seldom has to; one read again comes
+    // Once the conversation is on screen, its summary and numbers are worked
+    // out, then the rest of its lines are prepared, all off the main thread,
+    // so scrolling seldom has to; one read again comes
     // with them all prepared already (see readBack). Keyed by the reading,
     // not by its list of lines: comparing two lists would prepare them all,
     // here on the main thread.
@@ -801,6 +809,14 @@ internal fun ConversationScreen(
     LaunchedEffect(reading) {
         if (reading == null) return@LaunchedEffect
         withFrameNanos {}
+        val shownRecord = reading.record
+        if (shownRecord != null && reading.extras == null) {
+            val extras = workOutExtras(shownRecord)
+            // Read again meanwhile, the newer reading has its own.
+            if (loaded === reading) makeRoom(reading, extras)
+            reading.extras = extras
+            extrasIn = true
+        }
         withContext(Dispatchers.Default) { SavedLine.prepareAhead(reading.lines) { isActive } }
     }
     val scope = rememberCoroutineScope()
@@ -812,6 +828,7 @@ internal fun ConversationScreen(
     fun jumpTo(shown: OpenConversation, target: UUID) {
         val index = shown.indexOfLine(target)
         if (index < 0) return
+        touched = true
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
             // A safety alert said a moment ago is not cut off: the line waits
@@ -926,7 +943,6 @@ internal fun ConversationScreen(
             shown == null -> LoadingNote()
             shown.record == null -> Text(tr("השיחה לא נמצאה", "Conversation not found"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
             else -> {
-                val numbers = shown.numbers?.takeIf { it.listed.isNotEmpty() }
                 val matched = shown.matches.toSet()
                 // At the largest text on a small phone the chips wrapped into rows
                 // that left the lines a strip: they keep at most a third of the
@@ -965,7 +981,14 @@ internal fun ConversationScreen(
                         }
                         LazyColumn(
                             state = list,
-                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding()
+                                .onGloballyPositioned { listOnScreen = Rect(it.positionOnScreen(), it.size.toSize()) }
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        touched = true
+                                    }
+                                },
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -977,7 +1000,11 @@ internal fun ConversationScreen(
                                     Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
                                 }
                             }
-                            shown.stats?.let { stats -> item(key = "summary") { SummarySection(stats, shown.slots) } }
+                            // Read here, in the list's own content, so a jump counting
+                            // them and the list that holds them agree.
+                            val extras = shown.extras
+                            extras?.stats?.let { stats -> item(key = "summary") { SummarySection(stats, shown.slots) } }
+                            val numbers = extras?.numbers
                             if (numbers != null) {
                                 item(key = "numbers") {
                                     NumbersSection(numbers, languageOf = { shown.record.languageCode(it, languageCode) }, isUncertain = { marksUncertain && CaptionConfidence.isUncertain(it, shown.record.engine, shown.record.modelVariant) }) { said ->
@@ -1150,6 +1177,13 @@ private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit
  * the lines' own times.
  */
 @OptIn(ExperimentalLayoutApi::class)
+/** The middle, on the display, of what the screen reader is on in this app's window, or null when it is on nothing here. */
+private fun screenReaderPlace(view: View): Offset? {
+    val node = view.accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) ?: return null
+    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+    return Offset(bounds.exactCenterX(), bounds.exactCenterY())
+}
+
 @Composable
 private fun SummarySection(stats: ConversationStats, slots: SpeakerColorSlots) {
     GroupCard(tr("סיכום", "Summary")) {

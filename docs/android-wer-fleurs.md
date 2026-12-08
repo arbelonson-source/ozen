@@ -26,6 +26,8 @@ The app is far worse than plain whisper.cpp, and the cause is not the pause. It 
 
 The final pass uses the full window only when the live passes suggest a full pass costs at most 1.5 s over all its attempts (`FinalPassWindow.BUDGET_SECONDS`, three attempts). The emulator never gets there. A fast phone might for the final pass, but the Ozen model is a 574 MB large-v3-turbo-class file, so most phones will not either; this needs a run on a real phone before anyone trusts either number. The full-window run took about 3 minutes per clip on the emulator against under one minute for the shipped settings, so the cost on a phone is the open question.
 
+Added 2026-12-08: much of this was a whisper.cpp fault, now patched. A pass with a shorter window read leftovers of an earlier, longer one; see [why long lines still failed](android-wer-fleurs-languages.md#why-long-lines-still-failed). The numbers below were measured without the patch.
+
 ## pauseSeconds
 
 Under the shipped pipeline the comparison is confounded: with 14 clips empty at every pause value and garbage on others, the WER mostly measures how a bad decode happens to fall.
