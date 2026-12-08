@@ -6,6 +6,7 @@ private struct SoundBannerHandBack: ViewModifier {
     let viewModel: LiveCaptionViewModel
     @Binding var banner: SoundAlert?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.onChange(of: isCovered) { _, covered in
@@ -14,7 +15,7 @@ private struct SoundBannerHandBack: ViewModifier {
                   AlertBannerTimer.handsBack(secondsLeft: viewModel.bannerSecondsLeft(for: alert), voiceOverRunning: voiceOverRunning),
                   alert.takesBanner(from: banner)
             else { return }
-            withAnimation { banner = alert }
+            withAnimation(reduceMotion ? nil : .default) { banner = alert }
         }
     }
 }

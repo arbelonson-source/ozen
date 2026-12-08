@@ -53,7 +53,7 @@ public struct HomeServerUpdateNotice: Sendable, Equatable {
     public static let helpURL = URL(string: "https://github.com/arbelonson-source/ozen/blob/master/docs/home-computer.md#keeping-it-updated")!
 
     public static func title(in language: UILanguage = Localization.language) -> String {
-        tr("התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להריץ שוב את ההתקנה.", "Your home computer’s Ozen is out of date. Run the setup again.", in: language)
+        tr("התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.", "Your home computer’s Ozen is out of date. Download the setup again and run it.", in: language)
     }
 
     public static func detail(in language: UILanguage = Localization.language) -> String {

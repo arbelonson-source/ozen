@@ -293,7 +293,10 @@ internal fun NameAlertOffer(look: CaptionTheme, onOpen: () -> Unit, onDismiss: (
     val context = LocalContext.current
     val question = tr("שהטלפון ירטוט כשקוראים לכם?", "Have the phone buzz when someone calls your name?")
     val hint = tr("הקישו כדי לכתוב את השם שלכם", "Tap to write your name")
-    LaunchedEffect(Unit) { ScreenReader.saidOnce(context, "name-alert-offer", "$question $hint") }
+    LaunchedEffect(Unit) {
+        AnnouncementHold.waitOut()
+        ScreenReader.saidOnce(context, "name-alert-offer", "$question $hint")
+    }
     val putAway = { ScreenReader.forgetSaid("name-alert-offer"); onDismiss() }
     Row(
         verticalAlignment = Alignment.Top,
@@ -321,7 +324,10 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val title = tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone")
-    LaunchedEffect(model.file) { ScreenReader.saidOnce(context, "lighter-model-offer-" + model.file, title) }
+    LaunchedEffect(model.file) {
+        AnnouncementHold.waitOut()
+        ScreenReader.saidOnce(context, "lighter-model-offer-" + model.file, title)
+    }
     val putAway = { ScreenReader.forgetSaid("lighter-model-offer-" + model.file); onDismiss() }
     Row(
         verticalAlignment = Alignment.Top,
@@ -370,6 +376,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
     // the empty screen's text: a screen reader hears why, as on the iPhone.
     val context = LocalContext.current
     LaunchedEffect(model.file) {
+        AnnouncementHold.waitOut()
         if (ScreenReader.isOn(context)) ScreenReader.announce(context, "$title. $body")
     }
     Column(
@@ -431,6 +438,7 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
     } ?: return
     val context = LocalContext.current
     LaunchedEffect(switching::class) {
+        AnnouncementHold.waitOut()
         if (ScreenReader.isOn(context)) ScreenReader.announce(context, text)
     }
     Text(
@@ -447,6 +455,7 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     LaunchedEffect(text) {
+        AnnouncementHold.waitOut()
         if (ScreenReader.isOn(context)) ScreenReader.announce(context, text)
     }
     Column(
@@ -484,7 +493,10 @@ internal fun RecentConversationCard(recent: TranscriptSessionSummary, look: Capt
     val minutes = RecentConversation.minutesAgo(recent, now = secondsNow())
     val context = LocalContext.current
     val title = tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", listOf(HebrewTime.minutesAgo(minutes)))
-    LaunchedEffect(recent.id) { ScreenReader.saidOnce(context, "recent-conversation-" + recent.id, title) }
+    LaunchedEffect(recent.id) {
+        AnnouncementHold.waitOut()
+        ScreenReader.saidOnce(context, "recent-conversation-" + recent.id, title)
+    }
     val putAway = { ScreenReader.forgetSaid("recent-conversation-" + recent.id); onDismiss() }
     Row(
         verticalAlignment = Alignment.Top,

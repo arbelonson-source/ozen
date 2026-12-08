@@ -388,14 +388,14 @@ struct LiveCaptionView: View {
             // VoiceOver, stays beside it.
             if let alert = visibleSoundAlert, alert.id != viewModel.awaySoundShown?.alert.id {
                 SoundAlertBanner(alert: alert) {
-                    withAnimation { visibleSoundAlert = nil }
+                    withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let away = viewModel.awaySoundShown {
                 AwaySoundBanner(heard: away) {
-                    withAnimation {
+                    withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
                         // behind it, came back without the time.
                         if visibleSoundAlert?.id == away.alert.id {
@@ -426,7 +426,7 @@ struct LiveCaptionView: View {
             }
             if let expiresAt = installExpiryToWarn {
                 InstallExpiryBanner(expiresAt: expiresAt, now: Date(timeIntervalSince1970: awakeClock)) {
-                    withAnimation { installExpiryDismissed = true }
+                    withAnimation(reduceMotion ? nil : .default) { installExpiryDismissed = true }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -438,25 +438,25 @@ struct LiveCaptionView: View {
             }
             if viewModel.savingTrouble.shouldShow {
                 SavingTroubleBanner(title: viewModel.savingTrouble.shownTitle, detail: viewModel.savingTrouble.shownDetail) {
-                    withAnimation { viewModel.dismissSavingTrouble() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissSavingTrouble() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let title = viewModel.microphoneDrop.title {
                 MicrophoneDropBanner(title: title, detail: MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)) {
-                    withAnimation { viewModel.dismissMicrophoneDrop() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissMicrophoneDrop() }
                     showingMicPicker = true
                 } onDismiss: {
-                    withAnimation { viewModel.dismissMicrophoneDrop() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissMicrophoneDrop() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let routed = viewModel.routedElsewhere {
                 MicrophoneDropBanner(title: routed.title, detail: routed.detail) {
-                    withAnimation { viewModel.dismissRoutedElsewhere() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRoutedElsewhere() }
                     showingMicPicker = true
                 } onDismiss: {
-                    withAnimation { viewModel.dismissRoutedElsewhere() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRoutedElsewhere() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -468,13 +468,13 @@ struct LiveCaptionView: View {
             }
             if let cut = viewModel.listeningCut {
                 ListeningCutBanner(text: cut.text()) {
-                    withAnimation { viewModel.dismissListeningCut() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissListeningCut() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let notice = battery.notice {
                 BatteryBanner(notice: notice) {
-                    withAnimation { battery.dismiss() }
+                    withAnimation(reduceMotion ? nil : .default) { battery.dismiss() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -521,7 +521,7 @@ struct LiveCaptionView: View {
             // the app was away reaches this when she comes back to it.
             guard let alert = viewModel.currentScreenSoundAlert else { return }
             if !isCoveredByAlertScreen, alert.takesBanner(from: visibleSoundAlert) {
-                withAnimation { visibleSoundAlert = alert }
+                withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = alert }
             }
             cueSoundAlert(alert)
         }
@@ -544,7 +544,7 @@ struct LiveCaptionView: View {
             try? await Task.sleep(for: .seconds(left))
             if Task.isCancelled { return }
             if visibleSoundAlert?.id == alert.id {
-                withAnimation { visibleSoundAlert = nil }
+                withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
             }
         }
         .onChange(of: viewModel.keywordHits.last?.id) { _, _ in
@@ -647,7 +647,7 @@ struct LiveCaptionView: View {
         // something new gone wrong.
         .sensoryFeedback(.warning, trigger: battery.notice?.id) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: fontSizeTrigger)
-        .animation(.default, value: battery.notice)
+        .animation(reduceMotion ? nil : .default, value: battery.notice)
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Inactive is Control Center pulled down, a call banner, or the
             // moment on the way to locking: the captions are still on
@@ -840,7 +840,7 @@ struct LiveCaptionView: View {
     private func unpinIfReadingBack() {
         guard isPinnedToBottom, scrolledByTheReaderJustNow else { return }
         lineCountWhenUnpinned = viewModel.segments.count
-        withAnimation { isPinnedToBottom = false }
+        withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
     }
 
     private var scrolledByTheReaderJustNow: Bool {
@@ -903,7 +903,7 @@ struct LiveCaptionView: View {
                         // pins again then, not that.
                         .onAppear {
                             guard isPinnedToBottom || scrolledByTheReaderJustNow else { return }
-                            withAnimation { isPinnedToBottom = true }
+                            withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                         }
                         .onDisappear { unpinIfReadingBack() }
                         // A short transcript is built whole, so the sentinel
@@ -913,7 +913,7 @@ struct LiveCaptionView: View {
                             if movedUp, distance > 40 {
                                 unpinIfReadingBack()
                             } else if distance <= 2, !isPinnedToBottom {
-                                withAnimation { isPinnedToBottom = true }
+                                withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                             }
                         }
                 }
@@ -926,7 +926,7 @@ struct LiveCaptionView: View {
                 .onChange(of: focusedLine) { _, line in
                     guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
-                    withAnimation { isPinnedToBottom = false }
+                    withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
                 .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
@@ -952,7 +952,7 @@ struct LiveCaptionView: View {
                 if movedUp, distance > 40 {
                     unpinIfReadingBack()
                 } else if distance <= 2, !isPinnedToBottom {
-                    withAnimation { isPinnedToBottom = true }
+                    withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                 }
             }
             .onUserScroll { scrolling in
@@ -1339,7 +1339,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissBetterModelOffer() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissBetterModelOffer() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -1474,7 +1474,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissNameAlertOffer() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissNameAlertOffer() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -1516,7 +1516,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissRecentConversation() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRecentConversation() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))

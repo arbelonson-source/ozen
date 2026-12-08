@@ -1234,7 +1234,7 @@
   "Can’t make a secure connection": "አስተማማኝ ግንኙነት መፍጠር አልተቻለም",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ከደመና አገልግሎቱ ጋር አስተማማኝ ግንኙነት መፍጠር አልቻለም። አውታረ መረቡ መግባትን ሊጠይቅ ወይም ሊያግደው ይችላል። Ozenን ከፍተው እንደገና ይሞክሩ፣ ወይም ወደ ሌላ አውታረ መረብ ይቀይሩ።",
   "The network may need a sign-in or be blocking the service · Tap to try again": "አውታረ መረቡ መግባትን ሊጠይቅ ወይም አገልግሎቱን ሊያግድ ይችላል · እንደገና ለመሞከር ይንኩ",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "በቤት ኮምፒዩተርዎ ላይ ያለው Ozen ጊዜው ያለፈበት ነው። ማዘጋጃውን እንደገና ያስኪዱ።",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "በቤት ኮምፒዩተርዎ ላይ ያለው Ozen ጊዜው ያለፈበት ነው። የማዘጋጃ ፋይሉን እንደገና ያውርዱና ያስኪዱት።",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "ሌላ ሰው ካዘጋጀው ያንን ሰው ይጠይቁ። በ Linux መጀመሪያ አዲሶቹን ፋይሎች ያውርዱ።",
   "How to update the computer": "ኮምፒዩተሩን እንዴት ማዘመን እንደሚቻል"
  },
@@ -2473,7 +2473,7 @@
   "Can’t make a secure connection": "تعذّر إنشاء اتصال آمن",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "تعذّر على Ozen إنشاء اتصال آمن بالخدمة السحابية. قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجبها. افتحوا Ozen وحاولوا مرة أخرى، أو انتقلوا إلى شبكة أخرى.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجب الخدمة · المسوا للمحاولة مرة أخرى",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "برنامج Ozen في كمبيوتر البيت قديم. يجب تشغيل الإعداد من جديد.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "برنامج Ozen في كمبيوتر البيت قديم. يجب تنزيل ملف الإعداد من جديد وتشغيله.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "إذا كان شخص آخر قد أعدّه، فاطلبوا المساعدة منه. في Linux يجب أولًا تنزيل الملفات الأحدث.",
   "How to update the computer": "كيفية تحديث الكمبيوتر"
  },
@@ -3712,7 +3712,7 @@
   "Can’t make a secure connection": "无法建立安全连接",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen 无法与云服务建立安全连接。网络可能需要登录，或者屏蔽了该服务。请打开 Ozen 重试，或切换到其他网络。",
   "The network may need a sign-in or be blocking the service · Tap to try again": "网络可能需要登录，或屏蔽了该服务 · 点按重试",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "家里电脑上的 Ozen 版本过旧。请重新运行安装程序。",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "家里电脑上的 Ozen 版本过旧。请重新下载安装文件并运行。",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "如果是别人安装的，请找那个人帮忙。在 Linux 上，请先获取新文件。",
   "How to update the computer": "如何更新电脑"
  },
@@ -4951,7 +4951,7 @@
   "Can’t make a secure connection": "Impossible d’établir une connexion sécurisée",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen ne parvient pas à établir une connexion sécurisée avec le service cloud. Le réseau demande peut-être une connexion ou bloque le service. Ouvrez Ozen et réessayez, ou changez de réseau.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "Le réseau demande peut-être une connexion ou bloque le service · Touchez pour réessayer",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "Ozen sur l’ordinateur de la maison n’est plus à jour. Relancez l’installation.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen sur l’ordinateur de la maison n’est plus à jour. Téléchargez de nouveau le fichier d’installation et lancez-le.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si quelqu’un d’autre l’a installé, demandez à cette personne. Sous Linux, récupérez d’abord les nouveaux fichiers.",
   "How to update the computer": "Comment mettre à jour l’ordinateur"
  },
@@ -6190,7 +6190,7 @@
   "Can’t make a secure connection": "Sichere Verbindung nicht möglich",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen kann keine sichere Verbindung zum Cloud-Dienst herstellen. Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst. Öffnen Sie Ozen und versuchen Sie es erneut, oder wechseln Sie das Netzwerk.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst · Tippen, um es erneut zu versuchen",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "Ozen auf dem Heimcomputer ist veraltet. Führen Sie die Einrichtung erneut aus.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen auf dem Heimcomputer ist veraltet. Laden Sie die Setup‑Datei erneut herunter und führen Sie sie aus.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Hat jemand anderes es eingerichtet, bitten Sie diese Person darum. Unter Linux zuerst die neueren Dateien holen.",
   "How to update the computer": "So aktualisieren Sie den Computer"
  },
@@ -7429,7 +7429,7 @@
   "Can’t make a secure connection": "सुरक्षित कनेक्शन नहीं बन पा रहा",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen क्लाउड सेवा से सुरक्षित कनेक्शन नहीं बना पा रहा। हो सकता है नेटवर्क पर साइन-इन करना पड़े, या वह सेवा को रोक रहा हो। Ozen खोलकर फिर कोशिश करें, या किसी दूसरे नेटवर्क पर जाएँ।",
   "The network may need a sign-in or be blocking the service · Tap to try again": "हो सकता है नेटवर्क पर साइन-इन करना पड़े या वह सेवा को रोक रहा हो · फिर कोशिश करने के लिए टैप करें",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "आपके घर के कंप्यूटर पर Ozen पुराना है। सेटअप दोबारा चलाएँ।",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "आपके घर के कंप्यूटर पर Ozen पुराना है। सेटअप फ़ाइल दोबारा डाउनलोड करके चलाएँ।",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "अगर किसी और ने इसे सेट किया था, तो उनसे कहें। Linux पर पहले नई फ़ाइलें लें।",
   "How to update the computer": "कंप्यूटर को कैसे अपडेट करें"
  },
@@ -8668,7 +8668,7 @@
   "Can’t make a secure connection": "Não foi possível criar uma conexão segura",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "O Ozen não consegue criar uma conexão segura com o serviço na nuvem. A rede pode exigir um login ou estar bloqueando o serviço. Abra o Ozen e tente de novo, ou mude para outra rede.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "A rede pode exigir um login ou estar bloqueando o serviço · Toque para tentar de novo",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "O Ozen no computador de casa está desatualizado. Execute a instalação novamente.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "O Ozen no computador de casa está desatualizado. Transfira novamente o ficheiro de instalação e execute-o.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Se foi outra pessoa a instalar, peça-lhe ajuda. No Linux, obtenha primeiro os ficheiros mais recentes.",
   "How to update the computer": "Como atualizar o computador"
  },
@@ -9907,7 +9907,7 @@
   "Can’t make a secure connection": "Не удаётся установить защищённое соединение",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не может установить защищённое соединение с облачным сервисом. Возможно, сети нужен вход или она блокирует сервис. Откройте Ozen и попробуйте снова или переключитесь на другую сеть.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "Возможно, сети нужен вход или она блокирует сервис · Нажмите, чтобы повторить",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "Ozen на домашнем компьютере устарел. Запустите установку ещё раз.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen на домашнем компьютере устарел. Загрузите установочный файл ещё раз и запустите его.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Если установку делал кто-то другой, попросите этого человека. В Linux сначала получите новые файлы.",
   "How to update the computer": "Как обновить компьютер"
  },
@@ -11146,7 +11146,7 @@
   "Can’t make a secure connection": "No se puede crear una conexión segura",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen no puede crear una conexión segura con el servicio en la nube. Puede que la red pida iniciar sesión o esté bloqueando el servicio. Abre Ozen y vuelve a intentarlo, o cambia a otra red.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "Puede que la red pida iniciar sesión o bloquee el servicio · Toca para volver a intentarlo",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "Ozen en el ordenador de casa está desactualizado. Vuelva a ejecutar la instalación.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen en el ordenador de casa está desactualizado. Vuelva a descargar el archivo de instalación y ejecútelo.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si lo instaló otra persona, pídale ayuda. En Linux, descargue primero los archivos nuevos.",
   "How to update the computer": "Cómo actualizar el ordenador"
  },
@@ -12385,7 +12385,7 @@
   "Can’t make a secure connection": "Не вдається встановити захищене з’єднання",
   "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.": "Ozen не може встановити захищене з’єднання з хмарним сервісом. Можливо, мережі потрібен вхід або вона блокує сервіс. Відкрийте Ozen і спробуйте ще раз або перейдіть на іншу мережу.",
   "The network may need a sign-in or be blocking the service · Tap to try again": "Можливо, мережі потрібен вхід або вона блокує сервіс · Торкніться, щоб повторити",
-  "Your home computer’s Ozen is out of date. Run the setup again.": "Ozen на домашньому комп’ютері застарів. Запустіть встановлення ще раз.",
+  "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen на домашньому комп’ютері застарів. Завантажте інсталяційний файл ще раз і запустіть його.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Якщо встановлював хтось інший, попросіть цю людину. У Linux спочатку отримайте новіші файли.",
   "How to update the computer": "Як оновити комп’ютер"
  }

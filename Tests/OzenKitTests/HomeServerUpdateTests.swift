@@ -86,7 +86,7 @@ struct HomeServerUpdateTests {
 
     @Test("the words say what to do and who to ask, and Help opens the updating steps")
     func words() {
-        #expect(HomeServerUpdateNotice.title(in: .english) == "Your home computer’s Ozen is out of date. Run the setup again.")
+        #expect(HomeServerUpdateNotice.title(in: .english) == "Your home computer’s Ozen is out of date. Download the setup again and run it.")
         #expect(HomeServerUpdateNotice.detail(in: .english) == "If someone else set it up, ask them. On Linux, get the newer files first.")
         #expect(HomeServerUpdateNotice.helpURL.absoluteString == "https://github.com/arbelonson-source/ozen/blob/master/docs/home-computer.md#keeping-it-updated")
         for language in UILanguage.allCases where language != .english {
