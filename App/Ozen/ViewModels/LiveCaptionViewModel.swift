@@ -634,6 +634,7 @@ public final class LiveCaptionViewModel {
             if !isActive { journal?.flush() }
         }
         isAppActive = isActive
+        pipeline.watched = isActive
         refreshPreviewDemand()
         let now = Date().timeIntervalSince1970
         if isActive {

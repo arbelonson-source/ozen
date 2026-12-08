@@ -481,7 +481,7 @@ Open a section for the details.
   "Download a backup to the phone"; without it captions wait for the PC,
   start again within about 15 seconds of it answering, and the status line
   offers the backup; sound alerts keep listening meanwhile; with Ozen out
-  of sight or the screen off, an Android phone asks less often after two
+  of sight or the screen off, the phone asks less often after two
   minutes, up to every five minutes, and asks at once when it joins a
   network or Ozen is back on screen).
   See [Home computer requirements](#home-computer-requirements) and
