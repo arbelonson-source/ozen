@@ -94,6 +94,50 @@ class SpokenHebrew(unittest.TestCase):
         self.assertGreater(self.errors(ref, heard.replace("2.50", "2.4")), 0)
 
 
+class OtherLanguages(unittest.TestCase):
+    def score(self, language, ref, heard):
+        with tempfile.TemporaryDirectory() as temp:
+            refs = Path(temp) / "refs.jsonl"
+            refs.write_text(json.dumps({"file": "x-00.wav", "language": language, "ref": ref}, ensure_ascii=False) + "\n", encoding="utf-8")
+            (Path(temp) / "x-00.txt").write_text(heard + "\n", encoding="utf-8")
+            out = io.StringIO()
+            argv, sys.argv = sys.argv, ["wer.py", temp, "1000", "--refs", str(refs)]
+            try:
+                with contextlib.redirect_stdout(out):
+                    wer.main()
+            finally:
+                sys.argv = argv
+        return {mode: line for mode in ("fair", "literal") for line in out.getvalue().splitlines() if line.startswith(f"  {mode}: ")}
+
+    def assertScore(self, language, ref, heard, fair, literal=None):
+        got = self.score(language, ref, heard)
+        self.assertEqual(got["fair"], f"  fair: {fair} words wrong")
+        self.assertEqual(got["literal"], f"  literal: {literal or fair} words wrong")
+
+    def test_latin_script_words_are_scored_not_left_out(self):
+        self.assertScore("en", "He did not set a figure.", "he did not set the figure", "1/6")
+        self.assertScore("fr", "Il n'a pas chiffr\u00e9 ces r\u00e9ductions.", "il n\u2019a pas chiffr\u00e9 ces r\u00e9duction", "1/6")
+
+    def test_chinese_is_scored_by_character(self):
+        self.assertScore("zh", "浪漫主义具有很强的文化。", "浪漫主意具有很强的文化", "1/11")
+        self.assertScore("zh", "他在2008年看到iPhone。", "他在 2008 年看到 iPhone", "0/7")
+
+    def test_hindi_vowel_signs_stay_inside_their_word(self):
+        self.assertScore("hi", "रूमानियत में बड़ा तत्व था,", "रूमानियत में बड़ी तत्व था", "1/5")
+
+    def test_ethiopic_punctuation_is_not_a_word(self):
+        self.assertScore("am", "ትልቅ አካል ነበረው።", "ትልቅ አካል ነበረው", "0/3")
+
+    def test_arabic_vowel_marks_count_only_in_the_literal_score(self):
+        self.assertScore("ar", "لم يحدد رقمًا", "لم يحدد رقما", "0/3", "1/3")
+
+    def test_decimal_comma_and_thousands_marks_are_one_number_in_the_fair_score(self):
+        self.assertScore("de", "um 2,5 Prozent von 1.000", "um 2.5 Prozent von 1000", "0/5", "2/5")
+
+    def test_hyphenated_words_split_like_spaced_ones(self):
+        self.assertScore("pt", "bem-vindo ao Brasil", "bem vindo ao Brasil", "0/4")
+
+
 class EditDistance(unittest.TestCase):
     def test_counts_each_changed_missing_or_extra_word_once(self):
         self.assertEqual(wer.edit_distance(["a", "b", "c"], ["a", "x", "c"]), 1)
@@ -121,6 +165,10 @@ class ReportText(unittest.TestCase):
     def test_reads_the_last_hebrew_line_the_command_printed(self):
         (self.dir / "02.txt").write_text("Loading model\nשורה ראשונה\nTranscription:\nשורה אחרונה\nDone in 3 s\n")
         self.assertEqual(wer.report_text(self.dir, "02.wav"), "שורה אחרונה")
+
+    def test_output_cut_in_the_middle_of_a_letter_is_still_read(self):
+        (self.dir / "04.txt").write_bytes("እን እን ".encode("utf-8") + "እ".encode("utf-8")[:2])
+        self.assertEqual(wer.report_text(self.dir, "04.wav", "am").split()[:2], ["እን", "እን"])
 
     def test_a_missing_report_stops_the_check_and_names_the_clip(self):
         with self.assertRaises(SystemExit) as stopped:

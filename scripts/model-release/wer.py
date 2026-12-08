@@ -16,6 +16,14 @@ tokens with no Hebrew or digit form (Latin acronyms such as "CEP", spoken
 letter names) are left out of the fair score, and how many reference tokens
 that was is printed. The limit applies to the fair score, or to the literal
 one with --literal.
+
+A reference may name its "language" (default "he"). The number words, units
+and Latin-token rules above are Hebrew's alone. Other languages are lowercased
+and lose punctuation but keep their letters and vowel signs; their fair score
+also unifies compatibility forms, digits of any script, thousands marks and
+the decimal comma, Arabic vowel marks and alef forms, and Russian "yo".
+Number words are not turned into digits there. Chinese ("zh") is scored by
+character, so its "words" are characters.
 """
 import json
 import re
@@ -59,8 +67,46 @@ SPOKEN_LETTERS = LETTER_NAMES | frozenset(
     "איי בי די אי אף גי גיי אייץ קיי אל אם או פי קיו אר אס טי יו וי דאבליו אקס וואי זד זי".split())
 
 
-def normalize(text: str, literal: bool = False, spoken_letters: bool = False) -> list[str]:
-    words, _ = normalize_counting(text, literal, spoken_letters)
+HAN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])")
+ARABIC_MARKS = re.compile(r"[\u0640\u064b-\u065f\u0670]")
+ALEF_FORMS = str.maketrans({"\u0622": "\u0627", "\u0623": "\u0627", "\u0625": "\u0627"})
+THOUSANDS = re.compile(r"(?<=\d)[.,\u066c](?=\d{3}(?!\d))")
+DECIMAL_MARK = re.compile(r"(?<=\d)[.,\u066b](?=\d)")
+
+
+def without_punctuation(text: str) -> str:
+    out = []
+    for i, c in enumerate(text):
+        category = unicodedata.category(c)
+        if category == "Pd":
+            out.append(" ")
+        elif c in "'\"" or category == "Cf":
+            continue
+        elif category[0] in "PSC" and not c.isspace():
+            between_digits = c in ".," and 0 < i < len(text) - 1 and text[i - 1].isdigit() and text[i + 1].isdigit()
+            out.append(c if between_digits else " ")
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def other_words(text: str, literal: bool, language: str) -> list[str]:
+    text = unicodedata.normalize("NFC" if literal else "NFKC", text).translate(QUOTES).lower()
+    if not literal:
+        text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+        text = DECIMAL_MARK.sub(".", THOUSANDS.sub("", text))
+        if language == "ar":
+            text = ARABIC_MARKS.sub("", text).translate(ALEF_FORMS)
+        if language == "ru":
+            text = text.replace("\u0451", "\u0435")
+    text = without_punctuation(text)
+    if language == "zh":
+        text = HAN.sub(r" \1 ", text)
+    return text.split()
+
+
+def normalize(text: str, literal: bool = False, spoken_letters: bool = False, language: str = "he") -> list[str]:
+    words, _ = normalize_counting(text, literal, spoken_letters, language)
     return words
 
 
@@ -79,10 +125,12 @@ def drop_letter_runs(tokens: list[str]) -> list[str]:
     return out
 
 
-def normalize_counting(text: str, literal: bool = False, spoken_letters: bool = False) -> tuple[list[str], int]:
+def normalize_counting(text: str, literal: bool = False, spoken_letters: bool = False, language: str = "he") -> tuple[list[str], int]:
     """The words of text, and how many tokens (Latin acronyms) the fair score left out.
     spoken_letters (fair score, heard side, only when the reference holds a Latin acronym)
     also drops runs of two or more spoken Latin letter names, as in "סי אי פי" for CEP."""
+    if language != "he":
+        return other_words(text, literal, language), 0
     text = unicodedata.normalize("NFC", text).translate(QUOTES)
     text = NIKUD.sub("", text.replace("־", " "))
     if literal:
@@ -212,9 +260,10 @@ def edit_distance(a: list[str], b: list[str]) -> int:
 HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
 
-def report_text(report_dir: Path, clip: str) -> str:
+def report_text(report_dir: Path, clip: str, language: str = "he") -> str:
     """The clip's transcript: WhisperKit's JSON report if there is one, else
-    the last Hebrew line the command line printed for it."""
+    the last Hebrew line the command line printed for it, or for another
+    language everything it printed."""
     stem = Path(clip).stem
     for candidate in (report_dir / f"{clip}.json", report_dir / f"{stem}.json"):
         if candidate.exists():
@@ -224,7 +273,10 @@ def report_text(report_dir: Path, clip: str) -> str:
             return data.get("text", "")
     printed = report_dir / f"{stem}.txt"
     if printed.exists():
-        lines = [l.strip() for l in printed.read_text().splitlines() if HEBREW.search(l)]
+        lines = [l.strip() for l in printed.read_text(encoding="utf-8", errors="replace").splitlines()]
+        if language != "he":
+            return " ".join(l for l in lines if l)
+        lines = [l for l in lines if HEBREW.search(l)]
         return lines[-1] if lines else ""
     raise SystemExit(f"no report for {clip} in {report_dir}")
 
@@ -247,11 +299,12 @@ def main() -> None:
     words = {"fair": 0, "literal": 0}
     excluded = 0
     for ref in refs:
-        said = report_text(report_dir, ref["file"])
+        language = ref.get("language", "he")
+        said = report_text(report_dir, ref["file"], language)
         print(f"{ref['file']}:")
         for mode in ("fair", "literal"):
-            expected, dropped = normalize_counting(ref["ref"], mode == "literal")
-            heard = normalize(said, mode == "literal", mode == "fair" and dropped > 0)
+            expected, dropped = normalize_counting(ref["ref"], mode == "literal", language=language)
+            heard = normalize(said, mode == "literal", mode == "fair" and dropped > 0, language)
             distance = edit_distance(expected, heard)
             errors[mode] += distance
             words[mode] += len(expected)

@@ -84,7 +84,7 @@ Option C (`finishedLineMinimumWindowSeconds`, 15 s, run `ozenFinishedLineMinimum
 
 ### C is the default for the Ozen Hebrew model
 
-Decided 2026-12-08: option C is on whenever Android runs `ggml-ozen-a3-q5_0` (`PhoneModel.finishedLineMinimumWindowSeconds` in `PhoneModelCatalog`). Live captions get it from the engine's model name, and turning a recording into text (`FileLinePass`) uses the same minimum. Live passes are unchanged. Base, Small, Turbo and the ivrit.ai file keep the short window, since none of them was measured.
+Decided 2026-12-08: option C is on whenever Android runs `ggml-ozen-a3-q5_0` (`PhoneModel.finishedLineMinimumWindowSeconds` in `PhoneModelCatalog`). Live captions get it from the engine's model name, and turning a recording into text (`FileLinePass`) uses the same minimum. Live passes are unchanged. Base, Small, Turbo and the ivrit.ai file keep the short window, since none of them was measured on these Hebrew clips. Base, Small and Turbo were measured later in the other eleven languages: [android-wer-fleurs-languages.md](android-wer-fleurs-languages.md).
 
 Confirming run of the app's default path (`WerBaselineDeviceTest#ozen`, which sets no window argument), 2026-12-08, same clips and emulator, about 39 minutes: 22.8% fair / 24.7% literal, 36 of 36 clips with a line, median 42 s from end of speech to finished line (min 39, max 81). Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run7-d32-default/`. Recording-to-text was not run over these clips; it is covered by JVM tests of the window it asks for.
 
