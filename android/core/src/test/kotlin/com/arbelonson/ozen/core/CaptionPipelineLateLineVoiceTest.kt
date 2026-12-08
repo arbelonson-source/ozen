@@ -302,4 +302,46 @@ class CaptionPipelineLateLineVoiceTest {
             assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
         }
     }
+
+    @Test
+    fun `voices with no words of their own do not take the new half when the line ends`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, three)
+            val a = hear(0.5f)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            hear(0.5f)
+            hear(0.5f)
+            hear(0.5f)
+            words(id, six)
+            words(id, six, 180_000)
+            engine.emit(TranscriptToken(id, six, true, clock, speechStartSample = 0, speechEndSample = 180_000))
+            assertTrue(eventually { pipeline.segments.last().isCommitted })
+            assertNotEquals(a, b)
+            assertEquals(listOf("one two three", "four five six"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `a held voice still splits after its own words when the sentence is rewritten`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, "cannot go")
+            val a = hear(0.5f)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            words(id, "cannot go yes")
+            silence()
+            hear(0.5f)
+            hear(0.5f)
+            val revised = "can not go yes I am back"
+            words(id, revised)
+            words(id, revised, 160_000)
+            assertNotEquals(a, b)
+            assertEquals(listOf("can not go", "yes", "I am back"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
 }

@@ -697,6 +697,10 @@ class CaptionPipeline(
         var confirmedCluster: Int? = null
         var confirmedStart = 0
 
+        /** Windows of other voices that were held, then moved here by a split with no words of their own past [wordlessFrom]. */
+        val wordless = HashMap<Int, Int>()
+        var wordlessFrom = 0
+
         /** One window of another voice already known: a reply the end of the line will split off. */
         fun knownReplyPending(): Boolean {
             val cluster = suspectCluster ?: return false
@@ -756,6 +760,7 @@ class CaptionPipeline(
         val speech: AudioSpan,
         val wordsBefore: Int,
         val prefixBefore: List<String>,
+        val wordless: Boolean = false,
     )
 
     private class AwaitedVoices(val line: UUID, val windows: List<VoiceWindow>)
@@ -790,14 +795,16 @@ class CaptionPipeline(
      * positions counted from the cut. One with no words of its own past the
      * cut counts as heard after the words there now, as a live window would.
      */
-    private fun moveAwaitedVoices(line: UUID, tailID: UUID, cut: Int, next: LineVoice) {
+    private fun moveAwaitedVoices(line: UUID, tailID: UUID, cut: Int, engineWords: List<String>, next: LineVoice) {
         val awaited = awaitedVoices?.takeIf { it.line == line } ?: return
         val moved = awaited.windows.map {
-            val past = it.wordsBefore - cut
+            val end = alignedPosition(it.wordsBefore, it.prefixBefore, engineWords) ?: engineWords.size
+            val wordless = end <= cut || end >= engineWords.size
             VoiceWindow(
                 it.embedding, it.cluster, it.opened, it.openedByPair, it.doubtful, it.speech,
-                if (past > 0) past else next.boundaryWords,
-                if (past > 0) it.prefixBefore.drop(cut) else next.boundaryText,
+                if (wordless) next.boundaryWords else end - cut,
+                if (wordless) next.boundaryText else next.boundaryText.take(end - cut),
+                wordless,
             )
         }
         awaitedVoices = AwaitedVoices(tailID, moved)
@@ -810,7 +817,7 @@ class CaptionPipeline(
 
     private fun hearOnOpenLine(window: VoiceWindow, line: UUID) = hearOnOpenLine(
         window.embedding, window.cluster, line, window.wordsBefore, window.prefixBefore,
-        window.opened, window.openedByPair, window.doubtful,
+        window.opened, window.openedByPair, window.doubtful, window.wordless,
     )
 
     /** Samples of replay the engine hears before the live audio, which the voice reader never gets. */
@@ -3043,6 +3050,7 @@ class CaptionPipeline(
         opened: Boolean,
         openedByPair: Boolean,
         doubtful: Boolean,
+        wordless: Boolean = false,
     ) {
         val voice = voiceFor(line)
         if (voice.claimedLate && !doubtful) {
@@ -3065,6 +3073,10 @@ class CaptionPipeline(
             }
         }
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
+        if (wordless && cluster != voice.speaker) {
+            voice.wordless[cluster] = (voice.wordless[cluster] ?: 0) + 1
+            voice.wordlessFrom = wordsBefore
+        }
         if (line in correctedUtterances) {
             giveVoice(embedding, cluster, line)
             return
@@ -3154,8 +3166,15 @@ class CaptionPipeline(
         if (voice.confirmedCluster != null) {
             retryConfirmedSplit(line)
             val still = lineVoices[line] ?: return
-            val top = still.windows.maxByOrNull { it.value } ?: return
-            if (top.key != still.speaker && top.value > (still.windows[still.speaker ?: -1] ?: 0)) {
+            // A voice with no words of its own on the line takes none of them.
+            val written = wordList(incomingText[line] ?: stabilizer.line(line)?.text.orEmpty()).size
+            val votes = if (written > still.wordlessFrom) {
+                still.windows
+            } else {
+                still.windows.mapValues { it.value - (still.wordless[it.key] ?: 0) }
+            }
+            val top = votes.maxByOrNull { it.value } ?: return
+            if (top.key != still.speaker && top.value > (votes[still.speaker ?: -1] ?: 0)) {
                 still.speaker = top.key
                 giveVoice(embedding, top.key, line)
             }
@@ -3166,6 +3185,20 @@ class CaptionPipeline(
         val cluster = voice.suspectCluster ?: return
         if (!voice.suspectKnown || cluster == speaker || start <= 0) return
         trySplit(line, start, cluster, embedding, voice)
+    }
+
+    /**
+     * Where the [count] words heard earlier ([prefix]) end in the line's words
+     * now (a revised "can not" / "cannot" moves the count). Null when they
+     * reach the end of the line.
+     */
+    private fun alignedPosition(count: Int, prefix: List<String>, engineWords: List<String>): Int? {
+        if (prefix.isEmpty()) return count
+        val current = engineWords.joinToString(" ")
+        val aligned = wordsAfterOrNull(current, prefix)
+        val rest = (if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)) ?: return null
+        val position = engineWords.size - wordList(rest).size
+        return if (position <= 0) count else position
     }
 
     /**
@@ -3192,21 +3225,9 @@ class CaptionPipeline(
         val shown = stabilizer.line(line) ?: return false
         val engineText = incomingText[line]
         val engineWords = wordList(engineText ?: shown.text)
-        // The cut follows the words the first person had said, lined up with
-        // the line's words now (a revised "can not" / "cannot" moves the
-        // count), not the count heard then.
-        var cut = start
-        val prefix = voice.suspectPrefix
-        if (prefix.isNotEmpty()) {
-            val current = engineWords.joinToString(" ")
-            val aligned = wordsAfterOrNull(current, prefix)
-            val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)
-            // Aligned to the end of the line: the first person's words are all
-            // there is yet; wait for more.
-            if (rest == null) return false
-            cut = engineWords.size - wordList(rest).size
-            if (cut <= 0) cut = start
-        }
+        // Aligned to the end of the line: the first person's words are all
+        // there is yet; wait for more.
+        val cut = alignedPosition(start, voice.suspectPrefix, engineWords) ?: return false
         if (cut >= engineWords.size) return false
         // The line shows the engine's words after the saved fixes, which can
         // add or remove words: the cut is counted in the engine's words.
@@ -3278,7 +3299,7 @@ class CaptionPipeline(
             it.boundaryText = comparableWords(engineWords.drop(cut).joinToString(" "))
         }
         giveVoice(embedding, cluster, tailID)
-        moveAwaitedVoices(line, tailID, cut, voiceFor(tailID))
+        moveAwaitedVoices(line, tailID, cut, engineWords, voiceFor(tailID))
         statsData.hasOpenLine = stabilizer.hasOpenLine
         return true
     }

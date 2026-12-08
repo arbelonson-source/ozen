@@ -2980,7 +2980,7 @@ class SettingsScreenDeviceTest {
         var awaySince: Long? = null
         compose.waitUntil(10_000) {
             val up = compose.runOnUiThread {
-                val shown = ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom != 0
+                val shown = (ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
                 if (shown) hide()
                 shown
             }

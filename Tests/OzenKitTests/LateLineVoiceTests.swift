@@ -307,4 +307,50 @@ struct LateLineVoiceTests {
         #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
         await room.close()
     }
+
+    @Test("voices with no words of their own do not take the new half when the line ends", .timeLimit(.minutes(1)))
+    func heldVoicesWithoutWordsDoNotWinAtTheEnd() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        await room.words(id, Self.six)
+        await room.words(id, Self.six, to: 180_000)
+        room.engine.emit(TranscriptToken(
+            utteranceID: id, text: Self.six, isFinal: true, timestamp: room.clock.time,
+            speechStartSample: 0, speechEndSample: 180_000
+        ))
+        let pipeline = room.pipeline
+        #expect(await eventually { pipeline.segments.last?.isCommitted == true })
+        #expect(a != b)
+        #expect(pipeline.segments.map(\.text) == ["one two three", "four five six"])
+        #expect(pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("a held voice still splits after its own words when the sentence is rewritten", .timeLimit(.minutes(1)))
+    func rewrittenSentenceKeepsTheHeldVoicesPlace() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, "cannot go")
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        await room.words(id, "cannot go yes")
+        await room.silence()
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        let revised = "can not go yes I am back"
+        await room.words(id, revised)
+        await room.words(id, revised, to: 160_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == ["can not go", "yes", "I am back"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
+        await room.close()
+    }
 }
