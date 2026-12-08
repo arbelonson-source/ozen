@@ -483,7 +483,9 @@ Open a section for the details.
   offers the backup; sound alerts keep listening meanwhile; with Ozen out
   of sight or the screen off, the phone asks less often after two
   minutes, up to every five minutes, and asks at once when it joins a
-  network or Ozen is back on screen).
+  network or Ozen is back on screen; on an iPhone with sound alerts off,
+  iOS may pause Ozen once it is out of sight, and then it asks again
+  only when Ozen is opened).
   See [Home computer requirements](#home-computer-requirements) and
   `server/README.md`.
 - **Optional cloud captions** for when the phone's models are too slow or

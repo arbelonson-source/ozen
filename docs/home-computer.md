@@ -212,7 +212,9 @@ then depends on whether the phone has its own model downloaded as a backup:
   five minutes, and asks at once when it joins a network or Ozen is back
   on screen. On Android, after about ten minutes of that it no longer stays
   awake just to ask, so with the screen off and sound alerts off it asks
-  the next time the phone wakes.
+  the next time the phone wakes. On an iPhone with sound alerts off, iOS
+  may pause Ozen once it is out of sight, and then it asks again only
+  when Ozen is opened.
 
 While captions wait, the microphone stays on for sound alerts only, so a
 doorbell or smoke alarm still alerts you. Nothing is captioned or sent.

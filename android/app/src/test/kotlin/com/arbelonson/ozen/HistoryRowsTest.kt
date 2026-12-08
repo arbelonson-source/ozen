@@ -385,20 +385,11 @@ class HistoryRowsTest {
             inputName = null,
             segments = (0 until 5_000).map { line("Take 2 pills at 10:30, then call 050-1234567 about line $it", morning + it * 3) },
         )
-        fun openedAndRead(): Pair<Long, Long> {
-            val from = System.nanoTime()
-            val lines = SavedLine.of(record, jerusalem, languageCode = "he")
-            val opened = System.nanoTime()
-            for (line in lines) assertTrue(line.text.isNotEmpty())
-            return opened - from to System.nanoTime() - opened
-        }
-        openedAndRead()
-        val (opening, reading) = openedAndRead()
-        assertTrue(opening < reading, "opening took ${opening / 1_000_000} ms, reading every line afterwards ${reading / 1_000_000} ms")
-
-        val lines = SavedLine.of(record, jerusalem, languageCode = "he")
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
         assertEquals(5_000, lines.size)
+        assertEquals(0, lines.preparedCount)
         assertSame(lines[4_321], lines[4_321])
+        assertEquals(1, lines.preparedCount)
         assertEquals(record.segments[4_321].id, lines[4_321].id)
     }
 
