@@ -83,6 +83,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2064,6 +2065,10 @@ class HistoryScreenDeviceTest {
 
         fun cannotReadNext(times: Int) = unreadable.set(times)
 
+        fun star(index: Int) {
+            starred += lines[index]
+        }
+
         fun letAllGo() = holds.forEach { it.gate.countDown() }
 
         private fun holdOn(hold: Hold?) {
@@ -2130,6 +2135,63 @@ class HistoryScreenDeviceTest {
         override fun deleteAll() {}
         override fun switchSaving(on: Boolean) {}
         override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    @Test
+    fun theLinesShowBeforeTheSummaryAndNumbersWhichThenGoInWithoutMovingThemAndJumpsStillLand() {
+        val said = (0 until 60).map { if (it == 50) "Late rows test come at 10:30" else "Late rows test line $it." }
+        val conversation = RacingConversation(*said.toTypedArray())
+        conversation.rename(conversation.id, "Late rows rounds")
+        conversation.star(20)
+        conversation.star(40)
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Late rows test line 0.") }
+        compose.onNodeWithText("Numbers mentioned").assertDoesNotExist()
+        compose.onNodeWithText("To starred lines (2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 20.") }
+        compose.waitForIdle()
+        val top = lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top.value, 1f)
+
+        compose.onNodeWithText("Next starred (1 of 2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 40.") }
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun aSummaryThatArrivesLateDoesNotPushDownTheLinesUnderTheConversationsName() {
+        val conversation = RacingConversation(*(0 until 60).map { "Name rows test line $it at 10:30." }.toTypedArray())
+        conversation.rename(conversation.id, "Name rows rounds")
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Name rows test line 0 at") }
+        compose.waitForIdle()
+        val top = lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top
+        Thread.sleep(JUST_OPENED_MS + 200)
+
+        gate.complete(Unit)
+        waitFor("Numbers mentioned")
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     private fun showRacing(conversation: RacingConversation) {

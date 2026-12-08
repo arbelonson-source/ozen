@@ -1,5 +1,8 @@
 package com.arbelonson.ozen
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ClockFormat
@@ -15,6 +18,7 @@ import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.TranscriptFormats
+import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.tr
@@ -336,6 +340,90 @@ class NumbersMentioned(val listed: List<SavedSegment>, val moreText: String?) {
             )
         }
     }
+}
+
+/**
+ * The summary and the numbers over a saved conversation's lines. Every line
+ * is read for them, so the lines are shown first and these fill in: on a
+ * slow phone a lecture's lines waited seconds behind them.
+ */
+internal class ConversationExtras(val stats: ConversationStats?, val numbers: NumbersMentioned?) {
+    /** How many rows they add above the lines. */
+    val rows: Int get() = listOfNotNull(stats, numbers).size
+
+    companion object {
+        fun of(record: TranscriptSessionRecord, query: String, languageCode: String) = ConversationExtras(
+            stats = ConversationStats.compute(record).takeIf { it.totalWords > 0 },
+            numbers = if (query.isBlank()) NumbersMentioned.of(record, languageCode).takeIf { it.listed.isNotEmpty() } else null,
+        )
+    }
+}
+
+/** A conversation as its screen shows it: [extras] is null until the summary and the numbers are worked out. */
+internal class OpenConversation(
+    val record: TranscriptSessionRecord?,
+    val lines: List<SavedLine>,
+    val matches: List<UUID>,
+    val starred: List<UUID>,
+    /** Who gets which colour, the same for the lines and the summary's bars. */
+    val slots: SpeakerColorSlots,
+    extras: ConversationExtras? = null,
+) {
+    var extras: ConversationExtras? by mutableStateOf(extras)
+
+    /** Where a line is among [lines], found without preparing any of them. */
+    fun indexOfLine(id: UUID?): Int = record?.segments?.indexOfFirst { it.id == id } ?: -1
+
+    /**
+     * The rows before the first line, which a jump is aimed past: the name,
+     * the summary and the numbers once they are in, the date, and the note
+     * that the conversation was cut short.
+     */
+    val headerItems: Int
+        get() = (if (record?.title != null) 1 else 0) + (extras?.rows ?: 0) + 1 + (if (record?.cutShort == true) 1 else 0)
+
+    companion object {
+        fun of(
+            record: TranscriptSessionRecord?,
+            query: String,
+            marksUncertain: Boolean,
+            languageCode: String,
+            withExtras: Boolean,
+            slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
+        ) = OpenConversation(
+            record = record,
+            lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
+            matches = if (record == null || query.isBlank()) emptyList() else TranscriptHistoryStore.matchingSegmentIDs(record, query),
+            starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
+            slots = slots,
+            extras = record?.takeIf { withExtras }?.let { ConversationExtras.of(it, query, languageCode) },
+        )
+    }
+}
+
+/** A row on screen: its key, where it is in the list, and how far below the list's top it starts. */
+internal data class RowOnScreen(val key: Any, val index: Int, val offset: Int)
+
+/** Where to put the list: the row at its top, and how far past that row's start. */
+internal data class ListPlace(val index: Int, val offset: Int)
+
+/** Not long enough to have started reading. */
+internal const val JUST_OPENED_MS = 1_000L
+
+/**
+ * Where the list must be put as [added] rows go in under the name and above
+ * the date, or null where it keeps its place by itself, which a list does for
+ * the row at its top. Opened a moment ago and not touched, it shows them at
+ * its top. Later, nothing the person is reading moves: with the name at the
+ * top, the rows below it would be pushed down, so the first of those is held
+ * where it is instead.
+ */
+internal fun placeForExtras(added: Int, untouched: Boolean, shownForMillis: Long, visible: List<RowOnScreen>): ListPlace? {
+    if (added == 0) return null
+    if (untouched && shownForMillis < JUST_OPENED_MS) return ListPlace(0, 0)
+    if (visible.firstOrNull()?.key != "name") return null
+    val below = visible.getOrNull(1) ?: return null
+    return ListPlace(below.index + added, -below.offset)
 }
 
 data class ClearQuestion(val text: String, val keepsHistory: Boolean)
