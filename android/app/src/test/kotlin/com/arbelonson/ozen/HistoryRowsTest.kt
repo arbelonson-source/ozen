@@ -399,4 +399,26 @@ class HistoryRowsTest {
         assertSame(lines[4_321], lines[4_321])
         assertEquals(record.segments[4_321].id, lines[4_321].id)
     }
+
+    @Test
+    fun `opening prepares no line, and preparing ahead prepares every one until it is told to stop`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        assertEquals(0, lines.preparedCount)
+        val shown = lines[150]
+        SavedLine.prepareAhead(lines) { true }
+        assertEquals(200, lines.preparedCount)
+        assertSame(shown, lines[150])
+
+        val left = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        var asked = 0
+        SavedLine.prepareAhead(left) { asked++ < 20 }
+        assertEquals(20, left.preparedCount)
+    }
 }

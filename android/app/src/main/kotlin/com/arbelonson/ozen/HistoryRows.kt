@@ -23,6 +23,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.FormatStyle
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 data class ConversationRow(
     val id: UUID,
@@ -97,7 +98,7 @@ data class SavedLine(
             val language = record.languageCode(languageCode)
             val here = ownZone(record.utcOffsetSeconds, zone, record.timeZoneId)
             val timed = CaptionLayout.timeMarkedLineIDs(record.segments)
-            return preparedWhenShown(record.segments) { index, segment ->
+            return LinesPreparedWhenShown(record.segments) { index, segment ->
                 val previous = record.segments.getOrNull(index - 1)
                 val offset = segment.startTimestamp - record.startedAt
                 val time = if (segment.id !in timed) null
@@ -126,12 +127,15 @@ data class SavedLine(
             }
         }
 
-        private fun preparedWhenShown(segments: List<SavedSegment>, prepare: (Int, SavedSegment) -> SavedLine): List<SavedLine> {
-            val prepared = arrayOfNulls<SavedLine>(segments.size)
-            return object : AbstractList<SavedLine>() {
-                override val size: Int get() = segments.size
-
-                override fun get(index: Int): SavedLine = prepared[index] ?: prepare(index, segments[index]).also { prepared[index] = it }
+        /**
+         * Prepares every line of [lines] not yet asked for, in order, while
+         * [keepGoing] says so: run off the main thread once a conversation is
+         * shown, so scrolling finds its lines ready.
+         */
+        fun prepareAhead(lines: List<SavedLine>, keepGoing: () -> Boolean) {
+            for (index in lines.indices) {
+                if (!keepGoing()) return
+                lines[index]
             }
         }
 
@@ -171,6 +175,24 @@ data class SavedLine(
                 words = segment.text,
             )
         }
+    }
+}
+
+/** A conversation's lines, each prepared when first asked for and then kept; safe to read from two threads at once. */
+internal class LinesPreparedWhenShown(
+    private val segments: List<SavedSegment>,
+    private val prepare: (Int, SavedSegment) -> SavedLine,
+) : AbstractList<SavedLine>() {
+    private val prepared = AtomicReferenceArray<SavedLine>(segments.size)
+
+    override val size: Int get() = segments.size
+
+    val preparedCount: Int get() = (0 until prepared.length()).count { prepared.get(it) != null }
+
+    override fun get(index: Int): SavedLine {
+        prepared.get(index)?.let { return it }
+        val line = prepare(index, segments[index])
+        return if (prepared.compareAndSet(index, null, line)) line else prepared.get(index)
     }
 }
 

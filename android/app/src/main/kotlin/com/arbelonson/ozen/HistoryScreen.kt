@@ -150,6 +150,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -793,6 +794,16 @@ internal fun ConversationScreen(
             if (!conversations.isCurrent(id)) break
             delay(20_000)
         }
+    }
+    // Once the conversation is on screen, the rest of its lines are prepared
+    // off the main thread, so scrolling seldom has to. Keyed by the reading,
+    // not by its list of lines: comparing two lists would prepare them all,
+    // here on the main thread.
+    val reading = loaded
+    LaunchedEffect(reading) {
+        if (reading == null) return@LaunchedEffect
+        withFrameNanos {}
+        withContext(Dispatchers.Default) { SavedLine.prepareAhead(reading.lines) { isActive } }
     }
     val scope = rememberCoroutineScope()
     // Each jump says where it landed, as one from the caption screen does:
