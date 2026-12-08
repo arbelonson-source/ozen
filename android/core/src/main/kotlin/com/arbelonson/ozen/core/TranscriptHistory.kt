@@ -1944,6 +1944,10 @@ private inline fun <T> lenientHistory(block: () -> T?): T? = try {
 }
 
 private fun strictUtf8(data: ByteArray): String {
+    // Almost every file is whole, and then this one copy is all that is made:
+    // only a replacement character says to look again.
+    val text = String(data, Charsets.UTF_8)
+    if (text.indexOf('\uFFFD') < 0) return text
     val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
