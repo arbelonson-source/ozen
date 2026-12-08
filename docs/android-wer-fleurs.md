@@ -4,7 +4,7 @@ The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 r
 
 ## Result
 
-Since 2026-12-08 the app reads every on-device model's finished lines with at least 15 s of encoder window (D32 for the Ozen Hebrew model, D35 for all, both below). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
+Since 2026-12-08 the app reads finished lines with at least 15 s of encoder window for every on-device model except Small (D32 for the Ozen Hebrew model, D35 for the others, both below). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
 
 | pipeline | fair WER | literal WER |
 |---|---|---|
@@ -90,18 +90,20 @@ Confirming run of the app's default path (`WerBaselineDeviceTest#ozen`, which se
 
 A finished line may come a little later on a slow phone. The owner's timing check on a real Android phone follows, as a confirmation.
 
-### D35: the 15 s finished line for every model
+### D35: the 15 s finished line for every model but Small
 
-Decided 2026-12-08: every on-device Whisper model on Android reads a finished line with at least 15 s of encoder window, in live captions and in turning a recording into text. The per-model setting is gone; it is the engine's default (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`). Live passes are unchanged. The reason is [the eleven-language run](android-wer-fleurs-languages.md): over nine languages, words wrong went from 54.7% to 22.1% with Turbo, 30.2% to 21.0% with Small and 39.7% to 33.3% with Base.
+Decided 2026-12-08: Android reads a finished line with at least 15 s of encoder window for Base, Turbo, the ivrit.ai file and Ozen Hebrew, in live captions and in turning a recording into text. Small is held back and keeps no minimum until a real phone has been timed. The 15 s is the default (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`) and `PhoneModelCatalog` sets Small to none. Live passes are unchanged.
 
-Hebrew check with Small, 36 clips, builder-48gb emulator, 2026-12-08, one run holding both `small` (the default) and `smallWithoutFinishedLineMinimum` (as before):
+What a person sees while a finished line is being read: the engine runs one pass at a time. The line's last live text stays on screen, still marked as being heard, and live text for anyone who keeps talking does not appear until that pass ends, so captions can look paused for those seconds. The reason is [the eleven-language run](android-wer-fleurs-languages.md): over nine languages, words wrong went from 54.7% to 22.1% with Turbo, 30.2% to 21.0% with Small and 39.7% to 33.3% with Base.
+
+Hebrew check with Small, 36 clips, builder-48gb emulator, 2026-12-08, one run holding both `small` (which then ran with the 15 s minimum) and `smallWithoutFinishedLineMinimum`:
 
 | Small (`ggml-small-q5_1`) | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
 |---|---|---|---|---|
-| before: no minimum | 74.1% | 74.7% | 0 | 5.3 s (min 1.8, max 13.2) |
-| now: finished line at least 15 s | 57.3% | 58.6% | 0 | 10.2 s (min 4.0, max 20.3) |
+| no minimum (what Small does) | 74.1% | 74.7% | 0 | 5.3 s (min 1.8, max 13.2) |
+| finished line at least 15 s (held back) | 57.3% | 58.6% | 0 | 10.2 s (min 4.0, max 20.3) |
 
-Plain whisper.cpp with Small gets 53.6% literal. Hebrew improves. The delay about doubled on this set of mostly short sentences; these are emulator seconds on two cores, not what a person would wait. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run9-d35-small-hebrew/`.
+Plain whisper.cpp with Small gets 53.6% literal. With the minimum Hebrew would improve a lot, but the wait about doubled on this set of mostly short sentences, and Small is the model slower phones get, so it is not on; these are emulator seconds on two cores, not what a person would wait. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run9-d35-small-hebrew/`.
 
 ### iPhone
 

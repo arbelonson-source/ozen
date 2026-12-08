@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.DeviceClips
 import com.arbelonson.ozen.core.EngineAvailability
 import com.arbelonson.ozen.core.OnDeviceWhisperEngine
-import com.arbelonson.ozen.core.WhisperAudioContext
 import com.arbelonson.ozen.core.WhisperResultFilter
 import java.io.File
 import kotlinx.coroutines.delay
@@ -80,12 +79,12 @@ class WerBaselineDeviceTest {
 
     private val pushedClips = File(context.filesDir, "wer-clips").takeIf { File(it, "refs.jsonl").isFile }
 
-    private fun transcribePushedClips(fileName: String, finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS, tag: String = "app") {
+    private fun transcribePushedClips(fileName: String, finishedLineMinimumWindowSeconds: Double? = null, tag: String = "app") {
         assumeTrue("push the clips with OZEN_WER_CLIPS", pushedClips != null)
         transcribeEveryClip(fileName, tag = tag, finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds)
     }
 
-    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS) = runBlocking {
+    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double? = null) = runBlocking {
         val model = File(context.filesDir, fileName).takeIf { it.isFile }
         assumeTrue("put $fileName in ${context.filesDir.path}", model != null)
         val refsText = pushedClips?.let { File(it, "refs.jsonl").readText() } ?: assets.open("refs.jsonl").bufferedReader().readText()

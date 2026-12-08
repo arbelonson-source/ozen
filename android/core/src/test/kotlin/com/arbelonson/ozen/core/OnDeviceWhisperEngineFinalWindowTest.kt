@@ -55,7 +55,7 @@ private fun sound(vararg parts: Pair<Float, Double>): Flow<FloatArray> = flow {
 private fun speech(seconds: Double) = LOUD to seconds
 private fun silence(seconds: Double) = 0f to seconds
 
-private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS, modelName: String = "fake-model"): Pair<OnDeviceWhisperEngine, PhonePasses> {
+private suspend fun TestScope.phone(msPerFrame: Double, lowPower: () -> Boolean = { false }, finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double? = null, modelName: String = "fake-model"): Pair<OnDeviceWhisperEngine, PhonePasses> {
     val passes = PhonePasses({ testScheduler.currentTime }, msPerFrame)
     val dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler)
     val engine = OnDeviceWhisperEngine(
@@ -169,7 +169,7 @@ class OnDeviceWhisperEngineFinalWindowTest {
     }
 
     @Test
-    fun every_model_reads_at_least_fifteen_seconds_in_the_finished_line_pass_without_being_asked() = runTest {
+    fun every_model_but_small_reads_at_least_fifteen_seconds_in_the_finished_line_pass_without_being_asked() = runTest {
         val minimumFrames = 15 * RATE / WhisperAudioContext.SAMPLES_PER_FRAME
         val finishedLineFrames = LinkedHashMap<String, Int>()
         for (model in PhoneModelCatalog.all) {
@@ -179,7 +179,8 @@ class OnDeviceWhisperEngineFinalWindowTest {
             val live = passes.reads.filter { !it.isFinal }
             assertTrue(live.isNotEmpty() && live.all { it.frames < minimumFrames }, "${model.file} live passes read ${live.map { it.frames }}")
         }
-        assertEquals(PhoneModelCatalog.all.associate { it.file to minimumFrames }, finishedLineFrames)
+        val threeSecondLineAndItsMargin = 416
+        assertEquals(PhoneModelCatalog.all.associate { it.file to if (it.variant == "small") threeSecondLineAndItsMargin else minimumFrames }, finishedLineFrames)
     }
 
     @Test

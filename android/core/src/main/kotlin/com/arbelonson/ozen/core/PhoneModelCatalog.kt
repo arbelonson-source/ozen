@@ -13,6 +13,7 @@ data class PhoneModel(
     val otherQuality: Int,
     val passGflop: Double,
     val stateBytes: Long,
+    val finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS,
 ) {
     val displayName: String get() = nameText()
 
@@ -95,6 +96,16 @@ object PhoneModelCatalog {
     private const val SMALL_STATE_BYTES = 175_000_000L
     private const val BASE_STATE_BYTES = 104_000_000L
 
+    /**
+     * Small is held back from the finished-line minimum the other models get.
+     * The engine runs one pass at a time, so a longer finished-line pass
+     * holds up the live text behind it, Small is what slower phones get, and
+     * on the emulator its finished-line wait doubled (5.3 s to 10.2 s,
+     * docs/android-wer-fleurs.md, D35). It would gain a lot (Hebrew 74.1% to
+     * 57.3% of words wrong) once a real phone shows the wait is acceptable.
+     */
+    private const val SMALL_FINISHED_LINE_MINIMUM_WINDOW_SECONDS = 0.0
+
     private const val OZEN_MODELS = "https://github.com/arbelonson-source/ozen-models/releases/download"
     private const val WHISPER_CPP = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
     private const val IVRIT = "https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/2130c78e4a9cb4914cc4df91a1c3031407789705"
@@ -131,6 +142,7 @@ object PhoneModelCatalog {
             noteText = { tr("קל יותר, לטלפון איטי. מובן, אבל עם טעויות. חלש יותר בעברית.", "Lighter for a slower phone. Understandable, with mistakes. Weaker in Hebrew.") },
             source = PhoneModelSource(URI("$WHISPER_CPP/ggml-small-q5_1.bin"), 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
             isHebrewOnly = false, hebrewQuality = 2, otherQuality = 3, passGflop = 76.0, stateBytes = SMALL_STATE_BYTES,
+            finishedLineMinimumWindowSeconds = SMALL_FINISHED_LINE_MINIMUM_WINDOW_SECONDS,
         ),
         PhoneModel(
             file = "ggml-base-q5_1.bin",

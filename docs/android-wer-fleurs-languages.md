@@ -2,13 +2,13 @@
 
 10 FLEURS test clips each in Amharic, Arabic, German, English, Spanish, French, Hindi, Portuguese, Russian, Ukrainian and Chinese (110 clips, 20.9 minutes, CC BY 4.0, listed with their checksums in `scripts/model-release/test-speech/other-clips.jsonl`). Run on 2026-12-08. The question is the one [the Hebrew report](android-wer-fleurs.md) raised: does the shortened encoder window, which broke the Ozen Hebrew model, also hurt the models used for other languages? It does.
 
-**Since 2026-12-08 every on-device Whisper model on Android reads a finished line with at least 15 s of encoder window** (Base, Small, Turbo, the ivrit.ai file and Ozen Hebrew), in live captions and in turning a recording into text. Live passes are unchanged. In the tables below, "no minimum" is how the app behaved before and "15 s finished line" is the default now. Pooled over the nine readable languages, words wrong, plain / before / now: Turbo 4.9 / 54.7 / 22.1, Small 13.9 / 30.2 / 21.0, Base 23.2 / 39.7 / 33.3.
+**Since 2026-12-08 Android reads a finished line with at least 15 s of encoder window for Base, Turbo, the ivrit.ai file and Ozen Hebrew**, in live captions and in turning a recording into text. **Small is held back** and keeps no minimum until a real phone has been timed (see Decision). Live passes are unchanged. In the tables below, "no minimum" is how the app behaved when this was run, and how Small still behaves. Pooled over the nine readable languages, words wrong, plain / no minimum / 15 s: Turbo 4.9 / 54.7 / 22.1, Small 13.9 / 30.2 / 21.0, Base 23.2 / 39.7 / 33.3.
 
 Three ways of reading the same clips:
 
 - **plain**: whisper.cpp 1.9.5's `whisper-cli` on the whole clip, on a laptop (full 30 s window, its default beam search).
 - no minimum (the default when this was run): the app's engine on builder-24gb's x86_64 emulator (2 cores), as `WerBaselineDeviceTest` runs it: real time, voice check, live passes, finished-line pass, result filter. None of these three models had a minimum window then, so the finished line read its own length plus 5 s.
-- **15 s finished line**: the same, with `finishedLineMinimumWindowSeconds = 15` (what #925 gave the Ozen Hebrew model, and every model reads now).
+- **15 s finished line**: the same, with `finishedLineMinimumWindowSeconds = 15` (what #925 gave the Ozen Hebrew model, and every model but Small reads now).
 
 ## Which model a person gets
 
@@ -116,13 +116,17 @@ These are emulator seconds on two cores. Read them as an ordering and a rough ra
 
 ## Decision
 
-Decided 2026-12-08 (D35): the 15 s minimum for the finished line is the default for every on-device model (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`). The cost is a finished line that comes a little later on a slow phone.
+Decided 2026-12-08 (D35): the finished line reads at least 15 s (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`) for Base, Turbo, the ivrit.ai file and Ozen Hebrew. Small keeps no minimum (`PhoneModelCatalog`) until a real phone has been timed.
+
+What a person sees while a finished line is being read: the engine runs one pass at a time. The line's last live text stays on screen, still marked as being heard, and live text for anyone who keeps talking does not appear until that pass ends, so captions can look paused for those seconds. A longer window makes that pass longer.
+
+Why Small is held back: it is the model slower phones get, and on the emulator its finished-line wait on the Hebrew clips doubled, 5.3 s to 10.2 s. What it would gain once a phone shows the wait is acceptable: Hebrew 74.1% to 57.3% of words wrong, and over the nine languages here 30.2% to 21.0%.
 
 Still open:
 
-1. Turbo is not fixed: 22.1% against 4.9% plain. Measure the full window for the finished line (`finishedLineFullWindow`) inside the app and find why long lines still fail there.
-2. The app offers the phone models for Amharic, where none of them writes usable text, and offers Base for Hindi, which writes it in the wrong letters.
-3. No real phone has been timed.
+1. Time a real phone, then decide about Small.
+2. Turbo is not fixed: 22.1% against 4.9% plain. Measure the full window for the finished line (`finishedLineFullWindow`) inside the app and find why long lines still fail there.
+3. The app offers the phone models for Amharic, where none of them writes usable text, and offers Base for Hindi, which writes it in the wrong letters.
 
 ## Running it
 
@@ -136,6 +140,6 @@ writes the 110 wav files, `refs.jsonl` (with a `language` per clip) and the lice
     WER_TESTS=$c#turboWithoutFinishedLineMinimum,$c#turbo STALL_MINUTES=40 \
     bash scripts/model-release/android-wer.sh 480
 
-The other tests are `small`, `smallFinishedLineMinimum15`, `base` and `baseFinishedLineMinimum15`. Since D35 `turbo`, `small` and `base` run the 15 s default; for the "no minimum" columns run `turboWithoutFinishedLineMinimum`, `smallWithoutFinishedLineMinimum` and `baseWithoutFinishedLineMinimum`. Small and Base, both ways, took 2 h 15 min on builder-24gb; Turbo both ways took 4 h 30 min. Each finished clip is also written to `instrument.txt`, so the run is not taken for stalled and a run cut short keeps what it had.
+The other tests are `small`, `smallFinishedLineMinimum15`, `base` and `baseFinishedLineMinimum15`. Since D35 `turbo` and `base` run the 15 s minimum and `small` runs without one; for the "no minimum" columns run `turboWithoutFinishedLineMinimum`, `small` (or `smallWithoutFinishedLineMinimum`) and `baseWithoutFinishedLineMinimum`. Small and Base, both ways, took 2 h 15 min on builder-24gb; Turbo both ways took 4 h 30 min. Each finished clip is also written to `instrument.txt`, so the run is not taken for stalled and a run cut short keeps what it had.
 
 Raw outputs of this run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run8-other-languages/` (`small-base`, `turbo`, `plain`, and the two window sweeps `plain-audio-ctx` and `plain-audio-ctx-greedy`).
