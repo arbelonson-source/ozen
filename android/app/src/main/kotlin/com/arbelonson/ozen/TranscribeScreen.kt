@@ -59,6 +59,7 @@ import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.FileTranscription
 import com.arbelonson.ozen.core.HistorySave
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.TranscriptFormats
 import com.arbelonson.ozen.core.TranscriptionProgress
@@ -210,6 +211,9 @@ private fun ReadyPage(transcriber: FileTranscriber, ready: FileTranscription.Rea
                 ),
                 modifier = Modifier.testTag("transcribe-needs-model"),
             )
+        }
+        PhoneModelLanguage.note((model ?: ready.toDownload).variant, ready.language)?.let {
+            Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("transcribe-language-note"))
         }
         Text(
             tr("הקלטה ארוכה לוקחת זמן. כדאי להשאיר את אוזן פתוחה ואת הטלפון בטעינה.", "A long recording takes a while. Keep Ozen open, and the phone charging."),

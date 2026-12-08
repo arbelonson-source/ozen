@@ -1,0 +1,23 @@
+public enum PhoneModelLanguage {
+    public static func anyModelWrites(_ language: UILanguage) -> Bool { language != .amharic }
+
+    public static func writes(_ variant: String, language: UILanguage) -> Bool {
+        anyModelWrites(language) && !(language == .hindi && variant == "base")
+    }
+
+    public static func everyModelNote(for language: UILanguage) -> String? {
+        guard !anyModelWrites(language) else { return nil }
+        return tr(
+            "המודלים שבטלפון עדיין לא כותבים אמהרית כמו שצריך. שירות ענן שתומך באמהרית עשוי להצליח יותר.",
+            "Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."
+        )
+    }
+
+    public static func note(for variant: String, language: UILanguage) -> String? {
+        guard !writes(variant, language: language) else { return nil }
+        return everyModelNote(for: language) ?? tr(
+            "המודל הזה עדיין לא כותב הינדית כמו שצריך. לכתוביות בהינדית כדאי להשתמש במחשב בבית או בענן.",
+            "This model can’t write Hindi well yet. For Hindi captions, use your home computer or the cloud."
+        )
+    }
+}
