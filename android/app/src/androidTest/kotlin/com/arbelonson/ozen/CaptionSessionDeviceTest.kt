@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
@@ -46,6 +47,7 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -687,11 +689,16 @@ class CaptionSessionDeviceTest {
         val work = File(context.cacheDir, "caption-announce-test").apply { deleteRecursively(); mkdirs() }
         val announced = CopyOnWriteArrayList<String>()
         val readerBefore = ScreenReader.isOn
-        val announceBefore = ScreenReader.announce
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         ScreenReader.isOn = { true }
-        ScreenReader.announce = { _, text -> announced += text }
-        val speakBefore = ScreenReader.speak
-        ScreenReader.speak = { _, line -> announced += line.text }
+        var listeningFrom = SystemClock.elapsedRealtime()
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && event.packageName == context.packageName) {
+                val text = event.text.joinToString("")
+                Log.i("OzenSession", "TalkBack got after ${SystemClock.elapsedRealtime() - listeningFrom} ms: $text")
+                announced += text
+            }
+        }
         val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -707,20 +714,22 @@ class CaptionSessionDeviceTest {
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val started = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - started < 180_000 && announced.isEmpty()) {
+            listeningFrom = started
+            val ready = tr("הכתוביות מוכנות", "Captions are ready")
+            fun lines() = announced.filter { it != ready }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && lines().isEmpty()) {
                 delay(500)
                 if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
             }
-            assertTrue("nothing was announced: ${CaptionState.screen.value.phase}", announced.isNotEmpty())
+            assertTrue("no line was announced: $announced, ${CaptionState.screen.value.phase}", lines().isNotEmpty())
             val finished = withContext(Dispatchers.Main) { session.pipeline.segments.filter { it.isCommitted }.map { it.text.trim() } }
-            for (part in announced.flatMap { it.split("\n") }) {
+            for (part in lines().flatMap { it.split("\n") }) {
                 assertTrue("announced \"$part\", but the finished lines are $finished", finished.any { part.endsWith(it) })
             }
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             ScreenReader.isOn = readerBefore
-            ScreenReader.announce = announceBefore
-            ScreenReader.speak = speakBefore
+            automation.setOnAccessibilityEventListener(null)
         }
     }
 
