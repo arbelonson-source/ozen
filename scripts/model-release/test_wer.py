@@ -177,6 +177,11 @@ class OtherLanguages(unittest.TestCase):
         self.assertScore("fr", "il y a 1 234,5 litres", "il y a 1234,5 litres", "0/5", "2/6")
         self.assertScore("fr", "il y a 1234 personnes", "il y a 1 234 personnes", "0/5", "2/5")
 
+    def test_any_single_whitespace_character_groups_thousands(self):
+        self.assertScore("fr", "il y a 1\t234 personnes", "il y a 1234 personnes", "0/5", "2/6")
+        self.assertScore("ru", "\u0432 1\u2009234 \u0433\u043e\u0434\u0443", "\u0432 1234 \u0433\u043e\u0434\u0443", "0/3", "2/4")
+        self.assertScore("fr", "il y a 1  234 personnes", "il y a 1234 personnes", "2/6")
+
     def test_space_groups_stay_two_numbers_where_they_are_not_thousands(self):
         self.assertScore("fr", "\u00e0 10 30 heures", "\u00e0 1030 heures", "2/4")
         self.assertScore("fr", "page 1234 567", "page 1234567", "2/3")
@@ -265,6 +270,35 @@ class Numbers(unittest.TestCase):
                               ("12,500", "שנים עשר אלף וחמש מאות"), ("100,001", "מאה אלף ואחד"), ("5000", "5 אלף"), ("5000", "5 אלפים"),
                               ("999,999", "תשע מאות תשעים ותשעה אלף תשע מאות תשעים ותשע")):
             self.same(digits, words, "he")
+
+    def test_a_digit_head_before_thousands_takes_its_remainder(self):
+        self.same("12,500", "12 אלף וחמש מאות", "he")
+        self.same("5,500", "5 אלף וחמש מאות", "he")
+        self.same("12,500", "12 אלף חמש מאות", "he")
+        self.assertEqual(wer.normalize("12 אלף וחמש מאות", language="he", numbers=True), ["12500"])
+        self.same("5500", "5 thousand five hundred")
+        self.same("5500", "5 thousand and five hundred")
+        self.same("5005", "5 thousand five")
+        self.same("550", "5 hundred fifty")
+
+    def test_a_hebrew_decimal_remainder_after_thousands_is_kept(self):
+        self.assertEqual(wer.normalize("עשרים אלף וחמש מאות נקודה חמש", language="he", numbers=True), ["20500.5"])
+        self.same("20,500.5", "עשרים אלף וחמש מאות נקודה חמש", "he")
+        self.differ("20,500.5", "עשרים אלף וחמש מאות", "he")
+
+    def test_hebrew_minus_reads_thousands_too(self):
+        self.same("-20000", "מינוס עשרים אלף", "he")
+        self.same("-100000", "מינוס מאה אלף", "he")
+        self.same("-12500", "מינוס שנים עשר אלף וחמש מאות", "he")
+        self.same("-5", "מינוס חמש", "he")
+        self.assertEqual(wer.normalize("מינוס עשרים אלף"), ["-20", "1000"])
+
+    def test_english_minus_applies_to_digits_too(self):
+        self.same("minus 5", "-5")
+        self.same("minus 5", "minus five")
+        self.same("negative 2.5", "-2.5")
+        self.assertEqual(wer.normalize("minus", language="en", numbers=True), ["minus"])
+        self.assertEqual(wer.normalize("minus cats", language="en", numbers=True), ["minus", "cats"])
 
     def test_a_wrong_hebrew_number_is_still_wrong(self):
         self.differ("5", "שש", "he")

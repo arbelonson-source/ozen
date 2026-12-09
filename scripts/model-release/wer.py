@@ -28,8 +28,8 @@ and Latin-token rules above are Hebrew's alone. Other languages are lowercased
 and lose punctuation but keep their letters and vowel signs; their fair score
 also unifies compatibility forms, digits of any script, the language's own
 thousands mark and the decimal comma, Arabic vowel marks and alef forms, and Russian "yo".
-French, Russian and Ukrainian also read "1 234" (any space, including no-break
-and narrow no-break) as 1234, and Hindi reads "1,00,000" (lakh grouping) as 100000.
+French, Russian and Ukrainian also read "1 234" (one whitespace character between
+the groups: space, tab, no-break or narrow no-break space) as 1234, and Hindi reads "1,00,000" (lakh grouping) as 100000.
 Number words are not turned into digits there (except English in the numbers
 score). Chinese ("zh") is scored by character, Han characters of every Unicode
 block one by one, so its "words" are characters.
@@ -82,7 +82,7 @@ ALEF_FORMS = str.maketrans({"\u0622": "\u0627", "\u0623": "\u0627", "\u0625": "\
 DOT_THOUSANDS_LANGUAGES = frozenset(("de", "es", "pt"))
 SPACE_THOUSANDS_LANGUAGES = frozenset(("fr", "ru", "uk"))
 DECIMAL_MARK = re.compile(r"(?<=\d)[.,\u066b](?=\d)")
-SPACE_GROUPED = re.compile(r"(?<!\d)(?<!\d[.,])[1-9]\d{0,2}(?: \d{3})+(?! ?\d)")
+SPACE_GROUPED = re.compile(r"(?<!\d)(?<!\d[.,])[1-9]\d{0,2}(?:\s\d{3})+(?!\s?\d)")
 LAKH_GROUPED = re.compile(r"(?<!\d)(?<!\d[.,])[1-9]\d?(?:,\d{2})+,\d{3}(?!,?\d)")
 
 
@@ -97,7 +97,7 @@ def without_thousands_marks(text: str, language: str) -> str:
 
 
 def without_group_spaces(text: str) -> str:
-    return SPACE_GROUPED.sub(lambda number: number.group().replace(" ", ""), text)
+    return SPACE_GROUPED.sub(lambda number: re.sub(r"\s", "", number.group()), text)
 
 
 def without_lakh_marks(text: str) -> str:
@@ -188,20 +188,30 @@ def english_number(tokens: list[str], start: int):
     return result, pos
 
 
+DIGITS = re.compile(r"\d+(?:\.\d+)?")
+
+
 def english_numbers(tokens: list[str]) -> list[str]:
     out: list[str] = []
     i = 0
     while i < len(tokens):
         sign = ""
-        if tokens[i] in ("minus", "negative") and english_number(tokens, i + 1):
+        if tokens[i] in ("minus", "negative") and (english_number(tokens, i + 1) or DIGITS.fullmatch(tokens[i + 1] if i + 1 < len(tokens) else "")):
             sign, i = "-", i + 1
         parsed = english_number(tokens, i)
         if parsed:
             out.append(sign + parsed[0])
             i = parsed[1]
-        elif re.fullmatch(r"[1-9]\d{0,2}", tokens[i]) and tokens[i + 1:i + 2] in (["thousand"], ["hundred"]):
-            out.append(str(int(tokens[i]) * (1000 if tokens[i + 1] == "thousand" else 100)))
-            i += 2
+        elif DIGITS.fullmatch(tokens[i]) and tokens[i + 1:i + 2] in (["thousand"], ["hundred"]):
+            scale = 1000 if tokens[i + 1] == "thousand" else 100
+            total, i = int(tokens[i]) * scale, i + 2
+            rest = english_number(tokens, i + 1 if tokens[i:i + 1] == ["and"] else i)
+            if rest and "." not in rest[0] and 0 < int(rest[0]) < scale:
+                total, i = total + int(rest[0]), rest[1]
+            out.append(sign + str(total))
+        elif sign and DIGITS.fullmatch(tokens[i]):
+            out.append(sign + tokens[i])
+            i += 1
         else:
             out.append(tokens[i])
             i += 1
@@ -301,13 +311,18 @@ def thousands(words: list[str], start: int, parsed):
         value, pos = int(parsed[0]) if "." not in parsed[0] else 0, parsed[1]
     if not 10 <= value <= 999 or at(pos) not in ("אלפים", "אלף"):
         return parsed
-    total, pos = value * 1000, pos + 1
+    return thousands_rest(words, pos + 1, value * 1000)
+
+
+def thousands_rest(words: list[str], pos: int, total: int):
     rest = list(words)
     if rest[pos:pos + 1] and rest[pos][:1] == "ו" and rest[pos][1:] in NUMBER_WORDS:
         rest[pos] = rest[pos][1:]
     more = spoken_number(rest, pos)
-    if more and "." not in more[0] and int(more[0]) < 1000:
-        total, pos = total + int(more[0]), more[1]
+    if more:
+        whole, _, fraction = more[0].partition(".")
+        if int(whole) < 1000:
+            return str(total + int(whole)) + ("." + fraction if fraction else ""), more[1]
     return str(total), pos
 
 
@@ -317,8 +332,8 @@ def canonical_tokens(words: list[str], wide: bool = False) -> list[str]:
     while i < len(words):
         word = words[i]
         if wide and re.fullmatch(r"[1-9]\d{0,2}", word) and words[i + 1:i + 2] in (["אלף"], ["אלפים"]):
-            out.append(str(int(word) * 1000))
-            i += 2
+            value, i = thousands_rest(words, i + 2, int(word) * 1000)
+            out.extend(numeral(value))
             continue
         if word[0].isdigit() or word[0] == "-":
             out.extend(signed(word))
@@ -330,6 +345,8 @@ def canonical_tokens(words: list[str], wide: bool = False) -> list[str]:
                 i += 2
                 continue
             parsed = spoken_number(words, i + 1)
+            if wide:
+                parsed = thousands(words, i + 1, parsed)
             if parsed:
                 out.extend(signed("-" + parsed[0]))
                 i = parsed[1]
