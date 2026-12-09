@@ -184,10 +184,17 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         }
         let connected = connectionReport
         let (started, start) = AsyncStream<Void>.makeStream()
+        var handshake: Task<Void, Never>?
         if !Service.waitsForStart {
             start.finish()
-            connected?()
+            if let connected {
+                handshake = Task {
+                    guard (try? await socket.ping()) != nil, !Task.isCancelled else { return }
+                    connected()
+                }
+            }
         }
+        defer { handshake?.cancel() }
         let sender = Task {
             for await _ in started { break }
             if Task.isCancelled { return }
@@ -318,7 +325,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
             case .started:
                 opening.noteStarted()
                 start.finish()
-                connected?()
+                if Service.waitsForStart { connected?() }
             case .failure(let error):
                 if let cut = lines.cutOff(at: now) {
                     continuation.yield(cut)

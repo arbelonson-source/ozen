@@ -4463,9 +4463,9 @@ public final class CaptionPipeline {
             var seen = nudgedAtFailure
             while !Task.isCancelled {
                 guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
-                self?.cloudWaitPace = pace
                 await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
                 self?.startOverIfCutShort(&pace, since: seen, asking: "the cloud")
+                self?.cloudWaitPace = pace
                 seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 guard let chosen = self.activeSettings, chosen.engine == .cloud else { return }

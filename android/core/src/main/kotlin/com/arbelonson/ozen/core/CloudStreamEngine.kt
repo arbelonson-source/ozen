@@ -234,10 +234,7 @@ class CloudStreamEngine(
         }
         val started = CompletableDeferred<Unit>()
         val connected = connectionReport
-        if (!service.waitsForStart) {
-            started.complete(Unit)
-            connected?.invoke()
-        }
+        if (!service.waitsForStart) started.complete(Unit)
         // Not children of this call, as the Swift engine's tasks are not: a
         // send that does not end when cancelled must not hold the stream up.
         val workers = CoroutineScope(currentCoroutineContext().minusKey(Job))
@@ -325,6 +322,18 @@ class CloudStreamEngine(
                 if (!started.isCompleted) withContext(NonCancellable) { socket.close() }
             }
         }
+        val handshake = workers.launch {
+            if (!service.waitsForStart && connected != null) {
+                try {
+                    socket.ping()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    return@launch
+                }
+                connected()
+            }
+        }
         val receiver = workers.async { receive(socket, key, languageCode, current, started, connected, tokens, stopping) }
         try {
             receiver.await()
@@ -336,6 +345,7 @@ class CloudStreamEngine(
             sender.cancel()
             heartbeat.cancel()
             startWatch.cancel()
+            handshake.cancel()
         }
     }
 
@@ -387,7 +397,7 @@ class CloudStreamEngine(
             when (reply) {
                 CloudStreamReply.Started -> {
                     started.complete(Unit)
-                    connected?.invoke()
+                    if (service.waitsForStart) connected?.invoke()
                 }
                 is CloudStreamReply.Failure -> {
                     lines.cutOff(now)?.let { tokens.trySend(it) }
