@@ -4,7 +4,7 @@ The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 r
 
 ## Result
 
-Since 2026-12-08 the app reads finished lines with at least 15 s of encoder window for every on-device model except Small (D32 for the Ozen Hebrew model, D35 for the others, both below). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. The table and the sections up to D32 describe the app before that change, when "as shipped" meant a window cut to the line plus a margin.
+Today a finished line reads its own length plus 5 s with Ozen Hebrew, Small and Base, and at least 15 s with Turbo and the ivrit.ai file ([after the stale-window fix](#after-the-stale-window-fix-ozen-hebrew-drops-the-minimum), 2026-12-09). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. Everything else on this page is history: the table and the sections up to D32 describe the app before 2026-12-08, and D32 and D35 describe the 15 s minimum as it was decided then, before whisper.cpp was patched.
 
 | pipeline | fair WER | literal WER |
 |---|---|---|
@@ -94,6 +94,8 @@ A finished line may come a little later on a slow phone. The owner's timing chec
 
 ### D35: the 15 s finished line for every model but Small
 
+Replaced on 2026-12-09, see the section after this one.
+
 Decided 2026-12-08: Android reads a finished line with at least 15 s of encoder window for Base, Turbo, the ivrit.ai file and Ozen Hebrew, in live captions and in turning a recording into text. Small is held back and keeps no minimum until a real phone has been timed. The 15 s is the default (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`) and `PhoneModelCatalog` sets Small to none. Live passes are unchanged.
 
 What a person sees while a finished line is being read: the engine runs one pass at a time. The line's last live text stays on screen, still marked as being heard, and live text for anyone who keeps talking does not appear until that pass ends, so captions can look paused for those seconds. The reason is [the eleven-language run](android-wer-fleurs-languages.md): over nine languages, words wrong went from 54.7% to 22.1% with Turbo, 30.2% to 21.0% with Small and 39.7% to 33.3% with Base.
@@ -106,6 +108,19 @@ Hebrew check with Small, 36 clips, builder-48gb emulator, 2026-12-08, one run ho
 | finished line at least 15 s (held back) | 57.3% | 58.6% | 0 | 10.2 s (min 4.0, max 20.3) |
 
 Plain whisper.cpp with Small gets 53.6% literal. With the minimum Hebrew would improve a lot, but the wait about doubled on this set of mostly short sentences, and Small is the model slower phones get, so it is not on; these are emulator seconds on two cores, not what a person would wait. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run9-d35-small-hebrew/`.
+
+### After the stale-window fix: Ozen Hebrew drops the minimum
+
+D32 and D35 were measured while whisper.cpp let a shorter pass read leftovers of a longer one ([why long lines still failed](android-wer-fleurs-languages.md#why-long-lines-still-failed)). With that patched, the same 36 clips were run again on 2026-12-09, builder-48gb emulator, one run holding all four variants, 75 minutes:
+
+| model | finished line | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|---|
+| Ozen Hebrew | at least 15 s (before) | 22.2% | 24.1% | 0 | 34.6 s (min 32.3, max 68.3) |
+| Ozen Hebrew | own length + 5 s (now) | 22.8% | 24.7% | 0 | 26.3 s (min 20.7, max 54.7) |
+| Small | at least 15 s | 57.7% | 59.2% | 0 | 9.4 s (min 5.6, max 45.7) |
+| Small | own length + 5 s (before and now) | 56.2% | 57.5% | 0 | 5.9 s (min 3.0, max 8.5) |
+
+The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
 
 ### iPhone
 
@@ -165,6 +180,6 @@ Put the clips on the device and name the tests:
 
 `run-instrument.sh` pushes `OZEN_WER_CLIPS` (the wav files and its `refs.jsonl`) to the app's `files/wer-clips`, which the test reads in place of the bundled five clips. `ozenWithoutCutoffs` and `ozenWithoutCutoffsOrVoiceCheck` are the two cutoffs-off variants: they turn off the filter's no-speech, confidence and repetition cutoffs, while its lists of phrases the model invents on silence (credits, thank-yous) still apply. The three pause values take about 90 minutes; a longer run than the 20-minute no-output limit needs STALL_MINUTES, since a test method prints nothing until it ends.
 
-`ozen` sets no window argument, so it runs the app's default for the model (C since 2026-12-08); `ozenFinishedLineMinimum15` names that value outright.
+`ozen` sets no window argument, so it runs the app's default for the model (no minimum since 2026-12-09); `ozenFinishedLineMinimum15` and `ozenWithoutFinishedLineMinimum` name the two values outright.
 
 The pause is now a constructor argument of `OnDeviceWhisperEngine` (default 0.7 s, unchanged), so the test can set it. The full-window run used a local change to `WhisperAudioContext.frames` (always return `FULL_FRAMES`) that is not part of this change.
