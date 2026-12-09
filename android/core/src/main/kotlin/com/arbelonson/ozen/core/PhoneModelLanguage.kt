@@ -4,7 +4,9 @@ object PhoneModelLanguage {
     fun anyModelWrites(language: UILanguage): Boolean = language != UILanguage.Amharic
 
     fun writes(variant: String, language: UILanguage): Boolean =
-        anyModelWrites(language) && !(language == UILanguage.Hindi && variant in setOf("tiny", "base", "small"))
+        anyModelWrites(language) && !(language == UILanguage.Hindi && variant.takeWhile { it.isLetter() } in LIGHT_FAMILIES)
+
+    private val LIGHT_FAMILIES = setOf("tiny", "base", "small")
 
     fun everyModelNote(language: UILanguage): String? =
         if (anyModelWrites(language)) {

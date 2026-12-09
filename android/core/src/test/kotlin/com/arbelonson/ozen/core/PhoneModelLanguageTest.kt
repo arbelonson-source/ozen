@@ -40,6 +40,19 @@ class PhoneModelLanguageTest {
     }
 
     @Test
+    fun `every size variant of Tiny, Base and Small is treated alike for Hindi, whatever its compression`() {
+        for (variant in listOf("tiny", "base", "small", "small_216MB", "small.en", "base_q5", "tiny_39MB")) {
+            assertFalse(PhoneModelLanguage.writes(variant, UILanguage.Hindi), variant)
+        }
+        for (variant in listOf("medium", "large-v3-v20240930_626MB", "large-v3_947MB", "large-v3")) {
+            assertTrue(PhoneModelLanguage.writes(variant, UILanguage.Hindi), variant)
+        }
+        for (model in PhoneModelCatalog.all.filter { it.variant.startsWith("small") || it.variant == "base" || it.variant == "tiny" }) {
+            assertFalse(PhoneModelLanguage.writes(model.variant, UILanguage.Hindi), model.variant)
+        }
+    }
+
+    @Test
     fun `Small keeps its rating and gets no note in every other language`() {
         for (language in UILanguage.entries - listOf(UILanguage.Amharic, UILanguage.Hindi)) {
             assertTrue(PhoneModelLanguage.writes("small", language), "$language")

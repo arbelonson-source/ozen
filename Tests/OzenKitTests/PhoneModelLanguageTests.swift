@@ -32,6 +32,22 @@ struct PhoneModelLanguageTests {
         }
     }
 
+    @Test("every size variant of Tiny, Base and Small says it can't write Hindi, whatever its compression")
+    func everySmallVariantInHindi() {
+        Localization.$override.withValue(.english) {
+            for variant in ["tiny", "base", "small", "small_216MB", "small.en", "base_q5", "tiny_39MB"] {
+                #expect(!PhoneModelLanguage.writes(variant, language: .hindi), Comment(rawValue: variant))
+                #expect(PhoneModelLanguage.note(for: variant, language: .hindi) == hindi, Comment(rawValue: variant))
+            }
+            for option in WhisperModelCatalog.options where option.variant.hasPrefix("small") || option.variant == "base" || option.variant == "tiny" {
+                #expect(!PhoneModelLanguage.writes(option.variant, language: .hindi), Comment(rawValue: option.variant))
+            }
+            for variant in ["medium", "large-v3-v20240930_626MB", "large-v3_947MB", "large-v3"] {
+                #expect(PhoneModelLanguage.writes(variant, language: .hindi), Comment(rawValue: variant))
+            }
+        }
+    }
+
     @Test("Small still writes every other language without a note")
     func smallElsewhere() {
         for language in UILanguage.allCases where language != .amharic && language != .hindi {
