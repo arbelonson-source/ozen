@@ -18,9 +18,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AudioInputDescriptor
-import com.arbelonson.ozen.core.AudioPermission
-import com.arbelonson.ozen.core.AudioPortType
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -65,9 +62,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -1409,8 +1404,6 @@ class CaptionSessionDeviceTest {
         // The talking outlasts the wait. No screen is in front here, so a line
         // appears only once finished, and takes the voice only if one was heard
         // just before: on a slow emulator that is long after its own sentence.
-        // Silence at the end of the clip was exact zeros, which captions take
-        // for a dead microphone and restart on, dropping the line being read.
         val talking = FloatArray(turn.size * 16) { turn[it % turn.size] }
         val audio = ClipAudio(FloatArray(8_000) + talking)
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
@@ -1833,46 +1826,6 @@ class CaptionSessionDeviceTest {
             }
             assertNotNull("the speech engine was still held once the reply ended", letGo)
         }
-    }
-
-    private class ClipAudio(private val samples: FloatArray, private val after: FloatArray = FloatArray(1_600)) : AudioCapturing {
-        @Volatile
-        var fedAll = false
-
-        @Volatile
-        private var stopped = false
-
-        override val availableInputs = listOf(AudioInputDescriptor("builtInMic:clip", "Clip", AudioPortType.BuiltInMic))
-        override val selectedInputUID: String = availableInputs.first().uid
-        override val inputLevel = 0f
-        override var onInputsChanged: (() -> Unit)? = null
-        override var onCaptureLost: (() -> Unit)? = null
-
-        override suspend fun requestPermission() = AudioPermission.Granted
-
-        override suspend fun prepareSession(preferredInputUID: String?) {}
-
-        override fun startCapture(): Flow<FloatArray> = flow {
-            stopped = false
-            for (start in samples.indices step 1_600) {
-                if (stopped) return@flow
-                emit(samples.copyOfRange(start, minOf(start + 1_600, samples.size)))
-                delay(100)
-            }
-            fedAll = true
-            while (!stopped) {
-                emit(after.copyOf())
-                delay(100)
-            }
-        }
-
-        override fun stopCapture() {
-            stopped = true
-        }
-
-        override fun selectInput(uid: String) {}
-
-        override fun refreshInputs() {}
     }
 
     @Test
