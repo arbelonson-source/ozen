@@ -5,15 +5,16 @@ import Testing
 @MainActor
 @Suite("Cloud captions waiting for the cloud when no phone model can take over")
 struct CloudWaitTests {
-    private func pipeline(cloud: FakeEngine, detector: FakeSoundDetector? = nil) -> CaptionPipeline {
+    private func pipeline(cloud: FakeEngine, detector: FakeSoundDetector? = nil, audio: FakeAudioCapturer = FakeAudioCapturer(), network: FakeNetworkMonitor? = nil) -> CaptionPipeline {
         let phone = FakeEngine(kind: .whisperKit)
         phone.pendingDownload = 819
         let captions = CaptionPipeline(
-            audio: FakeAudioCapturer(),
+            audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            network: network
         )
         captions.cloudWaitSeconds = 0.05
         return captions
@@ -302,6 +303,47 @@ struct CloudWaitTests {
         #expect(!captions.phase.isListening)
         cloud.connect()
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+        captions.stop()
+    }
+
+    @Test("a connection coming back during the no-internet wait asks the cloud now and waits for the stream to open, with no fresh quick retries")
+    func connectionDuringTheWaitKeepsTheWait() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        cloud.connects = true
+        let network = FakeNetworkMonitor(.wifi)
+        let captions = pipeline(cloud: cloud, network: network)
+        captions.cloudWaitSeconds = 30
+        var notes: [String] = []
+        captions.onEvent = { event in notes.append(event.description) }
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { notes.contains { $0.hasPrefix("waiting for the cloud") } })
+        let retriesBefore = notes.filter { $0.hasPrefix("retry ") }.count
+        cloud.availability = .available
+        network.change(to: .cellular)
+        #expect(await eventually { cloud.streamsStarted >= 1 })
+        #expect(!captions.phase.isListening)
+        #expect(notes.filter { $0.hasPrefix("retry ") }.count == retriesBefore)
+        cloud.connect()
+        #expect(await eventually { captions.phase == .listening })
+        captions.stop()
+    }
+
+    @Test("a microphone lost while the restart waits for the stream to open fails at once and a later connection does not listen")
+    func captureLostWhileWaitingForTheStream() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        cloud.connects = true
+        let audio = FakeAudioCapturer()
+        let captions = pipeline(cloud: cloud, audio: audio)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        cloud.availability = .available
+        #expect(await eventually { cloud.streamsStarted >= 1 })
+        #expect(!captions.phase.isListening)
+        audio.onCaptureLost?()
+        #expect(captions.phase.failure?.kind == .audioSessionFailed)
+        cloud.connect()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!captions.phase.isListening)
         captions.stop()
     }
 }

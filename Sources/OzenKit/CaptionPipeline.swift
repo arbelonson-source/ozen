@@ -3257,7 +3257,7 @@ public final class CaptionPipeline {
     /// visible failure, which automatic recovery answers with a fresh
     /// audio engine: the same thing a manual stop and start would do.
     private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
-        guard phase.isListening else { return }
+        guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
         guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession, elapsedTicks: ticks) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
@@ -3291,7 +3291,7 @@ public final class CaptionPipeline {
     }
 
     private func captureLost(run: UUID) {
-        guard runID == run, phase.isListening || earlyCaptureRun == run, !systemInterrupted else { return }
+        guard runID == run, phase.isListening || earlyCaptureRun == run || connectionPendingRun == run, !systemInterrupted else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
         fail(.audioSessionFailed, detail: "the microphone never settled after it changed", inputName: countPickFailure())
@@ -3986,6 +3986,8 @@ public final class CaptionPipeline {
         case .waitingForWiFi, .modelDownloadFailed:
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
+        case .noInternet where homeServerRecheck != nil && activeSettings?.engine == .cloud:
+            returned = false
         case .noInternet, .homeServerUnreachable:
             returned = conditions.isConnected
         default:

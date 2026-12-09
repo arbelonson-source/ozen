@@ -3596,7 +3596,7 @@ class CaptionPipeline(
      * audio engine: the same thing a manual stop and start would do.
      */
     private fun checkAudioIsArriving(elapsedTicks: Int = 1) {
-        if (!phase.isListening) return
+        if (!phase.isListening && !(connectionPendingRun != null && connectionPendingRun == runID)) return
         val stalled = audioWatchdog.tick(
             statsData.audioChunksReceived,
             systemInterrupted,
@@ -3668,7 +3668,7 @@ class CaptionPipeline(
     }
 
     private fun captureLost(run: UUID) {
-        if (runID != run || !(phase.isListening || earlyCaptureRun == run) || systemInterrupted) return
+        if (runID != run || !(phase.isListening || earlyCaptureRun == run || connectionPendingRun == run) || systemInterrupted) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         fail(PipelineFailure.Kind.AudioSessionFailed, "the microphone never settled after it changed", inputName = countPickFailure())
@@ -4324,7 +4324,10 @@ class CaptionPipeline(
                 val wasUsable = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
                 !wasUsable && ModelDownloadGate.canRetryDownload(conditions, allowCellular)
             }
-            EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable ->
+            EngineUnavailability.Kind.NoInternet ->
+                conditions.isConnected && !(homeServerRecheck?.isActive == true && settingsInUse?.engine == TranscriptionEngineKind.Cloud) &&
+                    (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
+            EngineUnavailability.Kind.HomeServerUnreachable ->
                 conditions.isConnected && (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
             else -> false
         }

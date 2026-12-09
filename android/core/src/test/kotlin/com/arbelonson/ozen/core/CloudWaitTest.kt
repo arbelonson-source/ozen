@@ -18,11 +18,14 @@ private fun cloudDown(kind: EngineUnavailability.Kind) =
 private fun TestScope.cloudPipeline(
     cloud: FakeEngine,
     detector: FakeSoundDetector? = null,
+    audio: FakeAudioCapturer = FakeAudioCapturer(),
+    network: FakeNetworkMonitor? = null,
 ): CaptionPipeline {
     val phone = FakeEngine(kind = phoneKind)
     phone.modelOnPhone = false
     val captions = captionPipeline(
-        audio = FakeAudioCapturer(),
+        audio = audio,
+        network = network,
         engineFactory = { settings -> if (settings.engine == cloudKind) cloud else phone },
         embedder = FakeEmbedder(),
         soundDetector = detector,
@@ -321,6 +324,47 @@ class CloudWaitTest {
         assertFalse(captions.phase.isListening)
         cloud.connect()
         assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind })
+        captions.stop()
+    }
+
+    @Test
+    fun `a connection coming back during the no internet wait asks the cloud now and waits for the stream to open without fresh quick retries`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        cloud.connects = true
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val captions = cloudPipeline(cloud, network = network)
+        captions.cloudWaitSeconds = 30.0
+        val notes = ArrayList<String>()
+        captions.onEvent = { event -> notes.add(event.description) }
+        captions.start(cloudSettings())
+        assertTrue(eventually { notes.any { it.startsWith("waiting for the cloud") } })
+        val retriesBefore = notes.count { it.startsWith("retry ") }
+        cloud.availability = EngineAvailability.Available
+        network.change(NetworkConditions.cellular)
+        assertTrue(eventually { cloud.streamsStarted >= 1 })
+        assertFalse(captions.phase.isListening)
+        assertEquals(retriesBefore, notes.count { it.startsWith("retry ") })
+        cloud.connect()
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening })
+        captions.stop()
+    }
+
+    @Test
+    fun `a microphone lost while the restart waits for the stream to open fails at once and a later connection does not listen`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        cloud.connects = true
+        val audio = FakeAudioCapturer()
+        val captions = cloudPipeline(cloud, audio = audio)
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        cloud.availability = EngineAvailability.Available
+        assertTrue(eventually { cloud.streamsStarted >= 1 })
+        assertFalse(captions.phase.isListening)
+        audio.onCaptureLost?.invoke()
+        assertEquals(PipelineFailure.Kind.AudioSessionFailed, (captions.phase as? PipelinePhase.Failed)?.reason?.kind)
+        cloud.connect()
+        delay(100.milliseconds)
+        assertFalse(captions.phase.isListening)
         captions.stop()
     }
 }
