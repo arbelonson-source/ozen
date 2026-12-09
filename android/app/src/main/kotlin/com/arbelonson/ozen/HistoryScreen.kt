@@ -809,6 +809,10 @@ internal fun ConversationScreen(
         if (reading == null) return@LaunchedEffect
         withFrameNanos {}
         val shownRecord = reading.record
+        if (shownRecord != null && !reading.matchesAreAll) {
+            val all = withContext(Dispatchers.Default) { TranscriptHistoryStore.matchingSegmentIDs(shownRecord, query) { isActive } }
+            if (all != null) reading.findAllMatches(all)
+        }
         if (shownRecord != null && reading.extras == null) {
             val extras = workOutExtras(shownRecord)
             // Read again meanwhile, the newer reading has its own.
