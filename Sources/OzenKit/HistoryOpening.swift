@@ -1,0 +1,56 @@
+import Foundation
+
+public struct HistoryExtras: Sendable, Equatable {
+    public let stats: ConversationStats
+    public let matches: [UUID]
+    public let numberLineIDs: [UUID]
+}
+
+public enum HistoryOpening {
+    public struct FirstScreen: Sendable {
+        public let record: TranscriptSessionRecord
+        public let timeMarks: Set<UUID>
+        public let firstMatch: UUID?
+        public let matches: [UUID]
+    }
+
+    public static func firstScreen(of record: TranscriptSessionRecord, query: String) -> FirstScreen {
+        let first = isSearch(query) ? TranscriptHistoryStore.firstMatchingSegmentID(in: record, query: query) : nil
+        return FirstScreen(
+            record: record,
+            timeMarks: CaptionLayout.timeMarkedLineIDs(in: record.segments),
+            firstMatch: first,
+            matches: isSearch(query) ? first.map { [$0] } ?? [] : record.segments.filter(\.isStarred).map(\.id)
+        )
+    }
+
+    public static func extras(
+        of record: TranscriptSessionRecord,
+        query: String,
+        languageCode: String,
+        isCancelled: () -> Bool
+    ) -> HistoryExtras? {
+        guard let stats = ConversationStats.compute(
+            segments: record.segments, startedAt: record.startedAt, endedAt: record.endedAt, isCancelled: isCancelled
+        ) else { return nil }
+        let matches: [UUID]
+        if isSearch(query) {
+            guard let found = TranscriptHistoryStore.matchingSegmentIDs(in: record, query: query, isCancelled: isCancelled) else { return nil }
+            matches = found
+        } else {
+            matches = record.segments.filter(\.isStarred).map(\.id)
+        }
+        var numbers: [UUID] = []
+        for (index, segment) in record.segments.enumerated() {
+            if index % 64 == 0, isCancelled() { return nil }
+            if NumberEmphasis.hasListableNumber(segment.text, languageCode: record.languageCode(of: segment, orCurrent: languageCode)) {
+                numbers.append(segment.id)
+            }
+        }
+        return HistoryExtras(stats: stats, matches: matches, numberLineIDs: numbers)
+    }
+
+    private static func isSearch(_ query: String) -> Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}

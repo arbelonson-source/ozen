@@ -1165,14 +1165,40 @@ public struct TranscriptHistoryStore: Sendable {
     /// holding every word, or when no line does, those holding any.
     /// Opening a search result jumps to these.
     public static func matchingSegmentIDs(in record: TranscriptSessionRecord, query: String) -> [UUID] {
+        matchingSegmentIDs(in: record, query: query, isCancelled: { false }) ?? []
+    }
+
+    /// The same lines, found while checking every 64 lines whether to stop;
+    /// stopped, it hands back nothing rather than the lines found so far.
+    public static func matchingSegmentIDs(in record: TranscriptSessionRecord, query: String, isCancelled: () -> Bool) -> [UUID]? {
         let words = searchWords(query)
         guard !words.isEmpty else { return [] }
-        let lines = record.segments.map { segment in
-            (id: segment.id, text: normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? ""))
+        var holdingAll: [UUID] = []
+        var holdingAny: [UUID] = []
+        for (index, segment) in record.segments.enumerated() {
+            if index % 64 == 0, isCancelled() { return nil }
+            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            if words.allSatisfy({ $0.found(in: text) }) {
+                holdingAll.append(segment.id)
+            } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
+                holdingAny.append(segment.id)
+            }
         }
-        let holdingAll = lines.filter { line in words.allSatisfy { $0.found(in: line.text) } }
-        guard holdingAll.isEmpty else { return holdingAll.map(\.id) }
-        return lines.filter { line in words.contains { $0.found(in: line.text) } }.map(\.id)
+        return holdingAll.isEmpty ? holdingAny : holdingAll
+    }
+
+    /// The first of `matchingSegmentIDs`, found without reading past it
+    /// when a line holds every word.
+    public static func firstMatchingSegmentID(in record: TranscriptSessionRecord, query: String) -> UUID? {
+        let words = searchWords(query)
+        guard !words.isEmpty else { return nil }
+        var firstHoldingAny: UUID?
+        for segment in record.segments {
+            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
+            if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
+        }
+        return firstHoldingAny
     }
 
     public func listSummaries() -> [TranscriptSessionSummary] {
