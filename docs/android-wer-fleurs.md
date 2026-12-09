@@ -173,8 +173,11 @@ Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/n
 
 No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
 
-- the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 518), or
-- a clip has no result (the run never got to it, or a test crashed), or the clips or their reference words are not the baseline's.
+- the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
+- a clip has no result (the run never got to it, or a test crashed), or
+- the clips are not exactly the ones the baseline holds: the clip list `scripts/model-release/test-speech/he-clips.jsonl` must have the same file names, the same audio checksum for each (the SHA-256 of the FLEURS recording), and the run must have scored the same normalised reference words for each (a SHA-256 of them is in the baseline) and the same number of them. A reference that changed but kept its word count fails too.
+
+The guard sees the scored output of `wer.py`, not the audio: the audio is checked through the checksums in the clip list, which `fetch-test-speech.sh` verifies when it makes the clips.
 
 It prints every clip that got worse, with the words expected and heard, and the job summary shows the same. The whole per-clip output (`hypotheses.jsonl`, the token logs, one report per clip, `wer-table.txt`, the instrument and log files) is the run's `android-wer-results` artifact, kept on every run, failed or not.
 
@@ -191,7 +194,7 @@ Only for a change whose effect on the words-wrong score was measured and reviewe
 
        python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)
 
-   It refuses unless all 36 clips have a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, and every clip's wrong words (so a later failure can name the clips).
+   It refuses unless the run scored exactly the clips of `scripts/model-release/test-speech/he-clips.jsonl`, each with a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, every clip's wrong words, and a SHA-256 of its normalised reference words and of its audio (from the clip list),, so a changed reference or clip fails the guard even when its word count did not change, and a later failure can name the clips.
 3. Put both numbers, the run and what changed in the pull request, and add a row to this page. The baseline is reviewed like code: the diff of `wer-baseline.json` is the claim "this is the new normal".
 
 The guard's own tests are `scripts/model-release/test_wer_guard.py` (run in `ci.yml` with the other model-release tests): +2.0 points fails, +1.9 passes, and a missing, extra or changed clip fails loudly.
