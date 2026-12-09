@@ -596,7 +596,8 @@ Open a section for the details.
   home computer loads the general model while such a phone is connected.
   The suggested alert names are offered as said in the spoken language, and
   a lone English "you" is kept when the model is sure of it. Amharic
-  captions are weak, as the general model handles it poorly.
+  captions are weak, as the general model handles it poorly, on the phone and
+  on a home computer alike; a cloud service that takes Amharic may do better.
 - **Diagnostics screen** with every pipeline counter (audio chunks, tokens,
   caption lag, restarts, speaker clusters), free space, memory use, a
   timeline of the last failures, retries, microphone stalls, phone calls
