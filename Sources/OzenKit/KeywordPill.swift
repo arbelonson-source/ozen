@@ -32,10 +32,17 @@ public enum KeywordPill {
     public static func spoken(said match: KeywordMatch, speaker: String?, line: String?, in language: UILanguage) -> Spoken {
         let whole = text(said: match, speaker: speaker, in: language)
         let said = AlertSuggestions.said(match, in: language)
-        guard line?.range(of: said, options: .caseInsensitive) != nil,
+        let quoted = words(of: said)
+        guard let line, !quoted.isEmpty, words(of: line).contains(quoted),
               let quote = whole.range(of: said, options: .backwards)
         else { return Spoken(before: whole, quote: "", after: "") }
         return Spoken(before: String(whole[..<quote.lowerBound]), quote: said, after: String(whole[quote.upperBound...]))
+    }
+
+    private static func words(of text: String) -> String {
+        text.lowercased()
+            .split { !($0.isLetter || $0.isNumber) }
+            .joined(separator: " ")
     }
 
     public static func text(for hit: KeywordHit, speaker: String?) -> String {

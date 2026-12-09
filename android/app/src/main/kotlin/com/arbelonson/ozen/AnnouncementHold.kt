@@ -22,7 +22,7 @@ internal object AnnouncementHold {
 
     fun remaining(): Long = (maxOf(heldUntil, turnEnds) - now()).coerceAtLeast(0)
 
-    fun spokenMillis(text: CharSequence): Long = (800L + 70L * text.length).coerceAtMost(12_000L)
+    fun spokenMillis(text: CharSequence): Long = 800L + 70L * text.length
 
     suspend fun waitOut(say: () -> CharSequence? = { null }) {
         var waited = false

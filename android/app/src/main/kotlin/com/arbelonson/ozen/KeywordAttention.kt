@@ -86,7 +86,12 @@ object HeardWordAnnouncement {
     fun spoken(word: HeardWord, segments: List<TranscriptSegment>, showSpeakerNames: Boolean, nameOf: (TranscriptSegment) -> String, languageCode: String, language: UILanguage = Localization.language): AnnotatedString {
         val whole = text(word, segments, showSpeakerNames, nameOf, language)
         val line = segments.firstOrNull { it.id == word.line }
-        if (line == null || !line.text.contains(word.said, ignoreCase = true)) return AnnotatedString(whole)
+        val quoted = words(word.said)
+        if (line == null || quoted.isEmpty() || !words(line.text).contains(quoted)) return AnnotatedString(whole)
         return CaptionSpeechText.line(whole, word.said, line.languageCode(languageCode))
     }
+
+    private val notWord = Regex("[^\\p{L}\\p{N}\\p{Mn}]+")
+
+    private fun words(text: String): String = text.lowercase().split(notWord).filter { it.isNotEmpty() }.joinToString(" ")
 }

@@ -58,6 +58,12 @@ class HeardWordAnnouncementTest {
     }
 
     @Test
+    fun `a quote heard with a comma or hyphen between its words still takes the line's voice`() {
+        assertEquals("Dana said: רחל לאה" to listOf("רחל לאה" to "he"), voices("רחל, לאה, בואו", "רחל לאה", "he"))
+        assertEquals("Dana said: Jean Pierre" to listOf("Jean Pierre" to "fr"), voices("Jean-Pierre arrive", "Jean Pierre", "fr"))
+    }
+
+    @Test
     fun `a word shown translated is the app's own, not a quote, and takes no other voice`() {
         assertEquals("Dana said: Doctor" to emptyList<Pair<String, String?>>(), voices("קראו לרופא", "Doctor", "he"))
     }

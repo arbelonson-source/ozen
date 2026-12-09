@@ -62,6 +62,15 @@ struct KeywordPillTests {
         #expect(hebrew.before + hebrew.quote + hebrew.after == KeywordPill.text(said: match("Doctor"), speaker: nil, in: .hebrew))
     }
 
+    @Test("a quote heard with a hyphen or comma between its words is still a quote")
+    func quotedAcrossPunctuation() {
+        let french = KeywordPill.spoken(said: match("Jean Pierre"), speaker: nil, line: "Jean-Pierre arrive", in: .english)
+        #expect(french.quote == "Jean Pierre")
+        let hebrew = KeywordPill.spoken(said: match("רחל לאה"), speaker: "Dana", line: "רחל, לאה, בואו", in: .english)
+        #expect(hebrew.before == "Dana said: ")
+        #expect(hebrew.quote == "רחל לאה")
+    }
+
     @Test("a word shown translated, or with no line to quote from, is not marked as a quote")
     func translatedWord() {
         let translated = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא", in: .english)
