@@ -364,7 +364,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// language than the recommended one. Settings says so for as long as
     /// it is true.
     public var runsWeakerModel: Bool {
-        engine == .whisperKit && WhisperModelCatalog.improves(on: whisperModelVariant, with: recommendedWhisperVariant, for: spokenLanguage)
+        engine == .whisperKit && PhoneModelLanguage.anyModelWrites(spokenLanguage) && WhisperModelCatalog.improves(on: whisperModelVariant, with: recommendedWhisperVariant, for: spokenLanguage)
     }
 
     /// Whether the caption screen should offer the recommended Whisper

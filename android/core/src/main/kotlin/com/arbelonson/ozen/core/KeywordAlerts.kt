@@ -339,6 +339,48 @@ object HebrewText {
     fun words(text: String): List<String> = normalize(text).split(" ").filter { it.isNotEmpty() }
 
     /**
+     * How many [words] a line has, counted where it stands: the summary of a
+     * thousand-line lecture made a normalised copy of every line only to
+     * count them. Chinese is written without spaces, so each Han character is
+     * a word, and in a line with any, what is left between them counts only
+     * when it has a letter or a digit.
+     */
+    internal fun wordCount(text: String): Int {
+        var han = 0
+        var words = 0
+        var spelled = 0
+        var counted = false
+        var hasLetter = false
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            index += Character.charCount(codePoint)
+            val isHan = codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF || codePoint in 0x20000..0x323AF
+            if (isHan) han++
+            if (isHan || isWordJoiner(codePoint) || isKeywordWhitespace(codePoint)) {
+                counted = false
+                hasLetter = false
+            } else if (staysInAWord(codePoint)) {
+                if (!counted) words++
+                counted = true
+                if (!hasLetter && codePoint <= 0xFFFF && Character.isLetterOrDigit(codePoint)) {
+                    spelled++
+                    hasLetter = true
+                }
+            }
+        }
+        return if (han == 0) words else han + spelled
+    }
+
+    /** Whether [normalize] leaves anything of [codePoint] in a word. */
+    private fun staysInAWord(codePoint: Int): Boolean = when {
+        codePoint in 0x0300..0x036F || codePoint in 0x064B..0x065F || codePoint == 0x0670 || codePoint == 0x0640 -> false
+        codePoint in 0x0591..0x05C7 && Character.getType(codePoint) == Character.NON_SPACING_MARK.toInt() -> false
+        isDirectionMark(codePoint) || isKeywordVariationSelector(codePoint) -> false
+        else -> !isKeywordPunctuation(codePoint) && !isKeywordSymbol(codePoint) && Character.getType(codePoint) != Character.FORMAT.toInt()
+    }
+
+    /**
      * Hebrew attaches single-letter prepositions and conjunctions directly to
      * the following word with no space - vav ("and"), he ("the"), bet
      * ("in/with"), lamed ("to"), mem ("from"), shin ("that"), kaf ("as") - and

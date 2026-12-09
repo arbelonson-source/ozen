@@ -702,7 +702,9 @@ class TranscriptHistoryWriterTest {
         assertTrue(writer.renameNow(named.id, ""), "the cleared name waits with the conversation")
         permissions(dir, "rwx------")
         writer.saveNow(record(UUID.randomUUID(), 1, true))
-        assertNull(store.load(named.id)?.title)
+        val saved = assertNotNull(store.load(named.id), "the conversation is still there after the name is cleared")
+        assertEquals(named.segments, saved.segments)
+        assertNull(saved.title)
     }
 
     // A fix that only read the file put its own outcome in place of a save

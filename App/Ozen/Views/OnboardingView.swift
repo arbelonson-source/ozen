@@ -260,7 +260,7 @@ struct OnboardingView: View {
 
     private var modelPage: some View {
         OnboardingPage(symbol: "square.stack.3d.up", title: tr("בחירת מודל הדיבור", "Choose the speech model")) {
-            Text(tr("אוזן הופכת דיבור לכתוביות בעזרת מודל דיבור שנשמר בטלפון. מודל גדול מבין יותר מילים, אבל צריך יותר מקום וזמן. המודל המומלץ כבר נבחר, ואפשר לשנות בכל רגע בהגדרות.", "Ozen turns speech into captions with a speech model kept on the phone. A bigger model understands more words but needs more room and time. The recommended one is already chosen, and you can change it anytime in Settings."))
+            Text(PhoneModelLanguage.modelPageIntro(for: viewModel.settings.spokenLanguage, usual: tr("אוזן הופכת דיבור לכתוביות בעזרת מודל דיבור שנשמר בטלפון. מודל גדול מבין יותר מילים, אבל צריך יותר מקום וזמן. המודל המומלץ כבר נבחר, ואפשר לשנות בכל רגע בהגדרות.", "Ozen turns speech into captions with a speech model kept on the phone. A bigger model understands more words but needs more room and time. The recommended one is already chosen, and you can change it anytime in Settings."), withoutModels: tr("אוזן הופכת דיבור לכתוביות בעזרת מודל דיבור שנשמר בטלפון.", "Ozen turns speech into captions with a speech model kept on the phone.")))
             ModelChoiceView(viewModel: viewModel) { variant in
                 pickedModel = true
                 Task { await viewModel.setWhisperModel(variant) }
@@ -285,7 +285,7 @@ struct OnboardingView: View {
                 Task { await viewModel.setWhisperModel(viewModel.settings.recommendedWhisperVariant) }
                 withAnimation(reduceMotion ? nil : .default) { page += 1 }
             } label: {
-                Label(tr("להישאר עם המודל המומלץ", "Keep the recommended model"), systemImage: "checkmark")
+                Label(PhoneModelLanguage.keepModelTitle(for: viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage), systemImage: "checkmark")
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

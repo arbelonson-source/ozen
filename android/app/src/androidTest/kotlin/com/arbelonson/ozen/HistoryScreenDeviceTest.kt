@@ -1,11 +1,16 @@
 package com.arbelonson.ozen
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import java.util.Locale
+import org.junit.Assume.assumeTrue
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -15,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.onNodeWithTag
 import com.arbelonson.ozen.core.DisplayPreferences
 import androidx.compose.ui.semantics.SemanticsActions
@@ -83,6 +89,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -249,6 +256,36 @@ class HistoryScreenDeviceTest {
         assertFalse(shownLine("Come back at 10:30 on Sunday"))
         compose.onNodeWithText("Come back at 10:30", substring = true).performClick()
         compose.waitUntil(5_000) { shownLine("Come back at 10:30 on Sunday") }
+    }
+
+    @Test
+    fun aNumberRowIsReadAndLaidOutInTheLanguageItsLineWasHeardIn() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf("Row language 11:15" to "en", "בשעה 10:30" to "he", "10:45" to "he").mapIndexed { index, (text, language) ->
+                SavedSegment(UUID.randomUUID(), text, null, null, startedAt + index, true, languageCode = language)
+            },
+            languageCode = "en",
+        )
+        store.save(record)
+        seeded += record.id
+        compose.onNodeWithText("History").performClick()
+        waitFor("Row language 11:15")
+        compose.onNodeWithText("Row language 11:15", substring = true).performClick()
+        waitFor("Numbers mentioned")
+
+        fun row(words: String) = compose.onNode(hasText(words, substring = true) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true).fetchSemanticsNode()
+        fun languages(words: String) = row(words).config[SemanticsProperties.Text].single().spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language }
+        assertEquals(listOf("he"), languages("10:30"))
+        assertEquals(listOf("he"), languages("10:45"))
+        assertTrue(languages("11:15").isEmpty())
+        assertTrue(row("10:30").boundsInRoot.left > row("11:15").boundsInRoot.left)
     }
 
     // A jump only scrolled: a line near the end hardly moved the list, it
@@ -966,9 +1003,10 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor(opening)
         compose.onNodeWithText(opening, substring = true).performClick()
-        waitFor("Share")
+        // A thousand lines read by an app only just started: up to 18 s seen on a two-core emulator.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Share").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Share").performClick()
-        compose.waitUntil(5_000) { started.isNotEmpty() }
+        compose.waitUntil(10_000) { started.isNotEmpty() }
     }
 
     @Test
@@ -1552,6 +1590,55 @@ class HistoryScreenDeviceTest {
     }
 
     @Test
+    fun aHebrewLineReadOutOnArrivalAndAfterAJumpCarriesItsLanguage() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val target = "בדיקת שפה לקחת את התרופה בשעה 10:30"
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 600
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 120,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 40).map {
+                SavedSegment(UUID.randomUUID(), if (it == 30) target else if (it == 0) "Language arrival opening line" else "Language arrival filler line", null, null, startedAt + it * 3, true, isStarred = it == 30)
+            },
+        )
+        store.save(record)
+        seeded += record.id
+        val said = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val speakBefore = ScreenReader.speak
+        val announceBefore = ScreenReader.announce
+        ScreenReader.speak = { _, line -> said += line }
+        ScreenReader.announce = { _, text -> said += androidx.compose.ui.text.AnnotatedString(text) }
+        fun voices() = said.filter { target in it.text }.map { line ->
+            line.spanStyles.map { line.text.substring(it.start, it.end) to it.item.localeList?.firstOrNull()?.language?.replace("iw", "he") }
+        }
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Language arrival opening line")
+            val total = store.listSummaries().sumOf { it.starredCount }
+            compose.onNode(hasText("Starred lines") and hasText("$total")).performClick()
+            waitFor("Share")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(target, substring = true) or hasContentDescription(target, substring = true))
+            compose.onNode((hasText(target, substring = true) or hasContentDescription(target, substring = true)) and hasClickAction()).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("on arrival", listOf(target to "he"), voices().first())
+
+            said.clear()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Numbers mentioned"))
+            val numberRow = (hasText("לקחת את התרופה", substring = true) or hasContentDescription("לקחת את התרופה", substring = true)) and hasClickAction()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(numberRow)
+            compose.onNode(numberRow).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("after a jump", listOf(target to "he"), voices().first())
+        } finally {
+            ScreenReader.speak = speakBefore
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    @Test
     fun aStarTakenOffFromStarredLinesIsSaidToTheScreenReader() {
         val target = "Star off test the key is under the mat"
         val startedAt = System.currentTimeMillis() / 1_000.0 - 600
@@ -1599,7 +1686,7 @@ class HistoryScreenDeviceTest {
     }
 
     private fun inkMiddle(line: String): Float {
-        val pixels = compose.onNodeWithContentDescription(line, substring = true).captureToImage().toPixelMap()
+        val pixels = lineNode(line).captureToImage().toPixelMap()
         val background = pixels[0, 0]
         val inked = (0 until pixels.width).filter { x ->
             (0 until pixels.height).any { y ->
@@ -2063,6 +2150,10 @@ class HistoryScreenDeviceTest {
 
         fun cannotReadNext(times: Int) = unreadable.set(times)
 
+        fun star(index: Int) {
+            starred += lines[index]
+        }
+
         fun letAllGo() = holds.forEach { it.gate.countDown() }
 
         private fun holdOn(hold: Hold?) {
@@ -2129,6 +2220,164 @@ class HistoryScreenDeviceTest {
         override fun deleteAll() {}
         override fun switchSaving(on: Boolean) {}
         override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    @Test
+    fun theLinesShowBeforeTheSummaryAndNumbersWhichThenGoInWithoutMovingThemAndJumpsStillLand() {
+        val said = (0 until 60).map { if (it == 50) "Late rows test come at 10:30" else "Late rows test line $it." }
+        val conversation = RacingConversation(*said.toTypedArray())
+        conversation.rename(conversation.id, "Late rows rounds")
+        conversation.star(20)
+        conversation.star(40)
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Late rows test line 0.") }
+        compose.onNodeWithText("Numbers mentioned").assertDoesNotExist()
+        compose.onNodeWithText("To starred lines (2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 20.") }
+        compose.waitForIdle()
+        val top = lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top.value, 1f)
+
+        compose.onNodeWithText("Next starred (1 of 2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 40.") }
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // The screen leaves and comes back with its saved state, as when the phone turns.
+    @Test
+    fun aPlaceSavedBeforeTheSummaryArrivedComesBackOnTheSameLine() {
+        val conversation = RacingConversation(*(0 until 60).map { "Saved place test line $it at 10:30." }.toTypedArray())
+        conversation.star(20)
+        val gate = CompletableDeferred<Unit>()
+        val shown = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val kept = rememberSaveableStateHolder()
+                if (shown.value) {
+                    kept.SaveableStateProvider("conversation") {
+                        ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                            gate.await()
+                            ConversationExtras.of(record, "", "en")
+                        }
+                    }
+                }
+            }
+        }
+        val line = "Saved place test line 20 at"
+        fun leaveAndComeBack() {
+            compose.runOnUiThread { shown.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { shown.value = true }
+            compose.waitUntil(5_000) { shownLine(line) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(5_000) { shownLine("Saved place test line 0 at") }
+        compose.onNodeWithText("To starred lines (1)").performClick()
+        compose.waitUntil(5_000) { shownLine(line) }
+        compose.waitForIdle()
+        val top = lineNode(line).getUnclippedBoundsInRoot().top
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // A long lecture under a name, whose summary and numbers wait for the test.
+    private fun showHeldBack(opening: String): CompletableDeferred<Unit> {
+        val conversation = RacingConversation(*(0 until 60).map { "$opening line $it at 10:30." }.toTypedArray())
+        conversation.rename(conversation.id, "$opening rounds")
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("$opening line 0 at") }
+        compose.waitForIdle()
+        return gate
+    }
+
+    @Test
+    fun aSummaryThatArrivesLateShowsAtTheTopOfAListNobodyHasTouched() {
+        val gate = showHeldBack("Untouched rows test")
+        Thread.sleep(1_500)
+        compose.onNodeWithText("Summary").assertDoesNotExist()
+
+        gate.complete(Unit)
+        waitFor("Summary")
+        compose.onNodeWithText("Summary").assertIsDisplayed()
+        compose.onNodeWithText("Untouched rows test rounds").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSummaryThatArrivesAfterTheListWasTouchedDoesNotPushDownTheLinesUnderTheConversationsName() {
+        val gate = showHeldBack("Name rows test")
+        lineNode("Name rows test line 0 at").performTouchInput { click() }
+        compose.waitForIdle()
+        val top = lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        waitFor("Numbers mentioned")
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun theScreenReaderStaysOnTheLineItWasOnAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader line test") { "$it line 0 at" }
+
+    @Test
+    fun theScreenReaderStaysOnTheConversationsNameAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader name test") { "$it rounds" }
+
+    private fun screenReaderStaysAsTheSummaryArrives(opening: String, on: (String) -> String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val manager = app.getSystemService(AccessibilityManager::class.java)
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+        try {
+            compose.waitUntil(5_000) { manager.isTouchExplorationEnabled }
+            val gate = showHeldBack(opening)
+            val said = on(opening)
+            val node = lineNode(said).fetchSemanticsNode()
+            val provider = (node.root as ViewRootForTest).view.accessibilityNodeProvider
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread { provider.performAction(node.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+            }
+            compose.waitForIdle()
+            val top = lineNode(said).getUnclippedBoundsInRoot().top
+
+            gate.complete(Unit)
+            compose.waitUntil(5_000) { listOf("Summary", "Numbers mentioned").any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitForIdle()
+            val focused = compose.runOnUiThread { provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }
+            val heard = "${focused?.contentDescription} ${focused?.text}"
+            assertTrue("the screen reader is on: $heard", heard.contains(said))
+            assertEquals(top.value, lineNode(said).getUnclippedBoundsInRoot().top.value, 1f)
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+            compose.waitUntil(5_000) { !manager.isTouchExplorationEnabled }
+        }
     }
 
     private fun showRacing(conversation: RacingConversation) {
@@ -2417,8 +2666,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Copy test opening line")
         compose.onNodeWithText("Copy test opening line", substring = true).performClick()
-        compose.waitUntil(5_000) { shownLine("050 123 4567") }
-        compose.onNodeWithContentDescription("050 123 4567", substring = true).performTouchInput { longClick() }
+        compose.waitUntil(5_000) { shownLine("תתקשרי למרפאה 050 123 4567") }
+        lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
 
@@ -2485,9 +2734,19 @@ class HistoryScreenDeviceTest {
 
     private fun offsetHere(at: Double) = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds
 
+    private val numberShortcut = SemanticsMatcher("a Numbers mentioned shortcut") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Jump to this line in the conversation"
+    }
+
+    private fun spokenLine(text: String) =
+        (hasContentDescription(text, substring = true) or hasText(text, substring = true)) and numberShortcut.not()
+
+    private fun lineNode(text: String) =
+        if (compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().size > 1) compose.onNode(spokenLine(text) and hasClickAction().not())
+        else compose.onNode(spokenLine(text))
+
     private fun shownLine(text: String) =
-        compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onNodeWithContentDescription(text, substring = true).isDisplayed()
+        compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().isNotEmpty() && lineNode(text).isDisplayed()
 
     private fun waitFor(text: String) = compose.waitUntil(5_000) {
         compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -2633,6 +2892,8 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Delete").performClick()
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        // The file is deleted off the main thread, which waitForIdle doesn't wait for.
+        compose.waitUntil(5_000) { store.load(id) == null }
         compose.waitForIdle()
         assertNull(store.load(id))
         compose.onNodeWithText("History").assertExists()

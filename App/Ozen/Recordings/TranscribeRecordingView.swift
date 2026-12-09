@@ -141,6 +141,10 @@ struct TranscribeRecordingView: View {
                 args: ["\(ready.language.spokenName)", "\(ready.toDownload.displayName)", "\(ready.toDownload.sizeMB)"]
             ))
         }
+        if let note = PhoneModelLanguage.note(for: (ready.model ?? ready.toDownload).variant, language: ready.language) {
+            Text(note)
+                .accessibilityIdentifier("transcribeLanguageNote")
+        }
     }
 
     private func workingList(_ working: FileTranscription.Working) -> some View {
@@ -265,7 +269,7 @@ struct TranscribeRecordingView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .accessibilityLabel(ConversationStats.spokenDuration(line.startSeconds) + ".")
-                Text(CaptionLayout.directed(line.text, languageCode: code))
+                Text(CaptionSpeechText.label(before: "", caption: CaptionLayout.directed(line.text, languageCode: code), languageCode: code))
                     .font(.system(size: model.lineSize(bodySize: bodySize)))
             }
             .accessibilityElement(children: .combine)

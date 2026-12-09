@@ -129,4 +129,91 @@ struct SavedConversationLanguageTests {
             #expect(store.starredLines().first?.languageCode == "en")
         }
     }
+
+    private func mixed(_ texts: [String], lineLanguages: [Any?], starred: Set<Int> = []) throws -> TranscriptSessionRecord {
+        var saved = record(language: "he", texts: texts)
+        for index in starred { saved.segments[index].isStarred = true }
+        var object = try jsonObject(of: saved)
+        var entries = try #require(object["segments"] as? [[String: Any]])
+        for (index, language) in lineLanguages.enumerated() {
+            if let language { entries[index]["languageCode"] = language }
+        }
+        object["segments"] = entries
+        return try decode(object)
+    }
+
+    private func savedLineLanguages(_ record: TranscriptSessionRecord) throws -> [String?] {
+        let entries = try #require(try jsonObject(of: record)["segments"] as? [[String: Any]])
+        return entries.map { $0["languageCode"] as? String }
+    }
+
+    @Test("a line's own language is kept through a load and a save")
+    func lineLanguageRoundTrips() throws {
+        let loaded = try mixed(["בוקר טוב", "Good morning"], lineLanguages: ["he", "en"])
+        #expect(try savedLineLanguages(loaded) == ["he", "en"])
+    }
+
+    @Test("a record written before lines had a language loads and saves unchanged")
+    func oldLinesStayWithout() throws {
+        let loaded = try mixed(["Good morning"], lineLanguages: [nil], starred: [0])
+        #expect(try savedLineLanguages(loaded) == [nil])
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            try store.save(loaded)
+            #expect(store.starredLines().first?.languageCode(orCurrent: "en") == "he")
+        }
+    }
+
+    @Test("a damaged line language reads as missing and the line stays")
+    func damagedLineLanguage() throws {
+        for bad: Any in ["", "e n!", 7, ["en"]] {
+            let loaded = try mixed(["Good morning"], lineLanguages: [bad])
+            #expect(loaded.segments.count == 1)
+            #expect(try savedLineLanguages(loaded) == [nil])
+        }
+    }
+
+    @Test("a starred line and the row's preview follow the line's own language")
+    func starredAndPreviewFollowTheLine() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            try store.save(try mixed(["Good morning", "בוקר טוב"], lineLanguages: ["en", "he"], starred: [0]))
+            #expect(store.starredLines().first?.languageCode(orCurrent: "he") == "en")
+            #expect(store.listSummaries().first?.languageCode == "en")
+        }
+    }
+
+    @Test("a search result's preview carries the language of the line it shows")
+    func searchPreviewFollowsTheMatchedLine() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let saved = try mixed(["Good morning", "בשעה 10:30"], lineLanguages: ["en", "he"])
+            try store.save(saved)
+            for pass in ["prepared", "rebuilt"] {
+                let found = store.search("1030").first
+                #expect(found?.preview == "בשעה 10:30", "\(pass)")
+                #expect(found?.languageCode == "he", "\(pass)")
+                try FileManager.default.removeItem(at: dir.appendingPathComponent(TranscriptHistoryStore.summariesFolderName))
+            }
+            #expect(store.listSummaries().first?.languageCode == "en")
+        }
+    }
+
+    @Test("the export lists numbers said in a line of another language")
+    func exportFollowsTheLine() throws {
+        let count = TranscriptHistoryStore.numbersBlockMinimumLines
+        let texts = (0..<count).map { $0 == 3 ? "Take three pills" : "שלום לכולם" }
+        let languages: [Any?] = (0..<count).map { $0 == 3 ? "en" : "he" }
+        let text = TranscriptHistoryStore.exportText(try mixed(texts, lineLanguages: languages), utcOffsetAt: { _ in 0 }, currentLanguageCode: "he")
+        let listed = text.components(separatedBy: "\n\n").first { $0.hasPrefix("Numbers mentioned:") || $0.hasPrefix("מספרים שנאמרו:") }
+        #expect(listed?.contains("three pills") == true)
+    }
+
+    @Test("History reads each line in its own language, then the conversation's, then the setting's")
+    func perLineFallback() throws {
+        let loaded = try mixed(["Good morning", "10:30"], lineLanguages: ["en", nil])
+        #expect(loaded.segments.map { loaded.languageCode(of: $0, orCurrent: "ar") } == ["en", "he"])
+        let older = record(language: nil)
+        #expect(older.languageCode(of: older.segments[0], orCurrent: "ar") == "ar")
+    }
 }

@@ -122,4 +122,73 @@ class SavedConversationLanguageTest {
         assertEquals("en", store.listSummaries().first().languageCode)
         assertEquals("en", store.starredLines().first().languageCode)
     }
+
+    private fun mixed(texts: List<String>, lineLanguages: List<JsonElement?>, starred: Set<Int> = emptySet()): TranscriptSessionRecord {
+        val base = record(language = "he", texts = texts)
+        val saved = base.copy(segments = base.segments.mapIndexed { i, line -> line.copy(isStarred = i in starred) })
+        return TranscriptSessionRecord.fromJson(jsonWith(saved) { fields ->
+            fields["segments"] = JsonArray((fields.getValue("segments") as JsonArray).mapIndexed { i, line ->
+                lineLanguages[i]?.let { JsonObject((line as JsonObject) + ("languageCode" to it)) } ?: line
+            })
+        })
+    }
+
+    private fun savedLineLanguages(record: TranscriptSessionRecord): List<String?> =
+        ((Json.parseToJsonElement(record.toJson()) as JsonObject).getValue("segments") as JsonArray)
+            .map { ((it as JsonObject)["languageCode"] as JsonPrimitive?)?.content }
+
+    @Test
+    fun `a line's own language is kept through a load and a save`() {
+        val loaded = mixed(listOf("בוקר טוב", "Good morning"), listOf(JsonPrimitive("he"), JsonPrimitive("en")))
+        assertEquals(listOf<String?>("he", "en"), savedLineLanguages(loaded))
+    }
+
+    @Test
+    fun `a record written before lines had a language loads and saves unchanged`() = withDirectory { dir ->
+        val loaded = mixed(listOf("Good morning"), listOf(null), starred = setOf(0))
+        assertEquals(listOf<String?>(null), savedLineLanguages(loaded))
+        val store = TranscriptHistoryStore(dir)
+        store.save(loaded)
+        assertEquals("he", store.starredLines().first().languageCode(orCurrent = "en"))
+    }
+
+    @Test
+    fun `a damaged line language reads as missing and the line stays`() {
+        for (bad in listOf(JsonPrimitive(""), JsonPrimitive("e n!"), JsonPrimitive(7), JsonArray(listOf(JsonPrimitive("en"))))) {
+            val loaded = mixed(listOf("Good morning"), listOf(bad))
+            assertEquals(1, loaded.segments.size)
+            assertEquals(listOf<String?>(null), savedLineLanguages(loaded))
+        }
+    }
+
+    @Test
+    fun `a starred line and the row's preview follow the line's own language`() = withDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        store.save(mixed(listOf("Good morning", "בוקר טוב"), listOf(JsonPrimitive("en"), JsonPrimitive("he")), starred = setOf(0)))
+        assertEquals("en", store.starredLines().first().languageCode(orCurrent = "he"))
+        assertEquals("en", store.listSummaries().first().languageCode)
+    }
+
+    @Test
+    fun `a search result's preview carries the language of the line it shows`() = withDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        store.save(mixed(listOf("Good morning", "בשעה 10:30"), listOf(JsonPrimitive("en"), JsonPrimitive("he"))))
+        for (pass in listOf("prepared", "rebuilt")) {
+            val found = store.search("1030").first()
+            assertEquals("בשעה 10:30", found.preview, pass)
+            assertEquals("he", found.languageCode, pass)
+            File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME).deleteRecursively()
+        }
+        assertEquals("en", store.listSummaries().first().languageCode)
+    }
+
+    @Test
+    fun `the export lists numbers said in a line of another language`() {
+        val count = TranscriptHistoryStore.NUMBERS_BLOCK_MINIMUM_LINES
+        val texts = (0 until count).map { if (it == 3) "Take three pills" else "שלום לכולם" }
+        val languages = (0 until count).map { JsonPrimitive(if (it == 3) "en" else "he") }
+        val text = TranscriptHistoryStore.exportText(mixed(texts, languages), utcOffsetAt = { 0 }, currentLanguageCode = "he")
+        val block = text.split("\n\n").firstOrNull { it.startsWith("Numbers mentioned:") || it.startsWith("מספרים שנאמרו:") }
+        assertTrue(block?.contains("three pills") == true, text)
+    }
 }

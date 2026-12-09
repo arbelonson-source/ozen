@@ -139,7 +139,7 @@ struct OzenApp: App {
                 Text(tr(
                     "הטלפון מחובר למחשב בבית. אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
                     "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
-                    args: ["\(PhasePresentation.sizeText(megabytes: WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)?.sizeMB ?? 0))"]
+                    args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupOfferMegabytes))"]
                 ))
             }
             .alert(

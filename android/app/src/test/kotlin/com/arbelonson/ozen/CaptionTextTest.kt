@@ -31,6 +31,38 @@ class CaptionTextTest {
         assertEquals(Color.Unspecified, text.spanStyles.single().item.color)
     }
 
+    private fun boxed(text: androidx.compose.ui.text.AnnotatedString) =
+        text.getStringAnnotations(BOXED_NUMBER, 0, text.length).map { shown.substring(it.start, it.end).filter { char -> char.isDigit() || char == ':' } }
+
+    @Test
+    fun `where the theme asks, a finished line's numbers are marked for a box`() {
+        val text = captionText(shown, languageCode = "he", emphasizeNumbers = true, numberColor = Color.White, boxNumbers = true)
+        assertEquals(listOf("10:30"), boxed(text))
+        assertTrue(boxed(captionText(shown, languageCode = "he", emphasizeNumbers = true, numberColor = Color.White)).isEmpty())
+    }
+
+    @Test
+    fun `a phone number written in groups gets one box, numbers apart keep their own`() {
+        fun boxes(line: String) = captionText(line, languageCode = "en", emphasizeNumbers = true, numberColor = Color.White, boxNumbers = true)
+            .getStringAnnotations(BOXED_NUMBER, 0, line.length).map { line.substring(it.start, it.end) }
+        val phone = CaptionLayout.displayText("Call 050 123 4567 now", "en")
+        assertEquals(listOf("050${Char(0xA0)}123${Char(0xA0)}4567"), boxes(phone))
+        assertEquals(listOf("3", "4", "5"), boxes("Rooms 3, 4 and 5"))
+    }
+
+    @Test
+    fun `numbers found over each other get one box around all of them`() {
+        val line = "\u4E00\u5C0F\u65F63\u6B21"
+        val text = captionText(line, languageCode = "zh", emphasizeNumbers = true, numberColor = Color.White, boxNumbers = true)
+        assertEquals(listOf(line), text.getStringAnnotations(BOXED_NUMBER, 0, line.length).map { line.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun `no box on a line still being written, or with bold numbers switched off`() {
+        assertTrue(boxed(captionText(shown, languageCode = "he", emphasizeNumbers = true, numberColor = null, boxNumbers = true)).isEmpty())
+        assertTrue(boxed(captionText(shown, languageCode = "he", emphasizeNumbers = false, numberColor = Color.White, boxNumbers = true)).isEmpty())
+    }
+
     @Test
     fun `with bold numbers switched off nothing stands out`() {
         assertTrue(captionText(shown, languageCode = "he", emphasizeNumbers = false, numberColor = NUMBER_YELLOW).spanStyles.isEmpty())

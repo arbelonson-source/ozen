@@ -85,4 +85,45 @@ class SavedPersonMergeTest {
         assertEquals("YOSSI", SavedPersonMerge.target(null, "yossi", listOf("YOSSI", "Yossi")))
         assertEquals(1, saved.count { it == SavedPersonMerge.target(null, "Yossi", saved) })
     }
+
+    @Test
+    fun `a chip tapped on a padded saved name saves that exact name, not the other person it trims to`() {
+        val both = listOf("Yossi", "Yossi ")
+        assertEquals("Yossi ", SavedPersonMerge.submitted("Yossi ", both))
+        assertEquals("Yossi ", SavedPersonMerge.destination(null, SavedPersonMerge.submitted("Yossi ", both), both))
+        assertEquals("Yossi", SavedPersonMerge.destination(null, SavedPersonMerge.submitted("Yossi", both), both))
+    }
+
+    @Test
+    fun `typed spaces around a name that is no saved name are dropped`() {
+        assertEquals("Dani", SavedPersonMerge.submitted("  Dani ", listOf("Yossi ", "Dana")))
+    }
+
+    @Test
+    fun `only one chip is chosen, the exact saved name first and else the first that matches`() {
+        val both = listOf("Yossi", "Yossi ")
+        assertEquals(listOf(false, true), both.map { SavedPersonMerge.isChosen(it, "Yossi ", both) })
+        assertEquals(listOf(true, false), both.map { SavedPersonMerge.isChosen(it, "Yossi", both) })
+        val cases = listOf("YOSSI", "Yossi")
+        assertEquals(listOf(false, true), cases.map { SavedPersonMerge.isChosen(it, "Yossi", cases) })
+        assertEquals(listOf(true, false), cases.map { SavedPersonMerge.isChosen(it, "yossi", cases) })
+        assertEquals(listOf(false, false), cases.map { SavedPersonMerge.isChosen(it, "  ", cases) })
+    }
+
+    @Test
+    fun `the chip shown chosen is always the name Save lands on, whoever the line is named now`() {
+        val lists = listOf(
+            listOf("Yossi", "Yossi "),
+            listOf("Yossi ", "Yossi"),
+            listOf("YOSSI", "Yossi", "yossi "),
+            listOf("Dana", "Yossi ", "Yossi"),
+        )
+        val typedNames = listOf("Yossi", "Yossi ", "yossi", "YOSSI", " yossi ", "Dani", "Dana", "  ")
+        for (names in lists) for (current in listOf(null) + names) for (typed in typedNames) {
+            val lands = SavedPersonMerge.destination(current, SavedPersonMerge.submitted(typed, names), names)
+            val chosen = names.filter { SavedPersonMerge.isChosen(it, typed, names, current) }
+            val inList = lands.takeIf { it in names && typed.isNotBlank() }
+            assertEquals(listOfNotNull(inList), chosen, "typed=[$typed] current=[$current] names=$names")
+        }
+    }
 }

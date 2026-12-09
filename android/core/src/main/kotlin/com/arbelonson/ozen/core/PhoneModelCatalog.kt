@@ -13,6 +13,7 @@ data class PhoneModel(
     val otherQuality: Int,
     val passGflop: Double,
     val stateBytes: Long,
+    val finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS,
 ) {
     val displayName: String get() = nameText()
 
@@ -37,7 +38,11 @@ data class PhoneModel(
 
     val megabytes: Int get() = ((source.bytes + 999_999) / 1_000_000).toInt()
 
-    fun quality(language: UILanguage): Int = if (language == UILanguage.Hebrew) hebrewQuality else otherQuality
+    /** The accuracy shown to people: 0 where the model can't write the language; see [PhoneModelLanguage]. */
+    fun quality(language: UILanguage): Int = if (PhoneModelLanguage.writes(variant, language)) rank(language) else 0
+
+    /** Which model is picked ahead of which. It stays above 0 where no model can write the language, so Amharic still gets the most accurate one that keeps up. */
+    fun rank(language: UILanguage): Int = if (language == UILanguage.Hebrew) hebrewQuality else otherQuality
 }
 
 object PhoneModelCatalog {
@@ -95,6 +100,17 @@ object PhoneModelCatalog {
     private const val SMALL_STATE_BYTES = 175_000_000L
     private const val BASE_STATE_BYTES = 104_000_000L
 
+    /**
+     * A finished line reads only its own length and margin, so it comes
+     * sooner, unless the phone is fast and cool enough to read the full
+     * 30 s window anyway (`FinalPassWindow`). With whisper.cpp's
+     * stale-window fault patched, 15 s of minimum no longer paid for its
+     * wait on Ozen Hebrew, Small and Base. Turbo still
+     * lost words without it, and the ivrit.ai file was not measured, so both
+     * keep it (docs/android-wer-fleurs-languages.md).
+     */
+    private const val NO_FINISHED_LINE_MINIMUM_SECONDS = 0.0
+
     private const val OZEN_MODELS = "https://github.com/arbelonson-source/ozen-models/releases/download"
     private const val WHISPER_CPP = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
     private const val IVRIT = "https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/2130c78e4a9cb4914cc4df91a1c3031407789705"
@@ -107,6 +123,7 @@ object PhoneModelCatalog {
             noteText = { tr("אומן גם על דיבור מרחוק, ברעש וכשטלוויזיה פועלת ברקע. המדויק ביותר בעברית.", "Trained further on speech from across a room, in noise and over a TV. The most accurate in Hebrew.") },
             source = PhoneModelSource(URI("$OZEN_MODELS/model-ozen-turbo-hebrew-a3-ggml-q5_0-1/$OZEN_HEBREW_FILE"), 574_041_195, "c74b66691f8f97b4a38d43b5d8ee4ec1b32b3951a99520250f36883822c910af"),
             isHebrewOnly = true, hebrewQuality = 5, otherQuality = 0, passGflop = 470.0, stateBytes = TURBO_STATE_BYTES,
+            finishedLineMinimumWindowSeconds = NO_FINISHED_LINE_MINIMUM_SECONDS,
         ),
         PhoneModel(
             file = "ggml-ivrit-large-v3-turbo.bin",
@@ -131,6 +148,7 @@ object PhoneModelCatalog {
             noteText = { tr("קל יותר, לטלפון איטי. מובן, אבל עם טעויות. חלש יותר בעברית.", "Lighter for a slower phone. Understandable, with mistakes. Weaker in Hebrew.") },
             source = PhoneModelSource(URI("$WHISPER_CPP/ggml-small-q5_1.bin"), 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
             isHebrewOnly = false, hebrewQuality = 2, otherQuality = 3, passGflop = 76.0, stateBytes = SMALL_STATE_BYTES,
+            finishedLineMinimumWindowSeconds = NO_FINISHED_LINE_MINIMUM_SECONDS,
         ),
         PhoneModel(
             file = "ggml-base-q5_1.bin",
@@ -139,6 +157,7 @@ object PhoneModelCatalog {
             noteText = { tr("הקל והמהיר ביותר, לטלפון ישן. בעברית רוב המילים יוצאות שגויות.", "The lightest and fastest, for an old phone. In Hebrew most words come out wrong.") },
             source = PhoneModelSource(URI("$WHISPER_CPP/ggml-base-q5_1.bin"), 59_707_625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
             isHebrewOnly = false, hebrewQuality = 1, otherQuality = 2, passGflop = 17.0, stateBytes = BASE_STATE_BYTES,
+            finishedLineMinimumWindowSeconds = NO_FINISHED_LINE_MINIMUM_SECONDS,
         ),
     )
 
@@ -149,7 +168,7 @@ object PhoneModelCatalog {
     fun offered(language: UILanguage): List<PhoneModel> {
         val usable = all.filter { language == UILanguage.Hebrew || !it.isHebrewOnly }
         val first = recommended(language)
-        return listOf(first) + usable.filter { it != first }.sortedByDescending { it.quality(language) }
+        return listOf(first) + usable.filter { it != first }.sortedByDescending { it.rank(language) }
     }
 
     fun effective(language: UILanguage, chosenFile: String?): PhoneModel =
@@ -200,7 +219,7 @@ object PhoneModelEstimate {
         val offered = PhoneModelCatalog.offered(language)
         for (wanted in listOf(PhoneModelFit.KeepsUp, PhoneModelFit.ALittleBehind)) {
             offered.filter { fit(it, measuredGflops, totalMemoryBytes) == wanted }
-                .maxWithOrNull(compareBy<PhoneModel> { it.quality(language) }.thenBy { -it.passGflop })
+                .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.passGflop })
                 ?.let { return it }
         }
         return offered.minBy { it.passGflop }
@@ -226,7 +245,7 @@ object PhoneModelEstimate {
         val small = PhoneModelCatalog.all.first { it.variant == "small" }
         val runnable = if (totalMemoryBytes < LIGHT_WITHOUT_SPEED_BELOW_BYTES) offered.filter { it.passGflop <= small.passGflop } else offered
         return runnable.filter { it.comfortableRamBytes <= totalMemoryBytes }
-            .maxWithOrNull(compareBy<PhoneModel> { it.quality(language) }.thenBy { -it.bytes })
+            .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.bytes })
             ?: offered.minBy { it.bytes }
     }
 
@@ -240,5 +259,5 @@ object PhoneModelEstimate {
      * write better ones.
      */
     fun onlyLightModelsFit(language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long? = null): Boolean =
-        recommend(language, measuredGflops, totalMemoryBytes).quality(language) <= LIGHT_QUALITY
+        recommend(language, measuredGflops, totalMemoryBytes).rank(language) <= LIGHT_QUALITY
 }

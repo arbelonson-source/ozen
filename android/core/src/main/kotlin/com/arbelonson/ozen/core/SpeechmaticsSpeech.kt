@@ -37,6 +37,14 @@ object SpeechmaticsSpeech : CloudStreamService {
      */
     val keyURL: URI = URI("https://eu1.asr.api.speechmatics.com/v2/jobs/")
     override val waitsForStart = true
+
+    /** Speechmatics answers every piece of audio with AudioAdded once it has read it, numbered as EndOfStream counts them. */
+    override val confirmsAudio = true
+
+    override fun audioTaken(frame: String): Int? {
+        val parsed = decoded(frame) ?: return null
+        return if (parsed.message == "AudioAdded") parsed.seqNo else null
+    }
     val languages: Map<String, String> = mapOf(
         "he" to "he", "en" to "en", "ar" to "ar", "ru" to "ru", "fr" to "fr", "es" to "es",
         "uk" to "uk", "de" to "de", "pt" to "pt", "hi" to "hi", "zh" to "cmn",
@@ -150,7 +158,7 @@ object SpeechmaticsSpeech : CloudStreamService {
 
     private fun sortedObject(content: Map<String, JsonElement>): JsonObject = JsonObject(TreeMap(content))
 
-    private class Frame(val message: String, val type: String?, val code: Int?, val results: List<Result>?)
+    private class Frame(val message: String, val type: String?, val code: Int?, val results: List<Result>?, val seqNo: Int?)
 
     internal class Result(
         val type: String?,
@@ -224,6 +232,7 @@ object SpeechmaticsSpeech : CloudStreamService {
                 type = optionalText(root["type"]),
                 code = optionalInteger(root["code"]),
                 results = optionalList(root["results"])?.map { result(it) },
+                seqNo = optionalInteger(root["seq_no"]),
             )
         } catch (_: Unreadable) {
             null

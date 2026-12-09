@@ -167,7 +167,7 @@ struct FixWordSheet: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(word)
+        .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: word, languageCode: languageCode)))
         .accessibilityHint(tr("סימון המילה לתיקון", "Marks the word to fix"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

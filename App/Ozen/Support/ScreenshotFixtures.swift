@@ -64,6 +64,11 @@ enum ScreenshotFixtures {
         case arabic
         /// Hebrew with sixty finished lines: more than a short transcript.
         case hebrewLongTranscript
+        /// Amharic and Hindi, the two languages that need a font of their
+        /// own, with a long line at the largest caption size and a warning
+        /// banner above it.
+        case amharicBigCaptions
+        case hindiBigCaptions
     }
 
     @MainActor
@@ -106,6 +111,10 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.english)
         } else if variant == .arabic {
             viewModel.setAppLanguage(.arabic)
+        } else if variant == .amharicBigCaptions {
+            viewModel.setAppLanguage(.amharic)
+        } else if variant == .hindiBigCaptions {
+            viewModel.setAppLanguage(.hindi)
         }
         // History is kept on disk between launches, and each launch saves
         // this conversation again: the gallery's history showed the same
@@ -157,6 +166,11 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.english)
         case .arabic:
             viewModel.setAppLanguage(.arabic)
+        case .amharicBigCaptions, .hindiBigCaptions:
+            viewModel.setAppLanguage(variant == .amharicBigCaptions ? .amharic : .hindi)
+            viewModel.display.fontSize = 64
+            viewModel.savesFailForScreenshots = true
+            viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:

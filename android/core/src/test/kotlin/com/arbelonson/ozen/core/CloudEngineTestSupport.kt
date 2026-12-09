@@ -95,11 +95,15 @@ internal class StreamSocket(
     private val afterEnd: List<String> = emptyList(),
     answersPings: Boolean = true,
     private val holdsAudio: Boolean = false,
+    confirmsAudio: Int = 0,
     refusing: Int? = null,
     private val endsAudio: (String) -> Boolean = { it == SonioxSpeech.END },
 ) : HomeServerSocket {
     private val lock = Any()
     private val answersPings = answersPings
+    private var framesHeld = false
+    private var confirmLimit = confirmsAudio
+    private var unsettled = false
     private val refusal: SocketRefused? = refusing?.let { SocketRefused(it) }
     private val heldSends = ArrayList<CompletableDeferred<Unit>>()
     private val sentTextList = ArrayList<String>()
@@ -124,6 +128,24 @@ internal class StreamSocket(
     val pings: Int get() = synchronized(lock) { pingCount }
     val heldAudio: Int get() = synchronized(lock) { heldSends.size }
 
+    override val framesWaiting: Boolean get() = synchronized(lock) { queue.isNotEmpty() || unsettled }
+
+    fun stopConfirming() {
+        synchronized(lock) { confirmLimit = 0 }
+    }
+
+    fun holdFrames() {
+        synchronized(lock) { framesHeld = true }
+    }
+
+    fun releaseFrames() {
+        val waiter = synchronized(lock) {
+            framesHeld = false
+            if (queue.isNotEmpty() && waiters.isNotEmpty()) waiters.removeAt(0) else null
+        }
+        waiter?.complete(synchronized(lock) { unsettled = true; queue.removeFirst() })
+    }
+
     fun releaseAudio() {
         val held = synchronized(lock) {
             val copy = heldSends.toList()
@@ -135,7 +157,7 @@ internal class StreamSocket(
 
     fun deliver(frame: String) {
         val waiter = synchronized(lock) {
-            if (waiters.isEmpty()) {
+            if (waiters.isEmpty() || framesHeld) {
                 queue.addLast(frame)
                 null
             } else {
@@ -189,17 +211,23 @@ internal class StreamSocket(
             }
         }
         hold?.let { held -> withContext(NonCancellable) { held.await() } }
-        synchronized(lock) {
+        val sent = synchronized(lock) {
             sentByteCount += data.size
             sentChunkByteList.add(data.size)
+            sentChunkByteList.size
         }
+        if (sent <= synchronized(lock) { confirmLimit }) deliver("""{"message":"AudioAdded","seq_no":$sent}""")
     }
 
     override suspend fun receive(): String {
         val waiter = CompletableDeferred<String>()
         synchronized(lock) {
+            unsettled = false
             if (refusal != null) throw refusal
-            if (queue.isNotEmpty()) return queue.removeFirst()
+            if (queue.isNotEmpty() && !framesHeld) {
+                unsettled = true
+                return queue.removeFirst()
+            }
             if (closed) throw closedWith
             waiters.add(waiter)
         }

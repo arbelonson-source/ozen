@@ -2,7 +2,9 @@ package com.arbelonson.ozen
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 
 class AnnounceOnChange {
@@ -28,8 +30,9 @@ class AnnounceOnChange {
 fun AnnounceWhenShown(shown: Boolean, text: String) {
     val context = LocalContext.current
     val tracker = remember { AnnounceOnChange() }
+    val latest by rememberUpdatedState(text)
     LaunchedEffect(shown) {
-        if (tracker.observe(shown)) ScreenReader.said(context, text)
+        if (tracker.observe(shown)) AnnouncementHold.waitOut { ScreenReader.saidText(context, latest) }
     }
 }
 
@@ -38,6 +41,6 @@ fun AnnounceWhenTextChanges(shown: Boolean, text: String) {
     val context = LocalContext.current
     val tracker = remember { AnnounceOnChange() }
     LaunchedEffect(shown, text) {
-        if (tracker.observeChange(shown, text)) ScreenReader.said(context, text)
+        if (tracker.observeChange(shown, text)) AnnouncementHold.waitOut { ScreenReader.saidText(context, text) }
     }
 }

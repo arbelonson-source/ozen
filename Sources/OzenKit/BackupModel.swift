@@ -31,8 +31,9 @@ public enum BackupModel {
         }
     }
 
-    public static func shouldOffer(after unreachable: EngineUnavailability.Kind?, status: BackupModelStatus) -> Bool {
-        guard unreachable == .homeServerUnreachable else { return false }
+    public static func shouldOffer(after unreachable: EngineUnavailability.Kind?, status: BackupModelStatus, spoken: UILanguage = .hebrew, variant: String = "", memoryBytes: Int64? = nil) -> Bool {
+        let offered = variantToOffer(wanted: variant, language: spoken, memoryBytes: memoryBytes)?.variant ?? variant
+        guard unreachable == .homeServerUnreachable, PhoneModelLanguage.writes(offered, language: spoken) else { return false }
         switch status {
         case .missing, .failed, .waitingForWiFi: return true
         default: return false
@@ -44,6 +45,30 @@ public enum BackupModel {
         case .missing, .failed: return true
         default: return false
         }
+    }
+
+    public static func variantToOffer(wanted: String, language: UILanguage, memoryBytes: Int64?) -> WhisperModelOption? {
+        if let option = WhisperModelCatalog.option(for: wanted), DeviceModelAdvisor.fitsMemory(option, memoryBytes: memoryBytes) {
+            return option
+        }
+        let fallback = FileModelChoice.toDownload(for: language, on: nil, memoryBytes: memoryBytes)
+        return DeviceModelAdvisor.fitsMemory(fallback, memoryBytes: memoryBytes) ? fallback : nil
+    }
+
+    public static func selectionForBackup(selected: String, language: UILanguage, memoryBytes: Int64?) -> String? {
+        variantToOffer(wanted: selected, language: language, memoryBytes: memoryBytes)?.variant
+    }
+
+    public static func shouldOfferAfterPairing(
+        status: BackupModelStatus,
+        wantedVariant: String,
+        language: UILanguage,
+        memoryBytes: Int64?
+    ) -> Bool {
+        guard let offered = variantToOffer(wanted: wantedVariant, language: language, memoryBytes: memoryBytes),
+              PhoneModelLanguage.writes(offered.variant, language: language)
+        else { return false }
+        return shouldOfferAfterPairing(status: status)
     }
 
     public static func sizeToOffer(status: BackupModelStatus, modelMegabytes: Int) -> Int? {

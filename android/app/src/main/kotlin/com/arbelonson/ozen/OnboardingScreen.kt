@@ -110,6 +110,7 @@ import com.arbelonson.ozen.core.OnboardingPage
 import com.arbelonson.ozen.core.OnboardingPlan
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.SpokenLanguageNote
 import com.arbelonson.ozen.core.StorageSpaceGate
@@ -515,7 +516,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
         value = withContext(Dispatchers.IO) { models.shortfallMegabytes(chosen) }
     }
     Page(Icons.Rounded.Speed, pageTitle(OnboardingPage.Model)) {
-        Body(tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון. היא בודקת כמה הטלפון הזה מהיר ובוחרת מודל שמתאים לו. אפשר לבחור מודל אחר.", "Ozen writes the captions with a model that runs inside the phone. It tests how fast this phone is and chooses a model that suits it. You can pick another."))
+        Body(PhoneModelLanguage.modelPageIntro(settings.spokenLanguage, tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון. היא בודקת כמה הטלפון הזה מהיר ובוחרת מודל שמתאים לו. אפשר לבחור מודל אחר.", "Ozen writes the captions with a model that runs inside the phone. It tests how fast this phone is and chooses a model that suits it. You can pick another."), tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון.", "Ozen writes the captions with a model that runs inside the phone.")))
         PhoneModelPicker(settings, models, chooseBestAfterTest = true)
         if (OnboardingModelNote.showsWifiNote(chosen, installed, settings.allowCellularModelDownload)) {
             Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."), Modifier.testTag("model-page-wifi"))
@@ -527,7 +528,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
             )
         }
         PrimaryButton(
-            tr("להישאר עם המודל המומלץ", "Keep the recommended model"),
+            PhoneModelLanguage.keepModelTitle(recommendedPhoneModel(settings.spokenLanguage, settings.effectiveGflops, models.totalMemoryBytes).variant, settings.spokenLanguage),
             onClick = {
                 // During the phone test the test's pick is the recommended
                 // model, as on the iPhone, where Keep is not counted as the

@@ -39,6 +39,12 @@ interface CloudStreamService {
     fun keyCheckRequest(apiKey: String): CloudHTTPRequest
 
     fun failure(response: CloudHTTPResponse): CloudSpeechError
+
+    /** Whether the service confirms every piece of audio it has taken in, which is what lets Ozen tell a stuck service from a quiet one. */
+    val confirmsAudio: Boolean get() = false
+
+    /** How many pieces of audio the service says it has taken in so far, null for any other message. */
+    fun audioTaken(frame: String): Int? = null
 }
 
 data class CloudStreamToken(

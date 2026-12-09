@@ -44,7 +44,11 @@ there have been answered. On the last page the button changes to **Start**
    list of twelve with Hebrew first. The captions are written in it, and
    Settings can change it at any time. Captions in Amharic are often wrong
    for now: when Amharic is picked, this page and Settings say so, and it is
-   worth checking anything important with the person speaking.
+   worth checking anything important with the person speaking. The speech
+   models that run on the phone can't write Amharic well yet, and neither is the
+   home computer promised for it (its model scored as badly in a test): a cloud
+   service that takes Amharic may do better. The smaller models, Tiny and Base,
+   can't write Hindi well: the app says so where a model is chosen.
 4. **One-time setup.** You choose how the captions are written. See the
    next section.
 5. **Choose the speech model.** Only when the captions use a downloaded

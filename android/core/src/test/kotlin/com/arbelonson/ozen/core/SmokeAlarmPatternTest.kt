@@ -138,6 +138,11 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `a short blip between the two rounds is not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(threeBeepsThen(joined(quiet(0.7), tone(3_100.0, 0.15)), 0.15)))
+    }
+
+    @Test
     fun `an even beeper with every fourth beep drowned by a clatter is not a smoke alarm`() {
         val beeper = repeated(30, tone(2_800.0, 0.5) + quiet(0.5))
         val clatter = Random(9)
@@ -225,6 +230,21 @@ class SmokeAlarmPatternTest {
     fun `an alarm at the quick and slow ends of the standard's timing is heard`() {
         assertTrue(heardAt(repeated(6, beeps(3, on = 0.45, off = 0.45, pause = 1.35))).isNotEmpty(), "quick")
         assertTrue(heardAt(repeated(6, beeps(3, on = 0.55, off = 0.55, pause = 1.65))).isNotEmpty(), "slow")
+    }
+
+    @Test
+    fun `an alarm that runs about 15 percent fast, like a recorded smoke alarm, is heard`() {
+        val fast = repeated(6, beeps(3, on = 0.43, off = 0.418, pause = 1.266))
+        val heard = heardAt(fast)
+        assertTrue(heard.isNotEmpty(), "never heard")
+        assertTrue(heard.first() in 5.5..8.5, "heard at ${heard.first()} s")
+        assertTrue(heardAt(repeated(6, beeps(3, on = 0.42, off = 0.4, pause = 1.22))).isNotEmpty(), "0.82 s apart")
+    }
+
+    @Test
+    fun `beeps much faster than the fire signal are still not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(8, beeps(3, on = 0.4, off = 0.3, pause = 1.0))), "0.7 s apart")
+        assertEquals(emptyList(), heardAt(repeated(8, beeps(3, on = 0.38, off = 0.22, pause = 0.8))), "0.6 s apart")
     }
 
     @Test

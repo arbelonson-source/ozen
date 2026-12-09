@@ -256,15 +256,18 @@ private enum ReaderMovies {
         let writing = writer.startWriting()
         #expect(reading && writing)
         writer.startSession(atSourceTime: .zero)
-        var waits = 0
-        while reader.status == .reading, waits < 2_000 {
+        // The movie is only worth reading once all the sound is in it: a limit
+        // on the number of waits ran out on a busy machine and left it short.
+        let deadline = ContinuousClock.now + .seconds(120)
+        while reader.status == .reading, writer.status == .writing, ContinuousClock.now < deadline {
             if input.isReadyForMoreMediaData, let sample = output.copyNextSampleBuffer() {
-                input.append(sample)
+                let appended = input.append(sample)
+                #expect(appended, "\(String(describing: writer.error))")
             } else {
-                waits += 1
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
+        try #require(reader.status == .completed, "not all of the sound reached the movie")
         input.markAsFinished()
         await writer.finishWriting()
         #expect(writer.status == .completed, "\(String(describing: writer.error))")

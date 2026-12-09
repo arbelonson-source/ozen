@@ -104,9 +104,41 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      # Compiling whisper.cpp for both processors takes about three and a
+      # half minutes of all four cores and never changes between runs, so
+      # its objects are kept (2026-12-05: the job took 10 to 15 minutes,
+      # twice cancelled at the 20-minute limit).
+      - name: Keep the compiled speech engine between runs
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
+          restore-keys: ccache-whisper-
+      - name: Install ccache
+        run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
+      - name: Point ccache at the saved folder
+        run: echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+      # Lint's release-only subset (lintVital, run by assembleRelease) is
+      # covered by the full lintDebug step below, so running both costs the
+      # job an extra minute and a half.
       - name: Core tests, debug and release APKs, device tests compiled
         working-directory: android
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+        env:
+          CCACHE_MAXSIZE: 1G
+          CCACHE_NOHASHDIR: "1"
+        run: ./gradlew -PozenCcache=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+      # Saved from master only, and only when the speech engine's own
+      # build files changed: one entry of at most 1 GB (CCACHE_MAXSIZE)
+      # instead of a new one for every branch and every source change.
+      - name: Save the compiled speech engine
+        if: github.ref == 'refs/heads/master' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
       - name: The APKs carry the speech code for every processor, and the release build is shrunk
         working-directory: android
         run: bash check-apk.sh && bash check-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk

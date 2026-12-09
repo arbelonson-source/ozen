@@ -31,6 +31,10 @@ struct ModelManagerView: View {
         List {
             phoneSection
             Section {
+                if let note = PhoneModelLanguage.everyModelNote(for: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .accessibilityIdentifier("modelLanguageNote")
+                }
                 ForEach(DeviceModelAdvisor.ordered(for: viewModel.settings.spokenLanguage, on: viewModel.settings.deviceModelCheck)) { option in
                     row(for: option)
                 }
@@ -165,7 +169,8 @@ struct ModelManagerView: View {
                     nameLayout {
                         Text(option.displayName)
                             .font(.body.weight(isSelected ? .semibold : .regular))
-                        if option.variant == viewModel.settings.recommendedWhisperVariant {
+                        if option.variant == viewModel.settings.recommendedWhisperVariant,
+                           PhoneModelLanguage.writes(option.variant, language: viewModel.settings.spokenLanguage) {
                             RecommendedBadge(forThisPhone: viewModel.settings.deviceModelCheck != nil, language: viewModel.settings.spokenLanguage)
                         }
                     }
@@ -194,6 +199,15 @@ struct ModelManagerView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                // Where no phone model can write the language, the note
+                // above the list says it once.
+                if !hebrewOnly, PhoneModelLanguage.anyModelWrites(viewModel.settings.spokenLanguage),
+                   let note = PhoneModelLanguage.note(for: option.variant, language: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 statusLayout {
                     Text(option.sizeLabel)

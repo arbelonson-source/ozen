@@ -51,6 +51,34 @@ class FileLinePassTest {
     }
 
     @Test
+    fun aRecordingGetsAtLeastFifteenSecondsOfWindow() = runBlocking {
+        val passes = RecordingPasses { said("שלום לכם") }
+        FileLinePass(passes, "he", emptyList(), Dispatchers.Default).text(quiet, voicedChunks = 4)
+        val options = passes.optionsSeen.single()
+        val frames = WhisperAudioContext.frames(quiet.size, options.isFinal, options.fullWindow, options.minFrames)
+        assertEquals(15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME, frames)
+    }
+
+    @Test
+    fun aRecordingInAnyOtherLanguageGetsAtLeastFifteenSecondsOfWindowToo() = runBlocking {
+        for (language in listOf("en", "fr", "ru", "zh")) {
+            val passes = RecordingPasses { said("hello there") }
+            FileLinePass(passes, language, emptyList(), Dispatchers.Default).text(quiet, voicedChunks = 4)
+            assertEquals(15 * 16_000 / WhisperAudioContext.SAMPLES_PER_FRAME, passes.optionsSeen.single().minFrames, language)
+        }
+    }
+
+    @Test
+    fun aRecordingAsksForItsModelsOwnFinishedLineMinimum() = runBlocking {
+        val asked = PhoneModelCatalog.all.associate { model ->
+            val passes = RecordingPasses { said("hello there") }
+            FileLinePass(passes, "he", emptyList(), Dispatchers.Default, modelName = model.file).text(quiet, voicedChunks = 4)
+            model.variant to passes.optionsSeen.single().minFrames
+        }
+        assertEquals(PhoneModelCatalog.all.associate { it.variant to WhisperAudioContext.framesIn(it.finishedLineMinimumWindowSeconds) }, asked)
+    }
+
+    @Test
     fun theNamesAndImportantWordsGoInAsThePrompt() = runBlocking {
         val passes = RecordingPasses { said("Dana is here") }
         val pass = FileLinePass(passes, "en", listOf("Dana", "Omer"), Dispatchers.Default)

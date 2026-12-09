@@ -208,11 +208,13 @@ then depends on whether the phone has its own model downloaded as a backup:
   computer again every 15 seconds and starts captions once it answers. The
   status line offers to add the backup. A backup that finishes downloading
   during the wait takes over by itself. With Ozen out of sight or the
-  screen off, an Android phone asks less often after two minutes, up to
-  every five minutes, and asks at once when it joins a network or Ozen is
-  back on screen; after about ten minutes of that it no longer stays awake
-  just to ask, so with the screen off and sound alerts off it asks the
-  next time the phone wakes.
+  screen off, the phone asks less often after two minutes, up to every
+  five minutes, and asks at once when it joins a network or Ozen is back
+  on screen. On Android, after about ten minutes of that it no longer stays
+  awake just to ask, so with the screen off and sound alerts off it asks
+  the next time the phone wakes. On an iPhone with sound alerts off, iOS
+  may pause Ozen once it is out of sight, and then it asks again only
+  when Ozen is opened.
 
 While captions wait, the microphone stays on for sound alerts only, so a
 doorbell or smoke alarm still alerts you. Nothing is captioned or sent.
@@ -268,19 +270,34 @@ To get captions, pick another engine under **Transcription engine**
 (manoa timlul), or set the phone to a language the computer's model knows.
 Test connection says the same words, so it can be checked there.
 
+Amharic is one to be careful with: the model the computer uses for languages
+other than Hebrew wrote almost nothing right in Amharic in a test (a word error
+rate of 197%, because it also added many words nobody said), even where it
+accepts the language. For Amharic, use a cloud service that takes it.
+
 If the test finds no answer at home, see
 [Troubleshooting](troubleshooting.md#the-home-computer-settings--home-computer--test-connection):
 usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 
 ## Keeping it updated
 
-To update the server, run the setup again: double-click
-`Ozen-Home-Setup.cmd` again (it downloads the newest files). On Linux, first
-get the newer files (update your copy of the Ozen folder, for example with
-`git pull`), then run `bash setup.sh` again: it installs what is in the folder
-it runs from. This
-updates the server and keeps the pairing code, so the phone does not need
-to be paired again. On Linux, restart the service afterwards.
+When the computer runs an older Ozen than the phone app needs, the phone says
+"Your home computer's Ozen is out of date. Download the setup again and run
+it." on its main screen and in the **Home computer** (ha-machshev ba-bayit)
+section of Settings. Captions keep working meanwhile. Once the computer is
+updated, its pairing page also shows which release it runs; a page made by an older Ozen
+has no such line. On Linux the page is written again when `bash setup.sh`
+finishes successfully.
+
+To update the server, run the setup again. On Windows, download
+`Ozen-Home-Setup.cmd` afresh from the
+[newest release](https://github.com/arbelonson-source/ozen/releases/latest)
+and double-click it. Do not use a copy downloaded earlier: it installs the
+release it came from. On Linux, first get the newer files (update your copy of
+the Ozen folder, for example with `git pull`), then run `bash setup.sh` again:
+it installs what is in the folder it runs from. This updates the server and
+keeps the pairing code, so the phone does not need to be paired again. On
+Linux, restart the service afterwards.
 
 The speech models are not replaced by themselves. A newer version of a model
 is fetched only if you delete its folder (`models--...`) and restart the
@@ -293,12 +310,19 @@ On the phone, in the **Home computer** (ha-machshev ba-bayit) section, tap
 phone's own speech recognition until the QR code is scanned again. You can
 also pick another engine under **Transcription engine** (manoa timlul).
 
-On a Windows computer, open PowerShell as administrator in the folder with
-the setup files and run:
+On a Windows computer, open PowerShell as administrator and run:
 
 ```
-powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
+
+The setup keeps that file in the install folder. If the computer was set up
+with an older version and the file is not there, run `setup-windows.ps1` from
+the setup files folder with `-Uninstall -Dir C:\ozen`. Do not run
+`Ozen-Home-Setup.cmd` for this: setup stops before it copies the file when the
+graphics card is missing, too old, or too small. If you installed into another
+folder with `-Dir`, run the `setup-windows.ps1` in that folder instead: it
+removes the install it sits in, so the command needs no `-Dir`.
 
 It shows what it will remove and asks first. It stops and removes the
 startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and

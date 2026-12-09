@@ -57,8 +57,14 @@ public struct TranscriptToken: Sendable, Equatable {
     /// grace uses it: words that begin after it are live speech. Nil means
     /// nothing is said, and the words count as before the grace.
     public var speechStartSample: Int?
+    /// Where the audio this text was read from ends, counted as
+    /// `speechStartSample` is. With both, a line that appears late takes
+    /// the voice heard in its own audio.
+    public var speechEndSample: Int?
     /// Set by the pipeline, which knows which engine and model are running.
     public var scoredBy: CaptionConfidence.Scorer? = nil
+    /// Set by the pipeline: the spoken language the engine was listening in.
+    public var languageCode: String? = nil
 
     public init(
         utteranceID: UUID,
@@ -70,7 +76,8 @@ public struct TranscriptToken: Sendable, Equatable {
         startsNewSpeakerTurn: Bool = false,
         uncertainWords: [String] = [],
         voicedChunks: Int? = nil,
-        speechStartSample: Int? = nil
+        speechStartSample: Int? = nil,
+        speechEndSample: Int? = nil
     ) {
         self.utteranceID = utteranceID
         self.text = text
@@ -82,6 +89,7 @@ public struct TranscriptToken: Sendable, Equatable {
         self.uncertainWords = uncertainWords
         self.voicedChunks = voicedChunks
         self.speechStartSample = speechStartSample
+        self.speechEndSample = speechEndSample
     }
 }
 

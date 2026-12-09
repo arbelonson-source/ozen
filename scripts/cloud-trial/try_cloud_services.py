@@ -411,8 +411,8 @@ async def listen(stream: Stream, reader, recording: Recording, spaced: bool, pac
 
 
 def words_wrong(said: str, reference: str) -> float:
-    truth = normalize(reference)
-    return 100 * edit_distance(normalize(said), truth) / max(1, len(truth))
+    truth = normalize(reference, literal=True)
+    return 100 * edit_distance(normalize(said, literal=True), truth) / max(1, len(truth))
 
 
 def main() -> None:

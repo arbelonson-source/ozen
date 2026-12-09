@@ -530,6 +530,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
 
             pipe = try await settlePlacement(of: pipe)
+            let passBaseline = max(total, intake.status().count)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -605,16 +606,19 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 window = intake.copySamples(upTo: line.end)
             }
             let end = window.count
-            samplesAtLastPass = total
+            samplesAtLastPass = passBaseline
             let decidedAt = Date().timeIntervalSince1970
 
             // Kitchen clatter and a running tap pass the energy detector
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if !status.finished && intake.hasVoice(upTo: end) == false && lastShownText.isEmpty {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end, countUnscoredSound: status.finished) == false && lastShownText.isEmpty {
                 tally.recordSkippedWithoutVoice()
                 // The half second a skipped pass keeps is only context for the
                 // next one, so it is not reported as decoded.
@@ -751,7 +755,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     confidence: shownConfidence,
                     uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
                     voicedChunks: text.isEmpty ? nil : voicedChunks,
-                    speechStartSample: status.firstSpeechStart.map { gone + $0 }
+                    speechStartSample: status.firstSpeechStart.map { gone + $0 },
+                    speechEndSample: gone + end
                 ))
                 yielded += 1
                 lastShownText = shown

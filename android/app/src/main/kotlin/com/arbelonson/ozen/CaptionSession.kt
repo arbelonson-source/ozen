@@ -17,8 +17,12 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
+import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -1357,7 +1361,7 @@ class CaptionSession(
     /** On screen the banner says so with a buzz; with the app away it becomes a notification, as on the iPhone. */
     fun batteryWarningRaised(warning: BatteryWarning) {
         if (appIsActive) {
-            buzz(BATTERY_BUZZ)
+            guardedBuzz(SoundEvent.Importance.Low, BATTERY_BUZZ)
         } else if (settings.current.value.notifyWhenInBackground) {
             notifier.post(warning.notificationContent)
         }
@@ -1379,12 +1383,12 @@ class CaptionSession(
             announcer.skipLinesSoFar(segments)
             return
         }
-        val text = announcer.announcement(
+        val pieces = announcer.announcementPieces(
             segments,
             speakerName = { if (display.showSpeakerNames && it.speakerClusterID != null) pipeline.displayName(it) else null },
             isUncertain = { display.markUncertainLines && CaptionConfidence.isUncertain(it, transcribing.engine, transcribing.whisperModelVariant) },
         ) ?: return
-        announce(text)
+        announce(CaptionSpeechText.announcement(pieces, transcribing.languageCode))
     }
 
     /**
@@ -1772,7 +1776,7 @@ class CaptionSession(
         // Another saved person typed in another case, or saved with spaces
         // around the name, is that person under the name as saved, as a
         // rename in Settings is.
-        val named = SavedPersonMerge.destination(oldName, trimmed, savedNames)
+        val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
         val print = pipeline.nameSpeaker(line, named, lineOnly)
@@ -1795,6 +1799,11 @@ class CaptionSession(
      * apart is also Noa and Noam, Dana and Dani, so the dialog asks which
      * was meant, as on the iPhone. Null when Save only names this voice.
      */
+    fun speakerNameOf(lineID: UUID): String? {
+        val line = pipeline.segments.firstOrNull { it.id == lineID } ?: return null
+        return line.speakerClusterID?.let { voice -> pipeline.speakerClusters.firstOrNull { it.id == voice }?.name }
+    }
+
     fun savedPersonRenamed(lineID: UUID, name: String): String? {
         val trimmed = name.trim()
         val line = pipeline.segments.firstOrNull { it.id == lineID }?.takeIf { pipeline.hasVoice(it) } ?: return null
@@ -1944,35 +1953,45 @@ class CaptionSession(
     private var untold: HeardWord? = null
 
     private fun tell(word: HeardWord) {
-        buzz(AlertVibration.keyword)
-        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.text(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName))
+        guardedBuzz(SoundEvent.Importance.Low, AlertVibration.keyword)
+        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.spoken(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName, settings.current.value.languageCode))
     }
 
-    private val held = mutableListOf<String>()
+    private val held = mutableListOf<AnnotatedString>()
     private var holding: Job? = null
 
     /**
      * TalkBack has no priority for an announcement, and the next one cuts
      * off the one being spoken: a caption line or "Said: ..." a moment after
      * "Attention! Smoke alarm" left the alarm unheard. For a few seconds
-     * after a safety sound everything else waits, then is said together;
+     * after a safety sound everything else waits, then the lines are said together;
      * the iPhone gives the alarm a high priority instead.
      */
-    private fun announce(text: String, critical: Boolean = false) {
+    private fun announce(text: String, critical: Boolean = false) = announce(AnnotatedString(text), critical)
+
+    private fun announce(text: AnnotatedString, critical: Boolean = false) {
         if (critical) AnnouncementHold.holdFor(CRITICAL_ANNOUNCEMENT_MILLIS)
         if (critical || (AnnouncementHold.remaining() == 0L && held.isEmpty())) {
-            ScreenReader.announce(context, text)
+            ScreenReader.speak(context, text)
             return
         }
         held += text
-        if (holding == null) holding = scope.launch {
-            AnnouncementHold.waitOut()
-            val waiting = held.joinToString(". ")
-            held.clear()
-            holding = null
-            // Left the app meanwhile: what waited was about the screen she left.
-            if (appIsActive && ScreenReader.isOn(context)) ScreenReader.announce(context, waiting)
+        if (holding == null) holding = scope.launch { AnnouncementHold.waitOut(::sayHeld) }
+    }
+
+    private fun sayHeld(): CharSequence? {
+        val waiting = buildAnnotatedString {
+            held.forEachIndexed { index, said ->
+                if (index > 0) append(". ")
+                append(said)
+            }
         }
+        held.clear()
+        holding = null
+        // Left the app meanwhile: what waited was about the screen she left.
+        if (!appIsActive || !ScreenReader.isOn(context)) return null
+        ScreenReader.speak(context, waiting)
+        return waiting
     }
 
     /**
@@ -1999,6 +2018,12 @@ class CaptionSession(
 
     fun dismissMissedSound() = CaptionState.missedSound(null)
 
+    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
+
+    private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
+        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+    }
+
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
             heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
@@ -2006,7 +2031,7 @@ class CaptionSession(
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
-            buzz(AlertVibration.pattern(alert.event.importance), alert.event.importance)
+            guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             val critical = alert.event.importance == SoundEvent.Importance.Critical
             val said = if (critical) tr("שימו לב! %1", "Attention! %1", listOf(alert.event.name)) else tr("התראה: %1", "Alert: %1", listOf(alert.event.name))
             if (ScreenReader.isOn(context)) announce(said, critical)
@@ -2075,6 +2100,10 @@ class CaptionSession(
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,
+        onRelease = { address, release ->
+            if (!HomeServerRelease.isOutOfDate(release)) ScreenReader.forgetSaid(homeUpdateSaidKey(address))
+            CaptionState.homeComputerAnswered(address, release)
+        },
     )
 
     internal fun engine(settings: AppSettings): TranscriptionEngine = when (settings.engine) {
@@ -2169,7 +2198,8 @@ class CaptionSession(
         val unreachable = (pipeline.phase as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind
         if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
         refreshBackup()
-        return BackupModel.shouldOffer(unreachable, backupState.value)
+        val current = settings.current.value
+        return BackupModel.shouldOffer(unreachable, backupState.value, current.spokenLanguage, current.phoneModel.variant)
     }
 
     override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()

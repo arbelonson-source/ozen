@@ -23,6 +23,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     private let pingSeconds: Double
     private let pongSeconds: Double
     private let beam: Int?
+    /// Told what release the computer says it runs, at each hello it answers.
+    private let onRelease: @Sendable (_ address: String, _ release: String?) -> Void
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
     private var speechSinceReply: Int?
@@ -69,6 +71,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         beam: Int? = nil,
         approvalSeconds: Double = HomeServerEngine.defaultApprovalSeconds,
         certificatePin: String? = nil,
+        onRelease: @escaping @Sendable (_ address: String, _ release: String?) -> Void = { _, _ in },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -85,6 +88,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         self.pingSeconds = pingSeconds
         self.pongSeconds = pongSeconds
         self.beam = beam
+        self.onRelease = onRelease
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -439,7 +443,8 @@ public actor HomeServerEngine: TranscriptionEngine {
             )
             let reply = try await Self.firstReply(from: socket, within: handshakeSeconds, after: hello)
             switch HomeServerMessage(json: reply) {
-            case .ready?:
+            case .ready(_, let release)?:
+                onRelease(address, release)
                 return socket
             case .refused(let code, let detail)? where code == "unauthorized":
                 throw EngineUnavailability.homeServerRejected("pairing code refused \(detail)")

@@ -63,6 +63,7 @@ struct LiveCaptionView: View {
     @State private var battery = BatteryMonitor()
     private let installExpiry = InstallExpiryStatus.shared
     @State private var installExpiryDismissed = false
+    @State private var installExpiryAnnouncementWaiting = false
     /// What was typed on the big-letters pad opened by a Shortcut.
     @State private var bigText = ""
     @State private var showingBigText = false
@@ -155,7 +156,7 @@ struct LiveCaptionView: View {
             coverReason: viewModel.pipeline.coverReason,
             coverDetail: viewModel.pipeline.coverDetail,
             offerBackup: viewModel.phase.failure?.engineUnavailability?.kind == .homeServerUnreachable
-                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus),
+                && BackupModel.shouldOffer(after: .homeServerUnreachable, status: viewModel.backupModelStatus, spoken: viewModel.settings.spokenLanguage, variant: viewModel.settings.whisperModelVariant, memoryBytes: DeviceModelTable.memoryBytes),
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,
@@ -328,6 +329,14 @@ struct LiveCaptionView: View {
         .announcingEachChange(of: viewModel.savingTrouble.spoken, alsoWhenFirstShown: true)
         .announcing(microphoneDropAnnouncement, whenTurningTrue: viewModel.microphoneDrop.title != nil, alsoWhenFirstShown: true)
         .announcing(routedElsewhereAnnouncement, whenTurningTrue: viewModel.routedElsewhere != nil, alsoWhenFirstShown: true)
+        .onChange(of: installExpiryToWarn != nil, initial: true) { _, due in
+            guard due else { return }
+            if scenePhase == .active {
+                Announcement.post(installExpiryAnnouncement)
+            } else {
+                installExpiryAnnouncementWaiting = true
+            }
+        }
         .announcing(viewModel.listeningCut?.text() ?? "", whenTurningTrue: viewModel.listeningCut != nil, alsoWhenFirstShown: true)
         .onChange(of: viewModel.repeatNotHeard) { _, text in
             if let text { Announcement.post(text) }
@@ -379,14 +388,14 @@ struct LiveCaptionView: View {
             // VoiceOver, stays beside it.
             if let alert = visibleSoundAlert, alert.id != viewModel.awaySoundShown?.alert.id {
                 SoundAlertBanner(alert: alert) {
-                    withAnimation { visibleSoundAlert = nil }
+                    withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let away = viewModel.awaySoundShown {
                 AwaySoundBanner(heard: away) {
-                    withAnimation {
+                    withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
                         // behind it, came back without the time.
                         if visibleSoundAlert?.id == away.alert.id {
@@ -417,31 +426,37 @@ struct LiveCaptionView: View {
             }
             if let expiresAt = installExpiryToWarn {
                 InstallExpiryBanner(expiresAt: expiresAt, now: Date(timeIntervalSince1970: awakeClock)) {
-                    withAnimation { installExpiryDismissed = true }
+                    withAnimation(reduceMotion ? nil : .default) { installExpiryDismissed = true }
+                }
+                .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
+            if viewModel.showsHomeServerUpdateBanner {
+                HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement, behindSettings: showingSettings) {
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissHomeServerUpdate() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.savingTrouble.shouldShow {
                 SavingTroubleBanner(title: viewModel.savingTrouble.shownTitle, detail: viewModel.savingTrouble.shownDetail) {
-                    withAnimation { viewModel.dismissSavingTrouble() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissSavingTrouble() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let title = viewModel.microphoneDrop.title {
                 MicrophoneDropBanner(title: title, detail: MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)) {
-                    withAnimation { viewModel.dismissMicrophoneDrop() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissMicrophoneDrop() }
                     showingMicPicker = true
                 } onDismiss: {
-                    withAnimation { viewModel.dismissMicrophoneDrop() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissMicrophoneDrop() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let routed = viewModel.routedElsewhere {
                 MicrophoneDropBanner(title: routed.title, detail: routed.detail) {
-                    withAnimation { viewModel.dismissRoutedElsewhere() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRoutedElsewhere() }
                     showingMicPicker = true
                 } onDismiss: {
-                    withAnimation { viewModel.dismissRoutedElsewhere() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRoutedElsewhere() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -453,13 +468,13 @@ struct LiveCaptionView: View {
             }
             if let cut = viewModel.listeningCut {
                 ListeningCutBanner(text: cut.text()) {
-                    withAnimation { viewModel.dismissListeningCut() }
+                    withAnimation(reduceMotion ? nil : .default) { viewModel.dismissListeningCut() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let notice = battery.notice {
                 BatteryBanner(notice: notice) {
-                    withAnimation { battery.dismiss() }
+                    withAnimation(reduceMotion ? nil : .default) { battery.dismiss() }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -468,6 +483,7 @@ struct LiveCaptionView: View {
         .padding(.horizontal, 16)
         .padding(.top, hasTopBanner ? 8 : 0)
         .padding(.bottom, hasTopBanner ? 4 : 0)
+        .animation(reduceMotion ? nil : .default, value: battery.notice)
     }
 
     private var hasTopBanner: Bool {
@@ -478,6 +494,7 @@ struct LiveCaptionView: View {
             || viewModel.repeatNotHeard != nil
             || viewModel.pipeline.soundAlertsNotWorking
             || viewModel.awayAlertsBlocked
+            || viewModel.showsHomeServerUpdateBanner
             || (awayMark != nil && viewModel.awayCatchUp.offersJump(in: viewModel.segments))
     }
 
@@ -505,7 +522,7 @@ struct LiveCaptionView: View {
             // the app was away reaches this when she comes back to it.
             guard let alert = viewModel.currentScreenSoundAlert else { return }
             if !isCoveredByAlertScreen, alert.takesBanner(from: visibleSoundAlert) {
-                withAnimation { visibleSoundAlert = alert }
+                withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = alert }
             }
             cueSoundAlert(alert)
         }
@@ -514,8 +531,9 @@ struct LiveCaptionView: View {
         .onChange(of: viewModel.pipeline.ownCueSerial) { _, _ in
             let alerts = viewModel.pipeline.takeOwnCueSoundAlerts()
             guard viewModel.isAppActive else { return }
-            let buzzing = viewModel.pipeline.isBuzzing
-            if let loudest = OwnCueBuzz.pick(from: alerts, buzzing: buzzing) { vibrate(.pattern(for: loudest.event.importance)) }
+            if let loudest = OwnCueBuzz.pick(from: alerts, mayBuzz: viewModel.pipeline.mayBuzz) {
+                vibrate(.pattern(for: loudest.event.importance), importance: loudest.event.importance)
+            }
             for alert in alerts { cueSoundAlert(alert, queued: true, buzz: false) }
         }
         // With VoiceOver the banner and pill stay until closed or replaced:
@@ -527,7 +545,7 @@ struct LiveCaptionView: View {
             try? await Task.sleep(for: .seconds(left))
             if Task.isCancelled { return }
             if visibleSoundAlert?.id == alert.id {
-                withAnimation { visibleSoundAlert = nil }
+                withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
             }
         }
         .onChange(of: viewModel.keywordHits.last?.id) { _, _ in
@@ -539,7 +557,7 @@ struct LiveCaptionView: View {
                 withAnimation(reduceMotion ? nil : .default) { visibleKeywordHit = hit }
             }
             vibrate(.keyword)
-            announceAlert(KeywordPill.text(for: hit, speaker: viewModel.speakerName(for: hit)))
+            announceHeardWord(hit)
         }
         .task(id: keywordPillTimer) {
             guard let timer = keywordPillTimer,
@@ -630,7 +648,6 @@ struct LiveCaptionView: View {
         // something new gone wrong.
         .sensoryFeedback(.warning, trigger: battery.notice?.id) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: fontSizeTrigger)
-        .animation(.default, value: battery.notice)
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Inactive is Control Center pulled down, a call banner, or the
             // moment on the way to locking: the captions are still on
@@ -646,6 +663,10 @@ struct LiveCaptionView: View {
                 // expiry warning comes back each time the app is opened.
                 awakeClock = Date().timeIntervalSince1970
                 installExpiryDismissed = false
+                if installExpiryAnnouncementWaiting {
+                    installExpiryAnnouncementWaiting = false
+                    if installExpiryToWarn != nil { Announcement.post(installExpiryAnnouncement) }
+                }
                 // Before the retry below changes the phase: a stop seen
                 // on the way back is said as it was. Steps reached while
                 // away count as away, even when the screen hears of them
@@ -738,7 +759,7 @@ struct LiveCaptionView: View {
                 .pageSized()
         }
         .sheet(item: $fixingWordFromSegment) { segment in
-            FixWordSheet(text: segment.text, languageCode: viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
+            FixWordSheet(text: segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode), fixes: viewModel.wordFixes) { fix, always in
                 return viewModel.applyWordFix(fix, always: always, toLine: segment) ? .saved : .lineChanged
             }
                 .alertOverlay(for: viewModel)
@@ -819,7 +840,7 @@ struct LiveCaptionView: View {
     private func unpinIfReadingBack() {
         guard isPinnedToBottom, scrolledByTheReaderJustNow else { return }
         lineCountWhenUnpinned = viewModel.segments.count
-        withAnimation { isPinnedToBottom = false }
+        withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
     }
 
     private var scrolledByTheReaderJustNow: Bool {
@@ -882,7 +903,7 @@ struct LiveCaptionView: View {
                         // pins again then, not that.
                         .onAppear {
                             guard isPinnedToBottom || scrolledByTheReaderJustNow else { return }
-                            withAnimation { isPinnedToBottom = true }
+                            withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                         }
                         .onDisappear { unpinIfReadingBack() }
                         // A short transcript is built whole, so the sentinel
@@ -892,7 +913,7 @@ struct LiveCaptionView: View {
                             if movedUp, distance > 40 {
                                 unpinIfReadingBack()
                             } else if distance <= 2, !isPinnedToBottom {
-                                withAnimation { isPinnedToBottom = true }
+                                withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                             }
                         }
                 }
@@ -905,7 +926,7 @@ struct LiveCaptionView: View {
                 .onChange(of: focusedLine) { _, line in
                     guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
-                    withAnimation { isPinnedToBottom = false }
+                    withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
                 .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
@@ -931,7 +952,7 @@ struct LiveCaptionView: View {
                 if movedUp, distance > 40 {
                     unpinIfReadingBack()
                 } else if distance <= 2, !isPinnedToBottom {
-                    withAnimation { isPinnedToBottom = true }
+                    withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = true }
                 }
             }
             .onUserScroll { scrolling in
@@ -967,7 +988,7 @@ struct LiveCaptionView: View {
             isStarred: viewModel.starredSegmentIDs.contains(segment.id),
             isUncertain: viewModel.display.markUncertainLines && CaptionConfidence.isUncertain(segment, engine: viewModel.transcribingSettings.engine, model: viewModel.transcribingSettings.whisperModelVariant),
             marksUncertainWords: viewModel.display.markUncertainLines,
-            languageCode: viewModel.settings.languageCode
+            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)
         )
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
@@ -1318,7 +1339,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissBetterModelOffer() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissBetterModelOffer() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -1453,7 +1474,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissNameAlertOffer() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissNameAlertOffer() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -1495,7 +1516,7 @@ struct LiveCaptionView: View {
             }
             .buttonStyle(.plain)
             Button {
-                withAnimation { viewModel.dismissRecentConversation() }
+                withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRecentConversation() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -1518,7 +1539,7 @@ struct LiveCaptionView: View {
         let announcement = NSMutableAttributedString()
         for piece in pieces {
             announcement.append(piece.isCaption
-                ? CaptionSpeechText.announcement(caption: piece.text, languageCode: viewModel.settings.languageCode)
+                ? CaptionSpeechText.announcement(caption: piece.text, languageCode: piece.languageCode ?? viewModel.settings.languageCode)
                 : NSAttributedString(string: piece.text))
         }
         announcement.addAttribute(.accessibilitySpeechQueueAnnouncement, value: true, range: NSRange(location: 0, length: announcement.length))
@@ -1526,13 +1547,23 @@ struct LiveCaptionView: View {
     }
 
     private func cueSoundAlert(_ alert: SoundAlert, queued: Bool = false, buzz: Bool = true) {
-        if buzz { vibrate(.pattern(for: alert.event.importance)) }
+        if buzz {
+            vibrate(.pattern(for: alert.event.importance), importance: alert.event.importance)
+        }
         let critical = alert.event.importance == .critical
         announceAlert(
             critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
             critical: critical,
             queued: queued
         )
+    }
+
+    private func announceHeardWord(_ hit: KeywordHit) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        let line = viewModel.segments.first { $0.id == hit.segmentID }
+        let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
+        let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
+        UIAccessibility.post(notification: .announcement, argument: announcement)
     }
 
     /// A doorbell, an alarm or her name, read out by VoiceOver as soon as
@@ -2014,6 +2045,10 @@ struct LiveCaptionView: View {
         (viewModel.microphoneDrop.title ?? "") + ". " + MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)
     }
 
+    private var installExpiryAnnouncement: String {
+        installExpiryToWarn.map { InstallExpiryBanner.spoken(expiresAt: $0, now: Date(timeIntervalSince1970: awakeClock)) } ?? ""
+    }
+
     private var routedElsewhereAnnouncement: String {
         viewModel.routedElsewhere.map { $0.title + ". " + $0.detail } ?? ""
     }
@@ -2029,8 +2064,8 @@ struct LiveCaptionView: View {
 
     /// Vibrates for an alert while the sound classifier looks away, so the
     /// buzz on the table isn't taken for a phone ringing.
-    private func vibrate(_ vibration: AlertVibration) {
-        viewModel.pipeline.ignoreSounds(whileVibrating: vibration)
+    private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
+        guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
         AlertHapticPlayer.shared.play(vibration)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }

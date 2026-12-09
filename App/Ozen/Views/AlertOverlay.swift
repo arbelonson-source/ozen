@@ -44,7 +44,7 @@ private struct AlertOverlay: ViewModifier {
                     VStack(spacing: 8) {
                         if let shown {
                             SoundAlertBanner(alert: shown) {
-                                withAnimation { self.shown = nil }
+                                withAnimation(reduceMotion ? nil : .default) { self.shown = nil }
                                 viewModel.dismissSoundAlert(id: shown.id)
                             }
                             .transition(.banner(from: .top, reduceMotion: reduceMotion))
@@ -65,7 +65,7 @@ private struct AlertOverlay: ViewModifier {
             }
             .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
                 guard let alert = viewModel.currentScreenSoundAlert, alert.takesBanner(from: shown) else { return }
-                withAnimation { shown = alert }
+                withAnimation(reduceMotion ? nil : .default) { shown = alert }
             }
             .onChange(of: viewModel.attentionKeywordHit?.id) { _, _ in
                 guard let hit = viewModel.attentionKeywordHit else { return }
@@ -79,7 +79,7 @@ private struct AlertOverlay: ViewModifier {
                 try? await Task.sleep(for: .seconds(left))
                 if Task.isCancelled { return }
                 if shown?.id == current.id {
-                    withAnimation { shown = nil }
+                    withAnimation(reduceMotion ? nil : .default) { shown = nil }
                 }
             }
             .task(id: pillTimer) {

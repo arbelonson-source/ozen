@@ -449,6 +449,8 @@ private fun CaptionLineWords(
     actions: List<CustomAccessibilityAction>,
     speaker: String?,
 ) {
+    val languageCode = line.languageCode ?: LocalSpokenLanguage.current
+    val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     Row(modifier = Modifier.fillMaxWidth()) {
         if (line.starred) StarMark(display.fontSize, starColour(look.isLight))
         if (line.important) BellMark(display.fontSize, look.text)
@@ -460,8 +462,9 @@ private fun CaptionLineWords(
                 numberColor = if (line.isFinal) look.numberText else null,
                 doubtfulWords = doubtful,
                 linkingPhoneNumbers = line.phones.isNotEmpty(),
-                decimalComma = LocalDecimalComma.current,
-                languageCode = LocalSpokenLanguage.current,
+                decimalComma = decimalComma,
+                languageCode = languageCode,
+                boxNumbers = look.boxesNumbers,
             ),
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
             color = colour,
@@ -474,12 +477,17 @@ private fun CaptionLineWords(
                 .then(if (line.important) Modifier.background(importantField(look.isLight), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier)
                 // Read only here, as it is drawn: read while composing, the
                 // layout each new word gives composed the line a second time.
-                .drawBehind { layout()?.let { drawDoubtDots(it, colour) } }
+                .drawBehind {
+                    layout()?.let {
+                        drawNumberBoxes(it, look.numberText)
+                        drawDoubtDots(it, colour)
+                    }
+                }
                 // One stop for a screen reader, as on the iPhone: the marks
                 // beside the words are heard here, not each on its own.
                 .semantics {
                     val label = CaptionLineSpeech.label(line.spoken, speaker, line.starred, display.markUncertainLines && line.unsure)
-                    if (label != line.text) contentDescription = label
+                    CaptionSpeechText.speak(this, label, line.spoken, languageCode, line.text, describe = label != line.text)
                     CaptionLineSpeech.state(line.important, spoken)?.let { stateDescription = it }
                     customActions = actions
                 },

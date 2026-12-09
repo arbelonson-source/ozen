@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.NightsStay
@@ -70,7 +71,9 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenSpacing
@@ -120,17 +123,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -141,18 +147,18 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -471,6 +477,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             }
         }
         item {
+            var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
             Text(
                 captionText(
                     tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
@@ -478,7 +485,9 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                     look.numberText,
                     decimalComma = LocalDecimalComma.current,
                     languageCode = Localization.language.languageCode,
+                    boxNumbers = look.boxesNumbers,
                 ),
+                onTextLayout = { sample = it },
                 color = look.text,
                 fontSize = size.sp,
                 lineHeight = (size * 1.25f).sp,
@@ -488,7 +497,8 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .background(look.background, MaterialTheme.shapes.medium)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
             )
         }
     }
@@ -879,6 +889,9 @@ private fun HomeComputerSection(
             SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), icon = Icons.Rounded.Computer, onClick = onGuide, trailing = { Chevron() })
         }
     }
+    val captions = CaptionState.screen.collectAsStateWithLifecycle()
+    val homeUpdate by remember(captions) { derivedStateOf { captions.value.homeUpdate } }
+    if (homeUpdate.isOutOfDate(saved)) HomeComputerOutOfDateNote()
     var backupStatus: BackupModelStatus? = null
     if (backup != null) {
         LaunchedEffect(current.spokenLanguage, current.allowCellularModelDownload) { backup.refreshBackup() }
@@ -961,7 +974,7 @@ private fun HomeComputerSection(
         }
         if (backupShown) {
             item {
-                Box(modifier = Modifier.padding(16.dp).bringIntoViewRequester(shown)) { PhoneBackupRow(backupStatus!!, onDownload = backup!!::downloadBackup) }
+                Box(modifier = Modifier.padding(16.dp).bringIntoViewRequester(shown)) { PhoneBackupRow(backupStatus!!, onDownload = backup!!::downloadBackup, languageNote = PhoneModelLanguage.note(current.phoneModel.variant, current.spokenLanguage)) }
             }
         }
         item { HomeComputerBeam(engineSettings, current.homeServerBeam, onMoved = forgetCheck) }
@@ -1011,15 +1024,19 @@ interface PhoneBackup {
 
 /** The iPhone's backup row: whether the phone can carry on by itself, and how the download is going. */
 @Composable
-internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit) {
+internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit, languageNote: String? = null) {
     val context = LocalContext.current
     var previous by remember { mutableStateOf(status) }
-    LaunchedEffect(status) {
-        val text = backupMessage(status)
-        if (text != null && BackupModel.announces(status, previous)) ScreenReader.said(context, text)
+    val latest by rememberUpdatedState(status)
+    LaunchedEffect(status::class) {
+        val announces = BackupModel.announces(status, previous)
         previous = status
+        if (announces) AnnouncementHold.waitOut { backupMessage(latest)?.let { ScreenReader.saidText(context, it) } }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { PhoneBackupContent(status, onDownload) }
+    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+        PhoneBackupContent(status, onDownload)
+        languageNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("backup-language-note")) }
+    }
 }
 
 internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
@@ -1135,7 +1152,7 @@ private fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lang
         HomeServerCheck.SecureMismatch -> HomeServer.secureMismatchText() to cautionOrange()
         HomeServerCheck.LanguageNotCovered -> HomeServer.languageNotCoveredTitle(language) to cautionOrange()
     }
-    Text(text, color = color, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Text(text, color = color, modifier = Modifier.politeAfterAlerts(text))
 }
 
 private fun cloudServiceFooter(service: CloudProvider): String = when (service) {
@@ -1547,7 +1564,7 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
     }
     GroupFootnote(tr("השפה שמדברים בה סביבכם. הכתוביות נכתבות בשפה הזו.", "The language people around you speak. The captions are written in it."))
     SpokenLanguageNote.text(chosen)?.let { note ->
-        GroupFootnote(note, Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        GroupFootnote(note, Modifier.padding(top = 4.dp).politeAfterAlerts(note))
     }
 }
 
@@ -1808,7 +1825,7 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
-        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.politeAfterAlerts(check.message, mergeDescendants = true),
     ) {
         Icon(icon, contentDescription = null, tint = color)
         Text(check.message, color = color)
@@ -1817,7 +1834,29 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
 
 @Composable
 internal fun Warning(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Text(text, color = MaterialTheme.colorScheme.error, modifier = modifier.politeAfterAlerts(text))
+}
+
+@Composable
+private fun HomeComputerOutOfDateNote() {
+    val uris = LocalUriHandler.current
+    SettingsGroup {
+        item {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.politeAfterAlerts(noticeSpeech(HomeServerUpdateNotice.title(), HomeServerUpdateNotice.detail()), mergeDescendants = true),
+                ) {
+                    Icon(Icons.Rounded.Update, contentDescription = null, tint = cautionOrange())
+                    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                        Text(HomeServerUpdateNotice.title(), color = cautionOrange())
+                        Text(HomeServerUpdateNotice.detail(), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
 }
 
 @Composable

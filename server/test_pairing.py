@@ -202,6 +202,13 @@ class PairingPage(unittest.TestCase):
         self.assertIn("Address: <code>192.168.1.20</code>", page)
         self.assertNotIn("<code>wss://", page)
 
+    def test_the_page_says_which_release_the_computer_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(link_status, "server_release", lambda *a: "v0.4.130"), \
+                    open(self.make_page(folder), encoding="utf-8") as f:
+                page = f.read()
+        self.assertIn("Ozen on this computer: <code>v0.4.130</code>", page)
+
     def test_the_page_holding_the_code_is_readable_only_by_its_owner(self):
         with tempfile.TemporaryDirectory() as folder:
             out = self.make_page(folder)

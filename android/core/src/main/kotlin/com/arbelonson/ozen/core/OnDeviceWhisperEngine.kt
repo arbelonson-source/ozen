@@ -56,8 +56,16 @@ class OnDeviceWhisperEngine(
     private val passDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
+    private val pauseSeconds: Double = 0.7,
+    private val finishedLineFullWindow: Boolean = false,
+    private val minimumWindowSeconds: Double = 0.0,
+    finishedLineMinimumWindowSeconds: Double? = null,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
+
+    private val finishedLineMinimumWindowSeconds: Double = finishedLineMinimumWindowSeconds
+        ?: PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds
+        ?: WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS
 
     class NotPrepared : IllegalStateException("the on-device model is not prepared")
 
@@ -115,8 +123,6 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    private val pauseSeconds = 0.7
-
     /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
     private val trailingPadSeconds = 0.3
 
@@ -514,9 +520,12 @@ class OnDeviceWhisperEngine(
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if (!status.finished && intake.hasVoice(end) == false && lastShownText.isEmpty()) {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if ((!status.finished || yielded > 0) && intake.hasVoice(end, countUnscoredSound = status.finished) == false && lastShownText.isEmpty()) {
                 synchronized(lock) { tally.recordSkippedWithoutVoice() }
                 if (isFinal) {
                     trim(end)
@@ -539,7 +548,7 @@ class OnDeviceWhisperEngine(
             }
 
             var options = if (isFinal) finalPass else livePass
-            options = options.copy(promptTokens = prompt)
+            options = options.copy(promptTokens = prompt, minFrames = WhisperAudioContext.framesIn(maxOf(minimumWindowSeconds, if (isFinal) finishedLineMinimumWindowSeconds else 0.0)))
             val windowSeconds = window.size.toDouble() / sampleRate
             // Live words already on screen stay if this pass comes back empty, so a short line can skip
             // the slow retries; with nothing shown yet, the retries are the line's only chance.
@@ -548,7 +557,7 @@ class OnDeviceWhisperEngine(
             }
             if (!isFinal) {
                 options = options.copy(maxTokens = WhisperKitDecodeRoom.livePassTokens(windowSeconds))
-            } else if (finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
+            } else if (finishedLineFullWindow || finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
                 options = options.copy(fullWindow = true)
             }
             // A voice across the room reaches the model quiet; brought up to
@@ -579,7 +588,7 @@ class OnDeviceWhisperEngine(
                 // temperatures and would overstate how slow the phone is.
                 val seconds = passStarted.elapsedNow().toDouble(DurationUnit.SECONDS)
                 lastLivePassSeconds = seconds
-                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false), seconds)
+                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false, minFrames = options.minFrames), seconds)
                 val reports = synchronized(lock) {
                     tally.recordLivePass(seconds)
                     if (coolAtStart && !retried && ModelFitWatch.counts(seconds, heat(), lowPowerMode(), kind)) tally.recordCountedPass(seconds)
@@ -663,6 +672,7 @@ class OnDeviceWhisperEngine(
                         uncertainWords = if (text.isEmpty()) emptyList() else outcome.uncertainWords,
                         voicedChunks = if (text.isEmpty()) null else outcome.voicedChunks,
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
+                        speechEndSample = gone + end,
                     ),
                 )
                 yielded += 1

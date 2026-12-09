@@ -42,7 +42,7 @@ struct TranscriptSearchLinesTests {
     }
 
     private func writtenSearchText(_ id: UUID, in dir: URL) throws -> String {
-        try String(contentsOf: dir.appendingPathComponent("summaries/\(id.uuidString).search-v6.txt"), encoding: .utf8)
+        try String(contentsOf: dir.appendingPathComponent("summaries/\(id.uuidString).search-v7.txt"), encoding: .utf8)
     }
 
     private func expectSameAsFromScratch(_ store: TranscriptHistoryStore, _ dir: URL, _ record: TranscriptSessionRecord, sourceLocation: SourceLocation = #_sourceLocation) throws {

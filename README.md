@@ -481,9 +481,11 @@ Open a section for the details.
   "Download a backup to the phone"; without it captions wait for the PC,
   start again within about 15 seconds of it answering, and the status line
   offers the backup; sound alerts keep listening meanwhile; with Ozen out
-  of sight or the screen off, an Android phone asks less often after two
+  of sight or the screen off, the phone asks less often after two
   minutes, up to every five minutes, and asks at once when it joins a
-  network or Ozen is back on screen).
+  network or Ozen is back on screen; on an iPhone with sound alerts off,
+  iOS may pause Ozen once it is out of sight, and then it asks again
+  only when Ozen is opened).
   See [Home computer requirements](#home-computer-requirements) and
   `server/README.md`.
 - **Optional cloud captions** for when the phone's models are too slow or
@@ -594,7 +596,8 @@ Open a section for the details.
   home computer loads the general model while such a phone is connected.
   The suggested alert names are offered as said in the spoken language, and
   a lone English "you" is kept when the model is sure of it. Amharic
-  captions are weak, as the general model handles it poorly.
+  captions are weak, as the general model handles it poorly, on the phone and
+  on a home computer alike; a cloud service that takes Amharic may do better.
 - **Diagnostics screen** with every pipeline counter (audio chunks, tokens,
   caption lag, restarts, speaker clusters), free space, memory use, a
   timeline of the last failures, retries, microphone stalls, phone calls

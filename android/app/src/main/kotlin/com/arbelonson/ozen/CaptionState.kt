@@ -6,6 +6,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
 import com.arbelonson.ozen.core.EngineUnavailability
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.KeywordHit
 import com.arbelonson.ozen.core.LockScreenCaptionLine
@@ -29,6 +30,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class CaptionLine(
     val id: UUID,
@@ -58,6 +60,8 @@ data class CaptionLine(
     val showsSpeaker: Boolean = false,
     /** Laid out from the right, as `CaptionLayout.readsRightToLeft` says for its words, as on the iPhone. */
     val rightToLeft: Boolean = true,
+    /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
+    val languageCode: String? = null,
 )
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
@@ -98,6 +102,8 @@ data class CaptionScreenState(
     val savingTroubleUnreadable: Boolean = false,
     /** That reason alone: no save has failed yet, so the title doesn't say one did. */
     val savingTroubleOnlyUnreadable: Boolean = false,
+    /** Which home computers last said they run an Ozen older than this app needs; see `HomeServerUpdateNotice`. */
+    val homeUpdate: HomeServerUpdateNotice = HomeServerUpdateNotice(),
     val inputs: List<AudioInputDescriptor> = emptyList(),
     val selectedInput: AudioInputDescriptor? = null,
     /** A microphone placed near the talker came out while captions were on; see `MicrophoneDropNotice`. */
@@ -425,6 +431,7 @@ object CaptionState {
                     speakerSlot = slot,
                     showsSpeaker = showsSpeaker,
                     rightToLeft = shape.rightToLeft,
+                    languageCode = segment.languageCode,
                 )
                 val earlier = old ?: if (moved) (byId ?: before.associateBy { it.id }.also { byId = it })[segment.id] else null
                 earlier?.takeIf { it == made } ?: made
@@ -568,6 +575,14 @@ object CaptionState {
     }
 
     /** Saving on the phone failed: the caption screen says so, and why, until it is tapped away. */
+    fun homeComputerAnswered(address: String, release: String?) {
+        state.update { it.copy(homeUpdate = it.homeUpdate.heard(address, release)) }
+    }
+
+    fun dismissHomeComputerUpdate(address: String) {
+        state.update { it.copy(homeUpdate = it.homeUpdate.dismiss(address)) }
+    }
+
     fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false) {
         // Looked at again after every word: the screen is copied only when the warning changes.
         val now = state.value

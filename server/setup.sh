@@ -40,7 +40,19 @@ ours_running() {
     [[ -f "$1/server.pid" ]] || return 1
     pid="$(cat "$1/server.pid" 2>/dev/null || true)"
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qF -- "$1/run.sh"
+    [[ -r "/proc/$pid/cmdline" ]] || return 1
+    local arg want proc_dir
+    want="$(realpath -m -- "$1/run.sh")"
+    proc_dir="$(readlink -- "/proc/$pid/cwd" 2>/dev/null || true)"
+    while IFS= read -r -d '' arg; do
+        [[ "${arg##*/}" == run.sh ]] || continue
+        if [[ "$arg" != /* ]]; then
+            [[ "$proc_dir" == /* ]] || continue
+            arg="$proc_dir/$arg"
+        fi
+        if [[ "$(realpath -m -- "$arg")" == "$want" ]]; then return 0; fi
+    done < "/proc/$pid/cmdline"
+    return 1
 }
 stop_ours() {
     local pid waited=0
@@ -145,6 +157,9 @@ uninstall_ozen() {
             [[ -e "$target/$marker" ]] && has_marker=1
         done
         [[ -s "$target/.ozen-install" ]] && has_marker=1
+        if (( ! has_marker )) && [[ -f "$target/setup.log" && -z "$(find "$target" -mindepth 1 ! -name setup.log -print -quit)" ]]; then
+            has_marker=1
+        fi
         if (( ! has_marker )); then
             echo "Refusing to remove $target: it does not look like an Ozen folder (no ozen_server.py, run.sh or pairing-code in it). Nothing was removed." >&2
             return 1
@@ -409,6 +424,15 @@ else
     token_python="$home_dir/venv/bin/python"
 fi
 cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+# What the server tells the phone it runs. Asked of git only when this file
+# belongs to that repository, not to one that merely holds this folder.
+release=""
+if git -C "$here" ls-files --error-unmatch setup.sh >/dev/null 2>&1; then
+    release="$(git -C "$here" describe --tags --always --match 'v[0-9]*' 2>/dev/null || true)"
+elif [[ -s "$here/VERSION" ]]; then
+    release="$(head -n 1 "$here/VERSION")"
+fi
+printf '%s\n' "${release:-dev}" > "$home_dir/VERSION"
 
 step "4 of 7" "downloading the speech model (about $models_gb GB, 2-15 minutes; each line is one model being downloaded)"
 if [[ $dry == 1 ]]; then
@@ -497,6 +521,14 @@ UNIT
         fi
         systemctl --user daemon-reload
         systemctl --user enable ozen-server.service
+        if ours_running "$home_dir"; then
+            echo "Stopping the server an earlier setup started by hand, so the service can take its place."
+            if ! stop_ours "$home_dir"; then
+                echo "Could not stop the earlier server (process $(cat "$home_dir/server.pid")). Stop it, then run this setup again." >&2
+                exit 1
+            fi
+            rm -f "$home_dir/server.pid"
+        fi
         systemctl --user restart ozen-server.service
         echo "The server now starts when the computer starts and restarts itself if it stops."
         echo "Look at it:    systemctl --user status ozen-server   (log: journalctl --user -u ozen-server)"
@@ -516,6 +548,13 @@ else
                 exit 1
             fi
         elif ready 3 >/dev/null 2>&1; then
+            unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ozen-server.service"
+            if [[ -f "$unit_file" ]] && grep -q '^Description=Ozen ' "$unit_file" &&
+                [[ "$(systemctl --user is-active ozen-server.service 2>/dev/null || true)" == active ]]; then
+                echo "The background service (ozen-server) is what answers on port 8765, and this setup was run without --service, so it was left running and not updated." >&2
+                echo "To update it, run this setup again with --service." >&2
+                exit 1
+            fi
             echo "Something else is already answering on port 8765, a server this setup did not start (or an older one), so it was left running and this install was not started." >&2
             echo "Stop that server, then run this setup again." >&2
             exit 1

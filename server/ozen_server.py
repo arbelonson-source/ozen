@@ -28,6 +28,9 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
                                               {"type": "report_saved"})
   server -> phone
     {"type": "ready", "model": "...", "version": 1}
+      Also carries "server": the release the computer's setup installed
+      (the VERSION file beside this one, "dev" without it), so a phone can
+      say when the setup should be run again.
       Sent again every 10 s to a captions session while models loaded on
       demand are still on their way, so the phone does not give up.
     {"type": "error", "code": "unauthorized" | "bad_request" | "unsupported_language"
@@ -80,6 +83,7 @@ RATE = 16_000
 # what an Android phone reads) whatever size of frames the phone sends.
 DETECTOR_BLOCK = 688
 PROTOCOL_VERSION = 1
+SERVER_RELEASE = link_status.server_release()
 # Direction marks the ivrit.ai model puts at some line starts; they hide a
 # name from the phone's alerts (see HebrewText.directionMarks).
 DIRECTION_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c]")
@@ -602,7 +606,9 @@ def load_general(args):
     """The general model for phones whose people speak another language than
     Hebrew: the Hebrew models are trained for Hebrew alone. Finished lines
     use it too, as the stronger --final-model is Hebrew's. Runs in a worker
-    thread, like load_models."""
+    thread, like load_models. It is not promised for Amharic: the same weights
+    scored a 197% word error rate on Amharic in plain whisper.cpp (added
+    words count too), and the server was never measured on Amharic."""
     def load(compute_type):
         transcriber = Transcriber(args.general_model, args.device, compute_type, args.beam, args.context,
                                   None, args.speech_gate)
@@ -1102,6 +1108,10 @@ async def close_failed(ws, code):
     await ws.close(code=1011, reason="transcription failed")
 
 
+def ready_frame(model):
+    return json.dumps({"type": "ready", "model": model, "version": PROTOCOL_VERSION, "server": SERVER_RELEASE})
+
+
 async def say_still_loading(ws, models, longest):
     """A first start or download of the models can outlast the 35 s of
     speech a phone waits for an answer, and then the phone gave up on the
@@ -1115,7 +1125,7 @@ async def say_still_loading(ws, models, longest):
         await asyncio.sleep(STILL_LOADING_EVERY)
         if not models.still_loading or time.monotonic() > until:
             return
-        await ws.send(json.dumps({"type": "ready", "model": models.name, "version": PROTOCOL_VERSION}))
+        await ws.send(ready_frame(models.name))
 
 
 def worker_failed(error):
@@ -1201,7 +1211,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         session = Session(ws, transcriber, language,
                           clean_vocabulary(vocabulary),
                           live_interval, make_enhancer() if make_enhancer and purpose == "captions" else None, beam)
-        await ws.send(json.dumps({"type": "ready", "model": transcriber.name, "version": PROTOCOL_VERSION}))
+        await ws.send(ready_frame(transcriber.name))
         client = str(hello.get("client", ""))[:80]
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())

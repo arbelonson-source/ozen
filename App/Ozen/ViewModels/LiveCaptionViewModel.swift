@@ -162,6 +162,29 @@ public final class LiveCaptionViewModel {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
     }
 
+    /// Which home computers last said they run an Ozen older than this app needs.
+    public private(set) var homeServerUpdate = HomeServerUpdateNotice()
+
+    public func homeServerAnswered(address: String, release: String?) {
+        homeServerUpdate.heard(address: address, release: release)
+    }
+
+    public var homeServerOutOfDate: Bool {
+        homeServerUpdate.isOutOfDate(address: settings.homeServerAddress)
+    }
+
+    public var showsHomeServerUpdateBanner: Bool {
+        homeServerUpdate.showsBanner(engine: settings.engine, address: settings.homeServerAddress)
+    }
+
+    public func claimHomeServerUpdateAnnouncement(behindSettings: Bool = false) -> Bool {
+        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress, behindSettings: behindSettings)
+    }
+
+    public func dismissHomeServerUpdate() {
+        homeServerUpdate.dismiss(address: settings.homeServerAddress)
+    }
+
     @ObservationIgnored private var soundAlertsWarning = ProblemAnnouncement()
     @ObservationIgnored private var awayAlertsWarning = ProblemAnnouncement()
 
@@ -289,6 +312,7 @@ public final class LiveCaptionViewModel {
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
+        let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = SessionJournal(fileURL: support.appendingPathComponent("ozen-journal.log"))
         let pipeline = CaptionPipeline(
@@ -313,7 +337,8 @@ public final class LiveCaptionViewModel {
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
-                        certificatePin: settings.homeServerCertificatePin
+                        certificatePin: settings.homeServerCertificatePin,
+                        onRelease: { heardRelease.yield(($0, $1)) }
                     )
                 }
             },
@@ -353,6 +378,11 @@ public final class LiveCaptionViewModel {
             modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
+        Task { @MainActor [weak self] in
+            for await (address, release) in releases {
+                self?.homeServerAnswered(address: address, release: release)
+            }
+        }
     }
 
     /// Test wiring: any pipeline (typically one built on fakes).
@@ -634,6 +664,7 @@ public final class LiveCaptionViewModel {
             if !isActive { journal?.flush() }
         }
         isAppActive = isActive
+        pipeline.watched = isActive
         refreshPreviewDemand()
         let now = Date().timeIntervalSince1970
         if isActive {
@@ -1147,8 +1178,9 @@ public final class LiveCaptionViewModel {
         case .stopCaptions:
             return
         case .speak(let text):
-            reportSpeak(speak(text))
-            await waitUntilSpeechEnds()
+            let spoken = speak(text)
+            reportSpeak(spoken)
+            if spoken { await waitUntilSpeechEnds() }
             await start()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.
@@ -1169,7 +1201,7 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+        try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -1665,8 +1697,14 @@ public final class LiveCaptionViewModel {
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
+        adoptFittingBackupSelection()
         persist()
-        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(status: backupModelStatus)
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
+            status: backupModelStatus,
+            wantedVariant: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        )
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1701,18 +1739,26 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { HomeServerCodeStore.read() },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
-            certificatePin: settings.homeServerCertificatePin
+            certificatePin: settings.homeServerCertificatePin,
+            onRelease: { answered.yield(($0, $1)) }
         )
         let clock = ContinuousClock()
         let start = clock.now
         let availability = await engine.checkAvailability(languageCode: settings.languageCode)
         let elapsed = start.duration(to: clock.now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Taken in before returning: Settings says "out of date" along
+        // with the result it is about to speak.
+        answered.finish()
+        for await (address, release) in releases {
+            homeServerAnswered(address: address, release: release)
+        }
         return HomeServerCheck(availability: availability, seconds: seconds)
     }
 
@@ -1737,22 +1783,38 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    private func adoptFittingBackupSelection() {
+        guard let fitting = BackupModel.selectionForBackup(
+            selected: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        ), fitting != settings.whisperModelVariant else { return }
+        settings.whisperModelVariant = fitting
+    }
+
+    public var backupModelOption: WhisperModelOption? {
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+    }
+
+    public var backupOfferMegabytes: Int {
+        let size = backupModelOption?.sizeMB ?? 0
+        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+    }
+
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
-        let variant = settings.whisperModelVariant
-        let option = WhisperModelCatalog.option(for: variant)
+        guard let option = backupModelOption else { return .notNeeded }
+        let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
             installed: WhisperModelStore().isInstalled(variant),
-            sizeMegabytes: option?.sizeMB ?? 0,
+            sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
-            shortfallMegabytes: option.flatMap {
-                StorageSpaceGate.shortfallMegabytes(
-                    downloadMegabytes: $0.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
-                    availableBytes: DeviceStorage.availableBytes()
-                )
-            },
+            shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
+                availableBytes: DeviceStorage.availableBytes()
+            ),
             network: pipeline.networkConditions,
             allowCellular: settings.allowCellularModelDownload
         )
@@ -1766,8 +1828,11 @@ public final class LiveCaptionViewModel {
     /// backup row asks about first; the setting for every model stays as it is.
     @discardableResult
     public func downloadBackupModel(overCellular: Bool = false) -> Bool {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return false }
-        let variant = settings.whisperModelVariant
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
+        if variant != settings.whisperModelVariant {
+            adoptFittingBackupSelection()
+            persist()
+        }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0
@@ -2437,7 +2502,7 @@ public final class LiveCaptionViewModel {
     private func speakingDidChange(_ speaking: Bool) {
         guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
             let resume = self.speechPause.shouldResume(
                 generation: generation,

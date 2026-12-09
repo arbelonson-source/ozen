@@ -7,9 +7,11 @@ is downloaded (Settings → Home computer → "Download a backup to the
 phone"), captions carry on from the phone by themselves when this server
 can't be reached. Without it they wait, and start again within about 15
 seconds of the server answering; the phone's sound alerts keep listening
-meanwhile. With Ozen out of sight or the screen off, an Android phone asks
+meanwhile. With Ozen out of sight or the screen off, the phone asks
 less often after two minutes, up to every five minutes, and asks at once
-when it joins a network or Ozen is back on screen.
+when it joins a network or Ozen is back on screen. On an iPhone with
+sound alerts off, iOS may pause Ozen once it is out of sight, and then it
+asks again only when Ozen is opened.
 
 Measured on an RTX 2080 Ti: the first words of a line appear about a quarter
 of a second behind the speaker, and the finished line is on the phone about
@@ -68,10 +70,16 @@ the first time) keeps starting it that way without asking again. The log is
 
 ### Removing it
 
-In PowerShell as administrator, from the folder with the setup files:
+In PowerShell as administrator (the setup keeps a copy of its script in the
+install folder; a computer set up with an older version has none there, so run
+`setup-windows.ps1` from the setup files folder with `-Uninstall -Dir C:\ozen`
+instead of `Ozen-Home-Setup.cmd`, which stops before copying it when the
+graphics card is missing, too old, or too small; for a folder you gave with
+`-Dir`, run the `setup-windows.ps1` in that folder, which removes the install it
+sits in):
 
 ```
-powershell -ExecutionPolicy Bypass -File setup-windows.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
 
 It lists what it will remove and asks first (add `-Yes` to skip the question).
@@ -81,7 +89,8 @@ phone" and the install folder (`C:\ozen`, or the folder you gave with `-Dir`).
 It refuses any folder that is not an Ozen install, and touches nothing else.
 Running it again is safe: it says there is nothing left to remove.
 
-The speech models (in `C:\ozen\hf`, usually several GB) are kept, and the
+The speech models (in `C:\ozen\hf`, usually several GB) are kept, together with
+the uninstall script so the models can be removed later, and the
 message says how much space they take and the exact command to remove them too (add
 `-RemoveModels`; if you used another folder, also `-Dir` with it). A folder is only removed if it holds
 Ozen's `run.cmd` or `ozen_server.py`.
@@ -149,6 +158,11 @@ downloaded from Hugging Face the first time such a phone connects (about
 1.6 GB), loads only while such a phone is connected, and leaves the card
 after `--unload-after` minutes without one, or 10 when that isn't set.
 `--general-model ""` turns it off, and every phone gets the Hebrew models.
+Don't count on it for Amharic: in plain whisper.cpp this same model scored a 197%
+word error rate on Amharic, which counts the wrong words it added as well as the
+ones it got wrong (`docs/android-wer-fleurs-languages.md`), and nobody has
+measured the home computer on Amharic. For Amharic captions use a cloud service
+that takes Amharic (see `docs/cloud-services.md`).
 
 Each connection is logged with what it was for (`check` when the phone only
 tests that the server is there, `captions` when it streams, `report` when it
