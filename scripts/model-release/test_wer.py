@@ -107,7 +107,13 @@ class OtherLanguages(unittest.TestCase):
                     wer.main()
             finally:
                 sys.argv = argv
-        return {mode: line for mode in ("fair", "literal") for line in out.getvalue().splitlines() if line.startswith(f"  {mode}: ")}
+        return {mode: line for mode in ("fair", "literal", "numbers") for line in out.getvalue().splitlines() if line.startswith(f"  {mode}: ")}
+
+    def assertNumbers(self, language, ref, heard, fair, numbers):
+        got = self.score(language, ref, heard)
+        self.assertEqual(got["fair"], f"  fair: {fair} words wrong")
+        self.assertEqual(got["literal"], f"  literal: {fair} words wrong")
+        self.assertEqual(got["numbers"], f"  numbers: {numbers} words wrong")
 
     def assertScore(self, language, ref, heard, fair, literal=None):
         got = self.score(language, ref, heard)
@@ -152,6 +158,138 @@ class OtherLanguages(unittest.TestCase):
 
     def test_hyphenated_words_split_like_spaced_ones(self):
         self.assertScore("pt", "bem-vindo ao Brasil", "bem vindo ao Brasil", "0/4")
+
+    def test_han_characters_of_the_supplementary_blocks_are_one_word_each(self):
+        self.assertScore("zh", "\U00020000\U00020001好", "\U00020000好", "1/3")
+        self.assertScore("zh", "\U0002a700\U0002b740好", "\U0002a700好", "1/3")
+        self.assertScore("zh", "\U00030000\U00031350好", "\U00030000好", "1/3")
+        self.assertScore("zh", "\u3400\u3401好", "\u3400好", "1/3")
+        self.assertScore("zh", "\U0002f800\U0002f801好", "\U0002f800好", "1/3")
+        self.assertScore("zh", "他在\U00020000年", "他在 \U00020000 年", "0/4")
+
+    def test_space_grouped_thousands_are_one_number_in_french_russian_and_ukrainian(self):
+        self.assertScore("fr", "il y a 1 234 personnes", "il y a 1234 personnes", "0/5", "2/6")
+        self.assertScore("fr", "il y a 1\u00a0234 personnes", "il y a 1234 personnes", "0/5", "2/6")
+        self.assertScore("fr", "il y a 1\u202f234 personnes", "il y a 1234 personnes", "0/5", "2/6")
+        self.assertScore("fr", "il y a 12\u202f345\u00a0678 personnes", "il y a 12345678 personnes", "0/5", "3/7")
+        self.assertScore("ru", "\u0432 \u0433\u043e\u0440\u043e\u0434\u0435 1 234 567 \u0436\u0438\u0442\u0435\u043b\u0435\u0439", "\u0432 \u0433\u043e\u0440\u043e\u0434\u0435 1234567 \u0436\u0438\u0442\u0435\u043b\u0435\u0439", "0/4", "3/6")
+        self.assertScore("uk", "\u0443 \u043c\u0456\u0441\u0442\u0456 12\u00a0000 \u043b\u044e\u0434\u0435\u0439", "\u0443 \u043c\u0456\u0441\u0442\u0456 12000 \u043b\u044e\u0434\u0435\u0439", "0/4", "2/5")
+        self.assertScore("fr", "il y a 1 234,5 litres", "il y a 1234,5 litres", "0/5", "2/6")
+        self.assertScore("fr", "il y a 1234 personnes", "il y a 1 234 personnes", "0/5", "2/5")
+
+    def test_space_groups_stay_two_numbers_where_they_are_not_thousands(self):
+        self.assertScore("fr", "\u00e0 10 30 heures", "\u00e0 1030 heures", "2/4")
+        self.assertScore("fr", "page 1234 567", "page 1234567", "2/3")
+        self.assertScore("fr", "il y a 1 23 chiens", "il y a 123 chiens", "2/6")
+        for language in ("en", "de", "es", "pt", "hi"):
+            self.assertScore(language, "it is 1 234 now", "it is 1234 now", "2/5")
+
+    def test_lakh_grouping_is_one_number_in_hindi(self):
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 1,00,000 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 100000 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 12,34,567 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 1234567 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 1,00,00,000 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 10000000 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 \u0967,\u0966\u0966,\u0966\u0966\u0966 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 100000 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 1,00,000.5 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 100000.5 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 12,345 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 12345 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+        self.assertScore("hi", "\u0915\u0940\u092e\u0924 1,234,567 \u0930\u0941\u092a\u092f\u0947", "\u0915\u0940\u092e\u0924 1234567 \u0930\u0941\u092a\u092f\u0947", "0/3", "1/3")
+
+    def test_lakh_grouping_is_left_alone_in_other_languages(self):
+        for language in ("en", "de", "fr"):
+            self.assertScore(language, "it is 1,00,000 now", "it is 100000 now", "1/4")
+
+    def test_numbers_in_digits_or_words_are_one_word_in_the_numbers_score_only(self):
+        self.assertNumbers("en", "he has 5 apples", "he has five apples", "1/4", "0/4")
+        self.assertNumbers("en", "he has twenty-one apples", "he has 21 apples", "2/5", "0/4")
+        self.assertNumbers("en", "he has 5 apples", "he has six apples", "1/4", "1/4")
+        self.assertNumbers("en", "20% of them", "twenty percent of them", "2/3", "0/4")
+        self.assertNumbers("en", "20 percent of them", "20% of them", "1/4", "0/4")
+
+    def test_numbers_score_for_languages_without_number_rules_is_the_fair_score(self):
+        self.assertNumbers("fr", "il a 5 chats", "il a cinq chats", "1/4", "1/4")
+        self.assertNumbers("zh", "他有5只猫", "他有五只猫", "1/5", "1/5")
+        self.assertNumbers("de", "er hat 5 Katzen", "er hat fünf Katzen", "1/4", "1/4")
+
+
+class Numbers(unittest.TestCase):
+    def same(self, a, b, language="en"):
+        self.assertEqual(wer.normalize(a, language=language, numbers=True), wer.normalize(b, language=language, numbers=True), (a, b))
+
+    def differ(self, a, b, language="en"):
+        self.assertNotEqual(wer.normalize(a, language=language, numbers=True), wer.normalize(b, language=language, numbers=True), (a, b))
+
+    def test_english_number_words_are_digits(self):
+        for words, digits in (("zero", "0"), ("five", "5"), ("nineteen", "19"), ("twenty", "20"), ("twenty-one", "21"), ("twenty one", "21"),
+                              ("ninety nine", "99"), ("one hundred", "100"), ("a hundred", "100"), ("one hundred and five", "105"),
+                              ("one hundred twenty three", "123"), ("nine hundred and ninety-nine", "999"), ("one thousand", "1000"),
+                              ("a thousand", "1000"), ("two thousand five hundred", "2,500"), ("twelve thousand", "12000"),
+                              ("three hundred thousand", "300000"), ("one hundred and twenty thousand and five", "120005"),
+                              ("nine hundred ninety nine thousand nine hundred ninety nine", "999,999"), ("minus five", "-5"),
+                              ("two point five", "2.5"), ("zero point zero five", "0.05"), ("5 thousand", "5000"), ("five thousand", "5 thousand")):
+            self.same(words, digits)
+
+    def test_english_percent_is_one_spelling(self):
+        for spelled in ("5%", "5 %", "5 percent", "five percent", "five per cent", "Five Percent"):
+            self.same(spelled, "5%")
+        self.same("2.5%", "two point five percent")
+        self.differ("5%", "5")
+        self.differ("5%", "6%")
+
+    def test_a_wrong_english_number_is_still_wrong(self):
+        self.differ("five", "6")
+        self.differ("twenty one", "twelve")
+        self.differ("one hundred and five", "one hundred fifty")
+        self.differ("two thousand five hundred", "2,501")
+
+    def test_english_numbers_stay_apart_where_they_are_separate(self):
+        self.assertEqual(wer.normalize("five five five", language="en", numbers=True), ["5", "5", "5"])
+        self.assertEqual(wer.normalize("twenty twenty", language="en", numbers=True), ["20", "20"])
+        self.assertEqual(wer.normalize("ten five", language="en", numbers=True), ["10", "5"])
+        self.assertEqual(wer.normalize("salt and pepper", language="en", numbers=True), ["salt", "and", "pepper"])
+        self.assertEqual(wer.normalize("one hundred and then", language="en", numbers=True), ["100", "and", "then"])
+        self.assertEqual(wer.normalize("a house", language="en", numbers=True), ["a", "house"])
+        self.assertEqual(wer.normalize("hundred", language="en", numbers=True), ["hundred"])
+
+    def test_the_fair_and_literal_english_words_are_not_touched(self):
+        self.assertEqual(wer.normalize("five percent 5%", language="en"), ["five", "percent", "5"])
+        self.assertEqual(wer.normalize("twenty-one", language="en", literal=True), ["twenty", "one"])
+
+    def test_hebrew_digits_and_number_words_are_one_word(self):
+        for digits, words in (("5", "חמש"), ("5", "חמישה"), ("5%", "חמישה אחוז"), ("5%", "חמש אחוזים"), ("3", "שלוש"), ("3", "שלושה"),
+                              ("12", "שתים עשרה"), ("12", "שנים עשר"), ("20 אחוז", "עשרים אחוז"), ("0", "אפס"), ("2.5", "שתיים נקודה חמש")):
+            self.same(digits, words, "he")
+
+    def test_hebrew_thousands_up_to_999_999(self):
+        for digits, words in (("1000", "אלף"), ("2000", "אלפיים"), ("5000", "חמשת אלפים"), ("10,000", "עשרת אלפים"), ("10,000", "עשרה אלף"),
+                              ("11,000", "אחד עשר אלף"), ("20,000", "עשרים אלף"), ("25,000", "עשרים וחמישה אלף"),
+                              ("100,000", "מאה אלף"), ("150,000", "מאה וחמישים אלף"), ("200,000", "מאתיים אלף"), ("300,000", "שלוש מאות אלף"),
+                              ("12,500", "שנים עשר אלף וחמש מאות"), ("100,001", "מאה אלף ואחד"), ("5000", "5 אלף"), ("5000", "5 אלפים"),
+                              ("999,999", "תשע מאות תשעים ותשעה אלף תשע מאות תשעים ותשע")):
+            self.same(digits, words, "he")
+
+    def test_a_wrong_hebrew_number_is_still_wrong(self):
+        self.differ("5", "שש", "he")
+        self.differ("100,000", "מאה אלף ואחד", "he")
+        self.differ("100,000", "מאתיים אלף", "he")
+        self.differ("5%", "חמישה", "he")
+        self.differ("5%", "שישה אחוז", "he")
+
+    def test_the_hebrew_vav_prefix_is_kept_apart_from_the_number(self):
+        self.same("ו-3", "ושלוש", "he")
+        self.same("5 ו-3", "חמש ושלוש", "he")
+        self.same("ב-5", "בחמש", "he")
+        self.same("ו5%", "וחמישה אחוז", "he")
+        self.differ("ו-3", "שלוש", "he")
+
+    def test_hebrew_fair_and_literal_keep_their_numbers_as_they_were(self):
+        self.assertEqual(wer.normalize("מאה אלף"), ["100", "1000"])
+        self.assertEqual(wer.normalize("עשרת אלפים"), ["עשרת", "אלפים"])
+        self.assertEqual(wer.normalize("חמש"), ["5"])
+        self.assertEqual(wer.normalize("5 אלף"), ["5", "1000"])
+        self.assertEqual(wer.normalize("5 אלף", literal=True), ["5", "אלף"])
+
+    def test_hebrew_numbers_score_equals_fair_where_no_number_is_beyond_9999(self):
+        for text in ("סטנדרט של 802.11 n פועל בתדרים של 2.5Ghz וגם 5.0Ghz", "הפגישה בשעה חמש ב-3% מהמקרים", "הוועדה (CEP) חדשה"):
+            self.assertEqual(wer.normalize_counting(text, numbers=True), wer.normalize_counting(text))
 
 
 class EditDistance(unittest.TestCase):
@@ -224,6 +362,8 @@ class Main(unittest.TestCase):
             self.assertRegex(out, r"total: [\d.]+% of \d+ words wrong \(literal\)")
             self.assertIn("  fair: ", out)
             self.assertIn("  literal: ", out)
+            self.assertRegex(out, r"total: [\d.]+% of \d+ words wrong \(numbers\)")
+            self.assertIn("  numbers: ", out)
 
     def test_a_wrong_number_raises_the_fair_score(self):
         texts = [r["ref"] for r in REFS]

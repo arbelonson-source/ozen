@@ -153,6 +153,18 @@ The rule: drop a model's minimum if that costs no more than about 1 point of wor
 
 The 110-clip tables above were not run again. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
 
+## Scoring changes, 2026-12-09
+
+`wer.py` got three changes after these runs, and one new score. All saved transcripts of the runs above (`run8-other-languages`, `run9-d35-small-hebrew`, `run10-minimum-after-patch`, 239 sets of clips counting each model, language and variant) were scored again with the old and the new script.
+
+- Chinese counts Han characters of the supplementary Unicode blocks (Extension B and later, and the compatibility ideographs) one per word, as it already did the basic block and Extension A.
+- French, Russian and Ukrainian read a number grouped with spaces ("1 234", also with a no-break or narrow no-break space) as one number, 1234.
+- Hindi reads lakh grouping ("1,00,000") as 100000.
+
+**No fair or literal number in this report or in [the Hebrew report](android-wer-fleurs.md) moved**, in any language, model or variant. The clips hold no Han character outside the basic block, no space-grouped number in French, Russian or Ukrainian and no lakh-grouped number in Hindi, so the three rules change nothing here; they are tested in `test_wer.py` instead. No table above needed an edit.
+
+The new **numbers-normalised** score counts a digit number and the same number in words as one word (what it covers: [the Hebrew report](android-wer-fleurs.md#how-the-clips-are-scored)). Here it applies to English only; the other languages score the same as fair. Of all 239 sets only one differs from fair: English, Turbo, 15 s finished line, 6.9% numbers-normalised against 7.4% fair (one clip, "two behaviors" heard as "2 behaviors"). Over the nine languages together, Turbo with the 15 s finished line stays at 22.1%. Every other cell of the tables on this page is the same in numbers-normalised and fair, and so are all Hebrew sets (Small and Ozen Hebrew, with and without the minimum).
+
 ## Delay
 
 From the first run.
@@ -172,7 +184,7 @@ These are emulator seconds on two cores. Read them as an ordering and a rough ra
 - 10 clips, about 200 words, per language, one run each. A difference of a few points in one language means nothing; the large gaps do.
 - The emulator never gets fast enough for `FinalPassWindow` to give a finished line the full 30 s window. A phone that does (a full pass within 1.5 s over all its attempts) reads some finished lines in full already, so for it the "no minimum" column is too pessimistic, mostly on short lines. Live (unfinished) text keeps the short window on every phone. How often a real phone takes the full window was not measured.
 - Plain whisper.cpp uses beam search; the app decodes greedily.
-- The fair score for these languages only evens out writing: case, punctuation, digit scripts, decimal commas, Arabic vowel marks and alef forms, Russian "yo". It does not turn number words into digits.
+- The fair score for these languages only evens out writing: case, punctuation, digit scripts, decimal commas, thousands marks (also space-grouped in French, Russian and Ukrainian, and lakh-grouped in Hindi), Arabic vowel marks and alef forms, Russian "yo". It does not turn number words into digits; the separate numbers-normalised score does, for English and Hebrew only, numbers up to 999,999.
 - Chinese: Base and Small often write Traditional characters, which count as errors against the Simplified references. Of the Han characters heard, those outside the Simplified GB2312 set were 22% for Base and 15% for Small (plain), 5% to 22% in the app, and 0% to 12% for Turbo. Their Chinese numbers overstate misread words, and a variant that writes more text can pick up more of these.
 - Before the patch, Hebrew was run in the app with Small only: 74.1% of words wrong without the minimum, 57.3% with it ([the Hebrew report](android-wer-fleurs.md#d35-the-15-s-finished-line-for-every-model)). Base, Turbo and the ivrit.ai file have not been run on Hebrew.
 - Recording-to-text was not run over any clips; JVM tests cover the window it asks for.
