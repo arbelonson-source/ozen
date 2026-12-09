@@ -51,6 +51,9 @@ class WerBaselineDeviceTest {
     fun ozenFinishedLineMinimum15() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineMinimumWindowSeconds = 15.0, tag = "finished-min15")
 
     @Test
+    fun ozenWithoutFinishedLineMinimum() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineMinimumWindowSeconds = 0.0, tag = "no-min")
+
+    @Test
     fun turbo() = transcribePushedClips("ggml-large-v3-turbo-q5_0.bin")
 
     @Test

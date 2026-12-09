@@ -528,10 +528,17 @@ public final class CaptionPipeline {
         let openedByPair: Bool
         let doubtful: Bool
         let speech: AudioSpan
+        var place: WordPlace
+    }
+    /// Where on its line's words a voice window was heard.
+    private struct WordPlace {
         var wordsBefore: Int
         var prefixBefore: [String]
         var wordless = false
     }
+    /// The open line of the window being read now: a split meanwhile moves
+    /// it to the new line, as it moves the windows waiting for the line.
+    private var voiceBeingRead: (line: UUID, place: WordPlace)?
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
     private var replayedSamples = 0
@@ -2563,18 +2570,22 @@ public final class CaptionPipeline {
 
     private func hear(_ window: VoiceWindow, on line: UUID) {
         hear(window.embedding, clusterID: window.cluster, opened: window.opened, openedByPair: window.openedByPair,
-             doubtful: window.doubtful, line: line, wordsBefore: window.wordsBefore, prefixBefore: window.prefixBefore,
-             wordless: window.wordless)
+             doubtful: window.doubtful, line: line, wordsBefore: window.place.wordsBefore, prefixBefore: window.place.prefixBefore,
+             wordless: window.place.wordless)
     }
 
     private func noteSpan(of token: TranscriptToken) -> AudioSpan? {
         guard let start = token.speechStartSample, let end = token.speechEndSample else { return nil }
         let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
-        if lineSpans.updateValue(span, forKey: token.utteranceID) == nil {
-            lineSpanOrder.append(token.utteranceID)
+        setSpan(span, of: token.utteranceID)
+        return span
+    }
+
+    private func setSpan(_ span: AudioSpan, of line: UUID) {
+        if lineSpans.updateValue(span, forKey: line) == nil {
+            lineSpanOrder.append(line)
             if lineSpanOrder.count > Self.lineSpanLimit { lineSpans[lineSpanOrder.removeFirst()] = nil }
         }
-        return span
     }
 
     /// The earliest line still without a speaker whose own audio holds `speech`.
@@ -2655,6 +2666,7 @@ public final class CaptionPipeline {
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
             analyzingVoiceRun = run
+            voiceBeingRead = heardDuring.map { ($0, WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)) }
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
@@ -2671,14 +2683,17 @@ public final class CaptionPipeline {
             speakerClusters = clusterer.clusters
             heardVoices.add(clusterID, speech: speech)
 
+            let read = voiceBeingRead
+            voiceBeingRead = nil
             let voice = VoiceWindow(
                 embedding: embedding, cluster: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair,
-                doubtful: clusterer.lastWindowDoubtful, speech: speech, wordsBefore: wordsBefore, prefixBefore: prefixBefore
+                doubtful: clusterer.lastWindowDoubtful, speech: speech,
+                place: read?.place ?? WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)
             )
             // A line takes only a voice heard in its own audio. An open
             // line's audio may not have been reported that far yet.
-            var saidOn = heardDuring
-            if let id = heardDuring, let span = lineSpans[id], !span.holds(speech) {
+            var saidOn = read?.line
+            if let id = saidOn, let span = lineSpans[id], !span.holds(speech) {
                 if speech.end > span.end, stabilizer.segment(id: id)?.isSettled == false {
                     awaitAudio(of: id, for: voice)
                     continue
@@ -2704,7 +2719,6 @@ public final class CaptionPipeline {
                 }
                 continue
             }
-            if splitSuccessors[currentUtteranceID] != nil { continue }
             hear(voice, on: currentUtteranceID)
         }
     }
@@ -2724,10 +2738,7 @@ public final class CaptionPipeline {
         if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
            !correctedUtterances.contains(line) {
             retryConfirmedSplit(line: line)
-            // A voice with no words of its own on the line takes none of them.
-            let written = Self.wordCount(of: incomingText[line] ?? stabilizer.segment(id: line)?.text ?? "")
-            let votes = written > voice.wordlessFrom
-                ? voice.windows : voice.windows.merging(voice.wordless.mapValues { -$0 }, uniquingKeysWith: +)
+            let votes = votes(of: voice, on: line)
             if lineVoices[line] != nil, let top = votes.max(by: { $0.value < $1.value }),
                top.key != voice.speaker, top.value > votes[voice.speaker ?? -1, default: 0] {
                 lineVoices[line]?.speaker = top.key
@@ -2739,6 +2750,14 @@ public final class CaptionPipeline {
               let embedding = voice.suspectEmbedding, !correctedUtterances.contains(line), voice.suspectKnown,
               let cluster = voice.suspectCluster, cluster != speaker, start > 0 else { return }
         _ = trySplit(line: line, at: start, toCluster: cluster, embedding: embedding, voice: &voice)
+    }
+
+    /// The windows that count toward a line's speaker: a voice with no
+    /// words of its own on the line takes none of them.
+    private func votes(of voice: LineVoice, on line: UUID) -> [Int: Int] {
+        let written = Self.wordCount(of: incomingText[line] ?? stabilizer.segment(id: line)?.text ?? "")
+        return written > voice.wordlessFrom
+            ? voice.windows : voice.windows.merging(voice.wordless.mapValues { -$0 }, uniquingKeysWith: +)
     }
 
     private static let partialWindowSpeechSamples = Int(0.4 * sampleRate)
@@ -2839,7 +2858,8 @@ public final class CaptionPipeline {
             return
         }
         lineVoices[line] = voice
-        if voice.confirmed == nil, voice.windows[c, default: 0] > voice.windows[speaker, default: 0] {
+        let votes = votes(of: voice, on: line)
+        if voice.confirmed == nil, votes[c, default: 0] > votes[speaker, default: 0] {
             voice.speaker = c
             lineVoices[line]?.speaker = c
             give(embedding, clusterID: c, toLine: line)
@@ -2903,7 +2923,11 @@ public final class CaptionPipeline {
         next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
         lineVoices[newID] = next
         give(embedding, clusterID: cluster, toLine: newID)
+        if let span = lineSpans[line] { setSpan(span, of: newID) }
         moveAwaitedVoices(from: line, to: newID, cut: cut, in: engineWords, otherwise: next)
+        if let read = voiceBeingRead, read.line == line {
+            voiceBeingRead = (newID, Self.moved(read.place, cut: cut, in: engineWords, otherwise: next))
+        }
         return true
     }
 
@@ -2915,18 +2939,26 @@ public final class CaptionPipeline {
         return engineWords.count - (rest.map { wordCount(of: $0) } ?? 0)
     }
 
+    /// A window's place on the new line of a split, counted from the cut.
+    /// One with no words of its own past the cut counts as heard after the
+    /// words there now, as a live window would.
+    private static func moved(_ place: WordPlace, cut: Int, in engineWords: [String], otherwise next: LineVoice) -> WordPlace {
+        let end = position(of: place.wordsBefore, prefix: place.prefixBefore, in: engineWords)
+        let wordless = end <= cut || end >= engineWords.count
+        return WordPlace(
+            wordsBefore: wordless ? next.boundaryWords : end - cut,
+            prefixBefore: wordless ? next.boundaryText : Array(next.boundaryText.prefix(end - cut)),
+            wordless: wordless
+        )
+    }
+
     /// Voices still waiting for a line that was just split were heard after
-    /// the voice that split it, so they wait for the new line, their word
-    /// positions counted from the cut. One with no words of its own past the
-    /// cut counts as heard after the words there now, as a live window would.
+    /// the voice that split it, so they wait for the new line.
     private func moveAwaitedVoices(from line: UUID, to newID: UUID, cut: Int, in engineWords: [String], otherwise next: LineVoice) {
         guard let awaited = awaitedVoices, awaited.line == line else { return }
         awaitedVoices = (newID, awaited.windows.map { window in
             var moved = window
-            let end = Self.position(of: window.wordsBefore, prefix: window.prefixBefore, in: engineWords)
-            moved.wordless = end <= cut || end >= engineWords.count
-            moved.wordsBefore = moved.wordless ? next.boundaryWords : end - cut
-            moved.prefixBefore = moved.wordless ? next.boundaryText : Array(next.boundaryText.prefix(end - cut))
+            moved.place = Self.moved(window.place, cut: cut, in: engineWords, otherwise: next)
             return moved
         })
     }

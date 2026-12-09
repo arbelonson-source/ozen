@@ -183,9 +183,10 @@ class OnDeviceWhisperEngineFinalWindowTest {
     }
 
     @Test
-    fun only_small_is_held_back_from_the_fifteen_second_finished_line_minimum() {
+    fun only_turbo_and_the_ivrit_file_keep_the_fifteen_second_finished_line_minimum() {
+        val keep = setOf("large-v3-v20240930_626MB", "ivrit-large-v3-turbo-8bit")
         assertEquals(
-            PhoneModelCatalog.all.associate { it.variant to if (it.variant == "small") 0.0 else 15.0 },
+            PhoneModelCatalog.all.associate { it.variant to if (it.variant in keep) 15.0 else 0.0 },
             PhoneModelCatalog.all.associate { it.variant to it.finishedLineMinimumWindowSeconds },
         )
     }
