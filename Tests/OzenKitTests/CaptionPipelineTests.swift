@@ -1939,6 +1939,8 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        let slowness = PrepareGate()
+        pipeline.slowLoadWait = { await slowness.wait() }
         var seenWhileWaiting: PipelinePhase?
         slow.duringPrepare = { if seenWhileWaiting == nil { seenWhileWaiting = pipeline.phase } }
         let first = Task { await pipeline.start(settings: .default) }
@@ -1951,6 +1953,7 @@ struct CaptionPipelineLifecycleTests {
         await gate.open()
         await first.value
         await second.value
+        await slowness.open()
         #expect(seenWhileWaiting == .preparingEngine(download))
         #expect(slow.prepareCount == 2)
         #expect(pipeline.phase == .listening)
@@ -2050,6 +2053,8 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        let slowness = PrepareGate()
+        pipeline.slowLoadWait = { await slowness.wait() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         pipeline.stop()
@@ -2062,6 +2067,7 @@ struct CaptionPipelineLifecycleTests {
         await gate.open()
         await first.value
         await second.value
+        await slowness.open()
         #expect(slow.prepareCount == 1)
         #expect(pipeline.phase == .idle)
     }
