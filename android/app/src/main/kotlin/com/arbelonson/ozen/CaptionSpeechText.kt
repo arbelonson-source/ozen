@@ -26,6 +26,11 @@ object CaptionSpeechText {
     fun tag(basis: String, languageCode: String): String? =
         CaptionSpeechLanguage.bcp47(basis, languageCode).takeUnless { CaptionSpeechLanguage.sameVoice(it, java.util.Locale.getDefault().toLanguageTag()) }
 
+    fun line(whole: String, caption: String, languageCode: String): AnnotatedString {
+        val tag = tag(caption, languageCode) ?: return AnnotatedString(whole)
+        return label(whole, caption, tag)
+    }
+
     fun announcement(pieces: List<CaptionAnnouncer.Piece>, languageCode: String): AnnotatedString =
         buildAnnotatedString {
             for (piece in pieces) {

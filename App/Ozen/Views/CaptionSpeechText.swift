@@ -35,6 +35,14 @@ enum CaptionSpeechText {
         return label(before: String(whole.dropLast(caption.count)), caption: caption, languageCode: languageCode)
     }
 
+    static func heardWord(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> NSAttributedString {
+        let said = KeywordPill.spoken(said: match, speaker: speaker, line: line, in: language)
+        guard !said.quote.isEmpty else { return NSAttributedString(string: said.before) }
+        let spoken = NSMutableAttributedString(attributedString: announcement(before: said.before, caption: said.quote, languageCode: languageCode))
+        spoken.append(NSAttributedString(string: said.after))
+        return spoken
+    }
+
     static func announcement(before: String = "", caption: String, languageCode: String) -> NSAttributedString {
         let spoken = NSMutableAttributedString(string: before + caption)
         let range = NSRange(location: (before as NSString).length, length: (caption as NSString).length)

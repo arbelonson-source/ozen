@@ -33,15 +33,20 @@ object ScreenReader {
         if (isOn(context)) announce(context, text)
     }
 
+    fun saidText(context: Context, text: String): String? {
+        if (!isOn(context)) return null
+        announce(context, text)
+        return text
+    }
+
     private val saidKeys = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * Said the first time this [key] is shown with a screen reader on, so a card that scrolls out and back, or is rebuilt, is not read again.
      * A card the user put away (see [forgetSaid]) is a new appearance when it returns, and is said again.
      */
-    fun saidOnce(context: Context, key: String, text: String) {
-        if (isOn(context) && saidKeys.add(key)) said(context, text)
-    }
+    fun saidOnce(context: Context, key: String, text: String): String? =
+        if (isOn(context) && saidKeys.add(key)) saidText(context, text) else null
 
     fun forgetSaid() = saidKeys.clear()
 
@@ -50,6 +55,11 @@ object ScreenReader {
     }
 
     fun saidAdded(context: Context, word: String) = said(context, tr("נוסף: %1", "Added: %1", listOf(word)))
+
+    internal fun saidLine(context: Context, line: SavedLine): String? {
+        speak(context, CaptionSpeechText.line(line.spoken, line.words, line.languageCode))
+        return line.spoken.takeIf { isOn(context) }
+    }
 
     var announce: (Context, String) -> Unit = { context, text -> send(context, text) }
 

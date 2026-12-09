@@ -53,11 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -149,12 +147,14 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
  */
 @Composable
 internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Boolean, onDismiss: () -> Unit) {
+    val title = SavingTroubleNotice.titleFor(onlyUnreadable)
+    val detail = SavingTroubleNotice.detailFor(settingsUnreadable)
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Warning,
-        SavingTroubleNotice.titleFor(onlyUnreadable),
-        SavingTroubleNotice.detailFor(settingsUnreadable),
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        title,
+        detail,
+        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
@@ -166,7 +166,7 @@ internal fun PhoneSoundStoppedBanner(onDismiss: () -> Unit) {
         NoticeTone.Warning,
         PhoneSound.stoppedNotice,
         "",
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.politeAfterAlerts(PhoneSound.stoppedNotice, mergeDescendants = true),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
@@ -178,59 +178,67 @@ internal fun SilentRepeatBanner(notice: String, onDismiss: () -> Unit) {
         NoticeTone.Warning,
         notice,
         "",
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag("silent-repeat"),
+        Modifier.politeAfterAlerts(notice, mergeDescendants = true).testTag("silent-repeat"),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
 /** Sound alerts are on but the classifier can't be made to work. It stays up for as long as that lasts: a close button would let it be forgotten while a smoke alarm goes unheard. */
 @Composable
 internal fun SoundAlertsNotWorkingBanner(microphoneSilent: Boolean = false) {
+    val title = StoppedCaptionsNotice.soundAlertsNotWorkingTitle()
+    val detail = if (microphoneSilent) StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail() else StoppedCaptionsNotice.soundAlertsNotWorkingDetail()
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Emergency,
-        StoppedCaptionsNotice.soundAlertsNotWorkingTitle(),
-        if (microphoneSilent) StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail() else StoppedCaptionsNotice.soundAlertsNotWorkingDetail(),
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        title,
+        detail,
+        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     )
 }
 
 /** The phone refused to start listening while Ozen was in front; it stays until captions start again, which is the one thing she can do. */
 @Composable
 internal fun StartRefusedBanner() {
+    val title = tr("הכתוביות נעצרו", "Captions stopped")
+    val detail = CaptionProblemText.startRefused()
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Emergency,
-        tr("הכתוביות נעצרו", "Captions stopped"),
-        CaptionProblemText.startRefused(),
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        title,
+        detail,
+        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     )
 }
 
 /** Sound alerts are on but the phone has Emergency alerts off, silent or without its buzz: a smoke alarm would be dropped or make no sound or buzz. A tap opens that channel's page in the phone's settings. */
 @Composable
 internal fun EmergencyChannelBanner(warning: EmergencyChannelNotice.Warning, onOpenSettings: () -> Unit) {
+    val title = EmergencyChannelNotice.title(warning)
+    val detail = EmergencyChannelNotice.detail(warning)
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Emergency,
-        EmergencyChannelNotice.title(warning),
-        EmergencyChannelNotice.detail(warning),
+        title,
+        detail,
         Modifier
             .clickable(onClickLabel = tr("פתחו את הגדרות החירום", "Open the Emergency settings"), role = Role.Button, onClick = onOpenSettings)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            .politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     )
 }
 
 /** Away alerts are on but the phone's notifications for Ozen are off: nothing reaches her while the phone is put away. It stays up for as long as that lasts; a tap opens the phone's notification settings, as the iPhone's does. */
 @Composable
 internal fun AwayAlertsBlockedBanner(onOpenSettings: () -> Unit) {
+    val title = AwayAlertsNotice.title()
+    val detail = AwayAlertsNotice.detail()
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Emergency,
-        AwayAlertsNotice.title(),
-        AwayAlertsNotice.detail(),
+        title,
+        detail,
         Modifier
             .clickable(onClickLabel = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"), role = Role.Button, onClick = onOpenSettings)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            .politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     )
 }
 
@@ -242,8 +250,7 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
     val context = LocalContext.current
     val spoken = HomeServerUpdateNotice.spoken()
     LaunchedEffect(address, talkBack) {
-        AnnouncementHold.waitOut()
-        ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken)
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken) }
     }
     NoticeBanner(
         Icons.Rounded.Update,
@@ -260,16 +267,18 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
 @Composable
 internal fun BatteryBanner(warning: BatteryWarning, onDismiss: () -> Unit) {
     val critical = warning is BatteryWarning.Critical
+    val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("${warning.percent}"))
+    val detail = if (critical) {
+        tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
+    } else {
+        tr("כדאי לחבר את הטלפון למטען.", "Consider plugging in a charger.")
+    }
     NoticeBanner(
         if (critical) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull,
         if (critical) NoticeTone.Emergency else NoticeTone.Warning,
-        tr("הסוללה ב־%1%", "Battery at %1%", listOf("${warning.percent}")),
-        if (critical) {
-            tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
-        } else {
-            tr("כדאי לחבר את הטלפון למטען.", "Consider plugging in a charger.")
-        },
-        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        title,
+        detail,
+        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
@@ -283,7 +292,7 @@ internal fun MicrophoneDropBanner(title: String, detail: String, onChooseMicroph
         detail,
         Modifier
             .clickable(onClickLabel = tr("בחירת מיקרופון", "Choose microphone"), role = Role.Button, onClick = onChooseMicrophone)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .politeAfterAlerts(noticeSpeech(title, detail)),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
@@ -295,8 +304,7 @@ internal fun NameAlertOffer(look: CaptionTheme, onOpen: () -> Unit, onDismiss: (
     val question = tr("שהטלפון ירטוט כשקוראים לכם?", "Have the phone buzz when someone calls your name?")
     val hint = tr("הקישו כדי לכתוב את השם שלכם", "Tap to write your name")
     LaunchedEffect(Unit) {
-        AnnouncementHold.waitOut()
-        ScreenReader.saidOnce(context, "name-alert-offer", "$question $hint")
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "name-alert-offer", "$question $hint") }
     }
     val putAway = { ScreenReader.forgetSaid("name-alert-offer"); onDismiss() }
     Row(
@@ -326,8 +334,7 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
     val context = LocalContext.current
     val title = tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone")
     LaunchedEffect(model.file) {
-        AnnouncementHold.waitOut()
-        ScreenReader.saidOnce(context, "lighter-model-offer-" + model.file, title)
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "lighter-model-offer-" + model.file, title) }
     }
     val putAway = { ScreenReader.forgetSaid("lighter-model-offer-" + model.file); onDismiss() }
     Row(
@@ -377,8 +384,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
     // the empty screen's text: a screen reader hears why, as on the iPhone.
     val context = LocalContext.current
     LaunchedEffect(model.file) {
-        AnnouncementHold.waitOut()
-        if (ScreenReader.isOn(context)) ScreenReader.announce(context, "$title. $body")
+        AnnouncementHold.waitOut { ScreenReader.saidText(context, "$title. $body") }
     }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
@@ -440,8 +446,7 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
     val context = LocalContext.current
     val latest by rememberUpdatedState(text)
     LaunchedEffect(switching::class) {
-        AnnouncementHold.waitOut()
-        if (ScreenReader.isOn(context)) ScreenReader.announce(context, latest)
+        AnnouncementHold.waitOut { ScreenReader.saidText(context, latest) }
     }
     Text(
         text,
@@ -457,8 +462,7 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     LaunchedEffect(text) {
-        AnnouncementHold.waitOut()
-        if (ScreenReader.isOn(context)) ScreenReader.announce(context, text)
+        AnnouncementHold.waitOut { ScreenReader.saidText(context, text) }
     }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
@@ -496,8 +500,7 @@ internal fun RecentConversationCard(recent: TranscriptSessionSummary, look: Capt
     val context = LocalContext.current
     val title = tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", listOf(HebrewTime.minutesAgo(minutes)))
     LaunchedEffect(recent.id) {
-        AnnouncementHold.waitOut()
-        ScreenReader.saidOnce(context, "recent-conversation-" + recent.id, title)
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "recent-conversation-" + recent.id, title) }
     }
     val putAway = { ScreenReader.forgetSaid("recent-conversation-" + recent.id); onDismiss() }
     Row(
