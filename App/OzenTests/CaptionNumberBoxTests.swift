@@ -28,8 +28,27 @@ struct CaptionNumberBoxTests {
         return (0..<image.height).map { row in (0..<image.width).map { grey[row * image.width + $0] > 128 } }
     }
 
-    private func lit(_ text: Text, boxes: Bool, words: Color = .white, direction: LayoutDirection = .leftToRight) async throws -> [[Bool]] {
-        let view = text
+    private func settled(_ view: some View, stableFrames: Int, accepting: ([[Bool]]) -> Bool) async throws -> [[Bool]] {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        var previous: [[Bool]]?
+        var repeats = 0
+        for _ in 0..<40 {
+            if let current = pixels(of: renderer), current.contains(where: { $0.contains(true) }), accepting(current) {
+                repeats = current == previous ? repeats + 1 : 1
+                if repeats >= stableFrames { return current }
+                previous = current
+            } else {
+                previous = nil
+                repeats = 0
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw RenderNeverSettled()
+    }
+
+    private func picture(_ text: Text, boxes: Bool, words: Color, direction: LayoutDirection) -> some View {
+        text
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(words)
             .boxingNumbers(boxes, color: .white, fontSize: size)
@@ -37,19 +56,17 @@ struct CaptionNumberBoxTests {
             .environment(\.layoutDirection, direction)
             .padding(16)
             .background(Color.black)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        var previous: [[Bool]]?
-        for _ in 0..<20 {
-            if let current = pixels(of: renderer), current.contains(where: { $0.contains(true) }) {
-                if current == previous { return current }
-                previous = current
-            } else {
-                previous = nil
-            }
-            try await Task.sleep(for: .milliseconds(50))
+    }
+
+    private func lit(_ text: Text, boxes: Bool, expectingBox: Bool? = nil, words: Color = .white, direction: LayoutDirection = .leftToRight) async throws -> [[Bool]] {
+        let wantsBox = boxes && (expectingBox ?? true)
+        let bare = try await settled(picture(text, boxes: false, words: words, direction: direction), stableFrames: 2) { _ in true }
+        guard boxes else { return bare }
+        return try await settled(picture(text, boxes: true, words: words, direction: direction), stableFrames: wantsBox ? 2 : 4) { frame in
+            guard frame.count == bare.count, frame.first?.count == bare.first?.count else { return false }
+            let hasBox = frame.indices.contains { row in frame[row].indices.contains { frame[row][$0] && !bare[row][$0] } }
+            return !wantsBox || hasBox
         }
-        throw RenderNeverSettled()
     }
 
     private func ruledRows(_ pixels: [[Bool]]) -> [Int] {
@@ -100,7 +117,7 @@ struct CaptionNumberBoxTests {
 
     @Test("no box on a line still being written")
     func unfinished() async throws {
-        let rendered = try await lit(caption("10:30", boxing: true, numberColor: nil), boxes: true)
+        let rendered = try await lit(caption("10:30", boxing: true, numberColor: nil), boxes: true, expectingBox: false)
         #expect(ruledRows(rendered).isEmpty)
     }
 
