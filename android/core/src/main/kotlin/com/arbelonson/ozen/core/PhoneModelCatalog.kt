@@ -102,8 +102,10 @@ object PhoneModelCatalog {
 
     /**
      * A finished line reads only its own length and margin, so it comes
-     * sooner. With whisper.cpp's stale-window fault patched, 15 s of minimum
-     * no longer paid for its wait on Ozen Hebrew, Small and Base. Turbo still
+     * sooner, unless the phone is fast and cool enough to read the full
+     * 30 s window anyway (`FinalPassWindow`). With whisper.cpp's
+     * stale-window fault patched, 15 s of minimum no longer paid for its
+     * wait on Ozen Hebrew, Small and Base. Turbo still
      * lost words without it, and the ivrit.ai file was not measured, so both
      * keep it (docs/android-wer-fleurs-languages.md).
      */
