@@ -75,6 +75,15 @@ public struct ConversationStats: Sendable, Equatable {
         startedAt: TimeInterval? = nil,
         endedAt: TimeInterval? = nil
     ) -> ConversationStats {
+        compute(segments: segments, startedAt: startedAt, endedAt: endedAt, isCancelled: { false })!
+    }
+
+    static func compute(
+        segments: [SavedSegment],
+        startedAt: TimeInterval?,
+        endedAt: TimeInterval?,
+        isCancelled: () -> Bool
+    ) -> ConversationStats? {
         var wordsBySpeaker: [String: Int] = [:]
         var turnsBySpeaker: [String: Int] = [:]
         var clusterBySpeaker: [String: Int] = [:]
@@ -93,7 +102,8 @@ public struct ConversationStats: Sendable, Equatable {
             }
         }
 
-        for segment in segments {
+        for (index, segment) in segments.enumerated() {
+            if index % 64 == 0, isCancelled() { return nil }
             let name = speakerName(of: segment)
             let words = Self.wordCount(segment.text)
             if wordsBySpeaker[name] == nil {

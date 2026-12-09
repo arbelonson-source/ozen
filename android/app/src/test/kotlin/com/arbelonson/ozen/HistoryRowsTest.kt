@@ -8,6 +8,7 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
+import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -493,6 +494,22 @@ class HistoryRowsTest {
         val searched = ConversationExtras.of(record, "pills", "he")
         assertNull(searched.numbers)
         assertEquals(1, searched.rows)
+    }
+
+    @Test
+    fun `opened from a search, a conversation names its first match at once and every match afterwards, the same as read together`() {
+        val record = lecture()
+        for (query in listOf("pills", "pills 10:30", "שלום הרפואה", "line 299", "nowhere", "pills nowhere", "")) {
+            val together = OpenConversation.of(record, query, marksUncertain = false, languageCode = "he", withExtras = true)
+            val first = OpenConversation.of(record, query, marksUncertain = false, languageCode = "he", withExtras = false)
+            assertTrue(together.matchesAreAll, query)
+            assertEquals(together.matches.take(1), first.matches, query)
+            assertEquals(together.matches.isEmpty() || query.isBlank(), first.matchesAreAll, query)
+            first.findAllMatches(TranscriptHistoryStore.matchingSegmentIDs(record, query))
+            assertEquals(together.matches, first.matches, query)
+            assertEquals(together.lines.size, first.lines.size)
+            assertEquals(together.starred, first.starred)
+        }
     }
 
     @Test
