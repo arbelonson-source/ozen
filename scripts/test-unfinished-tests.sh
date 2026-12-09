@@ -56,6 +56,15 @@ run
 grep -q "test runner hung or never connected" "$tmp/out" || fail "runner hang not named"
 if grep -q "build failed" "$tmp/out"; then fail "build blamed for a runner hang"; fi
 
+cat > "$tmp/log" <<'L'
+◇ Test "param" started.
+◇ Test case passing 1 argument x → 1 to "param" started.
+◇ Test case passing 1 argument x → 2 to "param" started.
+✔ Test "param" with 2 test cases passed after 0.001 seconds.
+L
+run
+grep -q "Every test that started also finished" "$tmp/out" || fail "test cases of a finished test listed"
+
 printf 'Compiling Foo.swift\nLinking Ozen\n' > "$tmp/log"
 run
 grep -q "the build did not reach the tests" "$tmp/out" || fail "missing banner not reported"

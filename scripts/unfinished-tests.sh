@@ -10,7 +10,7 @@ function ended(s, quoted) {
 }
 match($0, /(◇|✔|✘|↩) Test /) {
   s = substr($0, RSTART + RLENGTH)
-  if (s ~ /^run /) next
+  if (s ~ /^run / || s ~ /^case passing /) next
   if (s ~ / started\.$/) {
     sub(/ started\.$/, "", s)
     opened[s]++
