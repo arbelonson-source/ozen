@@ -2,7 +2,7 @@ public enum PhoneModelLanguage {
     public static func anyModelWrites(_ language: UILanguage) -> Bool { language != .amharic }
 
     public static func writes(_ variant: String, language: UILanguage) -> Bool {
-        anyModelWrites(language) && !(language == .hindi && ["tiny", "base"].contains(variant))
+        anyModelWrites(language) && !(language == .hindi && ["tiny", "base", "small"].contains(variant))
     }
 
     public static func everyModelNote(for language: UILanguage) -> String? {
