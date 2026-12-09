@@ -5,7 +5,7 @@ struct WaitingPace {
     let firstSeconds: Double
     let steadySeconds: Double
     let longestSeconds: Double
-    private var paced = 0.0
+    private(set) var paced = 0.0
     private var last = 0.0
 
     init(firstSeconds: Double, steadySeconds: Double = WaitingPace.steadySeconds, longestSeconds: Double = WaitingPace.longestSeconds) {

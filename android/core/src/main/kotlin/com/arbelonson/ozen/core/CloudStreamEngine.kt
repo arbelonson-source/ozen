@@ -142,6 +142,14 @@ class CloudStreamEngine(
         synchronized(lock) { vocabulary = terms }
     }
 
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override val reportsConnection: Boolean get() = true
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
+    }
+
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.CheckingSupport))
         if (!provider.covers(languageCode)) {
@@ -225,6 +233,7 @@ class CloudStreamEngine(
             }
         }
         val started = CompletableDeferred<Unit>()
+        val connected = connectionReport
         if (!service.waitsForStart) started.complete(Unit)
         // Not children of this call, as the Swift engine's tasks are not: a
         // send that does not end when cancelled must not hold the stream up.
@@ -313,7 +322,19 @@ class CloudStreamEngine(
                 if (!started.isCompleted) withContext(NonCancellable) { socket.close() }
             }
         }
-        val receiver = workers.async { receive(socket, key, languageCode, current, started, tokens, stopping) }
+        val handshake = workers.launch {
+            if (!service.waitsForStart && connected != null) {
+                try {
+                    socket.ping()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    return@launch
+                }
+                connected()
+            }
+        }
+        val receiver = workers.async { receive(socket, key, languageCode, current, started, connected, tokens, stopping) }
         try {
             receiver.await()
         } catch (error: CancellationException) {
@@ -324,6 +345,7 @@ class CloudStreamEngine(
             sender.cancel()
             heartbeat.cancel()
             startWatch.cancel()
+            handshake.cancel()
         }
     }
 
@@ -335,6 +357,7 @@ class CloudStreamEngine(
         languageCode: String,
         current: Int,
         started: CompletableDeferred<Unit>,
+        connected: (() -> Unit)?,
         tokens: SendChannel<TranscriptToken>,
         stopping: AtomicBoolean,
     ) {
@@ -372,7 +395,10 @@ class CloudStreamEngine(
             synchronized(lock) { if (approvedKey == key) approvedAt = timeSource.markNow() }
             val now = nowSeconds()
             when (reply) {
-                CloudStreamReply.Started -> started.complete(Unit)
+                CloudStreamReply.Started -> {
+                    started.complete(Unit)
+                    if (service.waitsForStart) connected?.invoke()
+                }
                 is CloudStreamReply.Failure -> {
                     lines.cutOff(now)?.let { tokens.trySend(it) }
                     if (reply.error.needsPerson) forgetApproval()
