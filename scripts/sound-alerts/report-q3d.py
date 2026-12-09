@@ -1,4 +1,6 @@
 import csv
+import json
+import os
 import sys
 from collections import defaultdict
 
@@ -12,10 +14,18 @@ def main(yamnet, beat, manifest):
     with open(beat) as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             beats[row["name"]] = int(row["alerted"])
+    expected = []
+    with open(manifest) as handle:
+        for line in handle:
+            if line.strip():
+                file = json.loads(line)["file"]
+                expected.append(os.path.dirname(file) + "__" + os.path.splitext(os.path.basename(file))[0])
+    missing = sorted(n for n in expected if n not in best or n not in beats)
+    unexpected = sorted(n for n in set(best) | set(beats) if n not in expected)
     groups = defaultdict(list)
-    for name in sorted(best):
+    for name in sorted(expected):
         folder, stem = name.split("__", 1)
-        groups[(folder, name.split("__")[1].split("_")[0])].append((name, best[name], beats.get(name, 0)))
+        groups[(folder, stem.split("_")[0])].append((name, best.get(name, 0.0), beats.get(name, 0)))
     for floor in (0.6, 0.4):
         print("floor %.1f" % floor)
         for (folder, source), items in sorted(groups.items()):
@@ -29,6 +39,11 @@ def main(yamnet, beat, manifest):
     for (folder, source), items in sorted(groups.items()):
         for n, s, b in items:
             print("  %-60s %.3f %d" % (n, s, b))
+    for name in missing:
+        print("MISSING from yamnet.tsv or beat.tsv: %s" % name)
+    for name in unexpected:
+        print("NOT IN THE MANIFEST: %s" % name)
+    return 1 if missing or unexpected else 0
 
 
-main(*sys.argv[1:4])
+sys.exit(main(*sys.argv[1:4]))
