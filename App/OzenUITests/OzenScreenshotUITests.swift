@@ -2431,6 +2431,32 @@ extension OzenScreenshotUITests {
         XCTAssertLessThanOrEqual(lastText.frame.maxY, next.frame.minY + 1, "\(prefix): the first page's explanation still runs under Next after scrolling to its end (text \(lastText.frame), Next \(next.frame))")
     }
 
+    func testHomeServerUpdateNoticesAtLargestText() throws {
+        for (variant, prefix) in [("homeServerOutOfDate", "english"), ("homeServerOutOfDateGerman", "german")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(prefix): the transcript never appeared")
+            let banner = app.descendants(matching: .any)["homeServerUpdateBanner"]
+            XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(prefix): the home computer update banner never appeared")
+            Thread.sleep(forTimeInterval: 0.5)
+            checkLargestTextLayout(app, "\(prefix) caption screen with the home computer update banner", picture: "\(prefix)-largest-text-home-update-banner")
+            XCTAssertTrue(banner.frame.width > 0 && app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(banner.frame), "\(prefix): the update banner runs off the screen (\(banner.frame))")
+            let close = app.descendants(matching: .any)["homeServerUpdateBannerClose"]
+            XCTAssertTrue(close.exists && close.frame.width >= 44 && close.frame.height >= 44, "\(prefix): the banner's close button is smaller than a finger (\(close.frame))")
+
+            let settingsButton = app.descendants(matching: .any)["settingsButton"]
+            XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
+            tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
+            XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
+            let note = scrollDownUntilVisible(app, identifier: "homeServerUpdateNote")
+            XCTAssertTrue(note.exists && note.isHittable, "\(prefix): the home computer update note cannot be reached by scrolling")
+            checkLargestTextLayout(app, "\(prefix) settings with the home computer update note", picture: "\(prefix)-largest-text-home-update-note")
+            XCTAssertTrue(note.label.hasSuffix("…") == false && note.frame.maxX <= app.windows.firstMatch.frame.maxX + 1, "\(prefix): the update note is cut off (\(note.frame))")
+            app.terminate()
+        }
+    }
+
     func testEnglishOnboardingFirstPageAtLargestText() throws {
         try checkOnboardingFirstPageAtLargestText(variant: "onboardingEnglish", prefix: "english")
     }

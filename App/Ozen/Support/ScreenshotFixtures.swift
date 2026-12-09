@@ -69,6 +69,10 @@ enum ScreenshotFixtures {
         /// banner above it.
         case amharicBigCaptions
         case hindiBigCaptions
+        /// A home computer that says it runs an older Ozen, so the caption
+        /// screen shows the update banner and Settings its note.
+        case homeServerOutOfDate
+        case homeServerOutOfDateGerman
     }
 
     @MainActor
@@ -82,10 +86,11 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        if variant == .homeServer || variant == .cloud || variant == .cloudEnglish {
+        let homeServerVariants: [Variant] = [.homeServer, .homeServerOutOfDate, .homeServerOutOfDateGerman]
+        if homeServerVariants.contains(variant) || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
-            seeded.engine = variant == .homeServer ? .homeServer : .cloud
-            if variant != .homeServer { seeded.cloudProvider = .gemini }
+            seeded.engine = homeServerVariants.contains(variant) ? .homeServer : .cloud
+            if !homeServerVariants.contains(variant) { seeded.cloudProvider = .gemini }
             try? SettingsStore(fileURL: url).save(seeded)
         }
         let viewModel = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: url))
@@ -115,6 +120,10 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.amharic)
         } else if variant == .hindiBigCaptions {
             viewModel.setAppLanguage(.hindi)
+        } else if variant == .homeServerOutOfDate {
+            viewModel.setAppLanguage(.english)
+        } else if variant == .homeServerOutOfDateGerman {
+            viewModel.setAppLanguage(.german)
         }
         // History is kept on disk between launches, and each launch saves
         // this conversation again: the gallery's history showed the same
@@ -178,6 +187,8 @@ enum ScreenshotFixtures {
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
         case .homeServer, .cloud:
             viewModel.setAppLanguage(.hebrew)
+        case .homeServerOutOfDate, .homeServerOutOfDateGerman:
+            viewModel.homeServerAnswered(address: viewModel.settings.homeServerAddress, release: nil)
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)
         case .galleryDark:
