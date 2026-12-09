@@ -271,7 +271,8 @@ To get captions, pick another engine under **Transcription engine**
 Test connection says the same words, so it can be checked there.
 
 Amharic is one to be careful with: the model the computer uses for languages
-other than Hebrew got most Amharic words wrong in a test, even where it
+other than Hebrew wrote almost nothing right in Amharic in a test (a word error
+rate of 197%, because it also added many words nobody said), even where it
 accepts the language. For Amharic, use a cloud service that takes it.
 
 If the test finds no answer at home, see

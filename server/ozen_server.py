@@ -607,8 +607,8 @@ def load_general(args):
     Hebrew: the Hebrew models are trained for Hebrew alone. Finished lines
     use it too, as the stronger --final-model is Hebrew's. Runs in a worker
     thread, like load_models. It is not promised for Amharic: the same weights
-    got 197% of Amharic words wrong in plain whisper.cpp, and the server was
-    never measured on Amharic."""
+    scored a 197% word error rate on Amharic in plain whisper.cpp (added
+    words count too), and the server was never measured on Amharic."""
     def load(compute_type):
         transcriber = Transcriber(args.general_model, args.device, compute_type, args.beam, args.context,
                                   None, args.speech_gate)
