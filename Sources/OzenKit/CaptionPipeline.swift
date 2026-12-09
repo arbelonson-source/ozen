@@ -495,6 +495,7 @@ public final class CaptionPipeline {
     /// it ends (the first model load can take tens of seconds), so an old
     /// `lastSpeechAt` doesn't mean the room is quiet.
     private var analyzingVoiceRun: UUID?
+    var isReadingVoice: Bool { analyzingVoiceRun == runID }
     /// Chunks of this capture the voice reader has taken. Fewer than the
     /// capture delivered means talk may be waiting unheard.
     private var voiceChunksRead = 0
@@ -3687,7 +3688,7 @@ public final class CaptionPipeline {
     }
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
-        if analyzingVoiceRun == runID { return false }
+        if isReadingVoice { return false }
         if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }

@@ -106,8 +106,14 @@ final class FakeAudioCapturer: AudioCapturing {
         selectedInputUID = uid
     }
 
+    /// Chunks handed to the capture stream, to compare with how many the
+    /// pipeline has taken.
+    private(set) var chunksPushed = 0
+
     func push(_ samples: [Float]) {
-        continuation?.yield(samples)
+        guard let continuation else { return }
+        chunksPushed += 1
+        continuation.yield(samples)
     }
 
     func simulateRouteChange(inputs: [AudioInputDescriptor]) {
@@ -5298,13 +5304,12 @@ struct CaptionPipelineSilencePhraseTests {
 @MainActor
 struct CaptionPipelineNaNEmbeddingTests {
     @Test("a voice print full of NaNs is skipped instead of opening a phantom speaker")
-    func nanSkipped() async throws {
+    func nanSkipped() async {
         let audio = FakeAudioCapturer()
         let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled)
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 48_000))
-        #expect(await eventually { pipeline.stats.audioChunksReceived == 1 })
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(await eventually { pipeline.stats.audioChunksReceived == 1 && !pipeline.isReadingVoice })
         #expect(pipeline.speakerClusters.isEmpty)
     }
 
@@ -5950,7 +5955,7 @@ struct CaptionPipelineSpeakerSplitTests {
 
         engine.emit(token(long, "I was going to say that you never listen"))
         audio.push(voiceB)
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 3)
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
 
@@ -5986,12 +5991,19 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await eventually { pipeline.segments.count == 3 })
         for window in [voiceA, voiceA, voiceB, voiceA, voiceA] {
             audio.push(window)
-            try? await Task.sleep(for: .milliseconds(100))
+            #expect(await voicesRead(pipeline, audio))
         }
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 7 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 3)
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
+    }
+
+    /// Every pushed chunk has been taken and no voice is still being read, so
+    /// what the voices change has happened. A fixed pause guessed at this and
+    /// lost on a loaded machine.
+    private func voicesRead(_ pipeline: CaptionPipeline, _ audio: FakeAudioCapturer) async -> Bool {
+        await eventually { pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice }
     }
 
     private func startLine(_ pipeline: CaptionPipeline, _ engine: FakeEngine, _ audio: FakeAudioCapturer, text: String, voice: [Float]) async -> UUID {
@@ -6053,7 +6065,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(Array(voiceA.prefix(7_000)) + Array(voiceB.prefix(17_000)))
         audio.push([Float](repeating: 0, count: 8_000))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 3)
         engine.emit(token(id, "How are you? Yes, sure.", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
@@ -6070,7 +6082,7 @@ struct CaptionPipelineSpeakerSplitTests {
         engine.emit(token(id, "how are you yes sure"))
         audio.push(Array(voiceB.prefix(12_000)) + [Float](repeating: 0, count: 12_000))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "How are you? Yes, sure.", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["hello", "hi", "how are you", "Yes, sure."])
@@ -6085,7 +6097,7 @@ struct CaptionPipelineSpeakerSplitTests {
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "How are you?", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["hello", "hi", "How are you?"])
@@ -6100,7 +6112,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceA)
         audio.push(voiceA)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(first, "How are you today, my friend?", final: true))
         #expect(await eventually { pipeline.segments[safe: 0]?.isCommitted == true })
         let second = await startLine(pipeline, engine, audio, text: "I am here", voice: voiceA)
@@ -6119,11 +6131,11 @@ struct CaptionPipelineSpeakerSplitTests {
         engine.emit(token(id, "this is a sentence that goes on"))
         audio.push([Float](repeating: 0.25, count: 24_000))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 3 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "this is a sentence that goes on and on"))
         audio.push(voiceA)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "This is a sentence that goes on and on.", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["This is a sentence that goes on and on."])
@@ -6173,7 +6185,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 1)
         #expect(pipeline.segments[safe: 0]?.speakerClusterID == a)
         engine.emit(token(id, "how are you fine thanks"))
@@ -6192,7 +6204,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "How are you?", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["How are you?"])
@@ -6209,7 +6221,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "how are fine thanks"))
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.segments.map(\.text) == ["how are", "fine thanks"])
@@ -6227,7 +6239,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "How are you? Fine thanks.", final: true))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["How are you?", "Fine thanks."])
@@ -6247,7 +6259,7 @@ struct CaptionPipelineSpeakerSplitTests {
         engine.emit(token(id, "this is a sentence that goes on and on and on"))
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 7.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 3)
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
     }
@@ -6262,7 +6274,7 @@ struct CaptionPipelineSpeakerSplitTests {
         engine.emit(token(id, "this is a sentence that goes on and on"))
         audio.push([Float](repeating: 0.35, count: 24_000))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 6 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 3)
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
     }
@@ -6297,13 +6309,13 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         audio.push(voiceB)
         #expect(await eventually { embedder.callsStarted == 4 })
         engine.emit(token(id, "how are you fine thanks"))
         #expect(await eventually { pipeline.segments.count == 2 })
         embedder.release()
-        try? await Task.sleep(for: .milliseconds(400))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments[safe: 0]?.speakerClusterID == a)
         pipeline.stop()
     }
@@ -6362,7 +6374,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceA)
         engine.emit(token(id, "how are you fine thanks and then some more words"))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 7 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments.count == 1)
     }
 
@@ -6374,7 +6386,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "cannot go tomorrow"))
         #expect(await eventually { pipeline.segments[safe: 1]?.text == "go tomorrow" })
         #expect(pipeline.segments.map(\.text) == ["cannot", "go tomorrow"])
@@ -6410,7 +6422,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "how are you take medicine now"))
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(await eventually { pipeline.keywordHits.count == 1 })
@@ -6429,10 +6441,10 @@ struct CaptionPipelineSpeakerSplitTests {
         let id = await startLine(pipeline, engine, audio, text: "this is a sentence", voice: voiceA)
         engine.emit(token(id, "this is a sentence that goes on"))
         audio.push(voiceB)
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "this is a sentence that goes on and on"))
         audio.push([Float](repeating: 0.25, count: 24_000))
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "this is a sentence that goes on and on now yes"))
         audio.push([Float](repeating: 0.25, count: 24_000))
         #expect(await eventually { pipeline.segments.count == 5 })
@@ -6466,7 +6478,7 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         audio.push([Float](repeating: 0.25, count: 24_000))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 9 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "how are you fine thanks"))
         #expect(await eventually { pipeline.segments.count == 4 })
         let heard = pipeline.nameSpeaker(of: pipeline.segments[3], name: "Dana", onlyThisLine: true)
