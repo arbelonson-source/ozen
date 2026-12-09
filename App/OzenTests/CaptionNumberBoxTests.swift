@@ -14,7 +14,17 @@ struct CaptionNumberBoxTests {
         return [resolved.red, resolved.green, resolved.blue].map { (Double($0) * 100).rounded() / 100 }
     }
 
-    private func lit(_ text: Text, boxes: Bool, words: Color = .white, direction: LayoutDirection = .leftToRight) throws -> [[Bool]] {
+    private func pixels(of renderer: ImageRenderer<some View>) -> [[Bool]]? {
+        guard let image = renderer.cgImage else { return nil }
+        var grey = [UInt8](repeating: 0, count: image.width * image.height)
+        grey.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return (0..<image.height).map { row in (0..<image.width).map { grey[row * image.width + $0] > 128 } }
+    }
+
+    private func lit(_ text: Text, boxes: Bool, words: Color = .white, direction: LayoutDirection = .leftToRight) async throws -> [[Bool]] {
         let view = text
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(words)
@@ -25,13 +35,15 @@ struct CaptionNumberBoxTests {
             .background(Color.black)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
-        let image = try #require(renderer.cgImage)
-        var grey = [UInt8](repeating: 0, count: image.width * image.height)
-        grey.withUnsafeMutableBytes { bytes in
-            let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var previous: [[Bool]]?
+        for _ in 0..<20 {
+            if let current = pixels(of: renderer), current.contains(where: { $0.contains(true) }) {
+                if current == previous { return current }
+                previous = current
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        return (0..<image.height).map { row in (0..<image.width).map { grey[row * image.width + $0] > 128 } }
+        return try #require(previous, "the caption never finished rendering")
     }
 
     private func ruledRows(_ pixels: [[Bool]]) -> [Int] {
@@ -72,27 +84,29 @@ struct CaptionNumberBoxTests {
     }
 
     @Test("a box is drawn above and below a finished line's number")
-    func drawn() throws {
-        let rows = ruledRows(try lit(caption("10:30", boxing: true), boxes: true))
+    func drawn() async throws {
+        let rendered = try await lit(caption("10:30", boxing: true), boxes: true)
+        let rows = ruledRows(rendered)
         let top = try #require(rows.first, "no box was drawn")
         let bottom = try #require(rows.last)
         #expect(Double(bottom - top) > size, "one rule is not a box: rows \(rows)")
     }
 
     @Test("no box on a line still being written")
-    func unfinished() throws {
-        #expect(ruledRows(try lit(caption("10:30", boxing: true, numberColor: nil), boxes: true)).isEmpty)
+    func unfinished() async throws {
+        let rendered = try await lit(caption("10:30", boxing: true, numberColor: nil), boxes: true)
+        #expect(ruledRows(rendered).isEmpty)
     }
 
     @Test("the box goes round the number itself, in Hebrew from the right too", arguments: [
         ("Meet at 10:30 by the door", "en", LayoutDirection.leftToRight),
         ("\u{05E0}\u{05D9}\u{05E4}\u{05D2}\u{05E9} \u{05D1}-10:30 \u{05DC}\u{05D9}\u{05D3} \u{05D4}\u{05D3}\u{05DC}\u{05EA}", "he", LayoutDirection.rightToLeft),
     ])
-    func aroundTheNumber(line: String, language: String, direction: LayoutDirection) throws {
+    func aroundTheNumber(line: String, language: String, direction: LayoutDirection) async throws {
         let text = Text(caption: CaptionLayout.displayText(line, languageCode: language), emphasizingNumbers: true, languageCode: language, size: size, numberColor: .white, boxingNumbers: true)
         let dim = Color(white: 0.25)
-        let plain = try lit(text, boxes: false, words: dim, direction: direction)
-        let boxed = try lit(text, boxes: true, words: dim, direction: direction)
+        let plain = try await lit(text, boxes: false, words: dim, direction: direction)
+        let boxed = try await lit(text, boxes: true, words: dim, direction: direction)
         try #require(plain.count == boxed.count && plain.first?.count == boxed.first?.count)
         let number = try extent(plain)
         let box = try extent(boxed, except: plain)
@@ -103,10 +117,10 @@ struct CaptionNumberBoxTests {
     }
 
     @Test("the box only adds: the words and the dots under a doubted word are still drawn")
-    func keepsEverythingElse() throws {
+    func keepsEverythingElse() async throws {
         let text = caption("Meet at 10:30 maybe", boxing: true, doubtful: ["maybe"])
-        let plain = try lit(text, boxes: false)
-        let boxed = try lit(text, boxes: true)
+        let plain = try await lit(text, boxes: false)
+        let boxed = try await lit(text, boxes: true)
         try #require(plain.count == boxed.count && plain.first?.count == boxed.first?.count)
         let lost = plain.indices.reduce(0) { total, row in
             total + plain[row].indices.filter { plain[row][$0] && !boxed[row][$0] }.count
