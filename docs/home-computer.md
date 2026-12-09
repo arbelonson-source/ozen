@@ -275,7 +275,7 @@ other than Hebrew wrote almost nothing right in Amharic in a test (a word error
 rate of 197%, because it also added many words nobody said), even where it
 accepts the language. For Amharic, use a cloud service that takes it.
 
-Hindi is poor on the phone: Tiny and Base can't write it, and even Turbo, the
+Hindi is poor on the phone: Tiny, Base and Small can't write it, and even Turbo, the
 best phone model, gets many words wrong. For Hindi, as for Amharic, the home
 computer or a cloud service gives much better captions; on the phone itself,
 Turbo is the only model worth trying.

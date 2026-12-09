@@ -339,11 +339,17 @@ says where to look on the common ones.
   computer drops out: captions pause and try again instead of showing
   nonsense. Use a cloud service that takes Amharic (see
   [Cloud services](cloud-services.md)) and check anything important with the
-  person speaking. Hindi is also written poorly on the phone: Tiny and Base
-  can't write it, and even Turbo, the best of them, gets many words wrong
+  person speaking. Hindi is also written poorly on the phone: Tiny, Base and
+  Small can't write it, and even Turbo, the best of them, gets many words wrong
   (the model list says so). For Hindi, as for Amharic, the home computer or a
   cloud service gives much better captions. On the phone, Turbo is the only
   model worth trying.
+- **Cloud captions stopped because the internet dropped or the service
+  didn't answer.** The phone keeps trying by itself, and the captions come
+  back by themselves when the service answers again. Sound alerts keep working
+  meanwhile, so a doorbell or smoke alarm still alerts. Nothing needs to be
+  tapped. A problem with the cloud key or the credit is different: the person
+  has to fix it in Settings, because trying again would not help.
 - **A line takes a few seconds to settle, and captions look paused
   meanwhile (Android).** After someone stops talking, the phone reads the
   finished line again to get it right, and no other caption is written until
@@ -360,7 +366,9 @@ says where to look on the common ones.
 - **The screen reader is silent for a moment, or reads a banner late.** A
   doorbell, alarm or name alert is read out first. Notes and banners wait
   until it has finished, and then are read one after the other. Each new
-  caption line is read in its own language: a Hebrew line in a Hebrew
+  caption line is read out only while **VoiceOver reads new lines aloud** (on
+  Android, **TalkBack reads new lines aloud**) is on, in Settings under
+  Display. It is read in its own language: a Hebrew line in a Hebrew
   voice, an Arabic one in an Arabic voice, and so on. If a line sounds wrong,
   check that the phone has a voice for that language (see "The phone can't
   read a typed reply aloud" below).

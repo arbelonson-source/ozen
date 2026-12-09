@@ -49,7 +49,7 @@ there have been answered. On the last page the button changes to **Start**
    computer can't be trusted with it either. A cloud service that takes Amharic
    may do better. The page says this instead of suggesting a model, and the
    button then reads **Let Ozen choose the model**. Hindi is written poorly by
-   the models on the phone too: Tiny and Base can't write it, and even Turbo,
+   the models on the phone too: Tiny, Base and Small can't write it, and even Turbo,
    the best of them, gets many words wrong. The app says so where a model is
    chosen. For Hindi, as for Amharic, the home computer or a cloud service gives
    much better captions; on the phone, Turbo is the only model worth trying.
@@ -203,13 +203,21 @@ numbers" (hadgashat misparim) in Settings, under Display, turns it off.
 
 ### With a screen reader
 
-With VoiceOver or TalkBack on, each new caption line is read out by itself.
-A line is read in the language it was written in, so a Hebrew line is not
+With VoiceOver or TalkBack on, each new caption line is read out by itself
+as long as **VoiceOver reads new lines aloud** (on Android, **TalkBack reads
+new lines aloud**) is on. It is in Settings, under Display, and is on until
+you turn it off. When it is off, the lines are not read out, though the alerts
+still are. A line is read in the language it was written in, so a Hebrew line is not
 read by an English voice, and the other way round. Ozen's own words, such as
 a speaker's name, stay in the phone's voice. A message about something that
 needs attention (a note in Settings, a banner on the caption screen) waits
 until a doorbell, alarm or name alert has been read out, and several
 messages take turns instead of speaking together.
+
+If the captions are written by a cloud service and the internet drops, or the
+service doesn't answer, the phone keeps trying and the captions come back by
+themselves when it answers again. Sound alerts keep working meanwhile. A
+problem with the cloud key or credit still needs to be fixed in Settings.
 
 ### Typing a reply
 
