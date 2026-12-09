@@ -107,6 +107,31 @@ struct CloudCoverTests {
         )
     }
 
+    @Test("a language no phone model can write is not handed to one when the connection drops")
+    func noCoverForAmharic() async throws {
+        for kind in [EngineUnavailability.Kind.noInternet, .homeServerUnreachable, .cloudOutOfCredit] {
+            for engine in [TranscriptionEngineKind.cloud, .homeServer] {
+                var settings = AppSettings.default
+                settings.engine = engine
+                settings.spokenLanguage = .amharic
+                let failure = PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: EngineUnavailability(kind: kind, detail: ""))
+                #expect(CloudCover.phoneSettings(replacing: settings, after: failure) == nil, "\(engine) \(kind)")
+                settings.spokenLanguage = .hindi
+                #expect(CloudCover.phoneSettings(replacing: settings, after: failure)?.engine == .whisperKit, "\(engine) \(kind)")
+            }
+        }
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let phone = FakeEngine(kind: .whisperKit)
+        let captions = pipeline(cloud: cloud, phone: phone)
+        var settings = cloudSettings
+        settings.spokenLanguage = .amharic
+        await captions.start(settings: settings)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(captions.phase.failure?.engineUnavailability?.kind == .noInternet)
+        #expect(!captions.isCoveringForCloud)
+        #expect(phone.prepareCount == 0)
+    }
+
     @Test("a passing cloud problem is retried as before, not covered")
     func passingTroubleIsNotCovered() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))

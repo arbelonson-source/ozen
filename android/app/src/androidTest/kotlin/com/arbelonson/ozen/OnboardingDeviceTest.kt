@@ -483,6 +483,21 @@ class OnboardingDeviceTest {
         compose.waitUntil(5_000) { !shown(note) }
     }
 
+    @Test
+    fun theModelPageForAmharicSaysPhoneModelsCantWriteItInsteadOfPromisingAChosenModel() {
+        val note = "Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."
+        val promise = "It tests how fast this phone is and chooses a model that suits it. You can pick another."
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText(UILanguage.Amharic.spokenName).performScrollTo().performClick()
+        compose.waitUntil(5_000) { app.settings.current.value.languageCode == "am" }
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("The speech model").assertExists()
+        assertEquals(1, compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size)
+        assertFalse(compose.onAllNodesWithText(promise, substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("Keep the recommended model").assertDoesNotExist()
+    }
+
     // The spoken language starts as Hebrew. On an English phone, Skip on the
     // first page ended the walkthrough before the language question, and
     // English speech came out as Hebrew-letter nonsense.

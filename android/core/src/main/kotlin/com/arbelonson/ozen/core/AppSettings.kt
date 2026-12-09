@@ -491,7 +491,7 @@ class AppSettings(
         get() = WhisperModelCatalog.recommendedVariant(spokenLanguage)
 
     val runsWeakerModel: Boolean
-        get() = engine == TranscriptionEngineKind.WhisperKit && WhisperModelCatalog.recommendedImproves(whisperModelVariant, spokenLanguage)
+        get() = engine == TranscriptionEngineKind.WhisperKit && PhoneModelLanguage.anyModelWrites(spokenLanguage) && WhisperModelCatalog.recommendedImproves(whisperModelVariant, spokenLanguage)
 
     /**
      * Whether the caption screen should offer the recommended Whisper
