@@ -57,6 +57,8 @@ class OnDeviceWhisperEngine(
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
     private val pauseSeconds: Double = 0.7,
+    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
+    private val trailingPadSeconds: Double = 0.3,
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
     finishedLineMinimumWindowSeconds: Double? = null,
@@ -123,9 +125,6 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
-    private val trailingPadSeconds = 0.3
-
     /** Audio kept while waiting in silence, so the first syllable of the next sentence is already in the buffer when speech is detected. */
     private val leadingKeepSeconds = 0.5
 
