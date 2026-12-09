@@ -324,7 +324,22 @@ class FakeEngine(
         return pendingDownload
     }
 
+    var streamsStarted = 0
+
+    var connects = false
+    override val reportsConnection: Boolean get() = connects
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
+    }
+
+    fun connect() {
+        connectionReport?.invoke()
+    }
+
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        streamsStarted += 1
         val created = Channel<TranscriptToken>(Channel.UNLIMITED)
         tokenChannel = created
         return channelFlow {

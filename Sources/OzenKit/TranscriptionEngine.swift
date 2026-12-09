@@ -304,6 +304,15 @@ public protocol TranscriptionEngine: Sendable {
     /// can act on the position only after it has handled all of them.
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async
 
+    /// Whether this engine says when its stream is connected (`setConnectionReport`).
+    var reportsConnection: Bool { get }
+
+    /// How the engine says its stream is open and the service is ready for
+    /// audio, before any caption arrives (a connected stream can stay silent
+    /// for as long as nobody speaks). Set before every `stream`; nil clears it.
+    /// Engines that report nothing ignore it.
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async
+
     /// What the engine knows about how its work has gone (how long passes
     /// take, how much it threw away), for the journal when a problem is
     /// marked. Nil from engines that keep no such count.
@@ -328,6 +337,10 @@ public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
 
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {}
+
+    var reportsConnection: Bool { false }
+
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async {}
 
     func setVocabulary(_ terms: [String]) async {}
 

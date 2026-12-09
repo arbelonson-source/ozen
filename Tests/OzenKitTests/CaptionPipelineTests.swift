@@ -323,6 +323,24 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { vocabularyHistory.append(terms) }
     }
 
+    /// Whether this engine says when its stream is connected, like the cloud's.
+    var connects: Bool {
+        get { lock.withLock { storedConnects } }
+        set { lock.withLock { storedConnects = newValue } }
+    }
+    private var storedConnects = false
+    private var connectionReport: (@Sendable () -> Void)?
+    var reportsConnection: Bool { connects }
+
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async {
+        lock.withLock { connectionReport = report }
+    }
+
+    /// The service says the stream is open.
+    func connect() {
+        lock.withLock { connectionReport }?()
+    }
+
     private var cellularHistory: [Bool] = []
     /// Every answer handed to `setCellularDownloadAllowed`, in order.
     var cellularAllowedSeen: [Bool] { lock.withLock { cellularHistory } }
