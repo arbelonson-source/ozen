@@ -59,11 +59,13 @@ struct HistoryDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private final class VisibleLines {
-        var ids: Set<UUID> = []
+        var rows: [UUID: HistoryPlace] = [:]
+        var viewportHeight = 0.0
     }
 
     private struct PlaceRequest: Equatable {
-        let lineID: UUID
+        let place: HistoryPlace
+        let viewportHeight: Double
         let serial: Int
     }
 
@@ -85,6 +87,7 @@ struct HistoryDetailView: View {
     }
 
     private static let listedNumberLines = 12
+    private static let listSpace = "historyList"
 
     /// "What time was the appointment again?": every line with a number in
     /// it, gathered at the top, each one a tap away from where it was said.
@@ -162,8 +165,10 @@ struct HistoryDetailView: View {
                         .listRowBackground(isMatch || segment.id == arrivedLineID ? Color.yellow.opacity(0.3) : nil)
                         .accessibilityFocused($focusedLineID, equals: segment.id)
                         .id(segment.id)
-                        .onAppear { visibleLines.ids.insert(segment.id) }
-                        .onDisappear { visibleLines.ids.remove(segment.id) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in
+                            visibleLines.rows[segment.id] = HistoryPlace(id: segment.id, top: frame.minY, height: frame.height)
+                        }
+                        .onDisappear { visibleLines.rows[segment.id] = nil }
                         .contextMenu {
                             starButton(segment)
                             if segment.isCommitted { fixButton(segment) }
@@ -197,9 +202,11 @@ struct HistoryDetailView: View {
                 guard let request else { return }
                 Task { @MainActor in
                     await Task.yield()
-                    proxy.scrollTo(request.lineID, anchor: .top)
+                    proxy.scrollTo(request.place.id, anchor: UnitPoint(x: 0.5, y: request.place.anchorY(viewportHeight: request.viewportHeight)))
                 }
             }
+            .coordinateSpace(name: Self.listSpace)
+            .onGeometryChange(for: Double.self) { $0.size.height } action: { visibleLines.viewportHeight = $0 }
             .onChange(of: scrollRequest) { _, _ in
                 guard matches.indices.contains(currentMatch) else { return }
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(matches[currentMatch], anchor: .center) }
@@ -568,16 +575,15 @@ struct HistoryDetailView: View {
         }
         let extras = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled, let extras else { return }
-        let first = shown.segments.first?.id
-        let reading = shown.segments.first { visibleLines.ids.contains($0.id) }?.id
+        let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id)
         stats = extras.stats
         numberLineIDs = extras.numberLineIDs
         if let index = Self.position(of: currentMatch, from: matches, in: extras.matches) {
             currentMatch = index
         }
         matches = extras.matches
-        if let reading, reading != first {
-            placeRequest = PlaceRequest(lineID: reading, serial: (placeRequest?.serial ?? 0) + 1)
+        if let reading {
+            placeRequest = PlaceRequest(place: reading, viewportHeight: visibleLines.viewportHeight, serial: (placeRequest?.serial ?? 0) + 1)
         }
     }
 }
