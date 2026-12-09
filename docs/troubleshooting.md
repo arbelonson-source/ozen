@@ -138,6 +138,7 @@ described in the status button table above.
 | "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again." | The computer, or something else on that port, answered, but not in the secure way the phone expects (a wrong port number, a plain address where a secure one is needed, or a certificate the phone does not trust). Before, the test said "No answer" here. | Check the port number, or scan the QR code again. |
 | "The home computer can't caption …" (the language's name is shown) | The computer's model does not know the language the phone is set to. | Pick another language or another engine, or see [the home computer guide](home-computer.md#when-the-computer-cannot-caption-the-language). |
 | "The address or code is missing" | One of the two is empty. | Fill in both. |
+| "Your home computer’s Ozen is out of date. Download the setup again and run it." | The computer runs an older Ozen than this phone app needs. It is shown on the main screen and in Settings → Home computer. Captions keep working, but newer features are missing. | Download the setup file again from the [newest release](https://github.com/arbelonson-source/ozen/releases/latest) and run it. See [Keeping it updated](home-computer.md#keeping-it-updated). The phone doesn't need to be paired again. |
 
 ## Sound alerts at night
 
@@ -328,8 +329,41 @@ says where to look on the common ones.
   a phone number), written in digits or spoken as words (when the captions are
   in Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
   Arabic: "three pills at ten thirty"), stand out so they aren't missed: yellow among white text,
-  white among yellow text, dark blue on a white background. Settings → Display (tetzuga) →
+  white among yellow text, dark blue on a white background. On yellow-on-black the
+  numbers stay white and each has a thin white box around it. Settings → Display (tetzuga) →
   "Bold numbers" (hadgashat misparim) turns it off.
+- **Amharic captions are mostly wrong, or Hindi is poor on the
+  phone.** This is known. The models that run on the phone can't write
+  Amharic well yet, and the home computer can't be trusted with it either, so
+  Ozen doesn't hand Amharic captions to them when a cloud service or the home
+  computer drops out: captions pause and try again instead of showing
+  nonsense. Use a cloud service that takes Amharic (see
+  [Cloud services](cloud-services.md)) and check anything important with the
+  person speaking. Hindi is also written poorly on the phone: Tiny and Base
+  can't write it, and even Turbo, the best of them, gets many words wrong
+  (the model list says so). For Hindi, as for Amharic, the home computer or a
+  cloud service gives much better captions. On the phone, Turbo is the only
+  model worth trying.
+- **A line takes a few seconds to settle, and captions look paused
+  meanwhile (Android).** After someone stops talking, the phone reads the
+  finished line again to get it right, and no other caption is written until
+  that is done. With Ozen Hebrew and Base this now comes sooner than it did.
+  The larger models take a little longer, because they take more care to get
+  more words right. If the wait is too long for the person, pick another
+  model in Settings → **Speech model on the phone**, or use the home
+  computer.
+- **Two people talk one after the other and each gets their own line.** When
+  one person answers or interrupts with no pause, Ozen ends the first line at
+  their last words and starts a new line for the new voice. A name given to
+  one of them stays with that person's lines. One stray sound in the middle
+  doesn't split a line.
+- **The screen reader is silent for a moment, or reads a banner late.** A
+  doorbell, alarm or name alert is read out first. Notes and banners wait
+  until it has finished, and then are read one after the other. Each new
+  caption line is read in its own language: a Hebrew line in a Hebrew
+  voice, an Arabic one in an Arabic voice, and so on. If a line sounds wrong,
+  check that the phone has a voice for that language (see "The phone can't
+  read a typed reply aloud" below).
 - **One person gets two speaker numbers, or two people share one.** Voices
   are told apart by how they sound, which is rough: expect a wrong label now
   and then, more often in a noisy room. Settings → Behavior (hitnahagut) →
@@ -452,6 +486,10 @@ says where to look on the common ones.
   searched too. A conversation that captioned a word wrongly can only be
   found by what is actually written; the day headings (Today, Yesterday, a
   weekday) are the other way in.
+- **A long conversation opened from a search.** The lines show at once and
+  the view jumps to the first match. The summary, the numbers and the other
+  matches (for the highlights and the next-match button) appear a moment later, so
+  they may be missing for a second or two on a very long conversation.
 - **"Earlier lines were saved. Tap to read them" (shurot mukdamot yoter
   nishmeru) at the top of the captions.** The caption screen keeps the
   newest 300 lines; tapping the note opens the saved conversation where the

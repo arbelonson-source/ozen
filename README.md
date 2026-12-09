@@ -190,7 +190,8 @@ Open a section for the details.
     "twice" (pa'amayim), "once a day" (pa'am be-yom), "in two weeks"
     (be'od shvu'ayim)). Number words are marked when the captions are in
     Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
-    Arabic ("three pills at ten thirty").
+    Arabic ("three pills at ten thirty"). On yellow-on-black they stay
+    white, each with a thin white box around it.
   - Long stretches of speech broken into short paragraphs at sentence
     ends.
   - The screen stays awake while listening (and locks as usual after a
