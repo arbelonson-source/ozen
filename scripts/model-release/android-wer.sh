@@ -97,8 +97,8 @@ refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines(
 missing = sorted(set(sys.argv[4:]) - {key[0] for key in rows})
 if missing and len(sys.argv) > 4 and not os.environ.get("WER_TESTS"):
     sys.exit(f"no hypotheses for {missing}: its device test did not run")
-print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | clips | empty |")
-print("|---|---|---|---|---|---|---|---|---|---|")
+print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | numbers WER | numbers words | clips | empty |")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|")
 for (model, language, pause, variant), heard in sorted(rows.items()):
     folder = out / f"{model.removesuffix('.bin')}-pause{pause}-{variant}-{language}"
     folder.mkdir()
@@ -116,9 +116,9 @@ for (model, language, pause, variant), heard in sorted(rows.items()):
         if l.startswith("total:"):
             parts = l.split()
             totals[parts[-1].strip("()")] = (parts[1], parts[3])
-    if set(totals) != {"fair", "literal"}:
-        sys.exit(f"wer.py gave no fair and literal totals for {model}: {run.stdout}{run.stderr}")
-    print(f"| {model} | {variant} | {language} | {pause} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {done} of {len(spoken)} | {empty} |")
+    if set(totals) != {"fair", "literal", "numbers"}:
+        sys.exit(f"wer.py gave no fair, literal and numbers totals for {model}: {run.stdout}{run.stderr}")
+    print(f"| {model} | {variant} | {language} | {pause} | {totals['fair'][0]} | {totals['fair'][1]} | {totals['literal'][0]} | {totals['literal'][1]} | {totals['numbers'][0]} | {totals['numbers'][1]} | {done} of {len(spoken)} | {empty} |")
 PY
 scored=("${PIPESTATUS[@]}")
 [ "${scored[1]}" = 0 ] || { echo "writing wer-table.txt failed (exit ${scored[1]})"; exit "${scored[1]}"; }
