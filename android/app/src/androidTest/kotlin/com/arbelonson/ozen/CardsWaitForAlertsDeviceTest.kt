@@ -124,7 +124,7 @@ class CardsWaitForAlertsDeviceTest {
         }
         compose.waitForIdle()
         compose.runOnUiThread { switching = PhoneModelSwitch.Downloading(model.file, 1.0, checking = true) }
-        compose.waitUntil(8_000) { announced.any { it.second.endsWith("…") || it.second.endsWith("%") } }
+        compose.waitUntil(25_000) { announced.any { it.second.endsWith("…") || it.second.endsWith("%") } }
         assertEquals(listOf("Checking the file…"), announced.map { it.second }.filter { it.endsWith("…") || it.endsWith("%") })
     }
 

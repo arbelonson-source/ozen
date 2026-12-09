@@ -71,6 +71,13 @@ struct KeywordPillTests {
         #expect(hebrew.quote == "רחל לאה")
     }
 
+    @Test("a translated word stays the app's own even when the line also has the translation")
+    func translatedWordBesideItsTranslation() {
+        let mixed = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא, Doctor", in: .english)
+        #expect(mixed.before == "Said: Doctor")
+        #expect(mixed.quote == "")
+    }
+
     @Test("a word shown translated, or with no line to quote from, is not marked as a quote")
     func translatedWord() {
         let translated = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא", in: .english)

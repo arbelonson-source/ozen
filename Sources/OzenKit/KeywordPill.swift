@@ -33,7 +33,7 @@ public enum KeywordPill {
         let whole = text(said: match, speaker: speaker, in: language)
         let said = AlertSuggestions.said(match, in: language)
         let quoted = words(of: said)
-        guard let line, !quoted.isEmpty, words(of: line).contains(quoted),
+        guard let line, said == match.matchedText, !quoted.isEmpty, words(of: line).contains(quoted),
               let quote = whole.range(of: said, options: .backwards)
         else { return Spoken(before: whole, quote: "", after: "") }
         return Spoken(before: String(whole[..<quote.lowerBound]), quote: said, after: String(whole[quote.upperBound...]))

@@ -25,7 +25,7 @@ class KeywordAttentionTest {
         val attention = KeywordAttention()
         Localization.withLanguage(UILanguage.English) {
             val first = hit(grandma, "סבתא", "לסבתא", 100.0)
-            assertEquals(HeardWord(first.id, "Grandma", 100.0, line = first.segmentID), attention.claim(listOf(first)))
+            assertEquals(HeardWord(first.id, "Grandma", 100.0, line = first.segmentID, quoted = false), attention.claim(listOf(first)))
             assertNull(attention.claim(listOf(hit(grandma, "סבתא", "סבתא", 110.0))))
 
             val line = listOf(hit(doctor, "רופא", "רופא", 120.0), hit(nurse, "אחות", "אחות", 120.0))
@@ -39,6 +39,7 @@ class KeywordAttentionTest {
     fun `a word not among the suggestions is said as it was heard`() {
         val heard = Localization.withLanguage(UILanguage.English) { KeywordAttention().claim(listOf(hit(nurse, "אחות", "לאחות", 100.0))) }
         assertEquals("לאחות", heard?.said)
+        assertEquals(true, heard?.quoted)
     }
 
     @Test

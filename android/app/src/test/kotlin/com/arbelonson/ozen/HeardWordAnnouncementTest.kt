@@ -64,6 +64,14 @@ class HeardWordAnnouncementTest {
     }
 
     @Test
+    fun `a translated word stays the app's own even when the line also has the translation`() {
+        val captioned = line.copy(text = "קראו לרופא, Doctor", languageCode = "he")
+        val spoken = HeardWordAnnouncement.spoken(HeardWord(UUID.randomUUID(), "Doctor", 0.0, line = captioned.id, quoted = false), listOf(captioned), true, { "Dana" }, "en", UILanguage.English)
+        assertEquals("Dana said: Doctor", spoken.text)
+        assertEquals(0, spoken.spanStyles.size)
+    }
+
+    @Test
     fun `a word shown translated is the app's own, not a quote, and takes no other voice`() {
         assertEquals("Dana said: Doctor" to emptyList<Pair<String, String?>>(), voices("קראו לרופא", "Doctor", "he"))
     }
