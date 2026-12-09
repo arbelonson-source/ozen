@@ -128,6 +128,35 @@ D32 and D35 were measured while whisper.cpp let a shorter pass read leftovers of
 
 The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
 
+### Where the app's extra words go (Q147, 2026-12-09)
+
+After the stale-window fix the app (Ozen Hebrew, own length + 5 s, run10 `no-min`) gets 117 of 519 words wrong in this analysis's scoring (22.5%; the table above counts 118 of 518), plain whisper.cpp 100 (19.3%). The 17 words, per clip, against the same weights:
+
+| class | words | what it is |
+|---|---|---|
+| (c) the finished-line pass reads a shorter window | 9 | the encoder sees audio + 5 s (13 s for an 8 s line), plain whisper.cpp sees 30 s; same decoding, 100 against 109 words wrong. he-12 alone loses 5 (see "הלם" read as "אין אם") |
+| (e) greedy decoding instead of beam search | 4 | the engine decodes one greedy pass per attempt (`WhisperCpp.pass`), plain whisper.cpp runs beam search 5; 100 against 104 with the full window, 109 against 113 with the short one |
+| (a) the line's audio ends 0.3 s after the last speech the energy detector heard | 4 | words with a soft end are clipped ("ופוריות" read as "ופוריד" in he-01); 113 words with the whole clip against 117 |
+| (a) a line cut at a comma | 3 | he-23, he-32, he-34 are two lines at a 0.7 s pause; the second line starts without the first, which costs 0, 1 and 2 words |
+| (b) lines dropped by the result filter | 0 lines | 36 clips, 36 lines on screen (39 finished lines, three clips cut in two); no clip is empty. The log has no per-segment filter record, so a rejected segment inside a line that stayed on screen is not counted here; the replay below, which has no filter, gets the same 117 words wrong as the app, so a loss of words there would have to be cancelled by the other rows |
+| (d) normalisation and punctuation only | 0 | checked per clip: the app's words wrong minus plain's, scored fair and literal, differ in one clip only (he-27: 0 fair, -1 literal); the totals differ by the same 2 points for both |
+| (e) other, run to run | -3 | the app's per-clip words wrong (run10 `no-min`) against the `trunc-greedy-ac` replay in `run11-gap-analysis/whisper-cpp-variants/`, on the 33 clips that stayed one line: ten differ, four worse and six better for the app; the three two-line clips are the row above |
+
+How it was measured: the clips are in `/srv/nas/Agents/night-shift/ozen/test-speech/he`, the app's finished lines are the run10 `no-min` ones, the plain transcripts are `whisper-cli` (beam 5, full window) on builder-48gb and reproduce the saved 19.3% exactly. Each row is another `whisper-cli` run on the same 36 clips: greedy (`-bs 1 -bo 1`), `-ac` set to the audio's frames + 250 (the app's margin) or 1500, and the audio cut at the point where the app's own `AudioIntake` finds the last speech, plus 0.3 s. The last of these, greedy with the short window and the cut audio, gets 117 words wrong, the same as the app, so the pieces above add up. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run11-gap-analysis/`.
+
+| whisper-cli on the 36 clips | words wrong (of 519) | fair WER |
+|---|---|---|
+| beam 5, 30 s window (plain) | 100 | 19.3% |
+| greedy, 30 s window | 104 | 20.0% |
+| beam 5, audio + 5 s | 109 | 21.0% |
+| greedy, audio + 5 s, whole clip | 113 | 21.8% |
+| greedy, audio + 5 s, audio cut 0.3 s after the last speech (the app) | 117 | 22.5% |
+| the same, 0.5 s / 0.6 s after | 117 / 114 | 22.5% / 22.0% |
+| the same, audio + 10 s / + 20 s | 118 / 112 | 22.7% / 21.6% |
+| the same, 30 s window | 112 | 21.6% |
+
+What this says: no clip loses its line to the result filter, and normalisation moves one clip by one word in the literal score only. About half of the gap is the encoder window (9 of 17), and that cannot be won back without making the finished line slower: the windows between audio + 5 s and 30 s do not behave smoothly (+10 s is no better, +20 s about as good as 30 s), and a longer window is exactly what makes the next line's first words wait (D32: finished line at the full window took twice as long on the emulator for 1.2 points). A phone whose recent live passes estimate a full pass within the 1.5 s budget over all its attempts, and that is neither in battery saver nor running hot, already gets it (`FinalPassWindow`); one with no live pass timed yet (the first line after start-up, or a line too short for a live pass) gets the short window even if it is fast. Beam search would take 4 words but costs decoder time on every attempt and needs a change in `whisper_jni.cpp`'s `pass`. Lengthening the pad after the last speech (0.3 s to 0.6 s) is free in time but took only 3 words (114 against 117) and 0.5 s took none; with 36 clips that is inside the spread between my replay and the app's own run (the -3 row), so it was not changed. The comma cuts cost 3 words in three clips. No app change came out of this.
+
 ### iPhone
 
 The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here.
