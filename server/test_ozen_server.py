@@ -4,6 +4,7 @@ import errno
 import gc
 import json
 import logging
+import logging.handlers
 import os
 import re
 import runpy
@@ -2428,6 +2429,64 @@ class PromptBudget(unittest.TestCase):
         session = S.Session(Socket(), SlowGPU(0.1), "he", [], live_interval=0.3)
         self.assertIsNone(session.prompt())
         self.assertIsNone(session.hotwords())
+
+
+class LogFileRotation(unittest.TestCase):
+    def setUp(self):
+        self.root = logging.getLogger()
+        self.saved = self.root.level, list(self.root.handlers)
+        self.library_level = logging.getLogger("faster_whisper").level
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "server.log")
+
+    def tearDown(self):
+        for handler in list(self.root.handlers):
+            if handler not in self.saved[1]:
+                self.root.removeHandler(handler)
+                handler.close()
+        self.root.setLevel(self.saved[0])
+        logging.getLogger("faster_whisper").setLevel(self.library_level)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_the_log_file_rolls_over_by_size_and_keeps_a_bounded_number_of_files(self):
+        S.setup_logging(self.path, max_bytes=2000, backups=2)
+        for number in range(400):
+            S.log.info("line %d with some padding to fill the file up", number)
+        names = sorted(os.listdir(self.dir))
+        self.assertEqual(names, ["server.log", "server.log.1", "server.log.2"])
+        for name in names:
+            self.assertLessEqual(os.path.getsize(os.path.join(self.dir, name)), 2200)
+        with open(self.path) as f:
+            self.assertIn("line 399", f.read())
+
+    def test_without_a_log_file_nothing_is_written_to_disk(self):
+        S.setup_logging()
+        S.log.info("hello")
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(any(isinstance(h, logging.handlers.RotatingFileHandler) for h in self.root.handlers))
+
+    def test_a_log_file_replaces_the_console_handler_so_lines_are_not_doubled(self):
+        for handler in list(self.root.handlers):
+            self.root.removeHandler(handler)
+        S.setup_logging(self.path)
+        kinds = [type(h) for h in self.root.handlers]
+        self.assertEqual(kinds, [logging.handlers.RotatingFileHandler])
+
+    def test_the_default_size_is_about_five_megabytes_and_three_files(self):
+        S.setup_logging(self.path)
+        handler = next(h for h in self.root.handlers if isinstance(h, logging.handlers.RotatingFileHandler))
+        self.assertEqual((handler.maxBytes, handler.backupCount), (5_000_000, 2))
+
+    def test_the_servers_own_log_calls_never_format_transcript_text(self):
+        import ast
+        tree = ast.parse(open(S.__file__).read())
+        risky = {"line", "transcript", "words", "segments", "reply", "final", "partial"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "log":
+                for arg in node.args[1:]:
+                    names = {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
+                    self.assertFalse(names & risky, f"log call on line {node.lineno} uses {names & risky}")
 
 
 class Logging(unittest.TestCase):

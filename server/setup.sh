@@ -559,8 +559,8 @@ else
             echo "Stop that server, then run this setup again." >&2
             exit 1
         fi
-        (umask 077; touch "$home_dir/server.log")
-        setsid nohup "$home_dir/run.sh" >> "$home_dir/server.log" 2>&1 < /dev/null &
+        (umask 077; touch "$home_dir/server.log" "$home_dir/server.err")
+        setsid nohup "$home_dir/run.sh" --log-file "$home_dir/server.log" >> "$home_dir/server.err" 2>&1 < /dev/null &
         echo "$!" > "$home_dir/server.pid"
     fi
     if ready 300; then

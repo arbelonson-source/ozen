@@ -228,6 +228,19 @@ install folder is kept too (only the rest of the folder is removed) unless you a
 setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
 added yourself are also left alone.
 
+## The log file
+
+When the server is started by `run.cmd` (Windows) or by `setup.sh` without
+`--service` (Linux), it writes `server.log` itself, with `--log-file`. At 5 MB
+the file rolls over: `server.log` becomes `server.log.1`, that becomes
+`server.log.2`, and the oldest is deleted, so at most about 15 MB are used,
+on every platform and whenever the server runs. Lines hold times, addresses,
+counts and errors, never caption text or audio. A second file, `server.err`,
+catches only what the program prints outside the log (a crash message); on
+Windows it is moved aside to `server.err.1` at 5 MB when the server starts.
+The systemd service does not use `--log-file`: its log stays in the journal
+(`journalctl --user -u ozen-server`), so no line is written twice.
+
 ## Pairing the phone
 
 Both setup scripts end by making `pairing.html` next to the server: a QR code

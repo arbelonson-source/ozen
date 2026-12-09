@@ -57,6 +57,7 @@ import gc
 import hmac
 import json
 import logging
+import logging.handlers
 import math
 import os
 import re
@@ -999,11 +1000,21 @@ def report_order(name):
     return parts[:2], int(count) if count.isdigit() else 0
 
 
-def setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+LOG_MAX_BYTES = 5_000_000
+LOG_BACKUPS = 2
+
+
+def setup_logging(log_file="", max_bytes=LOG_MAX_BYTES, backups=LOG_BACKUPS):
+    if log_file:
+        handler = logging.handlers.RotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,
+                                                       encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     # faster-whisper logs every pass ("Processing audio with duration ..."),
     # several a second while captions run: 94% of the lines in a night's
-    # log, and on Windows server.log is only trimmed when the server starts.
+    # log.
     # Its warnings still show.
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
@@ -1310,11 +1321,14 @@ async def main():
     p.add_argument("--unload-after", type=float, default=0.0,
                    help="load the models only when a phone connects, and free the graphics card after this many "
                         "minutes with no phone connected; 0 loads them at startup and keeps them")
+    p.add_argument("--log-file", default="",
+                   help="write the log to this file, rolled over at 5 MB with 2 older files kept; "
+                        "empty logs to the console (the systemd service's journal)")
     args = p.parse_args()
     token = pairing_code(os.environ.get("OZEN_TOKEN", ""))
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")
-    setup_logging()
+    setup_logging(args.log_file) if args.log_file else setup_logging()
     raise_open_file_limit()
     general = OnDemandTranscriber(lambda: load_general(args), args.general_model, args.beam,
                                   (args.unload_after or GENERAL_IDLE_MINUTES) * 60, args.context) if args.general_model else None
