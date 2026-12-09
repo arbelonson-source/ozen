@@ -22,8 +22,8 @@ def listing_text(names=NAMES, audio=None):
     return "".join(json.dumps({"file": n, "sha256": (audio or {}).get(n, f"{i:064x}"), "ref": "x"}) + "\n" for i, n in enumerate(names))
 
 
-def hypotheses(names=NAMES, model=MODEL):
-    return "".join(json.dumps({"model": model, "language": "he", "pause": 0.7, "variant": "app", "file": n, "text": "x"}) + "\n" for n in names)
+def hypotheses(names=NAMES, model=MODEL, empty=()):
+    return "".join(json.dumps({"model": model, "language": "he", "pause": 0.7, "variant": "app", "file": n, "text": "" if n in empty else "x"}) + "\n" for n in names)
 
 
 class Guard(unittest.TestCase):
@@ -40,11 +40,11 @@ class Guard(unittest.TestCase):
         clips = wer_guard.parse(wer_text(base, words))
         self.baseline.write_text(json.dumps(wer_guard.baseline_from(clips, MODEL, "abc", "2026-12-09", self.listing)))
 
-    def run_guard(self, errors, words=None, names=NAMES, heard=None, refs=None):
+    def run_guard(self, errors, words=None, names=NAMES, heard=None, refs=None, empty=()):
         wer = self.dir / "wer.txt"
         wer.write_text(wer_text(errors, words or self.words, names, refs))
         hyp = self.dir / "hyp.jsonl"
-        hyp.write_text(hypotheses(names if heard is None else heard))
+        hyp.write_text(hypotheses(names if heard is None else heard, empty=empty))
         return wer_guard.main(["g", "compare", str(wer), str(hyp), str(self.baseline), "--listing", str(self.listing)])
 
     def test_the_same_score_passes(self):
@@ -75,6 +75,26 @@ class Guard(unittest.TestCase):
 
     def test_a_clip_outside_the_baseline_fails(self):
         self.assertEqual(self.run_guard({"he-00.wav": 20}, words={**self.words, "he-36.wav": 10}, names=NAMES + ["he-36.wav"]), 1)
+
+    def test_an_otherwise_passing_run_with_an_empty_clip_fails_and_names_it(self):
+        self.assertEqual(self.run_guard({"he-00.wav": 20}, empty=("he-07.wav",)), 1)
+        self.assertEqual(self.run_guard({"he-00.wav": 20}), 0)
+
+    def test_an_empty_clip_the_baseline_already_had_does_not_fail(self):
+        base = json.loads(self.baseline.read_text())
+        base["empty_clips"] = 1
+        self.baseline.write_text(json.dumps(base))
+        self.assertEqual(self.run_guard({"he-00.wav": 20}, empty=("he-07.wav",)), 0)
+        self.assertEqual(self.run_guard({"he-00.wav": 20}, empty=("he-07.wav", "he-08.wav")), 1)
+
+    def test_the_baseline_records_the_number_of_empty_clips(self):
+        wer = self.dir / "wer.txt"
+        wer.write_text(wer_text({}))
+        hyp = self.dir / "hyp.jsonl"
+        hyp.write_text(hypotheses(empty=("he-01.wav",)))
+        out = self.dir / "new.json"
+        wer_guard.main(["g", "write", str(wer), str(hyp), str(out), "--commit", "abc", "--listing", str(self.listing)])
+        self.assertEqual(json.loads(out.read_text())["empty_clips"], 1)
 
     def test_a_reference_that_changed_but_kept_its_word_count_fails(self):
         self.assertEqual(self.run_guard({"he-00.wav": 20}, refs={"he-05.wav": "other words"}), 1)

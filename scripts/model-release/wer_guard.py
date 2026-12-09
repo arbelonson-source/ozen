@@ -49,12 +49,12 @@ def parse(text):
 
 
 def heard_files(path, model, language):
-    files = set()
+    files = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.strip():
             hypothesis = json.loads(line)
             if hypothesis["model"] == model and hypothesis["language"] == language:
-                files.add(hypothesis["file"])
+                files[hypothesis["file"]] = hypothesis["text"]
     return files
 
 
@@ -82,7 +82,7 @@ def compare(clips, heard, baseline, listing):
             problems.append(f"{name}: its audio checksum is not the baseline's: the clip changed")
     if problems:
         return problems, worse, None
-    for name in sorted(wanted - heard):
+    for name in sorted(wanted - set(heard)):
         problems.append(f"{name}: the run has no result for it (it never got there or its model was not the baseline's)")
     for name in sorted(wanted - set(clips)):
         problems.append(f"{name}: wer.py scored no line for it")
@@ -99,13 +99,16 @@ def compare(clips, heard, baseline, listing):
             problems.append(f"{name}: {now[1]} reference words, the baseline counted {words}: the references changed")
         elif now[0] > before:
             worse.append(f"{name}: {before} -> {now[0]} of {words} words wrong\n    expected: {clips[name].get('expected', '')}\n    heard:    {clips[name].get('heard', '')}")
+    empty = sorted(name for name in wanted if not heard[name].strip())
+    if len(empty) > baseline["empty_clips"]:
+        problems.append(f"{len(empty)} clips came back with no text (baseline {baseline['empty_clips']}): {', '.join(empty)}")
     rise = percent(clips, "fair") - Fraction(baseline["fair_percent_exact"])
     if not problems and rise >= MAX_RISE:
         problems.append(f"fair words wrong rose {float(rise):.2f} points (limit {float(MAX_RISE):.1f}): {float(Fraction(baseline['fair_percent_exact'])):.2f}% -> {float(percent(clips, 'fair')):.2f}%")
     return problems, worse, rise
 
 
-def baseline_from(clips, model, commit, date, listing_path=LISTING):
+def baseline_from(clips, model, commit, date, listing_path=LISTING, empty=0):
     audio = load_listing(listing_path)
     fair, literal = percent(clips, "fair"), percent(clips, "literal")
     return {
@@ -113,6 +116,7 @@ def baseline_from(clips, model, commit, date, listing_path=LISTING):
         "language": "he",
         "clip_set": CLIP_SET,
         "clips": len(clips),
+        "empty_clips": empty,
         "fair_words": sum(c["fair"][1] for c in clips.values()),
         "fair_percent": round(float(fair), 1),
         "fair_percent_exact": str(fair),
@@ -134,9 +138,9 @@ def main(argv):
         model = options.get("--model", "ggml-ozen-a3-q5_0.bin")
         if "--commit" not in options:
             return "write needs --commit <sha>"
-        if set(clips) != set(listing) or heard_files(argv[3], model, "he") != set(listing):
+        if set(clips) != set(listing) or set(heard_files(argv[3], model, "he")) != set(listing):
             return f"a baseline needs exactly the {len(listing)} clips of {CLIP_SET}, each with a result for {model}; got {len(clips)} scored"
-        result = baseline_from(clips, model, options["--commit"], options.get("--date", datetime.date.today().isoformat()), listing_path)
+        result = baseline_from(clips, model, options["--commit"], options.get("--date", datetime.date.today().isoformat()), listing_path, sum(1 for text in heard_files(argv[3], model, "he").values() if not text.strip()))
         Path(argv[4]).write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         print(f"baseline written: fair {result['fair_percent']}%, literal {result['literal_percent']}%")
         return 0

@@ -181,6 +181,7 @@ No change should quietly make Android's captions less accurate. `.github/workflo
 
 - the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
 - a clip has no result (the run never got to it, or a test crashed), or
+- more clips came back with no text than the baseline had (0 now; an empty clip still counts as all its words wrong, and the guard names it), or
 - the clips are not exactly the ones the baseline holds: the clip list `scripts/model-release/test-speech/he-clips.jsonl` must have the same file names, the same audio checksum for each (the SHA-256 of the FLEURS recording), and the run must have scored the same normalised reference words for each (a SHA-256 of them is in the baseline) and the same number of them. A reference that changed but kept its word count fails too.
 
 The guard sees the scored output of `wer.py`, not the audio: the audio is checked through the checksums in the clip list, which `fetch-test-speech.sh` verifies when it makes the clips.
