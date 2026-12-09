@@ -12,8 +12,10 @@
 # prints model x language. With OZEN_WER_CLIPS (a folder of wav clips and their
 # refs.jsonl), name the tests in WER_TESTS or give the minutes. A reference may
 # name its "language" (default he); the table has one row per language. Turbo is
-# downloaded only when WER_TESTS names a turbo test: point OZEN_MODELS_DIR away
-# from ~/ozen-models then, or every later device test pushes it too.
+# downloaded only when WER_TESTS names a turbo test, and the 1.6 GB ivrit.ai file
+# only when it names an ivrit test: point OZEN_MODELS_DIR away from ~/ozen-models
+# then, or every later device test pushes them too. A test that names the ivrit.ai
+# file and leaves no transcripts fails the run instead of being skipped.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -43,6 +45,13 @@ MODELS=(
 case "${TESTS,,}" in
   *turbo*) MODELS+=(ggml-large-v3-turbo-q5_0.bin "$RELEASE/ggml-large-v3-turbo-q5_0.bin" 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2) ;;
 esac
+case "${TESTS,,}" in
+  *ivrit*) MODELS+=(ggml-ivrit-large-v3-turbo.bin https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/2130c78e4a9cb4914cc4df91a1c3031407789705/ggml-model.bin c8090411113357097bfafc2b8e228ec1639fa7f5fe4ecb5d054ac0ccef8641b1) ;;
+esac
+required=()
+for pair in ivrit:ggml-ivrit-large-v3-turbo.bin; do
+  case "${TESTS,,}" in *"${pair%%:*}"*) required+=("${pair#*:}") ;; esac
+done
 
 mkdir -p "$MODELS_DIR"
 set -- "${MODELS[@]}"
@@ -84,7 +93,7 @@ expected=()
 set -- "${MODELS[@]}"
 while [ $# -ge 3 ]; do expected+=("$1"); shift 3; done
 
-python3 -I - "$OUT" "$HERE" "$REFS" "${expected[@]}" << 'PY' | tee "$BUILD/wer-table.txt"
+WER_REQUIRED="${required[*]:-}" python3 -I - "$OUT" "$HERE" "$REFS" "${expected[@]}" << 'PY' | tee "$BUILD/wer-table.txt"
 import json, os, subprocess, sys
 from pathlib import Path
 
@@ -95,6 +104,9 @@ for line in (out / "hypotheses.jsonl").read_text().splitlines():
     rows.setdefault((h["model"], h["language"], h.get("pause", 0.7), h.get("variant", "app")), {})[h["file"]] = h["text"]
 refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
 missing = sorted(set(sys.argv[4:]) - {key[0] for key in rows})
+lost = sorted(set(os.environ.get("WER_REQUIRED", "").split()) - {key[0] for key in rows})
+if lost:
+    sys.exit(f"no hypotheses for {lost}: the model was named in WER_TESTS but its test did not run (skipped or missing file)")
 if missing and len(sys.argv) > 4 and not os.environ.get("WER_TESTS"):
     sys.exit(f"no hypotheses for {missing}: its device test did not run")
 print("| model | variant | language | pause s | fair WER | fair words | literal WER | literal words | clips | empty |")
