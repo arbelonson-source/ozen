@@ -4465,7 +4465,8 @@ class CaptionPipeline(
         if (systemInterrupted) return
         if (delaySeconds == null) {
             coverOnceRetriesRunOut(failure)
-            if (waitForHomeServer(failure) || comesBackWithoutTimer(failure)) {
+            val waitsForCloud = failure.engineUnavailability?.kind == EngineUnavailability.Kind.NoInternet && waitForCloud(failure)
+            if (waitForHomeServer(failure) || waitsForCloud || comesBackWithoutTimer(failure)) {
                 listenForSoundsMeanwhile(failure)
             }
             return
@@ -4954,7 +4955,8 @@ class CaptionPipeline(
      * a person, and `PhasePresentation` already points them to Settings.
      */
     private fun waitForCloud(failure: PipelineFailure): Boolean {
-        if (failure.engineUnavailability?.kind != EngineUnavailability.Kind.TemporarilyUnavailable ||
+        val kind = failure.engineUnavailability?.kind
+        if ((kind != EngineUnavailability.Kind.TemporarilyUnavailable && kind != EngineUnavailability.Kind.NoInternet) ||
             settingsInUse?.engine != TranscriptionEngineKind.Cloud
         ) {
             return false

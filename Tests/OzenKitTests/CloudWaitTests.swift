@@ -92,4 +92,108 @@ struct CloudWaitTests {
         #expect(await eventually { captions.soundAlerts.count == 1 })
         captions.stop()
     }
+
+    @Test("no internet past the quick retries: captions start again by themselves when the cloud answers, with no network change")
+    func noInternetComesBackByItself() async {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let captions = pipeline(cloud: cloud)
+        var notes: [String] = []
+        captions.onEvent = { event in notes.append(event.description) }
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        #expect(captions.phase.failure?.engineUnavailability?.kind == .noInternet)
+        #expect(notes.filter { $0.hasPrefix("waiting for the cloud") } == ["waiting for the cloud, asking it every 0.05 s"])
+        cloud.availability = .available
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+    }
+
+    @Test("a cloud that timed out counts as no internet and is waited for too, with sound alerts meanwhile")
+    func timedOutCloudIsWaitedFor() async {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, CloudSpeechError.timedOutDetail))
+        let detector = FakeSoundDetector()
+        let captions = pipeline(cloud: cloud, detector: detector)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        #expect(await eventually { captions.isListeningForSoundsOnly && captions.stats.soundDetectionRunning })
+        cloud.availability = .available
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+    }
+
+    @Test("Amharic with a phone model installed: the cloud outage is covered, then captions go back to the cloud")
+    func amharicWithPhoneModel() async {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let phone = FakeEngine(kind: .whisperKit)
+        let captions = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { $0.engine == .cloud ? cloud : phone },
+            embedder: FakeEmbedder(),
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+        )
+        var settings = cloudSettings
+        settings.languageCode = "am"
+        await captions.start(settings: settings)
+        #expect(await eventually { captions.phase == .listening })
+        #expect(captions.isCoveringForCloud)
+    }
+
+    @Test("key, credit and language problems start no checks")
+    func personProblemsStartNoChecks() async throws {
+        for kind in [EngineUnavailability.Kind.cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered] {
+            let cloud = FakeEngine(kind: .cloud, availability: .unavailable(kind, "test"))
+            let captions = pipeline(cloud: cloud)
+            var notes: [String] = []
+            captions.onEvent = { event in notes.append(event.description) }
+            await captions.start(settings: cloudSettings)
+            #expect(await eventually { captions.phase.failure != nil })
+            let asked = cloud.prepareCount
+            try await Task.sleep(for: .milliseconds(200))
+            cloud.availability = .available
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(cloud.prepareCount == asked, "\(kind)")
+            #expect(!notes.contains { $0.hasPrefix("waiting for the cloud") }, "\(kind)")
+        }
+    }
+
+    @Test("a tap during the no-internet wait starts captions once and ends the wait")
+    func tapEndsTheWait() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let captions = pipeline(cloud: cloud)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        cloud.availability = .available
+        await captions.retryAfterTap()
+        #expect(await eventually { captions.phase == .listening })
+        let asked = cloud.prepareCount
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(cloud.prepareCount == asked)
+    }
+
+    @Test("changing away from the cloud during the no-internet wait ends it")
+    func settingsChangeEndsTheWait() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let captions = pipeline(cloud: cloud)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        var other = cloudSettings
+        other.engine = .whisperKit
+        await captions.restart(settings: other)
+        let asked = cloud.prepareCount
+        cloud.availability = .available
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(cloud.prepareCount == asked)
+        #expect(captions.activeEngineKind != .cloud)
+    }
+
+    @Test("stopping during the no-internet wait means nothing restarts when the cloud answers")
+    func stopDuringNoInternetWait() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        let captions = pipeline(cloud: cloud)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        captions.stop()
+        let asked = cloud.prepareCount
+        cloud.availability = .available
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(cloud.prepareCount == asked)
+    }
 }

@@ -4045,7 +4045,8 @@ public final class CaptionPipeline {
         guard !systemInterrupted else { return }
         guard let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
-            if waitForHomeServer(after: failure) || comesBackWithoutTimer(failure) {
+            let waitsForCloud = failure.engineUnavailability?.kind == .noInternet && waitForCloud(after: failure)
+            if waitForHomeServer(after: failure) || waitsForCloud || comesBackWithoutTimer(failure) {
                 listenForSoundsMeanwhile(after: failure)
             }
             return
@@ -4401,10 +4402,12 @@ public final class CaptionPipeline {
     /// cloud that stayed unreachable through every quick retry, on a phone
     /// with no model installed, left captions stopped until a tap. Asks the
     /// cloud every `cloudWaitSeconds` and starts captions once it answers.
-    /// Only for a passing problem: a key, credit or permission problem needs
-    /// a person, and `PhasePresentation` already points them to Settings.
+    /// Only for a passing problem (busy, unreachable or timed out): a key,
+    /// credit or permission problem needs a person, and `PhasePresentation`
+    /// already points them to Settings. No change to the status: like the
+    /// home computer's wait, it keeps saying what stopped and that a tap tries again.
     private func waitForCloud(after failure: PipelineFailure) -> Bool {
-        guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
+        guard let kind = failure.engineUnavailability?.kind, kind == .temporarilyUnavailable || kind == .noInternet,
               activeSettings?.engine == .cloud
         else { return false }
         homeServerRecheck?.cancel()

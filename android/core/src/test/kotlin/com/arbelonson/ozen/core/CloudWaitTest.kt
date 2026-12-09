@@ -109,4 +109,110 @@ class CloudWaitTest {
         assertTrue(eventually { captions.soundAlerts.size == 1 })
         captions.stop()
     }
+
+    @Test
+    fun `no internet past the quick retries comes back by itself when the cloud answers`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val captions = cloudPipeline(cloud)
+        val notes = ArrayList<String>()
+        captions.onEvent = { event -> notes.add(event.description) }
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        assertEquals(EngineUnavailability.Kind.NoInternet, (captions.phase as PipelinePhase.Failed).reason.engineUnavailability?.kind)
+        assertEquals(
+            listOf("waiting for the cloud, asking it every 0.05 s"),
+            notes.filter { it.startsWith("waiting for the cloud") },
+        )
+        cloud.availability = EngineAvailability.Available
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind })
+    }
+
+    @Test
+    fun `a timed out cloud is waited for too with sound alerts meanwhile`() = runTest {
+        val cloud = FakeEngine(kind = cloudKind, availability = EngineAvailability.unavailable(EngineUnavailability.Kind.NoInternet, CloudSpeechError.TIMED_OUT_DETAIL))
+        val captions = cloudPipeline(cloud, FakeSoundDetector())
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        assertTrue(eventually { captions.isListeningForSoundsOnly && captions.stats.soundDetectionRunning })
+        cloud.availability = EngineAvailability.Available
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind })
+    }
+
+    @Test
+    fun `amharic with a phone model installed is covered through the outage`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val phone = FakeEngine(kind = phoneKind)
+        val captions = captionPipeline(
+            audio = FakeAudioCapturer(),
+            engineFactory = { settings -> if (settings.engine == cloudKind) cloud else phone },
+            embedder = FakeEmbedder(),
+            recovery = AutoRecoveryPolicy(glitchDelays = listOf(0.01), downloadDelays = emptyList()),
+        )
+        val settings = cloudSettings()
+        settings.languageCode = "am"
+        captions.start(settings)
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening })
+        assertTrue(captions.isCoveringForCloud)
+    }
+
+    @Test
+    fun `key credit and language problems start no checks`() = runTest {
+        for (kind in listOf(EngineUnavailability.Kind.CloudKeyNeeded, EngineUnavailability.Kind.CloudOutOfCredit, EngineUnavailability.Kind.CloudLanguageNotCovered)) {
+            val cloud = cloudDown(kind)
+            val captions = cloudPipeline(cloud)
+            val notes = ArrayList<String>()
+            captions.onEvent = { event -> notes.add(event.description) }
+            captions.start(cloudSettings())
+            assertTrue(eventually { captions.phase is PipelinePhase.Failed })
+            val asked = cloud.prepareCount
+            delay(200.milliseconds)
+            cloud.availability = EngineAvailability.Available
+            delay(200.milliseconds)
+            assertEquals(asked, cloud.prepareCount, "$kind")
+            assertFalse(notes.any { it.startsWith("waiting for the cloud") }, "$kind")
+        }
+    }
+
+    @Test
+    fun `a tap during the no internet wait starts captions once and ends the wait`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val captions = cloudPipeline(cloud)
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        cloud.availability = EngineAvailability.Available
+        captions.retryAfterTap()
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening })
+        val asked = cloud.prepareCount
+        delay(300.milliseconds)
+        assertEquals(asked, cloud.prepareCount)
+    }
+
+    @Test
+    fun `changing away from the cloud during the no internet wait ends it`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val captions = cloudPipeline(cloud)
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        val other = cloudSettings()
+        other.engine = phoneKind
+        captions.restart(other)
+        val asked = cloud.prepareCount
+        cloud.availability = EngineAvailability.Available
+        delay(300.milliseconds)
+        assertEquals(asked, cloud.prepareCount)
+        assertTrue(captions.activeEngineKind != cloudKind)
+    }
+
+    @Test
+    fun `stopping during the no internet wait means nothing restarts when the cloud answers`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val captions = cloudPipeline(cloud)
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        captions.stop()
+        val asked = cloud.prepareCount
+        cloud.availability = EngineAvailability.Available
+        delay(300.milliseconds)
+        assertEquals(asked, cloud.prepareCount)
+    }
 }
