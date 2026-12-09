@@ -139,7 +139,7 @@ Question: can a longer pad after the last speech (`trailingPadSeconds`, now 0.3 
 | pause 1.0 | 117 | 128 | 0 | 38 | 39.9 s | 35.7 s | 10.5 s |
 | pause 1.3 | 115 | 126 | 0 | 37 | 28.7 s | 32.3 s | 8.7 s |
 
-Total words: 519 fair, 523 literal. "First words" is the first text of any kind for a clip, counted from the start of the stream; "first live words" is the first not-yet-finished text, which only 9 to 12 of the 36 clips show at all, because on the emulator a pass takes so long that most clips go straight to the finished line. These are emulator seconds on two cores; no real phone was timed.
+Total words: 519 fair, 523 literal, one more than the runs above: the copy of the references those runs were scored against had two words of he-03 run together, and it was put back in line with `scripts/model-release/test-speech/he-clips.jsonl` on 2026-12-09, before this run. "First words" is the first text of any kind for a clip, counted from the start of the stream; "first live words" is the first not-yet-finished text, which only 9 to 12 of the 36 clips show at all, because on the emulator a pass takes so long that most clips go straight to the finished line. These are emulator seconds on two cores; no real phone was timed.
 
 Noise: the two baseline runs gave the same words wrong on every clip (117 and 128 both times), but the waits moved by 7 s (median finished-line wait 37.1 s against 44.2 s) and the first live words by 0.8 s. The settings moved single clips by up to 7 words (he-23 with pad 0.7: 1 word wrong became 8, others went down by 1 to 3), so a difference of 2 words in either direction is treated as noise.
 
