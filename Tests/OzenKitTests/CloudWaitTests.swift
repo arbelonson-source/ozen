@@ -255,4 +255,53 @@ struct CloudWaitTests {
         #expect(captions.phase.failure?.engineUnavailability?.kind == .noInternet || captions.phase.isTransitioning)
         captions.stop()
     }
+
+    @Test("a restart whose stream cannot open stays in the wait: no listening, no second log, the pace carries on, until the stream opens")
+    func streamThatCannotOpenKeepsTheWait() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        cloud.connects = true
+        let captions = pipeline(cloud: cloud)
+        var notes: [String] = []
+        captions.onEvent = { event in notes.append(event.description) }
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        let retriesBefore = notes.filter { $0.hasPrefix("retry ") }.count
+        let streamsBefore = cloud.streamsStarted
+        var pacedAfterFirst = 0.0
+        cloud.availability = .available
+        for round in 1...3 {
+            #expect(await eventually { cloud.streamsStarted >= streamsBefore + round })
+            #expect(!captions.phase.isListening)
+            cloud.endStream(throwing: CloudSpeechError.offline)
+            #expect(await eventually { captions.phase.failure?.engineUnavailability?.kind == .noInternet })
+            #expect(await eventually { captions.cloudWaitPace != nil })
+            if round == 1 { pacedAfterFirst = captions.cloudWaitPace?.paced ?? 0 }
+        }
+        #expect((captions.cloudWaitPace?.paced ?? 0) > pacedAfterFirst)
+        #expect(notes.filter { $0 == "listening" }.isEmpty)
+        #expect(notes.filter { $0.hasPrefix("waiting for the cloud") }.count == 1)
+        #expect(notes.filter { $0.hasPrefix("retry ") }.count == retriesBefore)
+        #expect(await eventually { cloud.streamsStarted >= streamsBefore + 4 })
+        #expect(!captions.phase.isListening)
+        cloud.connect()
+        #expect(await eventually { captions.phase == .listening })
+        #expect(notes.filter { $0 == "listening" }.count == 1)
+        #expect(captions.cloudWaitPace == nil)
+        captions.stop()
+    }
+
+    @Test("a connected stream that stays silent is listening")
+    func silentConnectedStreamIsListening() async {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
+        cloud.connects = true
+        let captions = pipeline(cloud: cloud)
+        await captions.start(settings: cloudSettings)
+        #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
+        cloud.availability = .available
+        #expect(await eventually { cloud.streamsStarted >= 1 })
+        #expect(!captions.phase.isListening)
+        cloud.connect()
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+        captions.stop()
+    }
 }

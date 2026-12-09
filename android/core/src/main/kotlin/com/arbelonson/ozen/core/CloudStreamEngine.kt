@@ -142,6 +142,14 @@ class CloudStreamEngine(
         synchronized(lock) { vocabulary = terms }
     }
 
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override val reportsConnection: Boolean get() = true
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
+    }
+
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.CheckingSupport))
         if (!provider.covers(languageCode)) {
@@ -225,7 +233,11 @@ class CloudStreamEngine(
             }
         }
         val started = CompletableDeferred<Unit>()
-        if (!service.waitsForStart) started.complete(Unit)
+        val connected = connectionReport
+        if (!service.waitsForStart) {
+            started.complete(Unit)
+            connected?.invoke()
+        }
         // Not children of this call, as the Swift engine's tasks are not: a
         // send that does not end when cancelled must not hold the stream up.
         val workers = CoroutineScope(currentCoroutineContext().minusKey(Job))
@@ -313,7 +325,7 @@ class CloudStreamEngine(
                 if (!started.isCompleted) withContext(NonCancellable) { socket.close() }
             }
         }
-        val receiver = workers.async { receive(socket, key, languageCode, current, started, tokens, stopping) }
+        val receiver = workers.async { receive(socket, key, languageCode, current, started, connected, tokens, stopping) }
         try {
             receiver.await()
         } catch (error: CancellationException) {
@@ -335,6 +347,7 @@ class CloudStreamEngine(
         languageCode: String,
         current: Int,
         started: CompletableDeferred<Unit>,
+        connected: (() -> Unit)?,
         tokens: SendChannel<TranscriptToken>,
         stopping: AtomicBoolean,
     ) {
@@ -372,7 +385,10 @@ class CloudStreamEngine(
             synchronized(lock) { if (approvedKey == key) approvedAt = timeSource.markNow() }
             val now = nowSeconds()
             when (reply) {
-                CloudStreamReply.Started -> started.complete(Unit)
+                CloudStreamReply.Started -> {
+                    started.complete(Unit)
+                    connected?.invoke()
+                }
                 is CloudStreamReply.Failure -> {
                     lines.cutOff(now)?.let { tokens.trySend(it) }
                     if (reply.error.needsPerson) forgetApproval()

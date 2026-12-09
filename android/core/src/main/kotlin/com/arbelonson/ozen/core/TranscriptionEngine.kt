@@ -361,6 +361,17 @@ interface TranscriptionEngine {
      */
     suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {}
 
+    /** Whether this engine says when its stream is connected ([setConnectionReport]). */
+    val reportsConnection: Boolean get() = false
+
+    /**
+     * How the engine says its stream is open and the service is ready for
+     * audio, before any caption arrives (a connected stream can stay silent
+     * for as long as nobody speaks). Set before every [stream]; null clears
+     * it. Engines that report nothing ignore it.
+     */
+    suspend fun setConnectionReport(report: (() -> Unit)?) {}
+
     /**
      * What the engine knows about how its work has gone (how long passes
      * take, how much it threw away), for the journal when a problem is

@@ -269,6 +269,8 @@ public final class CaptionPipeline {
     private var homeServerRecheck: Task<Void, Never>?
     private var cloudRecheck: Task<Void, Never>?
     private var cloudWaitRestarted = false
+    private var connectionPendingRun: UUID?
+    private(set) var cloudWaitPace: WaitingPace?
     /// The room the last download refused for want of space needed, so a
     /// return to the app only retries once that much is free.
     private var storageNeededMegabytes: Int?
@@ -949,17 +951,23 @@ public final class CaptionPipeline {
         }
         replayedSamples = replay.count
         forgetHeardVoices()
+        let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
+        if awaitsConnection {
+            connectionPendingRun = run
+            await engine.setConnectionReport { [weak self] in
+                Task { @MainActor [weak self] in self?.confirmConnection(run: run) }
+            }
+            guard runID == run else { return }
+        } else {
+            connectionPendingRun = nil
+            await engine.setConnectionReport(nil)
+            guard runID == run else { return }
+        }
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
-        stats.sessionStartedAt = now()
-        listeningStartedAt = stats.sessionStartedAt
-        phase = .listening
-        logEvent(.listening)
-        listeningSince = now()
-        cloudWaitRestarted = false
-        audioWatchdog.reset()
+        if !awaitsConnection { publishListening() }
 
         embeddingTask = Task { [weak self] in
             await self?.consumeEmbeddings(embedderAudio, run: run)
@@ -987,6 +995,7 @@ public final class CaptionPipeline {
             do {
                 for try await token in tokens {
                     guard self.runID == run else { break }
+                    self.confirmConnection(run: run)
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
@@ -1004,7 +1013,7 @@ public final class CaptionPipeline {
             // on its own (recognizer error, model crash) while audio is
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
-            guard self.runID == run, self.phase.isListening else { return }
+            guard self.runID == run, self.phase.isListening || self.connectionPendingRun == run else { return }
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -1040,6 +1049,29 @@ public final class CaptionPipeline {
         }
     }
 
+    private func forgetCloudWaitRestart() {
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        connectionPendingRun = nil
+    }
+
+    private func publishListening() {
+        stats.sessionStartedAt = now()
+        listeningStartedAt = stats.sessionStartedAt
+        phase = .listening
+        logEvent(.listening)
+        listeningSince = now()
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        audioWatchdog.reset()
+    }
+
+    private func confirmConnection(run: UUID) {
+        guard connectionPendingRun == run, runID == run else { return }
+        connectionPendingRun = nil
+        publishListening()
+    }
+
     private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
         AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
             Task { @MainActor [weak self] in
@@ -1060,6 +1092,7 @@ public final class CaptionPipeline {
 
     public func stop() {
         stopCount += 1
+        forgetCloudWaitRestart()
         recentAudio.clear()
         pendingReplay = []
         pendingReplayDedupe = []
@@ -1238,6 +1271,7 @@ public final class CaptionPipeline {
     /// language changed. The transcript is kept; a switch mid-conversation
     /// shouldn't wipe what was already read.
     public func restart(settings: AppSettings) async {
+        forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
         // with nothing to bring them back. The restart waits for it.
@@ -1295,6 +1329,7 @@ public final class CaptionPipeline {
     /// captions stopped again until someone noticed.
     public func retryAfterTap(settings: AppSettings? = nil) async {
         guard case .failed = phase else { return }
+        forgetCloudWaitRestart()
         recovery.reset()
         await retry(settings: settings)
     }
@@ -4422,11 +4457,13 @@ public final class CaptionPipeline {
             logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
         }
         let nudgedAtFailure = waitNudges
+        let carriedPace = restartedByTheWait ? cloudWaitPace : nil
         homeServerRecheck = Task { [weak self] in
-            guard var pace = self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
+            guard var pace = carriedPace ?? self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
             var seen = nudgedAtFailure
             while !Task.isCancelled {
                 guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                self?.cloudWaitPace = pace
                 await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
                 self?.startOverIfCutShort(&pace, since: seen, asking: "the cloud")
                 seen = self?.waitNudges ?? seen

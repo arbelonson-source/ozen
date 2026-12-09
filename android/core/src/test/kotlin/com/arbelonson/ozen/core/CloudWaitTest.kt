@@ -274,4 +274,53 @@ class CloudWaitTest {
         assertEquals(0, notes.count { it == "listening" })
         captions.stop()
     }
+
+    @Test
+    fun `a restart whose stream cannot open stays in the wait until the stream opens`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        cloud.connects = true
+        val captions = cloudPipeline(cloud)
+        val notes = ArrayList<String>()
+        captions.onEvent = { event -> notes.add(event.description) }
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        val retriesBefore = notes.count { it.startsWith("retry ") }
+        val streamsBefore = cloud.streamsStarted
+        var waitedAfterFirst = 0.0
+        cloud.availability = EngineAvailability.Available
+        for (round in 1..3) {
+            assertTrue(eventually { cloud.streamsStarted >= streamsBefore + round })
+            assertFalse(captions.phase.isListening)
+            cloud.endStream(CloudSpeechError.Offline)
+            assertTrue(eventually { (captions.phase as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind == EngineUnavailability.Kind.NoInternet })
+            assertTrue(eventually { captions.outageWaited > 0.0 })
+            if (round == 1) waitedAfterFirst = captions.outageWaited
+        }
+        assertTrue(captions.outageWaited > waitedAfterFirst, "${captions.outageWaited} after $waitedAfterFirst")
+        assertEquals(0, notes.count { it == "listening" })
+        assertEquals(1, notes.count { it.startsWith("waiting for the cloud") })
+        assertEquals(retriesBefore, notes.count { it.startsWith("retry ") })
+        assertTrue(eventually { cloud.streamsStarted >= streamsBefore + 4 })
+        assertFalse(captions.phase.isListening)
+        cloud.connect()
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening })
+        assertEquals(1, notes.count { it == "listening" })
+        assertEquals(0.0, captions.outageWaited)
+        captions.stop()
+    }
+
+    @Test
+    fun `a connected stream that stays silent is listening`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        cloud.connects = true
+        val captions = cloudPipeline(cloud)
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        cloud.availability = EngineAvailability.Available
+        assertTrue(eventually { cloud.streamsStarted >= 1 })
+        assertFalse(captions.phase.isListening)
+        cloud.connect()
+        assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind })
+        captions.stop()
+    }
 }
