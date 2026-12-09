@@ -1590,6 +1590,55 @@ class HistoryScreenDeviceTest {
     }
 
     @Test
+    fun aHebrewLineReadOutOnArrivalAndAfterAJumpCarriesItsLanguage() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val target = "בדיקת שפה לקחת את התרופה בשעה 10:30"
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 600
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 120,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 40).map {
+                SavedSegment(UUID.randomUUID(), if (it == 30) target else if (it == 0) "Language arrival opening line" else "Language arrival filler line", null, null, startedAt + it * 3, true, isStarred = it == 30)
+            },
+        )
+        store.save(record)
+        seeded += record.id
+        val said = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val speakBefore = ScreenReader.speak
+        val announceBefore = ScreenReader.announce
+        ScreenReader.speak = { _, line -> said += line }
+        ScreenReader.announce = { _, text -> said += androidx.compose.ui.text.AnnotatedString(text) }
+        fun voices() = said.filter { target in it.text }.map { line ->
+            line.spanStyles.map { line.text.substring(it.start, it.end) to it.item.localeList?.firstOrNull()?.language?.replace("iw", "he") }
+        }
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Language arrival opening line")
+            val total = store.listSummaries().sumOf { it.starredCount }
+            compose.onNode(hasText("Starred lines") and hasText("$total")).performClick()
+            waitFor("Share")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(target, substring = true) or hasContentDescription(target, substring = true))
+            compose.onNode((hasText(target, substring = true) or hasContentDescription(target, substring = true)) and hasClickAction()).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("on arrival", listOf(target to "he"), voices().first())
+
+            said.clear()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Numbers mentioned"))
+            val numberRow = (hasText("לקחת את התרופה", substring = true) or hasContentDescription("לקחת את התרופה", substring = true)) and hasClickAction()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(numberRow)
+            compose.onNode(numberRow).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("after a jump", listOf(target to "he"), voices().first())
+        } finally {
+            ScreenReader.speak = speakBefore
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    @Test
     fun aStarTakenOffFromStarredLinesIsSaidToTheScreenReader() {
         val target = "Star off test the key is under the mat"
         val startedAt = System.currentTimeMillis() / 1_000.0 - 600
