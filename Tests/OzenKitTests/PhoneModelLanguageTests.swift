@@ -32,6 +32,27 @@ struct PhoneModelLanguageTests {
         }
     }
 
+    @Test("Tiny, never measured on Hindi and smaller than Base, is treated like Base")
+    func tinyInHindi() {
+        Localization.$override.withValue(.english) {
+            #expect(!PhoneModelLanguage.writes("tiny", language: .hindi))
+            #expect(PhoneModelLanguage.note(for: "tiny", language: .hindi) == hindi)
+            #expect(PhoneModelLanguage.writes("tiny", language: .english))
+        }
+    }
+
+    @Test("the walkthrough's model page tells Amharic what works instead of saying a model is already chosen")
+    func modelPageIntroForAmharic() {
+        Localization.$override.withValue(.english) {
+            #expect(PhoneModelLanguage.modelPageIntro(for: .amharic, usual: "usual") == amharic)
+            #expect(!PhoneModelLanguage.modelPageIntro(for: .amharic, usual: "usual").contains("recommended"))
+            for language in UILanguage.allCases where language != .amharic {
+                #expect(PhoneModelLanguage.modelPageIntro(for: language, usual: "usual") == "usual")
+            }
+            #expect(PhoneModelLanguage.keepModelTitle(for: "large-v3-v20240930_626MB", language: .amharic) == "Let Ozen choose the model")
+        }
+    }
+
     @Test("the other languages add nothing")
     func othersSayNothing() {
         for language in UILanguage.allCases where language != .amharic && language != .hindi {

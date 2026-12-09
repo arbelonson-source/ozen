@@ -158,6 +158,10 @@ downloaded from Hugging Face the first time such a phone connects (about
 1.6 GB), loads only while such a phone is connected, and leaves the card
 after `--unload-after` minutes without one, or 10 when that isn't set.
 `--general-model ""` turns it off, and every phone gets the Hebrew models.
+Don't count on it for Amharic: in plain whisper.cpp this same model got 197% of
+Amharic words wrong (`docs/android-wer-fleurs-languages.md`), and nobody has
+measured the home computer on Amharic. For Amharic captions use a cloud service
+that takes Amharic (see `docs/cloud-services.md`).
 
 Each connection is logged with what it was for (`check` when the phone only
 tests that the server is there, `captions` when it streams, `report` when it

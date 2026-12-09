@@ -2,7 +2,7 @@ public enum PhoneModelLanguage {
     public static func anyModelWrites(_ language: UILanguage) -> Bool { language != .amharic }
 
     public static func writes(_ variant: String, language: UILanguage) -> Bool {
-        anyModelWrites(language) && !(language == .hindi && variant == "base")
+        anyModelWrites(language) && !(language == .hindi && ["tiny", "base"].contains(variant))
     }
 
     public static func everyModelNote(for language: UILanguage) -> String? {
@@ -11,6 +11,10 @@ public enum PhoneModelLanguage {
             "המודלים שבטלפון עדיין לא כותבים אמהרית כמו שצריך. שירות ענן שתומך באמהרית עשוי להצליח יותר.",
             "Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."
         )
+    }
+
+    public static func modelPageIntro(for language: UILanguage, usual: String) -> String {
+        everyModelNote(for: language) ?? usual
     }
 
     public static func keepModelTitle(for variant: String, language: UILanguage) -> String {

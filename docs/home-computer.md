@@ -270,6 +270,10 @@ To get captions, pick another engine under **Transcription engine**
 (manoa timlul), or set the phone to a language the computer's model knows.
 Test connection says the same words, so it can be checked there.
 
+Amharic is one to be careful with: the model the computer uses for languages
+other than Hebrew got most Amharic words wrong in a test, even where it
+accepts the language. For Amharic, use a cloud service that takes it.
+
 If the test finds no answer at home, see
 [Troubleshooting](troubleshooting.md#the-home-computer-settings--home-computer--test-connection):
 usually a sleeping computer, or Windows treating the Wi-Fi as "public".
