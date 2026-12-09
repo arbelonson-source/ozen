@@ -268,6 +268,7 @@ public final class CaptionPipeline {
     static let replayWordsGraceSeconds = 8.0
     private var homeServerRecheck: Task<Void, Never>?
     private var cloudRecheck: Task<Void, Never>?
+    private var cloudWaitRestarted = false
     /// The room the last download refused for want of space needed, so a
     /// return to the app only retries once that much is free.
     private var storageNeededMegabytes: Int?
@@ -957,6 +958,7 @@ public final class CaptionPipeline {
         phase = .listening
         logEvent(.listening)
         listeningSince = now()
+        cloudWaitRestarted = false
         audioWatchdog.reset()
 
         embeddingTask = Task { [weak self] in
@@ -4045,7 +4047,9 @@ public final class CaptionPipeline {
         guard !systemInterrupted else { return }
         guard let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
-            let waitsForCloud = failure.engineUnavailability?.kind == .noInternet && waitForCloud(after: failure)
+            let kind = failure.engineUnavailability?.kind
+            let phoneWrites = activeSettings.map { PhoneModelLanguage.anyModelWrites($0.spokenLanguage) } ?? true
+            let waitsForCloud = (kind == .noInternet || (kind == .temporarilyUnavailable && !phoneWrites)) && waitForCloud(after: failure)
             if waitForHomeServer(after: failure) || waitsForCloud || comesBackWithoutTimer(failure) {
                 listenForSoundsMeanwhile(after: failure)
             }
@@ -4331,7 +4335,8 @@ public final class CaptionPipeline {
     /// tapped retry. A single hiccup is still only retried.
     private func coverOnceRetriesRunOut(after failure: PipelineFailure) {
         guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
-              var onPhone = activeSettings, onPhone.engine == .cloud
+              var onPhone = activeSettings, onPhone.engine == .cloud,
+              PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
         pendingCover = failure
@@ -4411,7 +4416,11 @@ public final class CaptionPipeline {
               activeSettings?.engine == .cloud
         else { return false }
         homeServerRecheck?.cancel()
-        logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        let restartedByTheWait = cloudWaitRestarted
+        cloudWaitRestarted = false
+        if !restartedByTheWait {
+            logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        }
         let nudgedAtFailure = waitNudges
         homeServerRecheck = Task { [weak self] in
             guard var pace = self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
@@ -4440,7 +4449,7 @@ public final class CaptionPipeline {
                 }
                 self.logEvent(.note("the cloud answers again, starting captions"))
                 self.homeServerRecheck = nil
-                self.recovery.reset()
+                self.cloudWaitRestarted = true
                 await self.retry()
                 return
             }

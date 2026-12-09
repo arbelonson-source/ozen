@@ -138,21 +138,56 @@ class CloudWaitTest {
         assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind })
     }
 
-    @Test
-    fun `amharic with a phone model installed is covered through the outage`() = runTest {
-        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
-        val phone = FakeEngine(kind = phoneKind)
+    private fun TestScope.withPhoneModel(cloud: FakeEngine, phone: FakeEngine): CaptionPipeline {
         val captions = captionPipeline(
             audio = FakeAudioCapturer(),
             engineFactory = { settings -> if (settings.engine == cloudKind) cloud else phone },
             embedder = FakeEmbedder(),
             recovery = AutoRecoveryPolicy(glitchDelays = listOf(0.01), downloadDelays = emptyList()),
         )
-        val settings = cloudSettings()
-        settings.languageCode = "am"
-        captions.start(settings)
-        assertTrue(eventually { captions.phase == PipelinePhase.Listening })
-        assertTrue(captions.isCoveringForCloud)
+        captions.cloudWaitSeconds = 0.05
+        return captions
+    }
+
+    @Test
+    fun `amharic with a phone model installed gets no phone cover and waits for the cloud`() = runTest {
+        for (kind in listOf(EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.TemporarilyUnavailable)) {
+            val cloud = cloudDown(kind)
+            val phone = FakeEngine(kind = phoneKind)
+            val captions = withPhoneModel(cloud, phone)
+            val notes = ArrayList<String>()
+            captions.onEvent = { event -> notes.add(event.description) }
+            val settings = cloudSettings()
+            settings.languageCode = "am"
+            captions.start(settings)
+            assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null }, "$kind")
+            assertFalse(captions.isCoveringForCloud, "$kind")
+            assertEquals(0, phone.prepareCount, "$kind")
+            assertEquals(
+                listOf("waiting for the cloud, asking it every 0.05 s"),
+                notes.filter { it.startsWith("waiting for the cloud") },
+            )
+            cloud.availability = EngineAvailability.Available
+            assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == cloudKind }, "$kind")
+            assertEquals(0, phone.prepareCount, "$kind")
+            captions.stop()
+        }
+    }
+
+    @Test
+    fun `hindi and hebrew with a phone model installed still take the phone cover`() = runTest {
+        for (code in listOf("hi", "he")) {
+            val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+            val phone = FakeEngine(kind = phoneKind)
+            val captions = withPhoneModel(cloud, phone)
+            val settings = cloudSettings()
+            settings.languageCode = code
+            captions.start(settings)
+            assertTrue(eventually { captions.phase == PipelinePhase.Listening }, code)
+            assertTrue(captions.isCoveringForCloud, code)
+            assertEquals(phoneKind, captions.activeEngineKind, code)
+            captions.stop()
+        }
     }
 
     @Test
@@ -214,5 +249,29 @@ class CloudWaitTest {
         cloud.availability = EngineAvailability.Available
         delay(300.milliseconds)
         assertEquals(asked, cloud.prepareCount)
+    }
+
+    @Test
+    fun `a restart from the wait that fails the same way goes straight back to the wait quietly`() = runTest {
+        val cloud = cloudDown(EngineUnavailability.Kind.NoInternet)
+        val captions = cloudPipeline(cloud)
+        val notes = ArrayList<String>()
+        captions.onEvent = { event -> notes.add(event.description) }
+        captions.start(cloudSettings())
+        assertTrue(eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == null })
+        val retriesBefore = notes.count { it.startsWith("retry ") }
+        val preparesBefore = cloud.prepareCount
+        cloud.duringPrepare = {
+            if (captions.phase !is PipelinePhase.Failed) cloud.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.NoInternet, "test")
+        }
+        for (round in 1..2) {
+            cloud.availability = EngineAvailability.Available
+            assertTrue(eventually { cloud.prepareCount >= preparesBefore + round })
+            assertTrue(eventually { captions.phase is PipelinePhase.Failed && cloud.availability != EngineAvailability.Available })
+        }
+        assertEquals(retriesBefore, notes.count { it.startsWith("retry ") })
+        assertEquals(1, notes.count { it.startsWith("waiting for the cloud") })
+        assertEquals(0, notes.count { it == "listening" })
+        captions.stop()
     }
 }

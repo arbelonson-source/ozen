@@ -1279,6 +1279,7 @@ class CaptionPipeline(
         phase = PipelinePhase.Listening
         logEvent(PipelineEvent.Kind.Listening)
         listeningSince = now()
+        cloudWaitRestarted = false
         outageWaited = 0.0
         audioWatchdog.reset()
 
@@ -4363,6 +4364,7 @@ class CaptionPipeline(
         kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.ModelDownloadFailed
 
     private var settingUpWait = false
+    private var cloudWaitRestarted = false
 
     private val asksOnItsOwn: Boolean
         get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
@@ -4465,7 +4467,10 @@ class CaptionPipeline(
         if (systemInterrupted) return
         if (delaySeconds == null) {
             coverOnceRetriesRunOut(failure)
-            val waitsForCloud = failure.engineUnavailability?.kind == EngineUnavailability.Kind.NoInternet && waitForCloud(failure)
+            val kind = failure.engineUnavailability?.kind
+            val phoneWrites = settingsInUse?.let { PhoneModelLanguage.anyModelWrites(it.spokenLanguage) } ?: true
+            val waitsForCloud = (kind == EngineUnavailability.Kind.NoInternet ||
+                (kind == EngineUnavailability.Kind.TemporarilyUnavailable && !phoneWrites)) && waitForCloud(failure)
             if (waitForHomeServer(failure) || waitsForCloud || comesBackWithoutTimer(failure)) {
                 listenForSoundsMeanwhile(failure)
             }
@@ -4863,6 +4868,7 @@ class CaptionPipeline(
         if (failure.engineUnavailability?.kind != EngineUnavailability.Kind.TemporarilyUnavailable) return
         val chosen = settingsInUse ?: return
         if (chosen.engine != TranscriptionEngineKind.Cloud) return
+        if (!PhoneModelLanguage.anyModelWrites(chosen.spokenLanguage)) return
         val onPhone = chosen.copy()
         onPhone.engine = TranscriptionEngineKind.WhisperKit
         pendingCover = failure
@@ -4963,7 +4969,11 @@ class CaptionPipeline(
         }
         homeServerRecheck?.cancel()
         val nudgedAtFailure = retryWait.nudged
-        logEvent(PipelineEvent.Kind.Note("waiting for the cloud, asking it every ${formatG(cloudWaitSeconds)} s"))
+        val restartedByTheWait = cloudWaitRestarted
+        cloudWaitRestarted = false
+        if (!restartedByTheWait) {
+            logEvent(PipelineEvent.Kind.Note("waiting for the cloud, asking it every ${formatG(cloudWaitSeconds)} s"))
+        }
         homeServerRecheck = scope.launch {
             retryWait.whileDue {
                 val pace = WaitingPace(cloudWaitSeconds, alreadyWaited = outageWaited)
@@ -4991,7 +5001,7 @@ class CaptionPipeline(
                     }
                     logEvent(PipelineEvent.Kind.Note("the cloud answers again, starting captions"))
                     homeServerRecheck = null
-                    recovery.reset()
+                    cloudWaitRestarted = true
                     retry()
                     return@launch
                 }
