@@ -120,7 +120,18 @@ D32 and D35 were measured while whisper.cpp let a shorter pass read leftovers of
 | Small | at least 15 s | 57.7% | 59.2% | 0 | 9.4 s (min 5.6, max 45.7) |
 | Small | own length + 5 s (before and now) | 56.2% | 57.5% | 0 | 5.9 s (min 3.0, max 8.5) |
 
-The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
+The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base and Turbo were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
+
+### After the stale-window fix: the ivrit.ai file keeps the minimum
+
+The same 36 clips with `ggml-ivrit-large-v3-turbo.bin` (the full, uncompressed file), 2026-12-09, builder-24gb emulator, one run holding both variants (`ivritFinishedLineMinimum15`, `ivritWithoutFinishedLineMinimum`), 55 minutes:
+
+| model | finished line | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|---|
+| ivrit.ai file | at least 15 s (now) | 22.4% | 24.5% | 0 | 31.3 s (min 27.7, max 87.7) |
+| ivrit.ai file | own length + 5 s | 24.7% | 26.8% | 0 | 24.2 s (min 17.6, max 47.4) |
+
+Without the minimum 12 more words are wrong, both fair and literal (about 116 to 128 of 519, and 128 to 140 of 523): 2.3 points, over the 1 point the rule allows, so the ivrit.ai file keeps the 15 s minimum. It would save about 7 s of the wait on these emulator seconds, but that is not worth the words. Not measured on a phone. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run13-ivrit-minimum/`.
 
 ### iPhone
 
