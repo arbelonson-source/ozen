@@ -141,8 +141,7 @@ struct ReplayHalfLineTests {
         let before = pipeline.stats.audioSecondsReceived
         audio.push(quiet + [Float](repeating: -0.5, count: 24_000))
         audio.push(quiet + [Float](repeating: -0.5, count: 24_000))
-        #expect(await eventually { pipeline.stats.audioSecondsReceived >= before + 3.1 })
-        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await eventually { pipeline.stats.audioSecondsReceived >= before + 3.1 && !pipeline.isReadingVoice })
         phone.emit(TranscriptToken(utteranceID: line, text: "good morning how are fine thanks", isFinal: true, timestamp: 2_001))
         #expect(await eventually { pipeline.segments.last?.isCommitted == true && pipeline.segments.count >= 3 })
         #expect(pipeline.segments.map(\.text) == ["good morning", "how are", "fine thanks"])
