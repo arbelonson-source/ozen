@@ -13,11 +13,24 @@ public struct HistoryPlace: Equatable, Sendable {
 
     public static let topTolerance = 2.0
 
-    public static func keeping(rows: [HistoryPlace], firstID: UUID?, tolerance: Double = topTolerance) -> HistoryPlace? {
-        let onScreen = rows.filter { $0.top + $0.height > tolerance }
-        guard let reading = onScreen.min(by: { $0.top < $1.top }) else { return nil }
-        if reading.id == firstID, abs(reading.top) <= tolerance { return nil }
-        return reading
+    public static func keeping(
+        rows: [HistoryPlace],
+        firstID: UUID?,
+        firstRestTop: Double = 0,
+        viewportHeight: Double,
+        tolerance: Double = topTolerance
+    ) -> HistoryPlace? {
+        let onScreen = rows.filter { $0.top + $0.height > tolerance }.sorted { $0.top < $1.top }
+        guard let reading = onScreen.first else { return nil }
+        if reading.id == firstID, reading.top >= firstRestTop - tolerance { return nil }
+        return onScreen.first { $0.restoresExactly(in: viewportHeight) } ?? reading
+    }
+
+    public func restoresExactly(in viewportHeight: Double) -> Bool {
+        let room = viewportHeight - height
+        guard abs(room) > 1 else { return false }
+        let fraction = top / room
+        return fraction >= 0 && fraction <= 1
     }
 
     public func anchorY(viewportHeight: Double) -> Double {

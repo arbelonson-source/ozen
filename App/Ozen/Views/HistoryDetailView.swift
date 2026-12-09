@@ -61,6 +61,7 @@ struct HistoryDetailView: View {
     private final class VisibleLines {
         var rows: [UUID: HistoryPlace] = [:]
         var viewportHeight = 0.0
+        var firstRestTop: Double?
     }
 
     private struct PlaceRequest: Equatable {
@@ -167,6 +168,7 @@ struct HistoryDetailView: View {
                         .id(segment.id)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in
                             visibleLines.rows[segment.id] = HistoryPlace(id: segment.id, top: frame.minY, height: frame.height)
+                            if index == 0, visibleLines.firstRestTop == nil { visibleLines.firstRestTop = Double(frame.minY) }
                         }
                         .onDisappear { visibleLines.rows[segment.id] = nil }
                         .contextMenu {
@@ -575,7 +577,7 @@ struct HistoryDetailView: View {
         }
         let extras = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled, let extras else { return }
-        let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id)
+        let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id, firstRestTop: visibleLines.firstRestTop ?? 0, viewportHeight: visibleLines.viewportHeight)
         stats = extras.stats
         numberLineIDs = extras.numberLineIDs
         if let index = Self.position(of: currentMatch, from: matches, in: extras.matches) {

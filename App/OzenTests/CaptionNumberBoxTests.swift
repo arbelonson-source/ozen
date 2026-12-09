@@ -4,6 +4,10 @@ import Testing
 @testable import Ozen
 @testable import OzenKit
 
+private struct RenderNeverSettled: Error, CustomStringConvertible {
+    var description: String { "the caption never drew the same picture twice in a row" }
+}
+
 @Suite("Numbers boxed in yellow on black")
 @MainActor
 struct CaptionNumberBoxTests {
@@ -40,10 +44,12 @@ struct CaptionNumberBoxTests {
             if let current = pixels(of: renderer), current.contains(where: { $0.contains(true) }) {
                 if current == previous { return current }
                 previous = current
+            } else {
+                previous = nil
             }
             try await Task.sleep(for: .milliseconds(50))
         }
-        return try #require(previous, "the caption never finished rendering")
+        throw RenderNeverSettled()
     }
 
     private func ruledRows(_ pixels: [[Bool]]) -> [Int] {
