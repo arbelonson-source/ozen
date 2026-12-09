@@ -7,6 +7,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.ui.text.AnnotatedString
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.KeywordAttentionPolicy
@@ -80,5 +81,12 @@ object HeardWordAnnouncement {
             ?.takeIf { showSpeakerNames && it.speakerClusterID != null }
             ?.let(nameOf)
         return KeywordPill.text(word.said, speaker, language)
+    }
+
+    fun spoken(word: HeardWord, segments: List<TranscriptSegment>, showSpeakerNames: Boolean, nameOf: (TranscriptSegment) -> String, languageCode: String, language: UILanguage = Localization.language): AnnotatedString {
+        val whole = text(word, segments, showSpeakerNames, nameOf, language)
+        val line = segments.firstOrNull { it.id == word.line }
+        if (line == null || !line.text.contains(word.said, ignoreCase = true)) return AnnotatedString(whole)
+        return CaptionSpeechText.line(whole, word.said, line.languageCode(languageCode))
     }
 }

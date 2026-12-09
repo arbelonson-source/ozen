@@ -791,8 +791,7 @@ internal fun ConversationScreen(
                     }
                     // A screen reader hears which line it was, as after a jump:
                     // the mark alone told a blind or deaf-blind person nothing.
-                    AnnouncementHold.waitOut()
-                    ScreenReader.announce(context, now.lines[held].spoken)
+                    AnnouncementHold.waitOut { ScreenReader.saidLine(context, now.lines[held]) }
                 }
             }
             if (!conversations.isCurrent(id)) break
@@ -833,8 +832,7 @@ internal fun ConversationScreen(
             list.scrollToItem(shown.headerItems + index)
             // A safety alert said a moment ago is not cut off: the line waits
             // out its hold, as the caption screen's announcements do.
-            AnnouncementHold.waitOut()
-            ScreenReader.announce(context, shown.lines[index].spoken)
+            AnnouncementHold.waitOut { ScreenReader.saidLine(context, shown.lines[index]) }
         }
         arrival?.cancel()
         arrival = marking.launch {

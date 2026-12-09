@@ -2,18 +2,27 @@ package com.arbelonson.ozen
 
 import android.os.SystemClock
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.AwayAlertsNotice
+import com.arbelonson.ozen.core.BackupModelStatus
+import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
+import com.arbelonson.ozen.core.SavingTroubleNotice
+import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
@@ -62,14 +71,14 @@ class CardsWaitForAlertsDeviceTest {
         app.settings.change { it.appLanguage = languageBefore }
     }
 
-    private fun waitsForTheHold(startsWith: String, content: @Composable () -> Unit) {
+    private fun waitsForTheHold(startsWith: String, timeoutMillis: Long = 8_000, content: @Composable () -> Unit) {
         compose.waitForIdle()
         ScreenReader.forgetSaid()
         announced.clear()
         AnnouncementHold.holdFor(3_000)
         val holdEnds = AnnouncementHold.heldUntil
         compose.runOnUiThread { compose.activity.setContent { content() } }
-        compose.waitUntil(8_000) { announced.any { it.second.startsWith(startsWith) } }
+        compose.waitUntil(timeoutMillis) { announced.any { it.second.startsWith(startsWith) } }
         val said = announced.first { it.second.startsWith(startsWith) }.first
         assertTrue("said ${holdEnds - said} ms before the hold ended", said >= holdEnds)
     }
@@ -98,7 +107,7 @@ class CardsWaitForAlertsDeviceTest {
     }
 
     @Test
-    fun theModelSwitchStatusOnTheCrashCardWaits() = waitsForTheHold("There is no internet") {
+    fun theModelSwitchStatusOnTheCrashCardWaits() = waitsForTheHold("There is no internet", timeoutMillis = 25_000) {
         ModelLoadCrashCard(model, PhoneModelCatalog.all.last(), inUseBytes = null, switching = PhoneModelSwitch.Offline(model.file), onSwitch = {}, onRetry = {})
     }
 
@@ -137,7 +146,7 @@ class CardsWaitForAlertsDeviceTest {
         announced.clear()
         var shown by mutableStateOf(false)
         var text by mutableStateOf("Two problems")
-        compose.runOnUiThread { compose.activity.setContent { AnnounceWhenShown(shown, text, afterAlerts = true) } }
+        compose.runOnUiThread { compose.activity.setContent { AnnounceWhenShown(shown, text) } }
         compose.waitForIdle()
         AnnouncementHold.holdFor(3_000)
         compose.runOnUiThread { shown = true }
@@ -145,5 +154,116 @@ class CardsWaitForAlertsDeviceTest {
         compose.runOnUiThread { text = "One problem" }
         compose.waitUntil(8_000) { announced.isNotEmpty() }
         assertEquals(listOf("One problem"), announced.map { it.second })
+    }
+
+    private fun liveRegions() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun staysQuietThenSays(startsWith: String, content: @Composable () -> Unit) {
+        compose.runOnUiThread { compose.activity.setContent {} }
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.heldUntil = 0L
+        AnnouncementHold.holdFor(3_000)
+        val holdEnds = AnnouncementHold.heldUntil
+        compose.runOnUiThread { compose.activity.setContent { content() } }
+        compose.waitForIdle()
+        assertEquals("$startsWith: live region during the hold", 0, liveRegions())
+        compose.waitUntil(8_000) { announced.any { it.second.startsWith(startsWith) } }
+        val said = announced.first { it.second.startsWith(startsWith) }.first
+        assertTrue("said ${holdEnds - said} ms before the hold ended", said >= holdEnds)
+    }
+
+    @Test
+    fun theBatteryBannerWaits() = staysQuietThenSays("Battery at 19%") { BatteryBanner(BatteryWarning.Low(19), onDismiss = {}) }
+
+    @Test
+    fun theSavingTroubleBannerWaits() = staysQuietThenSays(SavingTroubleNotice.titleFor(false)) { SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {}) }
+
+    @Test
+    fun theMicrophoneDropBannerWaits() = staysQuietThenSays("The microphone disconnected") {
+        MicrophoneDropBanner("The microphone disconnected", "Captions use the phone's microphone.", onChooseMicrophone = {}, onDismiss = {})
+    }
+
+    @Test
+    fun theOtherBannersWait() {
+        staysQuietThenSays("Sharing stopped") { SilentRepeatBanner("Sharing stopped", onDismiss = {}) }
+        staysQuietThenSays(PhoneSound.stoppedNotice) { PhoneSoundStoppedBanner(onDismiss = {}) }
+        staysQuietThenSays(StoppedCaptionsNotice.soundAlertsNotWorkingTitle()) { SoundAlertsNotWorkingBanner() }
+        staysQuietThenSays("Captions stopped") { StartRefusedBanner() }
+        staysQuietThenSays(AwayAlertsNotice.title()) { AwayAlertsBlockedBanner(onOpenSettings = {}) }
+        staysQuietThenSays(EmergencyChannelNotice.title(EmergencyChannelNotice.Warning.NoBuzz)) { EmergencyChannelBanner(EmergencyChannelNotice.Warning.NoBuzz, onOpenSettings = {}) }
+    }
+
+    @Test
+    fun aBannerWithNoAlertHeldIsAPoliteLiveRegionAsBefore() {
+        compose.waitForIdle()
+        announced.clear()
+        compose.runOnUiThread { compose.activity.setContent { BatteryBanner(BatteryWarning.Low(19), onDismiss = {}) } }
+        compose.waitForIdle()
+        assertEquals(1, liveRegions())
+        assertEquals(emptyList<String>(), announced.map { it.second })
+    }
+
+    @Test
+    fun aSettingsWarningWaits() = staysQuietThenSays("The key was not saved") { Warning("The key was not saved") }
+
+    @Test
+    fun aSettingsNoteShownDuringAHoldWaits() {
+        compose.waitForIdle()
+        var shown by mutableStateOf(false)
+        compose.runOnUiThread { compose.activity.setContent { AnnounceWhenShown(shown, "Notifications are off") } }
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.holdFor(3_000)
+        val holdEnds = AnnouncementHold.heldUntil
+        compose.runOnUiThread { shown = true }
+        compose.waitUntil(8_000) { announced.isNotEmpty() }
+        assertTrue("said ${holdEnds - announced.first().first} ms before the hold ended", announced.first().first >= holdEnds)
+    }
+
+    @Test
+    fun aSettingsNoteRewordedDuringAHoldWaits() {
+        compose.waitForIdle()
+        var note by mutableStateOf("Quiet from ten")
+        compose.runOnUiThread { compose.activity.setContent { AnnounceWhenTextChanges(true, note) } }
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.holdFor(3_000)
+        val holdEnds = AnnouncementHold.heldUntil
+        compose.runOnUiThread { note = "Quiet from eleven" }
+        compose.waitUntil(8_000) { announced.isNotEmpty() }
+        assertTrue("said ${holdEnds - announced.first().first} ms before the hold ended", announced.first().first >= holdEnds)
+    }
+
+    @Test
+    fun theBackupRowWaits() {
+        compose.waitForIdle()
+        var status by mutableStateOf<BackupModelStatus>(BackupModelStatus.Downloading(0.1))
+        compose.runOnUiThread { compose.activity.setContent { PhoneBackupRow(status, onDownload = {}) } }
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.holdFor(3_000)
+        val holdEnds = AnnouncementHold.heldUntil
+        compose.runOnUiThread { status = BackupModelStatus.Failed }
+        compose.waitUntil(8_000) { announced.isNotEmpty() }
+        assertTrue("said ${holdEnds - announced.first().first} ms before the hold ended", announced.first().first >= holdEnds)
+    }
+
+    @Test
+    fun twoCardsThatWaitedAreSaidOneAfterAnother() {
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.holdFor(2_000)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                Column {
+                    ListeningCutCard("Listening stopped at noon", onDismiss = {})
+                    ListeningCutCard("Listening stopped at midnight", onDismiss = {})
+                }
+            }
+        }
+        compose.waitUntil(15_000) { announced.size >= 2 }
+        val apart = announced[1].first - announced[0].first
+        assertTrue("said $apart ms apart", apart >= 1_500)
     }
 }

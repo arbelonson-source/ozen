@@ -557,7 +557,7 @@ struct LiveCaptionView: View {
                 withAnimation(reduceMotion ? nil : .default) { visibleKeywordHit = hit }
             }
             vibrate(.keyword)
-            announceAlert(KeywordPill.text(for: hit, speaker: viewModel.speakerName(for: hit)))
+            announceHeardWord(hit)
         }
         .task(id: keywordPillTimer) {
             guard let timer = keywordPillTimer,
@@ -1556,6 +1556,14 @@ struct LiveCaptionView: View {
             critical: critical,
             queued: queued
         )
+    }
+
+    private func announceHeardWord(_ hit: KeywordHit) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        let line = viewModel.segments.first { $0.id == hit.segmentID }
+        let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
+        let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
+        UIAccessibility.post(notification: .announcement, argument: announcement)
     }
 
     /// A doorbell, an alarm or her name, read out by VoiceOver as soon as

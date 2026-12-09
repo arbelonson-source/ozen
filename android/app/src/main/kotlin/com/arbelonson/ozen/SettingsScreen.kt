@@ -129,6 +129,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -147,14 +148,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -1028,10 +1027,11 @@ interface PhoneBackup {
 internal fun PhoneBackupRow(status: BackupModelStatus, onDownload: () -> Unit, languageNote: String? = null) {
     val context = LocalContext.current
     var previous by remember { mutableStateOf(status) }
-    LaunchedEffect(status) {
-        val text = backupMessage(status)
-        if (text != null && BackupModel.announces(status, previous)) ScreenReader.said(context, text)
+    val latest by rememberUpdatedState(status)
+    LaunchedEffect(status::class) {
+        val announces = BackupModel.announces(status, previous)
         previous = status
+        if (announces) AnnouncementHold.waitOut { backupMessage(latest)?.let { ScreenReader.saidText(context, it) } }
     }
     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
         PhoneBackupContent(status, onDownload)
@@ -1152,7 +1152,7 @@ private fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lang
         HomeServerCheck.SecureMismatch -> HomeServer.secureMismatchText() to cautionOrange()
         HomeServerCheck.LanguageNotCovered -> HomeServer.languageNotCoveredTitle(language) to cautionOrange()
     }
-    Text(text, color = color, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Text(text, color = color, modifier = Modifier.politeAfterAlerts(text))
 }
 
 private fun cloudServiceFooter(service: CloudProvider): String = when (service) {
@@ -1564,7 +1564,7 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
     }
     GroupFootnote(tr("השפה שמדברים בה סביבכם. הכתוביות נכתבות בשפה הזו.", "The language people around you speak. The captions are written in it."))
     SpokenLanguageNote.text(chosen)?.let { note ->
-        GroupFootnote(note, Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        GroupFootnote(note, Modifier.padding(top = 4.dp).politeAfterAlerts(note))
     }
 }
 
@@ -1825,7 +1825,7 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
-        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.politeAfterAlerts(check.message, mergeDescendants = true),
     ) {
         Icon(icon, contentDescription = null, tint = color)
         Text(check.message, color = color)
@@ -1834,7 +1834,7 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
 
 @Composable
 internal fun Warning(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = MaterialTheme.colorScheme.error, modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Text(text, color = MaterialTheme.colorScheme.error, modifier = modifier.politeAfterAlerts(text))
 }
 
 @Composable
@@ -1845,7 +1845,7 @@ private fun HomeComputerOutOfDateNote() {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    modifier = Modifier.politeAfterAlerts(noticeSpeech(HomeServerUpdateNotice.title(), HomeServerUpdateNotice.detail()), mergeDescendants = true),
                 ) {
                     Icon(Icons.Rounded.Update, contentDescription = null, tint = cautionOrange())
                     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {

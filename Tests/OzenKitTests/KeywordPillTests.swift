@@ -50,4 +50,25 @@ struct KeywordPillTests {
         #expect(KeywordPill.secondsLeft(total: 12, elapsed: 4) == 8)
         #expect(KeywordPill.secondsLeft(total: 12, elapsed: 4) > KeywordPill.secondsLeft(total: 5, elapsed: 4))
     }
+
+    @Test("a word quoted from the line is marked off from the words around it")
+    func quotedWord() {
+        let spoken = KeywordPill.spoken(said: match("אחות"), speaker: "Dana", line: "קראו לאחות", in: .english)
+        #expect(spoken.before == "Dana said: ")
+        #expect(spoken.quote == "אחות")
+        #expect(spoken.after == "")
+        let hebrew = KeywordPill.spoken(said: match("Doctor"), speaker: nil, line: "Call the doctor now", in: .hebrew)
+        #expect(hebrew.quote == "Doctor")
+        #expect(hebrew.before + hebrew.quote + hebrew.after == KeywordPill.text(said: match("Doctor"), speaker: nil, in: .hebrew))
+    }
+
+    @Test("a word shown translated, or with no line to quote from, is not marked as a quote")
+    func translatedWord() {
+        let translated = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא", in: .english)
+        #expect(translated.before == "Said: Doctor")
+        #expect(translated.quote == "")
+        let gone = KeywordPill.spoken(said: match("אחות"), speaker: nil, line: nil, in: .english)
+        #expect(gone.before == "Said: אחות")
+        #expect(gone.quote == "")
+    }
 }

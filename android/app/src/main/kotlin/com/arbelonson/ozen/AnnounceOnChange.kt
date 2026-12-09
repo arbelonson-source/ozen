@@ -27,15 +27,12 @@ class AnnounceOnChange {
 }
 
 @Composable
-fun AnnounceWhenShown(shown: Boolean, text: String, afterAlerts: Boolean = false) {
+fun AnnounceWhenShown(shown: Boolean, text: String) {
     val context = LocalContext.current
     val tracker = remember { AnnounceOnChange() }
     val latest by rememberUpdatedState(text)
     LaunchedEffect(shown) {
-        if (tracker.observe(shown)) {
-            if (afterAlerts) AnnouncementHold.waitOut()
-            ScreenReader.said(context, latest)
-        }
+        if (tracker.observe(shown)) AnnouncementHold.waitOut { ScreenReader.saidText(context, latest) }
     }
 }
 
@@ -44,6 +41,6 @@ fun AnnounceWhenTextChanges(shown: Boolean, text: String) {
     val context = LocalContext.current
     val tracker = remember { AnnounceOnChange() }
     LaunchedEffect(shown, text) {
-        if (tracker.observeChange(shown, text)) ScreenReader.said(context, text)
+        if (tracker.observeChange(shown, text)) AnnouncementHold.waitOut { ScreenReader.saidText(context, text) }
     }
 }

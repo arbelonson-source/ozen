@@ -1954,7 +1954,7 @@ class CaptionSession(
 
     private fun tell(word: HeardWord) {
         guardedBuzz(SoundEvent.Importance.Low, AlertVibration.keyword)
-        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.text(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName))
+        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.spoken(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName, settings.current.value.languageCode))
     }
 
     private val held = mutableListOf<AnnotatedString>()
@@ -1964,7 +1964,7 @@ class CaptionSession(
      * TalkBack has no priority for an announcement, and the next one cuts
      * off the one being spoken: a caption line or "Said: ..." a moment after
      * "Attention! Smoke alarm" left the alarm unheard. For a few seconds
-     * after a safety sound everything else waits, then is said together;
+     * after a safety sound everything else waits, then the lines are said together;
      * the iPhone gives the alarm a high priority instead.
      */
     private fun announce(text: String, critical: Boolean = false) = announce(AnnotatedString(text), critical)
@@ -1976,19 +1976,22 @@ class CaptionSession(
             return
         }
         held += text
-        if (holding == null) holding = scope.launch {
-            AnnouncementHold.waitOut()
-            val waiting = buildAnnotatedString {
-                held.forEachIndexed { index, said ->
-                    if (index > 0) append(". ")
-                    append(said)
-                }
+        if (holding == null) holding = scope.launch { AnnouncementHold.waitOut(::sayHeld) }
+    }
+
+    private fun sayHeld(): CharSequence? {
+        val waiting = buildAnnotatedString {
+            held.forEachIndexed { index, said ->
+                if (index > 0) append(". ")
+                append(said)
             }
-            held.clear()
-            holding = null
-            // Left the app meanwhile: what waited was about the screen she left.
-            if (appIsActive && ScreenReader.isOn(context)) ScreenReader.speak(context, waiting)
         }
+        held.clear()
+        holding = null
+        // Left the app meanwhile: what waited was about the screen she left.
+        if (!appIsActive || !ScreenReader.isOn(context)) return null
+        ScreenReader.speak(context, waiting)
+        return waiting
     }
 
     /**

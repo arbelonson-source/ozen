@@ -23,6 +23,21 @@ public enum KeywordPill {
         return tr("%1 — נאמר: %2", "%1 said: %2", args: ["\(speaker)", "\(said)"], in: language)
     }
 
+    public struct Spoken: Equatable, Sendable {
+        public let before: String
+        public let quote: String
+        public let after: String
+    }
+
+    public static func spoken(said match: KeywordMatch, speaker: String?, line: String?, in language: UILanguage) -> Spoken {
+        let whole = text(said: match, speaker: speaker, in: language)
+        let said = AlertSuggestions.said(match, in: language)
+        guard line?.range(of: said, options: .caseInsensitive) != nil,
+              let quote = whole.range(of: said, options: .backwards)
+        else { return Spoken(before: whole, quote: "", after: "") }
+        return Spoken(before: String(whole[..<quote.lowerBound]), quote: said, after: String(whole[quote.upperBound...]))
+    }
+
     public static func text(for hit: KeywordHit, speaker: String?) -> String {
         text(said: hit.match, speaker: speaker, in: Localization.language)
     }
