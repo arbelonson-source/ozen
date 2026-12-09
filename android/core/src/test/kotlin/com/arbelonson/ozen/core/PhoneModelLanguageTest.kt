@@ -38,6 +38,26 @@ class PhoneModelLanguageTest {
     }
 
     @Test
+    fun `Tiny, never measured on Hindi and smaller than Base, is treated like Base`() {
+        Localization.withLanguage(UILanguage.English) {
+            assertFalse(PhoneModelLanguage.writes("tiny", UILanguage.Hindi))
+            assertEquals(hindiNote, PhoneModelLanguage.note("tiny", UILanguage.Hindi))
+            assertTrue(PhoneModelLanguage.writes("tiny", UILanguage.English))
+        }
+    }
+
+    @Test
+    fun `the walkthrough's model page doesn't say a model is already chosen for Amharic, and leaves what works to the note above the list`() {
+        Localization.withLanguage(UILanguage.English) {
+            assertEquals("short", PhoneModelLanguage.modelPageIntro(UILanguage.Amharic, "usual", "short"))
+            assertEquals(amharicNote, PhoneModelLanguage.everyModelNote(UILanguage.Amharic))
+            for (language in UILanguage.entries - UILanguage.Amharic) {
+                assertEquals("usual", PhoneModelLanguage.modelPageIntro(language, "usual", "short"), "$language")
+            }
+        }
+    }
+
+    @Test
     fun `the other languages keep their ratings and get no note`() {
         for (language in UILanguage.entries - listOf(UILanguage.Amharic, UILanguage.Hindi)) {
             assertNull(PhoneModelLanguage.everyModelNote(language), "$language")

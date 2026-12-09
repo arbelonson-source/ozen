@@ -386,6 +386,18 @@ class BetterModelOfferTest {
     }
 
     @Test
+    fun `no better-model offer for a language no phone model can write`() {
+        val hebrewOnly = """{"hasCompletedOnboarding":true,"whisperModelVariant":"ivrit-large-v3-turbo-8bit"}"""
+        val settings = decode(hebrewOnly)
+        settings.spokenLanguage = UILanguage.English
+        assertTrue(settings.runsWeakerModel)
+        assertTrue(settings.offersBetterModel())
+        settings.spokenLanguage = UILanguage.Amharic
+        assertEquals(false, settings.runsWeakerModel)
+        assertEquals(false, settings.offersBetterModel())
+    }
+
+    @Test
     fun `Not now puts the offer away for three days, then two weeks, then two months, never for good`() {
         val settings = decode(onSmall)
 

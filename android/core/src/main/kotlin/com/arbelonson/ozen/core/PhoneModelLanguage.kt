@@ -4,7 +4,7 @@ object PhoneModelLanguage {
     fun anyModelWrites(language: UILanguage): Boolean = language != UILanguage.Amharic
 
     fun writes(variant: String, language: UILanguage): Boolean =
-        anyModelWrites(language) && !(language == UILanguage.Hindi && variant == "base")
+        anyModelWrites(language) && !(language == UILanguage.Hindi && variant in setOf("tiny", "base"))
 
     fun everyModelNote(language: UILanguage): String? =
         if (anyModelWrites(language)) {
@@ -15,6 +15,8 @@ object PhoneModelLanguage {
                 "Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better.",
             )
         }
+
+    fun modelPageIntro(language: UILanguage, usual: String, withoutModels: String): String = if (anyModelWrites(language)) usual else withoutModels
 
     fun keepModelTitle(variant: String, language: UILanguage): String =
         if (writes(variant, language)) {
