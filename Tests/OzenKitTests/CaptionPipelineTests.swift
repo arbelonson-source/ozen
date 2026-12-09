@@ -323,6 +323,24 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { vocabularyHistory.append(terms) }
     }
 
+    /// Whether this engine says when its stream is connected, like the cloud's.
+    var connects: Bool {
+        get { lock.withLock { storedConnects } }
+        set { lock.withLock { storedConnects = newValue } }
+    }
+    private var storedConnects = false
+    private var connectionReport: (@Sendable () -> Void)?
+    var reportsConnection: Bool { connects }
+
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async {
+        lock.withLock { connectionReport = report }
+    }
+
+    /// The service says the stream is open.
+    func connect() {
+        lock.withLock { connectionReport }?()
+    }
+
     private var cellularHistory: [Bool] = []
     /// Every answer handed to `setCellularDownloadAllowed`, in order.
     var cellularAllowedSeen: [Bool] { lock.withLock { cellularHistory } }
@@ -1921,6 +1939,8 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        let slowness = PrepareGate()
+        pipeline.slowLoadWait = { await slowness.wait() }
         var seenWhileWaiting: PipelinePhase?
         slow.duringPrepare = { if seenWhileWaiting == nil { seenWhileWaiting = pipeline.phase } }
         let first = Task { await pipeline.start(settings: .default) }
@@ -1933,6 +1953,7 @@ struct CaptionPipelineLifecycleTests {
         await gate.open()
         await first.value
         await second.value
+        await slowness.open()
         #expect(seenWhileWaiting == .preparingEngine(download))
         #expect(slow.prepareCount == 2)
         #expect(pipeline.phase == .listening)
@@ -2032,6 +2053,8 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        let slowness = PrepareGate()
+        pipeline.slowLoadWait = { await slowness.wait() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         pipeline.stop()
@@ -2044,6 +2067,7 @@ struct CaptionPipelineLifecycleTests {
         await gate.open()
         await first.value
         await second.value
+        await slowness.open()
         #expect(slow.prepareCount == 1)
         #expect(pipeline.phase == .idle)
     }
