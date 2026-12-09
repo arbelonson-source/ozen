@@ -41,13 +41,13 @@ struct PhoneModelLanguageTests {
         }
     }
 
-    @Test("the walkthrough's model page tells Amharic what works instead of saying a model is already chosen")
+    @Test("the walkthrough's model page doesn't say a model is already chosen for Amharic, and leaves what works to the note above the list")
     func modelPageIntroForAmharic() {
         Localization.$override.withValue(.english) {
-            #expect(PhoneModelLanguage.modelPageIntro(for: .amharic, usual: "usual") == amharic)
-            #expect(!PhoneModelLanguage.modelPageIntro(for: .amharic, usual: "usual").contains("recommended"))
+            #expect(PhoneModelLanguage.modelPageIntro(for: .amharic, usual: "usual", withoutModels: "short") == "short")
+            #expect(PhoneModelLanguage.everyModelNote(for: .amharic) == amharic)
             for language in UILanguage.allCases where language != .amharic {
-                #expect(PhoneModelLanguage.modelPageIntro(for: language, usual: "usual") == "usual")
+                #expect(PhoneModelLanguage.modelPageIntro(for: language, usual: "usual", withoutModels: "short") == "usual")
             }
             #expect(PhoneModelLanguage.keepModelTitle(for: "large-v3-v20240930_626MB", language: .amharic) == "Let Ozen choose the model")
         }

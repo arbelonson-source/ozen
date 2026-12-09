@@ -493,7 +493,7 @@ class OnboardingDeviceTest {
         compose.waitUntil(5_000) { app.settings.current.value.languageCode == "am" }
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("The speech model").assertExists()
-        assertTrue(compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertEquals(1, compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size)
         assertFalse(compose.onAllNodesWithText(promise, substring = true).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText("Keep the recommended model").assertDoesNotExist()
     }

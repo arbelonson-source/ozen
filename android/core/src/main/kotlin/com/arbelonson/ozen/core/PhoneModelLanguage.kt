@@ -16,7 +16,7 @@ object PhoneModelLanguage {
             )
         }
 
-    fun modelPageIntro(language: UILanguage, usual: String): String = everyModelNote(language) ?: usual
+    fun modelPageIntro(language: UILanguage, usual: String, withoutModels: String): String = if (anyModelWrites(language)) usual else withoutModels
 
     fun keepModelTitle(variant: String, language: UILanguage): String =
         if (writes(variant, language)) {

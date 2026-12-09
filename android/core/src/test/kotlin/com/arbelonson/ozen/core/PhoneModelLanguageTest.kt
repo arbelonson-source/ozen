@@ -47,11 +47,12 @@ class PhoneModelLanguageTest {
     }
 
     @Test
-    fun `the walkthrough's model page tells Amharic what works instead of saying a model is already chosen`() {
+    fun `the walkthrough's model page doesn't say a model is already chosen for Amharic, and leaves what works to the note above the list`() {
         Localization.withLanguage(UILanguage.English) {
-            assertEquals(amharicNote, PhoneModelLanguage.modelPageIntro(UILanguage.Amharic, "usual"))
+            assertEquals("short", PhoneModelLanguage.modelPageIntro(UILanguage.Amharic, "usual", "short"))
+            assertEquals(amharicNote, PhoneModelLanguage.everyModelNote(UILanguage.Amharic))
             for (language in UILanguage.entries - UILanguage.Amharic) {
-                assertEquals("usual", PhoneModelLanguage.modelPageIntro(language, "usual"), "$language")
+                assertEquals("usual", PhoneModelLanguage.modelPageIntro(language, "usual", "short"), "$language")
             }
         }
     }

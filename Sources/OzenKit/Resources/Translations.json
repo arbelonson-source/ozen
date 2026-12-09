@@ -1240,7 +1240,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "አውታረ መረቡ መግባትን ሊጠይቅ ወይም አገልግሎቱን ሊያግድ ይችላል · እንደገና ለመሞከር ይንኩ",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "በቤት ኮምፒዩተርዎ ላይ ያለው Ozen ጊዜው ያለፈበት ነው። የማዘጋጃ ፋይሉን እንደገና ያውርዱና ያስኪዱት።",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "ሌላ ሰው ካዘጋጀው ያንን ሰው ይጠይቁ። በ Linux መጀመሪያ አዲሶቹን ፋይሎች ያውርዱ።",
-  "How to update the computer": "ኮምፒዩተሩን እንዴት ማዘመን እንደሚቻል"
+  "How to update the computer": "ኮምፒዩተሩን እንዴት ማዘመን እንደሚቻል",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen በስልኩ ላይ በተቀመጠ የንግግር ሞዴል አማካኝነት ንግግርን ወደ ካፕሽን ይቀይራል።",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2483,7 +2485,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "قد تحتاج الشبكة إلى تسجيل دخول أو قد تحجب الخدمة · المسوا للمحاولة مرة أخرى",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "برنامج Ozen في كمبيوتر البيت قديم. يجب تنزيل ملف الإعداد من جديد وتشغيله.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "إذا كان شخص آخر قد أعدّه، فاطلبوا المساعدة منه. في Linux يجب أولًا تنزيل الملفات الأحدث.",
-  "How to update the computer": "كيفية تحديث الكمبيوتر"
+  "How to update the computer": "كيفية تحديث الكمبيوتر",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "يحوّل Ozen الكلام إلى ترجمة نصية باستخدام نموذج كلام محفوظ على الهاتف.",
+  "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3726,7 +3730,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "网络可能需要登录，或屏蔽了该服务 · 点按重试",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "家里电脑上的 Ozen 版本过旧。请重新下载安装文件并运行。",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "如果是别人安装的，请找那个人帮忙。在 Linux 上，请先获取新文件。",
-  "How to update the computer": "如何更新电脑"
+  "How to update the computer": "如何更新电脑",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen 借助保存在手机上的语音模型，把说话内容变成字幕。",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4969,7 +4975,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "Le réseau demande peut-être une connexion ou bloque le service · Touchez pour réessayer",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen sur l’ordinateur de la maison n’est plus à jour. Téléchargez de nouveau le fichier d’installation et lancez-le.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si quelqu’un d’autre l’a installé, demandez à cette personne. Sous Linux, récupérez d’abord les nouveaux fichiers.",
-  "How to update the computer": "Comment mettre à jour l’ordinateur"
+  "How to update the computer": "Comment mettre à jour l’ordinateur",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen transforme la parole en sous-titres grâce à un modèle vocal conservé sur le téléphone.",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6212,7 +6220,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst · Tippen, um es erneut zu versuchen",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen auf dem Heimcomputer ist veraltet. Laden Sie die Setup‑Datei erneut herunter und führen Sie sie aus.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Hat jemand anderes es eingerichtet, bitten Sie diese Person darum. Unter Linux zuerst die neueren Dateien holen.",
-  "How to update the computer": "So aktualisieren Sie den Computer"
+  "How to update the computer": "So aktualisieren Sie den Computer",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen wandelt Sprache mit einem Sprachmodell, das auf dem Telefon gespeichert ist, in Untertitel um.",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7455,7 +7465,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "हो सकता है नेटवर्क पर साइन-इन करना पड़े या वह सेवा को रोक रहा हो · फिर कोशिश करने के लिए टैप करें",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "आपके घर के कंप्यूटर पर Ozen पुराना है। सेटअप फ़ाइल दोबारा डाउनलोड करके चलाएँ।",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "अगर किसी और ने इसे सेट किया था, तो उनसे कहें। Linux पर पहले नई फ़ाइलें लें।",
-  "How to update the computer": "कंप्यूटर को कैसे अपडेट करें"
+  "How to update the computer": "कंप्यूटर को कैसे अपडेट करें",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen फ़ोन में रखे एक स्पीच मॉडल की मदद से बोले गए शब्दों को कैप्शन में बदलता है।",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8698,7 +8710,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "A rede pode exigir um login ou estar bloqueando o serviço · Toque para tentar de novo",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "O Ozen no computador de casa está desatualizado. Transfira novamente o ficheiro de instalação e execute-o.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Se foi outra pessoa a instalar, peça-lhe ajuda. No Linux, obtenha primeiro os ficheiros mais recentes.",
-  "How to update the computer": "Como atualizar o computador"
+  "How to update the computer": "Como atualizar o computador",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "O Ozen transforma a fala em legendas com um modelo de fala guardado no telemóvel.",
+  "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9941,7 +9955,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "Возможно, сети нужен вход или она блокирует сервис · Нажмите, чтобы повторить",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen на домашнем компьютере устарел. Загрузите установочный файл ещё раз и запустите его.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Если установку делал кто-то другой, попросите этого человека. В Linux сначала получите новые файлы.",
-  "How to update the computer": "Как обновить компьютер"
+  "How to update the computer": "Как обновить компьютер",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen превращает речь в субтитры с помощью речевой модели, которая хранится на телефоне.",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11184,7 +11200,9 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "Puede que la red pida iniciar sesión o bloquee el servicio · Toca para volver a intentarlo",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen en el ordenador de casa está desactualizado. Vuelva a descargar el archivo de instalación y ejecútelo.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si lo instaló otra persona, pídale ayuda. En Linux, descargue primero los archivos nuevos.",
-  "How to update the computer": "Cómo actualizar el ordenador"
+  "How to update the computer": "Cómo actualizar el ordenador",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen convierte el habla en subtítulos con un modelo de voz guardado en el teléfono.",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12427,6 +12445,8 @@
   "The network may need a sign-in or be blocking the service · Tap to try again": "Можливо, мережі потрібен вхід або вона блокує сервіс · Торкніться, щоб повторити",
   "Your home computer’s Ozen is out of date. Download the setup again and run it.": "Ozen на домашньому комп’ютері застарів. Завантажте інсталяційний файл ще раз і запустіть його.",
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Якщо встановлював хтось інший, попросіть цю людину. У Linux спочатку отримайте новіші файли.",
-  "How to update the computer": "Як оновити комп’ютер"
+  "How to update the computer": "Як оновити комп’ютер",
+  "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen перетворює мовлення на субтитри за допомогою мовної моделі, що зберігається на телефоні.",
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні."
  }
 }

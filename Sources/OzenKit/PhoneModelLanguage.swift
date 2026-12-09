@@ -13,8 +13,8 @@ public enum PhoneModelLanguage {
         )
     }
 
-    public static func modelPageIntro(for language: UILanguage, usual: String) -> String {
-        everyModelNote(for: language) ?? usual
+    public static func modelPageIntro(for language: UILanguage, usual: String, withoutModels: String) -> String {
+        anyModelWrites(language) ? usual : withoutModels
     }
 
     public static func keepModelTitle(for variant: String, language: UILanguage) -> String {
