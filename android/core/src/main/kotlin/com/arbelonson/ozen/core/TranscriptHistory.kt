@@ -1680,15 +1680,45 @@ class TranscriptHistoryStore(
          * holding every word, or when no line does, those holding any.
          * Opening a search result jumps to these.
          */
-        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> {
+        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> =
+            matchingSegmentIDs(record, query) { true } ?: emptyList()
+
+        /**
+         * As above, checking [keepGoing] every few dozen lines: null, with
+         * nothing partial, once it says to stop.
+         */
+        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String, keepGoing: () -> Boolean): List<UUID>? {
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
-            val lines = record.segments.map { segment ->
-                segment.id to (normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: ""))
+            val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            for ((index, segment) in record.segments.withIndex()) {
+                if (index % 64 == 0 && !keepGoing()) return null
+                lines.add(segment.id to searchableLine(segment))
             }
             val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
             if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
             return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
+        }
+
+        private fun searchableLine(segment: SavedSegment): String =
+            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: "")
+
+        /**
+         * The first of [matchingSegmentIDs], found without preparing the
+         * lines after it when a line holds every word, so a long
+         * conversation opened from a search can jump before the rest are
+         * looked at.
+         */
+        fun firstMatchingSegmentID(record: TranscriptSessionRecord, query: String): UUID? {
+            val words = searchWords(query)
+            if (words.isEmpty()) return null
+            var holdingAny: UUID? = null
+            for (segment in record.segments) {
+                val line = searchableLine(segment)
+                if (words.all { it.found(line) }) return segment.id
+                if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
+            }
+            return holdingAny
         }
 
         /**
