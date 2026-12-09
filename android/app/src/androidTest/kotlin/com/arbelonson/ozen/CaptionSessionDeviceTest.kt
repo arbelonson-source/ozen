@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
@@ -46,6 +47,7 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -687,9 +689,16 @@ class CaptionSessionDeviceTest {
         val work = File(context.cacheDir, "caption-announce-test").apply { deleteRecursively(); mkdirs() }
         val announced = CopyOnWriteArrayList<String>()
         val readerBefore = ScreenReader.isOn
-        val announceBefore = ScreenReader.announce
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         ScreenReader.isOn = { true }
-        ScreenReader.announce = { _, text -> announced += text }
+        var listeningFrom = SystemClock.elapsedRealtime()
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && event.packageName == context.packageName) {
+                val text = event.text.joinToString("")
+                Log.i("OzenSession", "TalkBack got after ${SystemClock.elapsedRealtime() - listeningFrom} ms: $text")
+                announced += text
+            }
+        }
         val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -705,19 +714,64 @@ class CaptionSessionDeviceTest {
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val started = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - started < 180_000 && announced.isEmpty()) {
+            listeningFrom = started
+            val ready = tr("הכתוביות מוכנות", "Captions are ready")
+            fun lines() = announced.filter { it != ready }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && lines().isEmpty()) {
                 delay(500)
                 if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
             }
-            assertTrue("nothing was announced: ${CaptionState.screen.value.phase}", announced.isNotEmpty())
+            assertTrue("no line was announced: $announced, ${CaptionState.screen.value.phase}", lines().isNotEmpty())
             val finished = withContext(Dispatchers.Main) { session.pipeline.segments.filter { it.isCommitted }.map { it.text.trim() } }
-            for (part in announced.flatMap { it.split("\n") }) {
+            for (part in lines().flatMap { it.split("\n") }) {
                 assertTrue("announced \"$part\", but the finished lines are $finished", finished.any { part.endsWith(it) })
             }
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             ScreenReader.isOn = readerBefore
-            ScreenReader.announce = announceBefore
+            automation.setOnAccessibilityEventListener(null)
+        }
+    }
+
+    @Test
+    fun aFinishedHebrewLineIsAnnouncedInHebrew(): Unit = runBlocking {
+        val clip = File(File(context.filesDir, "device-test"), "clip.wav")
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put clip.wav in device-test and the model at ${model.path}", clip.exists() && model.exists())
+        assumeTrue(java.util.Locale.getDefault().language == "en")
+        val work = File(context.cacheDir, "caption-announce-language-test").apply { deleteRecursively(); mkdirs() }
+        val spoken = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val readerBefore = ScreenReader.isOn
+        val speakBefore = ScreenReader.speak
+        ScreenReader.isOn = { true }
+        ScreenReader.speak = { _, line -> spoken += line }
+        val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            ).also { it.appIsActive = true }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            val started = SystemClock.elapsedRealtime()
+            fun hebrew() = spoken.firstOrNull { line -> line.text.any { it in '\u05d0'..'\u05ea' } && !line.text.startsWith("Captions") }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && hebrew() == null) {
+                delay(500)
+                if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
+            }
+            val line = checkNotNull(hebrew()) { "no Hebrew line was announced: $spoken, ${CaptionState.screen.value.phase}" }
+            val voice = line.spanStyles.firstOrNull()?.item?.localeList?.firstOrNull()?.language
+            assertTrue("announced \"${line.text}\" in $voice", voice == "he" || voice == "iw")
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            ScreenReader.isOn = readerBefore
+            ScreenReader.speak = speakBefore
         }
     }
 

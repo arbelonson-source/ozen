@@ -165,6 +165,8 @@ struct NameSpeakerSheet: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                         .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode))))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)) ? .rightToLeft : .leftToRight)
                 } header: {
                     Text(tr("מי אמר את זה?", "Who said this?"))
                 }

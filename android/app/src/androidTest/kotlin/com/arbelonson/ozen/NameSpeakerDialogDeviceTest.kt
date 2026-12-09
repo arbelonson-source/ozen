@@ -1,6 +1,9 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assume.assumeTrue
 import java.util.Locale
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -44,6 +47,27 @@ class NameSpeakerDialogDeviceTest {
         }
         val spoken = compose.onNodeWithText("שלום לכולם").fetchSemanticsNode().config[SemanticsProperties.Text].single()
         assertEquals(listOf("he"), spoken.spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language })
+    }
+
+    private fun sideOfThePreview(line: String, languageCode: String, app: LayoutDirection): LayoutDirection {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides app) {
+                    NameSpeakerDialog(shown = line, hasVoice = true, savedNames = emptyList(), onSave = { _, _ -> true }, onDismiss = {}, languageCode = languageCode)
+                }
+            }
+        }
+        return compose.onNodeWithText(line).fetchSemanticsNode().layoutInfo.layoutDirection
+    }
+
+    @Test
+    fun aHebrewLineIsShownFromTheRightInAnEnglishApp() {
+        assertEquals(LayoutDirection.Rtl, sideOfThePreview("שלום לכולם", "he", app = LayoutDirection.Ltr))
+    }
+
+    @Test
+    fun anEnglishLineIsShownFromTheLeftInAHebrewApp() {
+        assertEquals(LayoutDirection.Ltr, sideOfThePreview("Good evening", "he", app = LayoutDirection.Rtl))
     }
 
     @Test
