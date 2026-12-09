@@ -176,6 +176,8 @@ jobs:
           fi
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      - name: The failed-run test finder works with this runner's awk
+        run: bash scripts/test-unfinished-tests.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -225,6 +227,10 @@ jobs:
             -project Ozen.xcodeproj \
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath Ozen-tests.xcresult \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 300 \
             2>&1 | tee xcodebuild-raw.log | xcpretty
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
@@ -243,28 +249,6 @@ jobs:
           set -euo pipefail
           APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
           bash scripts/check-bundled-models.sh "$APP"
-      - name: Show why it failed
-        # xcpretty prints nothing useful when a test fails in a way it
-        # doesn't recognise, or the test host crashes: the run just ends
-        # after "All tests" with exit code 65. The raw log has the answer.
-        if: failure()
-        run: |
-          if [ -f xcodebuild-raw.log ]; then
-            # The failing test first: iOS's own voice-asset lookups also
-            # say "failed" and once filled all 80 lines before it.
-            grep -nE "recorded an issue|✘ Test|Fatal error|crashed|Terminating app|Restarting after unexpected exit" xcodebuild-raw.log | head -40 || true
-            echo "----- other errors -----"
-            grep -nE "error:|failed|Test session results" xcodebuild-raw.log | grep -vE "\] \[(catalog|asset)\]|passed after|started\.$" | head -60 || true
-            echo "----- last 80 lines -----"
-            tail -n 80 xcodebuild-raw.log
-          fi
-      - name: Keep the raw test log
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: xcodebuild-raw-log
-          path: xcodebuild-raw.log
-          if-no-files-found: ignore
       - name: Verify tests actually ran (don't just trust a green exit code)
         # xcpretty's filtered output showed no per-test lines at all on an
         # earlier run, which turned out to hide a real gap (OzenPlatform's
@@ -284,3 +268,31 @@ jobs:
             exit 1
           fi
           grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
+      - name: Show why it failed
+        # xcpretty prints nothing useful when a test fails in a way it
+        # doesn't recognise, or the test host crashes: the run just ends
+        # after "All tests" with exit code 65. The raw log has the answer.
+        if: failure()
+        run: |
+          if [ -f xcodebuild-raw.log ]; then
+            # Which test it was, or that none had started (a runner that
+            # hung before connecting, 2026-12-08, left only "exit code 65").
+            bash scripts/unfinished-tests.sh xcodebuild-raw.log
+            echo "----- failing tests -----"
+            # The failing test first: iOS's own voice-asset lookups also
+            # say "failed" and once filled all 80 lines before it.
+            grep -nE "recorded an issue|✘ Test|Fatal error|crashed|Terminating app|Restarting after unexpected exit" xcodebuild-raw.log | head -40 || true
+            echo "----- other errors -----"
+            grep -nE "error:|failed|Test session results" xcodebuild-raw.log | grep -vE "\] \[(catalog|asset)\]|passed after|started\.$" | head -60 || true
+            echo "----- last 80 lines -----"
+            tail -n 80 xcodebuild-raw.log
+          fi
+      - name: Keep the raw test log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-raw-log
+          path: |
+            xcodebuild-raw.log
+            Ozen-tests.xcresult
+          if-no-files-found: ignore
