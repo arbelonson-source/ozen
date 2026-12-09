@@ -21,6 +21,7 @@ private class LateGate : SpeakerEmbedding {
     override fun embed(samples: FloatArray, sampleRate: Double): FloatArray {
         entered.incrementAndGet()
         gate.acquire()
+        if (samples.last() == 0.25f) return floatArrayOf(0f, 0f, 1f)
         return if (samples.last() > 0f) floatArrayOf(1f, 0f, 0f) else floatArrayOf(0f, 1f, 0f)
     }
 
@@ -341,6 +342,83 @@ class CaptionPipelineLateLineVoiceTest {
             words(id, revised, 160_000)
             assertNotEquals(a, b)
             assertEquals(listOf("can not go", "yes", "I am back"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `held voices with no words of their own do not rename a half that is still open`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, three)
+            val a = hear(0.5f)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            for (level in listOf(0.5f, 0.25f, 0.5f, 0.25f, 0.5f)) hear(level)
+            words(id, six)
+            words(id, six, 220_000)
+            assertNotEquals(a, b)
+            assertEquals(listOf("one two three", "four five six"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `a voice heard right after a split is not put on a new half whose audio ends before it`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            words(id, three, 100_000)
+            val a = hear(0.5f)
+            words(id, six, 100_000)
+            val b = hear(-0.5f)
+            hear(-0.5f)
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+            silence()
+            silence()
+            hear(0.5f)
+            hear(0.5f)
+            words(id, nine, 100_000)
+            assertNotEquals(a, b)
+            assertEquals(listOf("one two three", "four five six seven eight nine"), pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    private suspend fun Room.splitWhileAVoiceIsRead(id: UUID, heard: Int): Pair<Int, Int> {
+        words(id, three, heard)
+        val a = hear(0.5f)
+        val b = hear(-0.5f)
+        hear(-0.5f)
+        startWindow(0.5f)
+        words(id, six, heard)
+        assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+        finishWindow()
+        hear(0.5f)
+        return a to b
+    }
+
+    @Test
+    fun `a voice still being read when its line splits counts on the new half`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            val (a, b) = splitWhileAVoiceIsRead(id, 200_000)
+            words(id, nine, 200_000)
+            assertNotEquals(a, b)
+            assertEquals(thirds, pipeline.segments.map { it.text })
+            assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
+        }
+    }
+
+    @Test
+    fun `a voice still being read at a split waits until the new half's audio reaches it`() = runTest {
+        inRoom {
+            val id = UUID.randomUUID()
+            val (a, b) = splitWhileAVoiceIsRead(id, 72_003)
+            words(id, nine, 72_003)
+            assertEquals(listOf<Int?>(a, b), pipeline.segments.map { it.speakerClusterID })
+            words(id, nine, 200_000)
+            assertNotEquals(a, b)
+            assertEquals(thirds, pipeline.segments.map { it.text })
             assertEquals(listOf<Int?>(a, b, a), pipeline.segments.map { it.speakerClusterID })
         }
     }

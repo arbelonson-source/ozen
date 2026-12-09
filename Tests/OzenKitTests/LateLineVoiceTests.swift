@@ -353,4 +353,82 @@ struct LateLineVoiceTests {
         #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
         await room.close()
     }
+
+    @Test("held voices with no words of their own do not rename a half that is still open", .timeLimit(.minutes(1)))
+    func heldVoicesWithoutWordsDoNotWinWhileOpen() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        for level: Float in [0.5, 0.25, 0.5, 0.25, 0.5] { _ = await room.hear(level) }
+        await room.words(id, Self.six)
+        await room.words(id, Self.six, to: 220_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == ["one two three", "four five six"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @Test("a voice heard right after a split is not put on a new half whose audio ends before it", .timeLimit(.minutes(1)))
+    func newHalfHasAnAudioRangeAtOnce() async {
+        let room = await Room()
+        let id = UUID()
+        await room.words(id, Self.three, to: 100_000)
+        let a = await room.hear(0.5)
+        await room.words(id, Self.six, to: 100_000)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.silence()
+        await room.silence()
+        _ = await room.hear(0.5)
+        _ = await room.hear(0.5)
+        await room.words(id, Self.nine, to: 100_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == ["one two three", "four five six seven eight nine"])
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.close()
+    }
+
+    @MainActor
+    private func splitWhileAVoiceIsRead(_ room: Room, _ id: UUID, heard: Int) async -> (a: Int?, b: Int?) {
+        await room.words(id, Self.three, to: heard)
+        let a = await room.hear(0.5)
+        let b = await room.hear(-0.5)
+        _ = await room.hear(-0.5)
+        await room.startWindow(0.5)
+        await room.words(id, Self.six, to: heard)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.finishWindow()
+        _ = await room.hear(0.5)
+        return (a, b)
+    }
+
+    @Test("a voice still being read when its line splits counts on the new half", .timeLimit(.minutes(1)))
+    func voiceBeingReadFollowsTheSplit() async {
+        let room = await Room()
+        let id = UUID()
+        let (a, b) = await splitWhileAVoiceIsRead(room, id, heard: 200_000)
+        await room.words(id, Self.nine, to: 200_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == Self.thirds)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
+        await room.close()
+    }
+
+    @Test("a voice still being read at a split waits until the new half's audio reaches it", .timeLimit(.minutes(1)))
+    func voiceBeingReadWaitsForTheNewHalf() async {
+        let room = await Room()
+        let id = UUID()
+        let (a, b) = await splitWhileAVoiceIsRead(room, id, heard: 72_003)
+        await room.words(id, Self.nine, to: 72_003)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b])
+        await room.words(id, Self.nine, to: 200_000)
+        #expect(a != b)
+        #expect(room.pipeline.segments.map(\.text) == Self.thirds)
+        #expect(room.pipeline.segments.map(\.speakerClusterID) == [a, b, a])
+        await room.close()
+    }
 }
