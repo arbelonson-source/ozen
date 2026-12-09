@@ -65,6 +65,14 @@ L
 run
 grep -q "Every test that started also finished" "$tmp/out" || fail "test cases of a finished test listed"
 
+cat > "$tmp/log" <<'L'
+◇ Test "a read after Try again has started another read is not taken" started.
+✔ Test "a read after Try again has started 2026-12-09 16:39:02.592839+0000 Ozen[1:2] [VoiceDBClient] Error fetching voices
+another read is not taken" passed after 0.001 seconds.
+L
+run
+grep -q "Every test that started also finished" "$tmp/out" || fail "pass line split by another log line not joined"
+
 printf 'Compiling Foo.swift\nLinking Ozen\n' > "$tmp/log"
 run
 grep -q "the build did not reach the tests" "$tmp/out" || fail "missing banner not reported"
