@@ -176,6 +176,8 @@ jobs:
           fi
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      - name: The failed-run test finder works with this runner's awk
+        run: bash scripts/test-unfinished-tests.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -247,6 +249,25 @@ jobs:
           set -euo pipefail
           APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
           bash scripts/check-bundled-models.sh "$APP"
+      - name: Verify tests actually ran (don't just trust a green exit code)
+        # xcpretty's filtered output showed no per-test lines at all on an
+        # earlier run, which turned out to hide a real gap (OzenPlatform's
+        # own test target wasn't wired into any scheme, so its tests
+        # silently never ran anywhere). Checking the raw, unfiltered
+        # xcodebuild log for the classic "Executed N tests" line is what
+        # actually confirms N > 0, rather than trusting a bare success exit.
+        run: |
+          # Two different test reporters can appear here depending on how
+          # Xcode's test host surfaces results (classic XCTest-style
+          # "Executed N tests", or swift-testing's own "Test run with N
+          # tests" summary) - accept either, but require an actual
+          # positive count from at least one of them.
+          if ! grep -qE "Executed [1-9][0-9]* test|Test run with [1-9][0-9]* test" xcodebuild-raw.log; then
+            echo "No tests were actually executed - failing rather than trusting a green checkmark." >&2
+            grep -iE "executed|test suite|test run" xcodebuild-raw.log || true
+            exit 1
+          fi
+          grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
       - name: Show why it failed
         # xcpretty prints nothing useful when a test fails in a way it
         # doesn't recognise, or the test host crashes: the run just ends
@@ -275,22 +296,3 @@ jobs:
             xcodebuild-raw.log
             Ozen-tests.xcresult
           if-no-files-found: ignore
-      - name: Verify tests actually ran (don't just trust a green exit code)
-        # xcpretty's filtered output showed no per-test lines at all on an
-        # earlier run, which turned out to hide a real gap (OzenPlatform's
-        # own test target wasn't wired into any scheme, so its tests
-        # silently never ran anywhere). Checking the raw, unfiltered
-        # xcodebuild log for the classic "Executed N tests" line is what
-        # actually confirms N > 0, rather than trusting a bare success exit.
-        run: |
-          # Two different test reporters can appear here depending on how
-          # Xcode's test host surfaces results (classic XCTest-style
-          # "Executed N tests", or swift-testing's own "Test run with N
-          # tests" summary) - accept either, but require an actual
-          # positive count from at least one of them.
-          if ! grep -qE "Executed [1-9][0-9]* test|Test run with [1-9][0-9]* test" xcodebuild-raw.log; then
-            echo "No tests were actually executed - failing rather than trusting a green checkmark." >&2
-            grep -iE "executed|test suite|test run" xcodebuild-raw.log || true
-            exit 1
-          fi
-          grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
