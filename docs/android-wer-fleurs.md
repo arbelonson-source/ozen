@@ -169,6 +169,33 @@ The iPhone does not shorten the encoder window for any model, Ozen Hebrew includ
 
 Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two cutoffs-off variants, tagged `nofilter` there, run4-fullwindow).
 
+## The nightly guard
+
+No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
+
+- the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 518), or
+- a clip has no result (the run never got to it, or a test crashed), or the clips or their reference words are not the baseline's.
+
+It prints every clip that got worse, with the words expected and heard, and the job summary shows the same. The whole per-clip output (`hypotheses.jsonl`, the token logs, one report per clip, `wer-table.txt`, the instrument and log files) is the run's `android-wer-results` artifact, kept on every run, failed or not.
+
+The clips are never committed. `scripts/device-tests/provision-wer-clips.sh` makes them from the FLEURS archive with `fetch-test-speech.sh`, which checks the SHA-256 of every source recording, and keeps them in `~/ozen-wer-clips` (cached on the runner like the models; the model files are the device tests' cache, made by `provision-assets.sh`). On a builder laptop: `bash scripts/device-tests/provision-wer-clips.sh` (needs ffmpeg), or point `OZEN_WER_CLIPS` at an existing copy such as `/srv/nas/Agents/night-shift/ozen/test-speech/he`.
+
+Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-09, master `4c3bc79be`, builder-48gb emulator, 42 minutes): Ozen Hebrew 22.5% fair (519 words) / 24.5% literal, 36 of 36 clips with a line. It differs from the 22.8% / 24.7% above by 0.3 points: a later master and a clip count of 519 fair words against 518.
+
+### Changing the baseline on purpose
+
+Only for a change whose effect on the words-wrong score was measured and reviewed: a new Hebrew model file, a change to the engine's windows, filter or pauses, or to the scoring in `wer.py` (which also changes the clip counts the guard checks). A drop of 2.0 points or more is never "updated away" to make a run green: find the change that did it, or measure and review it as a deliberate trade, and say so in the pull request.
+
+1. Run the same step on the change's branch: dispatch "Android words wrong" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
+2. Write the new baseline from that run's output:
+
+       python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)
+
+   It refuses unless all 36 clips have a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, and every clip's wrong words (so a later failure can name the clips).
+3. Put both numbers, the run and what changed in the pull request, and add a row to this page. The baseline is reviewed like code: the diff of `wer-baseline.json` is the claim "this is the new normal".
+
+The guard's own tests are `scripts/model-release/test_wer_guard.py` (run in `ci.yml` with the other model-release tests): +2.0 points fails, +1.9 passes, and a missing, extra or changed clip fails loudly.
+
 ## Running it
 
 Put the clips on the device and name the tests:
