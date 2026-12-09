@@ -225,6 +225,10 @@ jobs:
             -project Ozen.xcodeproj \
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath Ozen-tests.xcresult \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 300 \
             2>&1 | tee xcodebuild-raw.log | xcpretty
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
@@ -250,6 +254,10 @@ jobs:
         if: failure()
         run: |
           if [ -f xcodebuild-raw.log ]; then
+            # Which test it was, or that none had started (a runner that
+            # hung before connecting, 2026-12-08, left only "exit code 65").
+            bash scripts/unfinished-tests.sh xcodebuild-raw.log
+            echo "----- failing tests -----"
             # The failing test first: iOS's own voice-asset lookups also
             # say "failed" and once filled all 80 lines before it.
             grep -nE "recorded an issue|✘ Test|Fatal error|crashed|Terminating app|Restarting after unexpected exit" xcodebuild-raw.log | head -40 || true
@@ -263,7 +271,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-raw-log
-          path: xcodebuild-raw.log
+          path: |
+            xcodebuild-raw.log
+            Ozen-tests.xcresult
           if-no-files-found: ignore
       - name: Verify tests actually ran (don't just trust a green exit code)
         # xcpretty's filtered output showed no per-test lines at all on an
