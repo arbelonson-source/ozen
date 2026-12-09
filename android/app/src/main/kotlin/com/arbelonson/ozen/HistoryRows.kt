@@ -363,13 +363,26 @@ internal class ConversationExtras(val stats: ConversationStats?, val numbers: Nu
 internal class OpenConversation(
     val record: TranscriptSessionRecord?,
     val lines: List<SavedLine>,
-    val matches: List<UUID>,
+    matches: List<UUID>,
     val starred: List<UUID>,
     /** Who gets which colour, the same for the lines and the summary's bars. */
     val slots: SpeakerColorSlots,
     extras: ConversationExtras? = null,
+    matchesAreAll: Boolean = true,
 ) {
     var extras: ConversationExtras? by mutableStateOf(extras)
+
+    /** Every line a search found; until [findAllMatches] has run on a reading that began with only the first, just that one. */
+    var matches: List<UUID> by mutableStateOf(matches)
+        private set
+
+    var matchesAreAll: Boolean by mutableStateOf(matchesAreAll)
+        private set
+
+    fun findAllMatches(all: List<UUID>) {
+        matches = all
+        matchesAreAll = true
+    }
 
     /** Where a line is among [lines], found without preparing any of them. */
     fun indexOfLine(id: UUID?): Int = record?.segments?.indexOfFirst { it.id == id } ?: -1
@@ -390,14 +403,23 @@ internal class OpenConversation(
             languageCode: String,
             withExtras: Boolean,
             slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
-        ) = OpenConversation(
-            record = record,
-            lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
-            matches = if (record == null || query.isBlank()) emptyList() else TranscriptHistoryStore.matchingSegmentIDs(record, query),
-            starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
-            slots = slots,
-            extras = record?.takeIf { withExtras }?.let { ConversationExtras.of(it, query, languageCode) },
-        )
+        ): OpenConversation {
+            val searching = record != null && query.isNotBlank()
+            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record!!, query) else null
+            return OpenConversation(
+                record = record,
+                lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
+                matches = when {
+                    !searching -> emptyList()
+                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record!!, query)
+                    else -> listOfNotNull(firstMatch)
+                },
+                starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
+                slots = slots,
+                extras = record?.takeIf { withExtras }?.let { ConversationExtras.of(it, query, languageCode) },
+                matchesAreAll = withExtras || !searching || firstMatch == null,
+            )
+        }
     }
 }
 
