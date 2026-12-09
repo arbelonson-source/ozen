@@ -5,6 +5,7 @@ import UIKit
 @testable import OzenKit
 
 @Suite("Heard word announcement")
+@MainActor
 struct HeardWordAnnouncementTests {
     private func voices(_ spoken: NSAttributedString) -> [String] {
         var found: [String] = []
