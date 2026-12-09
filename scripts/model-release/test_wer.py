@@ -281,6 +281,19 @@ class Numbers(unittest.TestCase):
         self.same("5005", "5 thousand five")
         self.same("550", "5 hundred fifty")
 
+    def test_a_decimal_before_a_scale_word_is_a_number_not_a_crash(self):
+        self.same("2.5 thousand", "2500")
+        self.same("2.5 thousand", "two thousand five hundred")
+        self.same("1.5 hundred", "150")
+        self.same("1.55 hundred", "155")
+        self.same("0.5 thousand", "500")
+        self.assertEqual(wer.normalize("1.234 hundred", language="en", numbers=True), ["123.4"])
+        self.assertEqual(wer.normalize("-2.5 thousand", language="en", numbers=True), ["-2.5", "thousand"])
+        self.assertEqual(wer.normalize("minus 2.5 thousand", language="en", numbers=True), ["-2500"])
+        self.same("2.5 אלף", "2500", "he")
+        self.same("2.5 אלפים", "2500", "he")
+        self.assertEqual(wer.normalize("1.2345 אלף", language="he", numbers=True), ["1234.5"])
+
     def test_a_hebrew_decimal_remainder_after_thousands_is_kept(self):
         self.assertEqual(wer.normalize("עשרים אלף וחמש מאות נקודה חמש", language="he", numbers=True), ["20500.5"])
         self.same("20,500.5", "עשרים אלף וחמש מאות נקודה חמש", "he")

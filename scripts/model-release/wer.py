@@ -38,6 +38,7 @@ import json
 import re
 import sys
 import unicodedata
+from decimal import Decimal
 from pathlib import Path
 
 NIKUD = re.compile(r"[֑-ׇ]")
@@ -191,6 +192,10 @@ def english_number(tokens: list[str], start: int):
 DIGITS = re.compile(r"\d+(?:\.\d+)?")
 
 
+def scaled(digits: str, scale: int) -> str:
+    return format((Decimal(digits) * scale).normalize(), "f")
+
+
 def english_numbers(tokens: list[str]) -> list[str]:
     out: list[str] = []
     i = 0
@@ -204,11 +209,11 @@ def english_numbers(tokens: list[str]) -> list[str]:
             i = parsed[1]
         elif DIGITS.fullmatch(tokens[i]) and tokens[i + 1:i + 2] in (["thousand"], ["hundred"]):
             scale = 1000 if tokens[i + 1] == "thousand" else 100
-            total, i = int(tokens[i]) * scale, i + 2
+            total, i = scaled(tokens[i], scale), i + 2
             rest = english_number(tokens, i + 1 if tokens[i:i + 1] == ["and"] else i)
-            if rest and "." not in rest[0] and 0 < int(rest[0]) < scale:
-                total, i = total + int(rest[0]), rest[1]
-            out.append(sign + str(total))
+            if rest and "." not in total and "." not in rest[0] and 0 < int(rest[0]) < scale:
+                total, i = str(int(total) + int(rest[0])), rest[1]
+            out.append(sign + total)
         elif sign and DIGITS.fullmatch(tokens[i]):
             out.append(sign + tokens[i])
             i += 1
@@ -331,8 +336,11 @@ def canonical_tokens(words: list[str], wide: bool = False) -> list[str]:
     i = 0
     while i < len(words):
         word = words[i]
-        if wide and re.fullmatch(r"[1-9]\d{0,2}", word) and words[i + 1:i + 2] in (["אלף"], ["אלפים"]):
-            value, i = thousands_rest(words, i + 2, int(word) * 1000)
+        if wide and re.fullmatch(r"[1-9]\d{0,2}(?:\.\d+)?", word) and words[i + 1:i + 2] in (["אלף"], ["אלפים"]):
+            value = scaled(word, 1000)
+            i += 2
+            if "." not in value:
+                value, i = thousands_rest(words, i, int(value))
             out.extend(numeral(value))
             continue
         if word[0].isdigit() or word[0] == "-":
