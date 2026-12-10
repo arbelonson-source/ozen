@@ -68,7 +68,9 @@ The 11 alarms heard alone: `124734`, `182401`, `369847`, `509251`, `530094`, `60
 
 Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 s makes both heard (24 and 25 of 29 tests, each phone), takes the three-beep clips alone from 11 to 13 of 15, equal-loudness mixes from 66% to 79%, and keeps 0 false alerts on all 295 non-alarm clips (590 tests) on both phones. Both detectors, Android and iPhone, now use the widened timing. The figures above are the measurements before the widening (the baseline) except where this paragraph gives the widened ones.
 
-## With the SoundBible recording (2026-12-10, master a81ee92f3)
+## With the SoundBible recording (2026-12-10, detector of master a81ee92f3, recording set of this change)
+
+The detector is the one on master at a81ee92f3; the recordings are that master's 58 alarms plus the SoundBible fire drill this change adds to the manifest, 59 in all. Checking out a81ee92f3 alone replays the 58-alarm set.
 
 | beat detector, current timing | Android | iPhone |
 |---|---|---|
