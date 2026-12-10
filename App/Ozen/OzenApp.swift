@@ -31,7 +31,7 @@ struct OzenApp: App {
         if !Self.isRunningTests { MetricKitDiagnostics.shared.start() }
         #if DEBUG
         if let variant = Self.screenshotVariant {
-            _viewModel = State(initialValue: ScreenshotFixtures.viewModel(variant: variant))
+            _viewModel = State(initialValue: LargestTextFixtures.viewModel(variant: variant))
             return
         }
         #endif
