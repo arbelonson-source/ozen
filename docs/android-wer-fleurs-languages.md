@@ -148,7 +148,7 @@ The rule: drop a model's minimum if that costs no more than about 1 point of wor
 
 - **Base: dropped.** 0.3 points better without it. 15 clips differed, in both directions.
 - **Turbo: kept.** 1.9 points worse without it (13 words). Seven clips differed and every one was worse without the minimum, one English clip by 6 words. Longer lines would dilute this: if the other 56 clips of the nine languages read the same both ways, which was not run, the cost over all 90 would be about 0.6 points.
-- **The ivrit.ai file: kept**, not measured.
+- **The ivrit.ai file: kept.** On the 36 Hebrew clips it loses 2.3 points of words wrong without the minimum (22.4% to 24.7% fair, 24.5% to 26.8% literal) and waits about 7 s less ([the Hebrew report](android-wer-fleurs.md#after-the-stale-window-fix-the-ivritai-file-keeps-the-minimum)).
 - Ozen Hebrew and Small were run on Hebrew: [the Hebrew report](android-wer-fleurs.md#after-the-stale-window-fix-ozen-hebrew-drops-the-minimum). Ozen Hebrew's minimum was dropped too.
 
 The 110-clip tables above were not run again. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
@@ -186,7 +186,7 @@ These are emulator seconds on two cores. Read them as an ordering and a rough ra
 - Plain whisper.cpp uses beam search; the app decodes greedily.
 - The fair score for these languages only evens out writing: case, punctuation, digit scripts, decimal commas, thousands marks (also space-grouped in French, Russian and Ukrainian, and lakh-grouped in Hindi), Arabic vowel marks and alef forms, Russian "yo". It does not turn number words into digits; the separate numbers-normalised score does, for English and Hebrew only, numbers up to 999,999.
 - Chinese: Base and Small often write Traditional characters, which count as errors against the Simplified references. Of the Han characters heard, those outside the Simplified GB2312 set were 22% for Base and 15% for Small (plain), 5% to 22% in the app, and 0% to 12% for Turbo. Their Chinese numbers overstate misread words, and a variant that writes more text can pick up more of these.
-- Before the patch, Hebrew was run in the app with Small only: 74.1% of words wrong without the minimum, 57.3% with it ([the Hebrew report](android-wer-fleurs.md#d35-the-15-s-finished-line-for-every-model)). Base, Turbo and the ivrit.ai file have not been run on Hebrew.
+- Before the patch, Hebrew was run in the app with Small only: 74.1% of words wrong without the minimum, 57.3% with it ([the Hebrew report](android-wer-fleurs.md#d35-the-15-s-finished-line-for-every-model)). Base and Turbo have not been run on Hebrew; the ivrit.ai file has, after the patch.
 - Recording-to-text was not run over any clips; JVM tests cover the window it asks for.
 
 ## Decision
@@ -201,7 +201,7 @@ Still open:
 
 1. Time a real phone.
 2. Run the 110 clips again with the whisper.cpp patch above.
-3. Measure Turbo on longer clips cut into short lines, and the ivrit.ai file at all, before changing theirs.
+3. Measure Turbo on longer clips cut into short lines before changing its minimum.
 
 ## Running it
 
