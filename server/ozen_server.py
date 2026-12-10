@@ -35,7 +35,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       demand are still on their way, so the phone does not give up.
     {"type": "error", "code": "unauthorized" | "bad_request" | "unsupported_language"
                               | "transcription_failed" | "models_unavailable"
-                              | "report_not_saved",
+                              | "report_not_saved" | "busy",
      "detail": "..."}
       "transcription_failed" and "models_unavailable" come after "ready",
       just before the server closes with 1011, so the phone can say the
@@ -1181,7 +1181,49 @@ async def read_hello(ws, peer):
         return None
 
 
+# A wrong code is answered one a second at most, however many arrive at once:
+# a Funnel is public and every connection through it comes from this computer,
+# so a block per address would lock the family out. Past this many waiting,
+# a wrong code is dropped with no reply and no log line. The right code is
+# never held back: a phone told "unauthorized" asks to be paired again. So
+# this keeps the log small; what stops guessing is the code's 96 bits.
+WRONG_CODE_DELAY = 1.0
+MAX_QUEUED_WRONG_CODES = 32
+wrong_code_slot = 0.0
+
+# Several phones of a family at most; a paired phone that opens more would
+# keep the graphics card busy for everyone.
+MAX_SESSIONS = 16
+open_sessions = 0
+BUSY_LOG_EVERY = 60
+busy_logged_at = None
+busy_refused = 0
+
+
+def note_busy(peer):
+    global busy_logged_at, busy_refused
+    busy_refused += 1
+    now = time.monotonic()
+    if busy_logged_at is not None and now - busy_logged_at < BUSY_LOG_EVERY:
+        return
+    log.warning("refused %s: %d sessions are open (%d refused since the last line)", peer, open_sessions, busy_refused)
+    busy_logged_at, busy_refused = now, 0
+
+
+def wrong_code_queue_full():
+    return wrong_code_slot - time.monotonic() > WRONG_CODE_DELAY * MAX_QUEUED_WRONG_CODES
+
+
+async def wait_for_wrong_code_turn():
+    global wrong_code_slot
+    now = time.monotonic()
+    slot = max(now, wrong_code_slot)
+    wrong_code_slot = slot + WRONG_CODE_DELAY
+    await asyncio.sleep(slot - now)
+
+
 async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None):
+    global open_sessions
     peer = ws.remote_address
     hello = await read_hello(ws, peer)
     if not isinstance(hello, dict):
@@ -1192,6 +1234,9 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     # so it is refused like any wrong code instead of crashing the handler.
     guess = str(hello.get("token", "")).encode(errors="surrogatepass")
     if hello.get("type") != "hello" or not hmac.compare_digest(guess, token.encode()):
+        if wrong_code_queue_full():
+            return
+        await wait_for_wrong_code_turn()
         log.warning("refused %s", peer)
         await refuse(ws, "unauthorized", "")
         return
@@ -1203,6 +1248,10 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         log.warning("refused %s: language %.20r", peer, hello.get("language"))
         await refuse(ws, "unsupported_language", "")
         return
+    if open_sessions >= MAX_SESSIONS:
+        note_busy(peer)
+        await refuse(ws, "busy", "")
+        return
     if general is not None and not speaks_hebrew(language):
         transcriber = general
     on_demand = isinstance(transcriber, OnDemandTranscriber)
@@ -1212,6 +1261,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     waiting = None
     session = None
     purpose = str(hello.get("purpose", "captions"))[:20]
+    open_sessions += 1
     try:
         # A check or a report sends no sound: loading for one would take
         # the graphics card for a phone that only asked whether the
@@ -1281,6 +1331,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     except Exception as error:
         log.error("session from %s ended with %r", peer, error)
     finally:
+        open_sessions -= 1
         if worker is not None:
             worker.cancel()
         if waiting is not None:

@@ -106,8 +106,8 @@ object PhoneModelCatalog {
      * 30 s window anyway (`FinalPassWindow`). With whisper.cpp's
      * stale-window fault patched, 15 s of minimum no longer paid for its
      * wait on Ozen Hebrew, Small and Base. Turbo still
-     * lost words without it, and the ivrit.ai file was not measured, so both
-     * keep it (docs/android-wer-fleurs-languages.md).
+     * lost words without it, and the ivrit.ai file lost 2.3 points on the 36
+     * Hebrew clips, so both keep it (docs/android-wer-fleurs-languages.md).
      */
     private const val NO_FINISHED_LINE_MINIMUM_SECONDS = 0.0
 

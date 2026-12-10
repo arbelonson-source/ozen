@@ -126,7 +126,18 @@ D32 and D35 were measured while whisper.cpp let a shorter pass read leftovers of
 | Small | at least 15 s | 57.7% | 59.2% | 0 | 9.4 s (min 5.6, max 45.7) |
 | Small | own length + 5 s (before and now) | 56.2% | 57.5% | 0 | 5.9 s (min 3.0, max 8.5) |
 
-The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base, Turbo and the ivrit.ai file were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
+The rule set for this run: drop a model's minimum if that costs no more than about 1 point of words wrong. For Ozen Hebrew it costs 0.6 points (3 words of 518), so it was dropped. Small does better without it. These are emulator seconds on two cores, not what a person would wait; no real phone was timed. Base and Turbo were not run on these clips. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/hebrew/`.
+
+### After the stale-window fix: the ivrit.ai file keeps the minimum
+
+The same 36 clips with `ggml-ivrit-large-v3-turbo.bin` (the full, uncompressed file), 2026-12-09, builder-24gb emulator, one run holding both variants (`ivritFinishedLineMinimum15`, `ivritWithoutFinishedLineMinimum`), 55 minutes:
+
+| model | finished line | fair WER | literal WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|---|
+| ivrit.ai file | at least 15 s (now) | 22.4% | 24.5% | 0 | 31.3 s (min 27.7, max 87.7) |
+| ivrit.ai file | own length + 5 s | 24.7% | 26.8% | 0 | 24.2 s (min 17.6, max 47.4) |
+
+Without the minimum 12 more words are wrong, both fair and literal (about 116 to 128 of 519, and 128 to 140 of 523): 2.3 points, over the 1 point the rule allows, so the ivrit.ai file keeps the 15 s minimum. It would save about 7 s of the wait on these emulator seconds, but that is not worth the words. Not measured on a phone. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run13-ivrit-minimum/`.
 
 ### Where the app's extra words go (Q147, 2026-12-09)
 
@@ -203,6 +214,37 @@ The iPhone does not shorten the encoder window for any model, Ozen Hebrew includ
 | he-35 | 16 | 0 | 16 | 16 | 16 | 0 |
 
 Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two cutoffs-off variants, tagged `nofilter` there, run4-fullwindow).
+
+## The nightly guard
+
+No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
+
+- the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
+- a clip has no result (the run never got to it, or a test crashed), or
+- more clips came back with no text than the baseline had (0 now; an empty clip still counts as all its words wrong, and the guard names it), or
+- the clips are not exactly the ones the baseline holds: the clip list `scripts/model-release/test-speech/he-clips.jsonl` must have the same file names, the same audio checksum for each (the SHA-256 of the FLEURS recording), and the run must have scored the same normalised reference words for each (a SHA-256 of them is in the baseline) and the same number of them. A reference that changed but kept its word count fails too.
+
+The guard sees the scored output of `wer.py`, not the audio: the audio is checked through the checksums in the clip list, which `fetch-test-speech.sh` verifies when it makes the clips.
+
+It prints every clip that got worse, with the words expected and heard, and the job summary shows the same. The whole per-clip output (`hypotheses.jsonl`, the token logs, one report per clip, `wer-table.txt`, the instrument and log files) is the run's `android-wer-results` artifact, kept on every run, failed or not.
+
+The clips are never committed. `scripts/device-tests/provision-wer-clips.sh` makes them from the FLEURS archive with `fetch-test-speech.sh`, which checks the SHA-256 of every source recording, and keeps them in `~/ozen-wer-clips` (cached on the runner like the models; the model files are the device tests' cache, made by `provision-assets.sh`). On a builder laptop: `bash scripts/device-tests/provision-wer-clips.sh` (needs ffmpeg), or point `OZEN_WER_CLIPS` at an existing copy such as `/srv/nas/Agents/night-shift/ozen/test-speech/he`.
+
+Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-09, master `4c3bc79be`, builder-48gb emulator, 42 minutes): Ozen Hebrew 22.5% fair (519 words) / 24.5% literal, 36 of 36 clips with a line. It differs from the 22.8% / 24.7% above by 0.3 points: a later master and a clip count of 519 fair words against 518.
+
+### Changing the baseline on purpose
+
+Only for a change whose effect on the words-wrong score was measured and reviewed: a new Hebrew model file, a change to the engine's windows, filter or pauses, or to the scoring in `wer.py` (which also changes the clip counts the guard checks). A drop of 2.0 points or more is never "updated away" to make a run green: find the change that did it, or measure and review it as a deliberate trade, and say so in the pull request.
+
+1. Run the same step on the change's branch: dispatch "Android words wrong" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
+2. Write the new baseline from that run's output:
+
+       python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)
+
+   It refuses unless the run scored exactly the clips of `scripts/model-release/test-speech/he-clips.jsonl`, each with a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, every clip's wrong words, and a SHA-256 of its normalised reference words and of its audio (from the clip list),, so a changed reference or clip fails the guard even when its word count did not change, and a later failure can name the clips.
+3. Put both numbers, the run and what changed in the pull request, and add a row to this page. The baseline is reviewed like code: the diff of `wer-baseline.json` is the claim "this is the new normal".
+
+The guard's own tests are `scripts/model-release/test_wer_guard.py` (run in `ci.yml` with the other model-release tests): +2.0 points fails, +1.9 passes, and a missing, extra or changed clip fails loudly.
 
 ## Running it
 

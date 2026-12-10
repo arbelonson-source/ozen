@@ -3675,5 +3675,107 @@ class CleanedOffTheLoop(unittest.TestCase):
         self.assertGreater(len(ticks), 15)
 
 
+class GuessingTheCode(unittest.TestCase):
+    code = "example-code-123"
+
+    def guess(self, wrong):
+        return HelloSocket(json.dumps({"type": "hello", "token": self.code + str(wrong)}))
+
+    def flood(self, count):
+        sockets = [self.guess(i) for i in range(count)]
+
+        async def run():
+            await asyncio.gather(*(S.handle(ws, None, self.code, 1.0) for ws in sockets))
+
+        started = time.monotonic()
+        with mock.patch.object(S, "wrong_code_slot", 0.0), self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+        return sockets, logged.output, time.monotonic() - started
+
+    def test_wrong_codes_are_answered_one_at_a_time_however_many_arrive_together(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.1):
+            sockets, _, seconds = self.flood(6)
+        self.assertGreaterEqual(seconds, 0.45)
+        self.assertTrue(all("unauthorized" in ws.sent[0] for ws in sockets))
+
+    def test_a_flood_of_wrong_codes_fills_the_log_with_a_bounded_number_of_lines(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.05):
+            sockets, lines, _ = self.flood(S.MAX_QUEUED_WRONG_CODES * 4)
+        refused = [line for line in lines if "refused" in line]
+        self.assertLessEqual(len(refused), S.MAX_QUEUED_WRONG_CODES + 1)
+        answered = [ws.sent for ws in sockets if ws.sent]
+        self.assertEqual(len(answered), len(refused))
+        self.assertTrue(all("unauthorized" in sent[0] for sent in answered))
+
+    def test_the_right_code_is_not_slowed_down_by_wrong_ones_before_it(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 5.0), \
+                mock.patch.object(S, "wrong_code_slot", time.monotonic() + 10.0), \
+                self.assertLogs(S.log, "WARNING"):
+            started = time.monotonic()
+            asyncio.run(run())
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIn("unsupported_language", right.sent[0])
+
+    def test_the_right_code_is_accepted_while_the_wrong_code_queue_is_full(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+        wrong = self.guess(1)
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+            await asyncio.wait_for(S.handle(wrong, None, self.code, 1.0), 1.0)
+
+        with mock.patch.object(S, "wrong_code_slot", time.monotonic() + 1000.0), self.assertLogs(S.log, "WARNING"):
+            asyncio.run(run())
+        self.assertIn("unsupported_language", right.sent[0])
+        self.assertEqual(wrong.sent, [])
+
+
+class SessionLimit(unittest.TestCase):
+    def hello(self):
+        return PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+
+    def test_a_paired_phone_past_the_limit_is_told_the_computer_is_busy_and_no_session_starts(self):
+        ws = self.hello()
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "Session") as session, self.assertLogs(S.log, "WARNING"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual([json.loads(t)["code"] for t in ws.sent], ["busy"])
+        session.assert_not_called()
+
+    def test_a_flood_of_busy_refusals_adds_a_bounded_number_of_log_lines_with_a_count(self):
+        sockets = [self.hello() for _ in range(50)]
+
+        async def run():
+            for ws in sockets:
+                await S.handle(ws, NamesGPU(), "example-code-123", 1.0)
+
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "busy_logged_at", None), \
+                mock.patch.object(S, "busy_refused", 0), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+            self.assertLessEqual(len(logged.output), 3)
+            clock = time.monotonic() + S.BUSY_LOG_EVERY + 1
+            with mock.patch.object(S.time, "monotonic", lambda: clock):
+                asyncio.run(S.handle(self.hello(), NamesGPU(), "example-code-123", 1.0))
+        self.assertTrue(all(json.loads(ws.sent[0])["code"] == "busy" for ws in sockets))
+        self.assertIn("50", logged.output[-1])
+
+    def test_a_session_that_ends_gives_its_place_back(self):
+        before = S.open_sessions
+        ws = self.hello()
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual(S.open_sessions, before)
+        self.assertEqual(json.loads(ws.sent[0])["type"], "ready")
+
+
 if __name__ == "__main__":
     unittest.main()
