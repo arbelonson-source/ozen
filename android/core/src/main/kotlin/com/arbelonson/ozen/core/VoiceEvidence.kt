@@ -53,6 +53,16 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         return if (overlapping.any { it.voiced == null }) null else false
     }
 
+    fun voiceEnd(from: Int, pause: Int): Int {
+        var end = from
+        for (chunk in chunks) {
+            if (chunk.voiced != true) continue
+            if (chunk.end - start - CHUNK_SAMPLES - end >= pause) break
+            end = maxOf(end, chunk.end - start)
+        }
+        return end
+    }
+
     fun voicedChunks(inFirst: Int): Int? {
         val overlapping = overlapping(inFirst)
         if (overlapping.isEmpty() || overlapping.any { it.voiced == null }) return null
