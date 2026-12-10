@@ -50,7 +50,8 @@ private struct AlertOverlay: ViewModifier {
                             .transition(.banner(from: .top, reduceMotion: reduceMotion))
                         }
                         if let shownHit {
-                            KeywordHitPill(hit: shownHit, speakerName: viewModel.speakerName(for: shownHit)) {
+                            let line = viewModel.segments.first { $0.id == shownHit.segmentID }
+                            KeywordHitPill(hit: shownHit, speakerName: viewModel.speakerName(for: shownHit), line: line?.text, languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode) {
                                 withAnimation(reduceMotion ? nil : .default) { self.shownHit = nil }
                             }
                                 .transition(.banner(from: .top, reduceMotion: reduceMotion))

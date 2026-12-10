@@ -33,7 +33,7 @@ enum VoiceOverWalkFixtures {
             InstallExpiryStatus.shared.seedForScreenshots(expiresAt: Date().addingTimeInterval(20 * 3_600))
         }
         if steps.contains("longHistory") {
-            try? viewModel.historyStore.save(longConversation())
+            _ = try? viewModel.historyStore.save(longConversation())
         }
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast

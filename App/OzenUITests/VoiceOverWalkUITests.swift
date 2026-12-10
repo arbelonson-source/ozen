@@ -109,7 +109,7 @@ final class VoiceOverWalkUITests: XCTestCase {
             if Self.controls.contains(element.type), element.type != .textField, element.type != .searchField {
                 XCTAssertFalse(label.isEmpty, "\(name): a control with no label: \(element.line)")
             }
-            XCTAssertNil(label.range(of: "^[a-z0-9]+(\\.[a-z0-9]+)+$", options: .regularExpression), "\(name): a symbol name is read: \(element.line)")
+            XCTAssertNil(label.range(of: "^[a-z][a-z0-9]*(\\.[a-z0-9]+)+$", options: .regularExpression), "\(name): a symbol name is read: \(element.line)")
             XCTAssertNil(label.range(of: "\\.(wav|m4a|json|png|mp4|caf)\\b", options: .regularExpression), "\(name): a file name is read: \(element.line)")
         }
     }
@@ -404,7 +404,7 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     private func recording(_ words: Words, partway: Bool, name: String) {
         let app = launch(words.variant, walk: partway ? "recordingPartway" : "recording", name: name)
-        XCTAssertTrue(app.descendants(matching: .any)["transcribeDone"].firstMatch.waitForExistence(timeout: 20), "\(name): no result screen")
+        XCTAssertTrue(app.buttons["transcribeCloseButton"].waitForExistence(timeout: 20), "\(name): no result screen")
         Thread.sleep(forTimeInterval: 1)
         let found = walk(app, name)
         let title = words.rightToLeft

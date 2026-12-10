@@ -36,7 +36,7 @@ enum CaptionSpeechText {
     }
 
     static func preview(_ text: String, languageCode: String) -> AttributedString {
-        AttributedString(CaptionLayout.directed(text, languageCode: languageCode))
+        label(before: "", caption: CaptionLayout.directed(text, languageCode: languageCode), languageCode: languageCode)
     }
 
     static func heardWord(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> NSAttributedString {

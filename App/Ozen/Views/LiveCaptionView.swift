@@ -419,7 +419,8 @@ struct LiveCaptionView: View {
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
-                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit)) {
+                let line = viewModel.segments.first { $0.id == hit.segmentID }
+                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit), line: line?.text, languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode) {
                     withAnimation(reduceMotion ? nil : .default) { visibleKeywordHit = nil }
                 }
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
