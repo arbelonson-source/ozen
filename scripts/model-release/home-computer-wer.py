@@ -51,12 +51,19 @@ async def stream(url, token, language, audio):
     return messages
 
 
-async def main(url, token, clips, out, language="he"):
-    import soundfile as sf
+def stale_reports(rows, out):
+    names = [n for row in rows for n in (f"{row['file']}.json", f"{Path(row['file']).stem}.json")]
+    return [n for n in names if (out / n).exists()]
 
+
+async def main(url, token, clips, out, language="he"):
     clips, out = Path(clips), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rows = [json.loads(line) for line in (clips / "refs.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    stale = stale_reports(rows, out)
+    if stale:
+        raise SystemExit(f"{out} already holds report files wer.py would score instead of this run: {', '.join(stale[:5])}; use an empty folder")
+    import soundfile as sf
     with open(out / "lines.jsonl", "w", encoding="utf-8") as log:
         for row in rows:
             audio, rate = sf.read(clips / row["file"], dtype="float32")
