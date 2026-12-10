@@ -74,7 +74,7 @@ started=$(date +%s)
 if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
   $OZEN_DEVICE_TEST "$TESTS" "$MINUTES"
 else
-  /home/shrek/ozen-tools/env ozen-device-test "$TESTS" "$MINUTES"
+  /home/shrek/ozen-tools/env bash "$ROOT/scripts/device-tests/run-on-emulator.sh" "$TESTS" "$MINUTES"
 fi
 status=$?
 echo "== device run took $(( $(date +%s) - started )) s, exit $status"
