@@ -101,6 +101,7 @@ struct ProvisionalVoiceClaimTests {
     @Test("a doubtful window after the interjection does not make it the line's voice for good", .timeLimit(.minutes(1)))
     func doubtfulWindowKeepsTheClaimProvisional() async {
         var room = await room()
+        defer { room.pipeline.stop() }
         let a = room.pipeline.segments[0].speakerClusterID
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)
@@ -117,6 +118,7 @@ struct ProvisionalVoiceClaimTests {
     @Test("a claim made on a doubtful window does not pull the whole line to the third voice later", .timeLimit(.minutes(1)))
     func doubtfulClaimLeavesNoStaleStart() async {
         var room = await room()
+        defer { room.pipeline.stop() }
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: looseVoice)
         await say(room, id, "how are you and you")
@@ -135,6 +137,7 @@ struct ProvisionalVoiceClaimTests {
     @Test("when the interjection's own voice is heard again on the line, a later second voice still splits off", .timeLimit(.minutes(1)))
     func confirmedClaimStillSplits() async {
         var room = await room()
+        defer { room.pipeline.stop() }
         let a = room.pipeline.segments[0].speakerClusterID
         let b = room.pipeline.segments[1].speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)

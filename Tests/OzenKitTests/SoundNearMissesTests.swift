@@ -90,6 +90,7 @@ struct PipelineSoundNearMissTests {
             soundDetector: detector,
             audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.45, timestamp: 1_000))
         #expect(await eventually { pipeline.soundNearMisses.entries.count == 1 })

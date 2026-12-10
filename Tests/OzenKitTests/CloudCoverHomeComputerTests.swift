@@ -40,6 +40,7 @@ struct CloudCoverHomeComputerTests {
     func homeComputerCovers() async {
         let (cloud, phone, home) = engines(phoneInstalled: false)
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         await captions.start(settings: settings())
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
@@ -53,6 +54,7 @@ struct CloudCoverHomeComputerTests {
     func cloudComesBack() async {
         let (cloud, phone, home) = engines(phoneInstalled: false)
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         captions.cloudRecheckSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 0
         await captions.start(settings: settings())
@@ -68,6 +70,7 @@ struct CloudCoverHomeComputerTests {
     func notPairedIsAsBefore() async {
         let (cloud, phone, home) = engines(phoneInstalled: false)
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         await captions.start(settings: settings(paired: false))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
@@ -80,6 +83,7 @@ struct CloudCoverHomeComputerTests {
     func unreachableHomeComputerIsSkipped() async {
         let (cloud, phone, home) = engines(phoneInstalled: false, homeAnswers: false)
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         await captions.start(settings: settings())
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
@@ -92,6 +96,7 @@ struct CloudCoverHomeComputerTests {
     func phoneModelFirst() async {
         let (cloud, phone, home) = engines(phoneInstalled: true)
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         await captions.start(settings: settings())
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
@@ -105,6 +110,7 @@ struct CloudCoverHomeComputerTests {
         let (cloud, phone, home) = engines(phoneInstalled: false)
         cloud.availability = .unavailable(.cloudKeyNeeded, "no key")
         let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
         await captions.start(settings: settings())
         #expect(await eventually { captions.phase.failure?.engineUnavailability?.kind == .cloudKeyNeeded })
         try? await Task.sleep(for: .milliseconds(100))

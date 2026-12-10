@@ -113,8 +113,10 @@ struct CaptionPipelineLongConversationTests {
     func longConversation() async throws {
         try #require(SwiftHeapCount.isAvailable)
         var short = await Conversation.started()
+        defer { short.pipeline.stop() }
         await short.finishedLines(10, from: latinWords)
         var long = await Conversation.started()
+        defer { long.pipeline.stop() }
         await long.finishedLines(10_000, from: latinWords)
         #expect(long.pipeline.segments.count == 10_000)
 
