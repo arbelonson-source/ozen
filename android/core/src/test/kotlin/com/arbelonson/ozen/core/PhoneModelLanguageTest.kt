@@ -61,7 +61,7 @@ class PhoneModelLanguageTest {
     fun `the other languages keep their ratings and get no note`() {
         for (language in UILanguage.entries - listOf(UILanguage.Amharic, UILanguage.Hindi)) {
             assertNull(PhoneModelLanguage.everyModelNote(language), "$language")
-            for (model in PhoneModelCatalog.offered(language)) {
+            for (model in PhoneModelCatalog.offered(language).filterNot { language == UILanguage.Arabic && it.variant in listOf("tiny", "base") }) {
                 assertTrue(model.quality(language) > 0, "$language ${model.variant}")
                 assertNull(PhoneModelLanguage.note(model.variant, language), "$language ${model.variant}")
             }
@@ -99,6 +99,36 @@ class PhoneModelLanguageTest {
             assertEquals("Keep the recommended model", PhoneModelLanguage.keepModelTitle("small", UILanguage.Hindi))
             assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("base", UILanguage.Hindi))
             assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("large-v3-v20240930_626MB", UILanguage.Amharic))
+        }
+    }
+
+    private val arabicNote = "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud."
+
+    @Test
+    fun `Base and Tiny are not rated as usable for Arabic, and Small and Turbo keep their rating`() {
+        Localization.withLanguage(UILanguage.English) {
+            for (variant in listOf("base", "base_q5", "tiny")) {
+                assertFalse(PhoneModelLanguage.writes(variant, UILanguage.Arabic), variant)
+                assertEquals(arabicNote, PhoneModelLanguage.note(variant, UILanguage.Arabic), variant)
+            }
+            assertEquals(0, model("base").quality(UILanguage.Arabic))
+            assertNull(PhoneModelLanguage.everyModelNote(UILanguage.Arabic))
+            assertTrue(PhoneModelLanguage.anyModelWrites(UILanguage.Arabic))
+            for (variant in listOf("small", "small_216MB", "large-v3-v20240930_626MB")) {
+                assertTrue(PhoneModelLanguage.writes(variant, UILanguage.Arabic), variant)
+                assertNull(PhoneModelLanguage.note(variant, UILanguage.Arabic), variant)
+            }
+            assertTrue(model("small").quality(UILanguage.Arabic) > 0)
+            assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("base", UILanguage.Arabic))
+            assertEquals("Keep the recommended model", PhoneModelLanguage.keepModelTitle("small", UILanguage.Arabic))
+        }
+    }
+
+    @Test
+    fun `Base keeps its rating in every language but Amharic, Hindi and Arabic`() {
+        for (language in UILanguage.entries - listOf(UILanguage.Amharic, UILanguage.Hindi, UILanguage.Arabic)) {
+            assertTrue(PhoneModelLanguage.writes("base", language), "$language")
+            assertNull(PhoneModelLanguage.note("base", language), "$language")
         }
     }
 }

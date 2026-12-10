@@ -153,6 +153,30 @@ The rule: drop a model's minimum if that costs no more than about 1 point of wor
 
 The 110-clip tables above were not run again. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
 
+## Arabic after the patch
+
+Run on 2026-12-09 on builder-24gb's emulator with the patched engine, in the whole app pipeline, over the 10 Arabic clips (107 s, 187 words), one run each, with today's defaults (Turbo reads at least 15 s for a finished line, Small and Base have no minimum). "Before" is the first run's cell for the same setting. Words wrong, fair / literal:
+
+| model | plain whisper.cpp | before the patch | now | empty clips now | clips at least 40% wrong | letters written |
+|---|---|---|---|---|---|---|
+| Turbo | 15.0% / 19.8% | 26.2% / 29.9% | 17.1% / 23.0% | 0 | 2 of 10 | Arabic only |
+| Small | 24.6% / 28.3% | 41.7% / 45.5% | 28.3% / 31.0% | 0 | 3 of 10 | Arabic only |
+| Base | 47.6% / 49.2% | 58.3% / 62.0% | 51.9% / 55.1% | 0 | 8 of 10 | Arabic only |
+
+Fair words wrong per clip, in order ar-00 to ar-09:
+
+| model | per clip |
+|---|---|
+| Turbo | 55, 14, 14, 0, 6, 5, 41, 31, 9, 11% |
+| Small | 64, 19, 36, 14, 18, 10, 41, 54, 22, 33% |
+| Base | 91, 57, 50, 36, 41, 38, 63, 62, 48, 50% |
+
+The bar is the one used for Hindi: a clip fails with at least 40% of its words wrong, and a model that fails most of a language's clips, or writes the wrong letters, cannot write that language yet. Base writes Arabic letters but fails 8 of 10 clips. Small and Turbo fail 3 and 2, so they are left as they were. Tiny was not measured; it is smaller than Base and is treated like it, as for Hindi.
+
+What the app does with this, on iPhone and Android: Base and Tiny say "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud." Android rates them 0 for Arabic. They are not shown as recommended, and are not offered as an unasked backup download. The iPhone's models are different files from the ones measured on Android; this follows the Android numbers.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run16-arabic-after-patch/`.
+
 ## Scoring changes, 2026-12-09
 
 `wer.py` got three changes after these runs, and one new score. All saved transcripts of the runs above (`run8-other-languages`, `run9-d35-small-hebrew`, `run10-minimum-after-patch`, 239 sets of clips counting each model, language and variant) were scored again with the old and the new script.
@@ -196,6 +220,8 @@ Decided 2026-12-09, after the second run: the finished line reads at least 15 s 
 What a person sees while a finished line is being read: the engine runs one pass at a time. The line's last live text stays on screen, still marked as being heard, and live text for anyone who keeps talking does not appear until that pass ends, so captions can look paused for those seconds. A longer window makes that pass longer.
 
 Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base for Hindi, with a plain note beside them; neither is shown as recommended there, and their accuracy is rated 0. The home computer writes languages other than Hebrew with `large-v3-turbo`, the same weights that failed Amharic here, so the Amharic note does not point to it. No home computer or cloud service was measured on Amharic.
+
+Decided 2026-12-09: Base gets the same kind of note for Arabic ([Arabic after the patch](#arabic-after-the-patch)).
 
 Still open:
 

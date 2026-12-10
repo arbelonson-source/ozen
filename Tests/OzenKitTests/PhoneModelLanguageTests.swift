@@ -57,7 +57,7 @@ struct PhoneModelLanguageTests {
     func othersSayNothing() {
         for language in UILanguage.allCases where language != .amharic && language != .hindi {
             #expect(PhoneModelLanguage.everyModelNote(for: language) == nil)
-            for option in WhisperModelCatalog.options {
+            for option in WhisperModelCatalog.options where !(language == .arabic && ["tiny", "base"].contains(option.variant)) {
                 #expect(PhoneModelLanguage.note(for: option.variant, language: language) == nil)
             }
         }
@@ -89,6 +89,38 @@ struct PhoneModelLanguageTests {
             #expect(PhoneModelLanguage.keepModelTitle(for: "small", language: .hindi) == "Keep the recommended model")
             #expect(PhoneModelLanguage.keepModelTitle(for: "base", language: .hindi) == "Let Ozen choose the model")
             #expect(PhoneModelLanguage.keepModelTitle(for: "large-v3-v20240930_626MB", language: .amharic) == "Let Ozen choose the model")
+        }
+    }
+
+    private let arabic = "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud."
+
+    @Test("Base and Tiny say they can't write Arabic, and Small and Turbo add nothing")
+    func baseInArabic() {
+        Localization.$override.withValue(.english) {
+            for variant in ["base", "base_q5", "tiny"] {
+                #expect(!PhoneModelLanguage.writes(variant, language: .arabic), Comment(rawValue: variant))
+                #expect(PhoneModelLanguage.note(for: variant, language: .arabic) == arabic, Comment(rawValue: variant))
+            }
+            #expect(PhoneModelLanguage.everyModelNote(for: .arabic) == nil)
+            #expect(PhoneModelLanguage.anyModelWrites(.arabic))
+            for variant in ["small", "small_216MB", "large-v3-v20240930_626MB"] {
+                #expect(PhoneModelLanguage.writes(variant, language: .arabic), Comment(rawValue: variant))
+                #expect(PhoneModelLanguage.note(for: variant, language: .arabic) == nil, Comment(rawValue: variant))
+            }
+            #expect(PhoneModelLanguage.keepModelTitle(for: "base", language: .arabic) == "Let Ozen choose the model")
+            #expect(PhoneModelLanguage.keepModelTitle(for: "small", language: .arabic) == "Keep the recommended model")
+        }
+    }
+
+    @Test("Base keeps writing every language but Amharic and Hindi, and the Arabic note shows in Arabic")
+    func baseElsewhere() {
+        for language in UILanguage.allCases where language != .amharic && language != .hindi && language != .arabic {
+            #expect(PhoneModelLanguage.writes("base", language: language))
+            #expect(PhoneModelLanguage.note(for: "base", language: language) == nil)
+        }
+        Localization.$override.withValue(.arabic) {
+            let note = PhoneModelLanguage.note(for: "base", language: .arabic)
+            #expect(note != nil && note != arabic)
         }
     }
 }
