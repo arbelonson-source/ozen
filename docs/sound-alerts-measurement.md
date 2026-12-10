@@ -4,18 +4,19 @@ The three-beep detector (`SmokeAlarmPattern`, Kotlin in `android/core` and Swift
 
 ## What is measured
 
-- Alarms: 58 recordings titled or tagged as a smoke alarm, smoke detector or fire alarm (13 from FSD50K, 45 from Freesound). 15 of them are marked "three-beep" by a rough check in `mix-alarm-set.py` (at least two rounds of exactly three beeps of 0.3 to 0.8 s in the 2 to 4.5 kHz band). The rest are continuous tones, sirens, bells, single chirps, panel beeps and other patterns. Each alarm is looped to 24 to 30 s, so a recording shorter than about 8 s has a join in the middle of its beat.
+- Alarms: 59 recordings titled or tagged as a smoke alarm, smoke detector or fire alarm (13 from FSD50K, 45 from Freesound, 1 from SoundBible). 16 of them are marked "three-beep" by a rough check in `mix-alarm-set.py` (at least two rounds of exactly three beeps of 0.3 to 0.8 s in the 2 to 4.5 kHz band). The rest are continuous tones, sirens, bells, single chirps, panel beeps and other patterns. Each alarm is looped to 24 to 30 s, so a recording shorter than about 8 s has a join in the middle of its beat.
 - Backgrounds: 14 recordings (5 speech, 5 music, 4 kitchen noise: dishes, frying, a running tap, a fan, a crowd). The set has no television recordings, so speech and music stand in for it.
 - Each alarm is tested alone, mixed with every background at equal loudness (same RMS over the whole clip), and mixed with the alarm 6 dB below the background.
 - Non-alarm sounds (295 clips, 3 s or longer): kitchen timers (62: egg timers, oven and toaster timers, air fryer and watch alarms), microwaves (101: beeps at the end, button beeps and running sounds), other beepers (42: alarm clocks, buzzers, phone beeps), appliances, phones and doorbells, sirens and horns, vehicle sounds, speech and music. Each is tested alone and mixed at equal loudness with one background.
 - A clip counts as alerted when `SmokeAlarmPattern.add` answers true at any point while the clip is streamed in 1600-sample chunks (0.1 s) of 16 kHz mono audio. A new detector is made for each clip.
-- No recording of a carbon monoxide alarm (four beeps) with a CC0 or CC-BY licence was found: FSD50K has none and a Freesound search for carbon monoxide, CO alarm and CO detector finds none either.
+- The set has no recording of a carbon monoxide alarm (four beeps). FSD50K has none and a Freesound search for carbon monoxide, CO alarm and CO detector finds none either. BigSoundBank has a CC0 one (https://bigsoundbank.com/carbon-monoxide-detector-s0925.html, 4 s) and three CC0 house smoke detectors, but its robots rules forbid scripts to download the audio, so they are not in the list.
 
 ## Sources and licences
 
 - FSD50K (Zenodo record 4060432) redistributes Freesound clips with one licence each. Only CC0 and CC-BY 3.0 clips are used (no NC, ND or sampling licences).
 - Freesound, for the extra alarms, timers and microwaves: the public search page gave the candidates (CC0 and Attribution filters only) and the clip is the site's public high-quality preview (an MP3, not the uploader's original file). Each clip's page was checked for its licence version where it is CC-BY. The preview URL is in the list, and a changed preview fails the checksum.
-- The list is `scripts/sound-alerts/alarm-set.tsv` (file, split, label, licence, uploader, title, SHA-256, size, url). Rows with split `freesound` have a url; `build-alarm-list.py` keeps them when it rewrites the FSD50K rows. `fetch-alarm-set.sh` also writes `manifest.tsv` next to the clips with the licence and attribution line of every clip. Credit goes to each clip's uploader; the Freesound page of clip `N` is `https://freesound.org/s/N/`.
+- SoundBible, for one alarm: a school fire drill by Cullen Card, CC-BY 3.0 as stated on https://soundbible.com/2022-School-Fire-Alarm.html. It is a building horn, not a home smoke detector.
+- The list is `scripts/sound-alerts/alarm-set.tsv` (file, split, label, licence, uploader, title, SHA-256, size, url). Rows with split `freesound` or `soundbible` have a url; `build-alarm-list.py` keeps them when it rewrites the FSD50K rows. `fetch-alarm-set.sh` also writes `manifest.tsv` next to the clips with the licence and attribution line of every clip. Credit goes to each clip's uploader; the Freesound page of clip `N` is `https://freesound.org/s/N/`, and `manifest.tsv` has the page of the SoundBible clip.
 
 The download is about 400 MB: it reads only the wanted FSD50K clips out of the Zenodo archives with range requests, fetches the Freesound previews one by one, and checks every SHA-256. On the builder laptops the clips live in `/srv/nas/Agents/night-shift/ozen/alarm-set/`.
 
@@ -29,7 +30,7 @@ scripts/sound-alerts/replay-alarm-set.sh iphone <mixed> iphone.tsv
 python3 -I scripts/sound-alerts/report-alarm-set.py <mixed>/index.tsv android=android.tsv iphone=iphone.tsv
 ```
 
-- `mix-alarm-set.py` needs numpy and ffmpeg; the builder laptops have them in `/home/shrek/ozen-tools/venv`. The mixed set is about 1.6 GB of 16-bit PCM (2272 clips), so keep it on a local disk. Result and mixed-set paths may be relative: the replay script turns them into absolute paths before it changes folder.
+- `mix-alarm-set.py` needs numpy and ffmpeg; the builder laptops have them in `/home/shrek/ozen-tools/venv`. The mixed set is about 1.6 GB of 16-bit PCM (2301 clips), so keep it on a local disk. Result and mixed-set paths may be relative: the replay script turns them into absolute paths before it changes folder.
 - The Android run is the Gradle task `:core:replaySmokeAlarm` (`SmokeAlarmReplay.kt` in the test sources). The iPhone run is the small package in `scripts/sound-alerts/replay-swift`, which is not part of the main package, so it builds on Linux once `SmokeAlarmPattern.swift` is on the branch. Run both through `remote.sh` on a builder laptop.
 - `build-alarm-list.py` rebuilds `alarm-set.tsv` from the Zenodo metadata (deterministic: clips are picked by a hash of the file name). Rerun it only to change the selection.
 
@@ -67,11 +68,28 @@ The 11 alarms heard alone: `124734`, `182401`, `369847`, `509251`, `530094`, `60
 
 Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 s makes both heard (24 and 25 of 29 tests, each phone), takes the three-beep clips alone from 11 to 13 of 15, equal-loudness mixes from 66% to 79%, and keeps 0 false alerts on all 295 non-alarm clips (590 tests) on both phones. Both detectors, Android and iPhone, now use the widened timing. The figures above are the measurements before the widening (the baseline) except where this paragraph gives the widened ones.
 
+## With the SoundBible recording (2026-12-10, detector of master a81ee92f3, recording set of this change)
+
+The detector is the one on master at a81ee92f3; the recordings are that master's 58 alarms plus the SoundBible fire drill this change adds to the manifest, 59 in all. Checking out a81ee92f3 alone replays the 58-alarm set.
+
+| beat detector, current timing | Android | iPhone |
+|---|---|---|
+| all 59 alarms, alone | 13 of 59 | 13 of 59 |
+| all alarms + background, equal loudness | 168 of 826 (20%) | 168 of 826 (20%) |
+| all alarms, 6 dB below background | 123 of 826 (15%) | 123 of 826 (15%) |
+| 16 three-beep alarms, alone | 13 of 16 | 13 of 16 |
+| three-beep alarms + background, equal loudness | 168 of 224 (75%) | 168 of 224 (75%) |
+| three-beep alarms, 6 dB below background | 123 of 224 (55%) | 123 of 224 (55%) |
+
+No false alerts on the 590 non-alarm tests, and the phones agree on all 2301.
+
+The new recording (`soundbible-2022`) has the standard timing (beeps and gaps of 0.5 s, rounds 4 s apart) and is missed alone; it is heard in 1 of its 14 equal-loudness mixes and 1 of 14 at 6 dB below. Its horn sits at 2.0 to 2.3 kHz, at the bottom edge of the detector's 2 to 4.5 kHz band. A frame-by-frame look suggests why it is missed: in several beeps the loudest pitch jumps by more than the 10% a beep may vary, and in the later rounds the peak slips below 2 kHz and is counted as another sound between the beeps. The detector was not changed.
+
 ## Low and wavering tones (2026-12-10)
 
 Two kinds of alarm were missed or barely heard, on both phones.
 
-A buzzing horn near 2 kHz (the school fire drill, SoundBible 2022, CC-BY 3.0 by Cullen Card, added to the set by pull request 982). Its pitch does not waver. It is a buzzer with overtones every 219 Hz, and which overtone is loudest changes while it sounds:
+A buzzing horn near 2 kHz (the school fire drill, SoundBible 2022, CC-BY 3.0 by Cullen Card, the 59th recording, in the section above). Its pitch does not waver. It is a buzzer with overtones every 219 Hz, and which overtone is loudest changes while it sounds:
 
 - Within a beep the loudest one jumped between 2.0, 2.2 and 2.4 kHz, more than the 10% a beep's pitch might vary, so the beep was thrown out. This broke most rounds.
 - In later rounds the loudest one was at or under 2 kHz, outside the 2 to 4.5 kHz band.
@@ -84,23 +102,23 @@ Synthetic signals (made by a script for this measurement, not recordings):
 
 ### What changed
 
-- A beep that has started may glide down to 1.9 kHz. A 1.9 or 1.95 kHz tone still cannot start one.
+- A beep that has started may glide down to 1.9 kHz, and still counts when most of it is below 2 kHz as long as three of its frames are not. A 1.9 or 1.95 kHz tone still cannot start one.
 - An overtone that is within 10 dB of the loudest for at least 80% of a beep also counts as the beep's pitch.
 - The three beeps of a round may differ in pitch by 11% (was 6%).
 - A second listener takes beeps from 470 to 600 Hz that carry the square wave's third harmonic (1.4 to 1.8 kHz). It keeps its own beat, with the same timing rules.
 
 ### Result
 
-Real recordings, the same on Android and iPhone. The 58-recording set is the one on master; the 59-recording set adds the fire drill.
+All 59 real recordings, the same on Android and iPhone. "Before" is the detector of the section above.
 
-| beat detector | 58, before | 58, after | 59, before | 59, after |
-|---|---|---|---|---|
-| all alarms, alone | 13 of 58 | 13 of 58 | 13 of 59 | 14 of 59 |
-| all alarms + background, equal loudness | 167 of 812 | 176 of 812 | 168 of 826 | 189 of 826 |
-| all alarms, 6 dB below background | 122 of 812 | 130 of 812 | 123 of 826 | 139 of 826 |
-| three-beep alarms, alone | 13 of 15 | 13 of 15 | 13 of 16 | 14 of 16 |
-| three-beep alarms + background, equal loudness | 167 of 210 (80%) | 176 of 210 (84%) | 168 of 224 (75%) | 189 of 224 (84%) |
-| three-beep alarms, 6 dB below background | 122 of 210 (58%) | 130 of 210 (62%) | 123 of 224 (55%) | 139 of 224 (62%) |
+| beat detector | before | after |
+|---|---|---|
+| all 59 alarms, alone | 13 of 59 | 14 of 59 |
+| all alarms + background, equal loudness | 168 of 826 (20%) | 189 of 826 (23%) |
+| all alarms, 6 dB below background | 123 of 826 (15%) | 139 of 826 (17%) |
+| 16 three-beep alarms, alone | 13 of 16 | 14 of 16 |
+| three-beep alarms + background, equal loudness | 168 of 224 (75%) | 189 of 224 (84%) |
+| three-beep alarms, 6 dB below background | 123 of 224 (55%) | 139 of 224 (62%) |
 
 The fire drill goes from not heard alone, 1 of 14 equal-loudness mixes and 1 of 14 at 6 dB below, to heard alone, 13 of 14 and 9 of 14. No test that alerted before is silent now.
 
@@ -121,7 +139,7 @@ No real recording of a 520 Hz alarm is in the set, so the low alarm rests on syn
 
 ## Limits
 
-- This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 15 clips pass the three-beep check, so the three-beep rows rest on 15 recordings.
+- This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 16 clips pass the three-beep check, so the three-beep rows rest on 16 recordings.
 - The timer and microwave groups are picked by title and search terms. Many of the microwave clips are hums or door sounds around one or two beeps, and the timer clips are mostly a ring or a ding, so few beep three times in the alarm band.
 - Alarms are looped to 24 s or more, and the join can break the beat once per loop; a clip shorter than about 8 s can lose its second round.
 - The Freesound clips are MP3 previews, not the original files.

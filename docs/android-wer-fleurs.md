@@ -2,6 +2,8 @@
 
 The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 reference words, 518 in the fair count) fed through the whole on-device engine, against plain whisper.cpp on the same clips. Run on 2026-12-05 on builder-24gb's x86_64 emulator (2 cores, software rendering), model `ggml-ozen-a3-q5_0` (Ozen Hebrew), language he, each clip played in real time 100 ms at a time with a second of silence after it, as `WerBaselineDeviceTest` does.
 
+The home-computer server on the same 36 clips (2026-12-09, 22.2% fair): [home-computer-wer.md](home-computer-wer.md).
+
 ## How the clips are scored
 
 `scripts/model-release/wer.py` prints three scores side by side. **Literal** compares the words as written. **Fair** also turns Hebrew number words into digits and gives units one spelling, so "2.5Ghz" and "שתיים נקודה חמש גיגהרץ" are one word (Hebrew number words from 0 to 9999, and decimals). **Numbers-normalised** (added 2026-12-09) is the fair score plus one rule: a number in digits and the same number in words are one word. It covers Hebrew and English, numbers 0 to 999,999, decimals, a spoken minus (before words or digits), a digit before "אלף" or "thousand" ("5 אלף"), and simple percentages ("5%", "חמישה אחוז", "five percent"). Hebrew gender forms ("חמש", "חמישה", "שתיים", "שניים", "עשרת") are one number and the "ו" prefix stays a separate word ("ושלוש" = "ו" + "3"). It does not cover millions, ordinals, years said in pairs ("nineteen eighty four"), fractions, currency words, or any language but Hebrew and English: for those the numbers score is the fair score. A wrong number is a wrong word in all three scores.
@@ -171,6 +173,34 @@ What this says: no clip loses its line to the result filter, and normalisation m
 ### iPhone
 
 The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here.
+
+## Line-end pad and the pause that ends a line (run14)
+
+Question: can a longer pad after the last speech (`trailingPadSeconds`, now 0.3 s) or a longer pause that ends a line (`pauseSeconds`, now 0.7 s) cut the words wrong, without making the first words or the finished line come later? Same 36 clips, Ozen Hebrew, real app pipeline (`WerBaselineDeviceTest`), builder-48gb emulator, 2026-12-09, one run per setting, the baseline twice. The pad is now a constructor argument of `OnDeviceWhisperEngine` (default 0.3, nothing changes for people; a pad longer than the pause is cut down to the pause, so it cannot reach into the next line's speech); the new tests are `ozenPad05`, `ozenPad07` and `ozenPause13`, beside `ozenPause10`.
+
+| setting | fair words wrong | literal words wrong | clips with no line | finished lines | median wait, end of clip to finished line | median time to first words | median time to first live words |
+|---|---|---|---|---|---|---|---|
+| pad 0.3, pause 0.7 (now), run 1 | 117 | 128 | 0 | 39 | 37.1 s | 38.4 s | 8.9 s |
+| pad 0.3, pause 0.7 (now), run 2 | 117 | 128 | 0 | 39 | 44.2 s | 40.4 s | 9.7 s |
+| pad 0.5 | 119 | 129 | 0 | 39 | 33.3 s | 38.3 s | 7.8 s |
+| pad 0.7 | 119 | 127 | 0 | 39 | 34.7 s | 38.6 s | 8.6 s |
+| pause 1.0 | 117 | 128 | 0 | 38 | 39.9 s | 35.7 s | 10.5 s |
+| pause 1.3 | 115 | 126 | 0 | 37 | 28.7 s | 32.3 s | 8.7 s |
+
+Total words: 519 fair, 523 literal, one more than the runs above: the copy of the references those runs were scored against had two words of he-03 run together, and it was put back in line with `scripts/model-release/test-speech/he-clips.jsonl` on 2026-12-09, before this run. "First words" is the first text of any kind for a clip, counted from the start of the stream; "first live words" is the first not-yet-finished text, which only 9 to 12 of the 36 clips show at all, because on the emulator a pass takes so long that most clips go straight to the finished line. The finished-line wait is counted from the moment the last piece of the clip's WAV is fed in, which is the end of the clip and not the end of the speech: silence at the end of a clip is left out of the wait, and the speech end was not measured. These are emulator seconds on two cores; no real phone was timed.
+
+Spread: the two baseline runs gave the same words wrong on every clip (117 and 128 both times), but the waits moved by 7 s (median finished-line wait 37.1 s against 44.2 s) and the first live words by 0.8 s. So the waits are shown to vary from run to run, and the word counts are not. Each other setting was run once. The totals differ from the baseline by at most 2 words, while single clips moved by up to 7 between settings (he-23 with pad 0.7: 1 word wrong became 8, others went down by 1 to 3). Whether 2 words would hold up on another run or another set of clips was not measured.
+
+What it shows:
+- The pad does nothing useful. 0.5 s and 0.7 s are 2 words worse on fair (he-01 gets better, 6 to 4 or 5, but he-03 and he-09 get worse, and he-23 at 0.7 s). The 3 words the plain whisper.cpp replay recovered with a 0.6 s pad are not there in the app.
+- A longer pause saves nothing in words: 1.0 s is identical to now, 1.3 s is 2 words better (only he-32, 5 to 3), one clip in one run. The comma cuts (he-23, he-32, he-34) do merge with a longer pause: he-23 at 1.0 s, he-23 and he-32 at 1.3 s (finished lines 39, 38, 37), only he-34 stays cut. Merging them did not give words back: he-23 and he-34 stayed the same and he-32 went from 5 to 3 words wrong only at 1.3 s.
+- The waits and first-words times at 1.3 s look shorter (28.7 s, 32.3 s) but the 7 s spread between the two baselines is as big as that gap, and a longer pause also means a person talking in turns gets several speakers in one line ([pauseSeconds](#pauseseconds): 1.0 s ran a broadcast conversation into 139 lines with 10.0% of the words wrong against 8.9% at 0.7 s).
+
+Decision: no default changes. Neither pad lowered words wrong, and the only gain, 2 words at pause 1.3 s, is one clip in a single run, too small to pay for the risk of several speakers in one line, so pad stays 0.3 s and the pause 0.7 s. One run of pause 1.0 was lost first, when the app was uninstalled from the emulator by another job after 9 clips; it was run again and that run is the one in the table.
+
+iPhone, from the code only: the on-device Whisper engine (`Sources/OzenPlatform/WhisperKitEngine.swift`) uses the same values, `pauseSeconds = 0.7` and `trailingPadSeconds = 0.3`, and so does the cloud engine (`Sources/OzenKit/CloudSpeechEngine.swift`). The system recognizer path (`RecognitionRequestPolicy`) ends an utterance after 1.2 s of silence, a different mechanism. Not measured on an iPhone.
+
+Raw output, the driver script and the scoring table: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run14-pad-and-pause/` (one folder per run; `wer/tokens.jsonl` has every token with its time since the start of the stream and since the end of the clip, in the field named `msAfterSpeechEnd`). The first attempt at pause 1.0 is in the folder ending `-crashed-app-uninstalled`.
 
 ## Per-clip errors (fair count)
 
