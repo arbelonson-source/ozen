@@ -764,6 +764,9 @@ class Session:
     max_utterance = 28.0
     cut_look_back = 2.0
     cut_frame = 0.05
+    # How far past the energy detector's last speech Silero may keep a line
+    # going: a voice it never hears again (a quiet TV) must not hold it.
+    quiet_voice_most = 3.0
     # About four of the longest lines. A computer that keeps up has a second
     # or two waiting; two minutes means it transcribes slower than real time
     # and every caption is later than the last. Past the limit the oldest
@@ -788,6 +791,9 @@ class Session:
         self.unread = np.zeros(0, dtype=np.float32)
         self.offset = 0
         self.last_speech_end = None
+        # The same from the energy detector alone, counted from the start of
+        # the session, so cutting the buffer leaves it right.
+        self.detector_speech_end = 0
         # Where speech stopped for a pause before more of it came, in case
         # the loop was busy with a pass all through the pause.
         self.pauses = []
@@ -833,6 +839,7 @@ class Session:
                 if self.last_speech_end is not None and start + i - self.last_speech_end >= int(self.pause * RATE):
                     self.pauses.append(self.last_speech_end)
                 self.last_speech_end = start + i + DETECTOR_BLOCK
+                self.detector_speech_end = self.offset + self.last_speech_end
         self.unread = self.unread[whole:].copy()
         self.changed.set()
 
@@ -870,6 +877,20 @@ class Session:
             parts.append(self.previous_text[-200:])
         return " ".join(parts) or None
 
+    def quiet_voice_end(self, line_end):
+        """Where the voice going at `line_end` stops, by Silero.
+
+        The energy detector loses soft words (the end of a sentence after a
+        comma, in FLEURS he-34 and he-32), and audio after its last speech
+        was never transcribed. Silero still hears them; a silence of `pause`
+        by its measure ends the voice here too."""
+        end = line_end
+        for stamp in get_speech_timestamps(self.buf, SPEECH_OPTIONS):
+            if stamp["start"] - end >= int(self.pause * RATE):
+                break
+            end = max(end, stamp["end"])
+        return min(end, self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE))
+
     async def run(self):
         R = RATE
         pause, pad, keep = int(self.pause * R), int(self.trailing_pad * R), int(self.leading_keep * R)
@@ -897,6 +918,17 @@ class Session:
             pause_reached = bool(self.pauses) or total - end_speech >= pause
             too_long = total >= max_s
             final = pause_reached or too_long or self.finished
+            if final and not too_long:
+                voice_end = self.quiet_voice_end(line_end)
+                if voice_end > line_end:
+                    self.last_speech_end = max(self.last_speech_end, voice_end)
+                    later = [at for at in self.pauses if at > voice_end]
+                    # A pause a slow pass left waiting still ends the line,
+                    # unless the voice is going on past it.
+                    if self.pauses and total - voice_end >= pause:
+                        later.insert(0, voice_end)
+                    self.pauses = later
+                    continue
             # Once the voice stops, another live pass reads the same words
             # plus silence and changes nothing on screen, but it holds the
             # GPU when the pause ends, so the finished pass had to wait for

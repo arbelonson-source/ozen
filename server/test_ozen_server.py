@@ -1104,6 +1104,91 @@ class DigitalSilence(unittest.TestCase):
         self.assertTrue(detector.is_speech(0.05 * np.sin(np.arange(1024) * 0.3)))
 
 
+def silero_by_level(audio, options=None):
+    """Silero as it behaves on very quiet speech: it hears the words the
+    energy detector puts under its floor."""
+    stamps = []
+    for at in range(0, len(audio), 160):
+        if np.max(np.abs(audio[at:at + 160])) < 0.0007:
+            continue
+        end = min(at + 160, len(audio))
+        if stamps and at - stamps[-1]["end"] < S.RATE // 10:
+            stamps[-1]["end"] = end
+        else:
+            stamps.append({"start": at, "end": end})
+    return stamps
+
+
+class QuietEndOfASentence(unittest.TestCase):
+    """The end of a sentence said more softly than the energy detector
+    hears (FLEURS he-34 and he-32 lost their last words this way)."""
+
+    LOUD, SOFT, NOTHING = 0.3, 0.0012, 0.0
+
+    def play(self, stretches, step_seconds=0.02, silero=silero_by_level, live_seconds=0.01):
+        gpu = WindowGPU(live_seconds)
+        session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+
+        async def feed():
+            worker = asyncio.create_task(session.run())
+            step = int(0.1 * S.RATE) * 2
+            for seconds, level in stretches:
+                chunk = pcm(seconds, level)
+                for i in range(0, len(chunk), step):
+                    session.add_audio(chunk[i:i + step])
+                    await asyncio.sleep(step_seconds)
+            session.finished = True
+            session.changed.set()
+            await asyncio.wait_for(worker, 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", silero):
+            asyncio.run(feed())
+        frames = [json.loads(m) for m in session.ws.sent]
+        return [f["end_s"] for f in frames if f["final"]], [n / S.RATE for n, final in gpu.passes if final]
+
+    def test_soft_words_after_a_comma_are_in_the_line_with_the_words_before_it(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 3.9, delta=0.06)
+
+    def test_soft_words_the_stop_came_right_after_are_in_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.5, self.SOFT)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.6, delta=0.06)
+
+    def test_loud_words_after_soft_ones_do_not_write_any_of_them_twice(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.0, self.LOUD), (1.2, self.SOFT), (1.0, self.LOUD),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 4.1, delta=0.06)
+        # One window from the half second of lead-in on, so nothing in it twice.
+        self.assertEqual(len(lengths), 1, lengths)
+        self.assertAlmostEqual(lengths[0], ends[0] - (0.6 - S.Session.leading_keep), delta=0.05)
+
+    def test_a_voice_the_detector_never_hears_again_does_not_hold_the_line_open(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (9.0, self.SOFT)], step_seconds=0.01)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.1 + S.Session.quiet_voice_most + S.Session.trailing_pad, delta=0.1)
+
+    def test_a_soft_voice_after_a_real_pause_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.0, self.NOTHING), (1.0, self.SOFT),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+    def test_a_pause_a_slow_pass_left_waiting_still_ends_the_line_after_its_soft_tail(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.3, self.SOFT), (1.0, self.NOTHING),
+                                   (1.5, self.LOUD), (1.6, self.NOTHING)], step_seconds=0.1, live_seconds=1.5)
+        self.assertEqual(len(ends), 2, ends)
+        self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
+
+    def test_a_noise_silero_hears_no_voice_in_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)],
+                                  silero=lambda audio, options=None: [])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+
 def tone(amplitude, count=1024):
     return amplitude * np.sin(np.arange(count) * 0.3)
 
