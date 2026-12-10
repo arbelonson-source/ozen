@@ -308,12 +308,23 @@ final class VoiceOverWalkUITests: XCTestCase {
         let button = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 20), "no settings button")
         let screen = app.descendants(matching: .any)["settingsScreen"]
-        for _ in 0..<8 where !screen.exists {
-            let reveal = app.descendants(matching: .any)["showControlsButton"]
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 1)
-            if button.exists { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-            _ = screen.waitForExistence(timeout: 4)
+        let reveal = app.descendants(matching: .any)["showControlsButton"]
+        let windowBottom = app.windows.firstMatch.frame.maxY
+        for _ in 0..<4 where !screen.exists {
+            var last = CGRect.null
+            for _ in 0..<20 {
+                let frame = button.exists ? button.frame : .null
+                if !frame.isEmpty, frame.maxY <= windowBottom, frame == last, button.isHittable { break }
+                last = frame
+                if reveal.exists, reveal.isHittable { reveal.tap() }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            _ = screen.waitForExistence(timeout: 10)
+        }
+        if !screen.exists {
+            try? app.screenshot().pngRepresentation.write(to: Self.outputDirectory.appendingPathComponent("debug-settings-never-opened-\(UUID().uuidString).png"))
+            print("SETTINGS-NEVER-OPENED \(app.debugDescription)")
         }
         XCTAssertTrue(screen.exists, "settings never opened")
     }
