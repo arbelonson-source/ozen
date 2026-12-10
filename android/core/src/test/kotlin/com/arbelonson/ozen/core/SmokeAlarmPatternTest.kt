@@ -278,6 +278,90 @@ class SmokeAlarmPatternTest {
         assertTrue(heardAt(repeated(6, beeps(3))).size >= 2)
     }
 
+    private fun square(hertz: Double, seconds: Double): FloatArray {
+        val harmonics = (1..99 step 2).takeWhile { it * hertz < 7_800 }
+        return FloatArray((rate * seconds).toInt()) { i ->
+            (0.1 * harmonics.sumOf { sin(2 * PI * it * hertz * i / rate) / it }).toFloat()
+        }
+    }
+
+    private fun wobbling(hertz: Double, seconds: Double, perSecond: Double, from: Double): FloatArray {
+        var phase = 0.0
+        return FloatArray((rate * seconds).toInt()) {
+            phase += 2 * PI * hertz * (1 + 0.05 * sin(2 * PI * perSecond * (from + it.toDouble() / rate))) / rate
+            (0.1 * sin(phase)).toFloat()
+        }
+    }
+
+    private fun wobblingAlarm(hertz: Double, perSecond: Double) = joined(
+        *(0 until 4).flatMap { round ->
+            (0 until 3).flatMap { beep ->
+                listOf(wobbling(hertz, 0.5, perSecond, round * 4.0 + beep), quiet(0.5))
+            } + quiet(1.0)
+        }.toTypedArray(),
+    )
+
+    private fun squareAlarm(hertz: Double) =
+        repeated(4, joined(square(hertz, 0.5), quiet(0.5), square(hertz, 0.5), quiet(0.5), square(hertz, 0.5), quiet(1.5)))
+
+    private fun buzzer(loudest: List<Int>): FloatArray {
+        var at = 0
+        fun beep(): FloatArray {
+            val part = FloatArray(rate / 2) { i ->
+                val strong = loudest[(at + i / 1_600) % loudest.size]
+                (10..12).sumOf { (if (it == strong) 0.1 else 0.07) * sin(2 * PI * 218.75 * it * i / rate) }.toFloat()
+            }
+            at += 1
+            return part
+        }
+        return joined(*(0 until 4).flatMap { listOf(beep(), quiet(0.5), beep(), quiet(0.5), beep(), quiet(1.5)) }.toTypedArray())
+    }
+
+    @Test
+    fun `a low 520 Hz square-wave alarm, made for people who sleep through high beeps, is heard`() {
+        for (hertz in listOf(470.0, 520.0, 570.0)) {
+            val heard = heardAt(squareAlarm(hertz))
+            assertTrue(heard.isNotEmpty(), "$hertz Hz never heard")
+            assertTrue(heard.first() in 6.0..8.5, "$hertz Hz heard at ${heard.first()} s")
+        }
+    }
+
+    @Test
+    fun `a low alarm is still heard under noise that drowns its upper harmonics`() {
+        assertTrue(heardAt(withNoise(squareAlarm(520.0), 0.12)).isNotEmpty())
+    }
+
+    @Test
+    fun `a low hum, one long low beep, one round or even low beeps are not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(square(520.0, 14.0)), "hum")
+        assertEquals(emptyList(), heardAt(joined(quiet(1.0), square(520.0, 2.0), quiet(10.0))), "one long beep")
+        assertEquals(emptyList(), heardAt(joined(square(520.0, 0.5), quiet(0.5), square(520.0, 0.5), quiet(0.5), square(520.0, 0.5), quiet(10.0))), "one round")
+        assertEquals(emptyList(), heardAt(repeated(14, joined(square(520.0, 0.5), quiet(0.5)))), "even beeps")
+    }
+
+    @Test
+    fun `a pure low tone in the fire rhythm, without a square wave's overtones, is not taken for the low alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 520.0))))
+    }
+
+    @Test
+    fun `three beeps spread further apart in pitch than a wobble leaves them are not a smoke alarm`() {
+        val notes = joined(tone(3_100.0, 0.5), quiet(0.5), tone(2_900.0, 0.5), quiet(0.5), tone(3_300.0, 0.5), quiet(1.5))
+        assertEquals(emptyList(), heardAt(repeated(6, notes)))
+    }
+
+    @Test
+    fun `a horn near 2 kHz whose pitch wavers is heard`() {
+        for ((hertz, perSecond) in listOf(2_050.0 to 3.0, 2_100.0 to 0.5, 2_200.0 to 0.37)) {
+            assertTrue(heardAt(wobblingAlarm(hertz, perSecond)).isNotEmpty(), "$hertz Hz wavering $perSecond times a second")
+        }
+    }
+
+    @Test
+    fun `a buzzing horn whose loudest overtone moves within a beep is heard`() {
+        assertTrue(heardAt(buzzer(listOf(11, 10, 12, 10, 12))).isNotEmpty())
+    }
+
     private fun held(pattern: SmokeAlarmPattern): Int {
         fun field(owner: Any, name: String) = owner.javaClass.getDeclaredField(name).also { it.isAccessible = true }.get(owner)
         var total = (field(pattern, "sounds") as List<*>).size

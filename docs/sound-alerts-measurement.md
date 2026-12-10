@@ -67,6 +67,58 @@ The 11 alarms heard alone: `124734`, `182401`, `369847`, `509251`, `530094`, `60
 
 Widening the beep spacing to 0.80 to 1.15 s and the round spacing to 3.2 to 4.6 s makes both heard (24 and 25 of 29 tests, each phone), takes the three-beep clips alone from 11 to 13 of 15, equal-loudness mixes from 66% to 79%, and keeps 0 false alerts on all 295 non-alarm clips (590 tests) on both phones. Both detectors, Android and iPhone, now use the widened timing. The figures above are the measurements before the widening (the baseline) except where this paragraph gives the widened ones.
 
+## Low and wavering tones (2026-12-10)
+
+Two kinds of alarm were missed or barely heard, on both phones.
+
+A buzzing horn near 2 kHz (the school fire drill, SoundBible 2022, CC-BY 3.0 by Cullen Card, added to the set by pull request 982). Its pitch does not waver. It is a buzzer with overtones every 219 Hz, and which overtone is loudest changes while it sounds:
+
+- Within a beep the loudest one jumped between 2.0, 2.2 and 2.4 kHz, more than the 10% a beep's pitch might vary, so the beep was thrown out. This broke most rounds.
+- In later rounds the loudest one was at or under 2 kHz, outside the 2 to 4.5 kHz band.
+
+Synthetic signals (made by a script for this measurement, not recordings):
+
+- A wavering tone (±5% around 2.05 kHz) dropped under the 2 kHz edge for part of each swing, which cut the beep apart.
+- A slow waver (±5% around 2.1 or 2.2 kHz, under once a second) left the three beeps up to 10% apart in pitch, more than the 6% allowed.
+- A 520 Hz square wave, the low-frequency alarm for people who sleep through high beeps, was below the band. It was heard only through its 5th harmonic at 2.6 kHz, which background sound easily covers.
+
+### What changed
+
+- A beep that has started may glide down to 1.9 kHz. A 1.9 or 1.95 kHz tone still cannot start one.
+- An overtone that is within 10 dB of the loudest for at least 80% of a beep also counts as the beep's pitch.
+- The three beeps of a round may differ in pitch by 11% (was 6%).
+- A second listener takes beeps from 470 to 600 Hz that carry the square wave's third harmonic (1.4 to 1.8 kHz). It keeps its own beat, with the same timing rules.
+
+### Result
+
+Real recordings, the same on Android and iPhone. The 58-recording set is the one on master; the 59-recording set adds the fire drill.
+
+| beat detector | 58, before | 58, after | 59, before | 59, after |
+|---|---|---|---|---|
+| all alarms, alone | 13 of 58 | 13 of 58 | 13 of 59 | 14 of 59 |
+| all alarms + background, equal loudness | 167 of 812 | 176 of 812 | 168 of 826 | 189 of 826 |
+| all alarms, 6 dB below background | 122 of 812 | 130 of 812 | 123 of 826 | 139 of 826 |
+| three-beep alarms, alone | 13 of 15 | 13 of 15 | 13 of 16 | 14 of 16 |
+| three-beep alarms + background, equal loudness | 167 of 210 (80%) | 176 of 210 (84%) | 168 of 224 (75%) | 189 of 224 (84%) |
+| three-beep alarms, 6 dB below background | 122 of 210 (58%) | 130 of 210 (62%) | 123 of 224 (55%) | 139 of 224 (62%) |
+
+The fire drill goes from not heard alone, 1 of 14 equal-loudness mixes and 1 of 14 at 6 dB below, to heard alone, 13 of 14 and 9 of 14. No test that alerted before is silent now.
+
+Synthetic three-beep signals, each alone, in 14 equal-loudness mixes and in 14 mixes 6 dB below (heard before → after):
+
+| signal | alone | equal loudness | 6 dB below |
+|---|---|---|---|
+| 520 Hz square wave | 1 → 1 | 8 → 14 | 6 → 13 |
+| 470 and 570 Hz square wave, each | 1 → 1 | 7 → 14 | 5 → 13 |
+| 2.05 kHz, ±5% three times a second | 0 → 1 | 0 → 14 | 0 → 13 |
+| 2.1 kHz, ±5% every two seconds | 0 → 1 | 0 → 14 | 0 → 13 |
+| 2.2 kHz, ±5% every 2.7 seconds | 0 → 1 | 0 → 14 | 0 → 13 |
+| 2.1, 2.15, 2.2 and 2.3 kHz wavering faster; 3.1, 3.2 and 3.4 kHz | 1 → 1 | 14 → 14 | 13 → 13 |
+
+False alerts, before and after, on both phones: none on the 590 non-alarm tests (62 kitchen timers, 101 microwaves, 42 other beepers and the rest), on the 66 clips of `sound-alerts-q3d-recordings.md`, or on 1,174 speech recordings in several languages (3.1 hours of the speech test sets).
+
+No real recording of a 520 Hz alarm is in the set, so the low alarm rests on synthetic signals alone.
+
 ## Limits
 
 - This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 15 clips pass the three-beep check, so the three-beep rows rest on 15 recordings.
