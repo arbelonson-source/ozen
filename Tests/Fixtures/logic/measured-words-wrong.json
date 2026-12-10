@@ -1,0 +1,13 @@
+{
+  "measured": [
+    {"language": "arabic", "model": "turbo", "wordsWrong": 17.1, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "arabic", "model": "small", "wordsWrong": 28.3, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "arabic", "model": "base", "wordsWrong": 51.9, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "hindi", "model": "turbo", "wordsWrong": 50.4, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "hindi", "model": "small", "wordsWrong": 79.3, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "hindi", "model": "base", "wordsWrong": 103.6, "source": "docs/android-wer-fleurs-languages.md"},
+    {"language": "hebrew", "model": "ozen-hebrew", "wordsWrong": 22.8, "source": "docs/android-wer-fleurs.md"},
+    {"language": "hebrew", "model": "ivrit-hebrew", "wordsWrong": 22.4, "source": "docs/android-wer-fleurs.md"},
+    {"language": "hebrew", "model": "small", "wordsWrong": 56.2, "source": "docs/android-wer-fleurs.md"}
+  ]
+}
