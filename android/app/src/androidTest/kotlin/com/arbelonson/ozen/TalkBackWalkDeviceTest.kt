@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.net.Uri
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -13,10 +14,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -33,6 +34,7 @@ import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordAlert
+import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingImport
@@ -167,6 +169,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
                 AwayAlertsBlockedBanner {}
                 SoundAlertsNotWorkingBanner()
                 StartRefusedBanner()
+                HeardPill(KeywordPill.text("grandma", "Dana"), Modifier.clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button) {})
             }
         }
         val stops = walk("the banners")
@@ -175,6 +178,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
             assertTrue("$title is not announced as it arrives", stops.named(title).live)
         }
         stops.named(tr("סגירה", "Close"))
+        assertTrue(stops.named("grandma").actionable)
     }
 
     @Test
@@ -345,10 +349,12 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
 
     @Test
     fun theFixWordDialog() {
-        show { FixWordDialog("Dina is here", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
-        compose.onNodeWithContentDescription("Dina").performClick()
+        val first = if (rightToLeft) "דינה" else "Dina"
+        val line = if (rightToLeft) "דינה כבר כאן" else "Dina is here"
+        show { FixWordDialog(line, language.languageCode, emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+        compose.onNode(hasText(first) or hasContentDescription(first)).performClick()
         val stops = walk("fixing a word")
-        assertTrue(stops.first { it.label.startsWith("Dina") && it.checkable }.checked)
+        assertTrue(stops.first { it.label.startsWith(first) && it.checkable }.checked)
     }
 
     @Test
