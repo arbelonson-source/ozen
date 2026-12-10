@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.app.Activity
 import android.app.UiAutomation
 import android.content.Intent
 import android.os.Build
@@ -83,6 +84,29 @@ class StrictModeSessionDeviceTest {
 
     @Test
     fun aShortUseOfTheAppBreaksNoNewStrictModeRule() = useTheApp(seconds = 150)
+
+    // A screen held on to after it is gone is reported without an Ozen frame; it must still be Ozen's.
+    @Test
+    fun aScreenThatIsLeakedIsReportedAsOzens() {
+        val held = mutableListOf<Activity>()
+        try {
+            onMain { StrictModeWatch.install() }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                repeat(3) {
+                    scenario.onActivity { held += it }
+                    scenario.recreate()
+                }
+                waitFor(60, "report of the leaked screen") {
+                    collectLeaks()
+                    StrictModeWatch.seen.any { it.kind == "InstanceCountViolation" && it.where?.startsWith("MainActivity") == true }
+                }
+            }
+        } finally {
+            onMain { StrictModeWatch.stop() }
+            held.clear()
+            StrictModeWatch.seen.clear()
+        }
+    }
 
     @Test
     fun tenMinutesOfUseBreaksNoNewStrictModeRule() {
