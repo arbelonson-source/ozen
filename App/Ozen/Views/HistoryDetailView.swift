@@ -328,6 +328,7 @@ struct HistoryDetailView: View {
                 }
             } else if !hasLoaded {
                 ProgressView()
+                    .accessibilityLabel(tr("פותחים את השיחה", "Opening the conversation"))
             } else if let record {
                 transcriptList(record)
             } else {

@@ -276,7 +276,7 @@ struct TranscribeRecordingView: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(ConversationStats.spokenDuration(line.startSeconds) + ".")
+                    .accessibilityLabel(ConversationStats.spokenDuration(line.startSeconds))
                 Text(CaptionSpeechText.label(before: "", caption: CaptionLayout.directed(line.text, languageCode: code), languageCode: code))
                     .font(.system(size: model.lineSize(bodySize: bodySize)))
             }

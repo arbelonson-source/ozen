@@ -85,10 +85,10 @@ struct DiagnosticsView: View {
             }
 
             Section(tr("מצב", "Status")) {
-                DiagnosticsRow(tr("שלב", "Stage"), DiagnosticsReport.describe(viewModel.phase))
+                DiagnosticsRow(tr("שלב", "Stage"), stageText)
                 DiagnosticsRow(tr("מנוע פעיל", "Active engine"), viewModel.pipeline.activeEngineKind?.displayName ?? "—")
-                DiagnosticsRow(tr("מודל Whisper", "Whisper model"), identifier: "diagnosticsWhisperModel", viewModel.settings.whisperModelVariant)
-                DiagnosticsRow(tr("שפה", "Language"), viewModel.settings.languageCode)
+                DiagnosticsRow(tr("מודל Whisper", "Whisper model"), identifier: "diagnosticsWhisperModel", modelName)
+                DiagnosticsRow(tr("שפה", "Language"), Localization.language.name(ofLanguageCode: viewModel.settings.languageCode))
                 if let failure = viewModel.phase.failure {
                     LabeledContent(tr("פרטי תקלה", "Failure details")) {
                         Text(failure.detail)
@@ -257,6 +257,25 @@ struct DiagnosticsView: View {
     }
 
     private let store = WhisperModelStore()
+
+    /// The status button's own words. The report keeps the English names.
+    private var stageText: String {
+        PhasePresentation(
+            phase: viewModel.phase,
+            engine: viewModel.pipeline.activeEngineKind,
+            interruptedBySystem: viewModel.isInterruptedBySystem,
+            scheduledRetry: viewModel.pipeline.scheduledRetry,
+            pausedForSpeech: viewModel.captionsHeldForSpeech,
+            spokenLanguage: viewModel.settings.spokenLanguage,
+            soundsOnly: viewModel.isListeningForSoundsOnly,
+            pausedForRecording: viewModel.captionsHeldForRecording
+        ).title
+    }
+
+    private var modelName: String {
+        let variant = viewModel.settings.whisperModelVariant
+        return WhisperModelCatalog.option(for: variant)?.displayName ?? variant
+    }
 
     private var modelState: ModelFolderState {
         store.state(of: viewModel.settings.whisperModelVariant)

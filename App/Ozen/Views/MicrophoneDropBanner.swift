@@ -33,6 +33,7 @@ struct MicrophoneDropBanner: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             .accessibilityHint(tr("הקישו כדי לבחור מיקרופון", "Tap to choose a microphone"))
             .accessibilityIdentifier("microphoneDropBanner")
         } close: {

@@ -127,7 +127,7 @@ struct FitLabel: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var text: String {
+    var text: String {
         switch fit {
         case .keepsUp: return tr("עומד בקצב", "Keeps up")
         case .aLittleBehind: return tr("מתעכב קצת", "A little behind")

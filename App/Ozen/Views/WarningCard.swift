@@ -33,6 +33,7 @@ struct WarningCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken ?? "\(title). \(detail)")
+            .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("\(closeIdentifier)Text")
         } close: {
             Button(action: onClose) {

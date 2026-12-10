@@ -551,7 +551,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         let chosen = walk(app, "\(name)-chosen")
         XCTAssertEqual(chosen.first { $0.isButton && $0.label == saved }?.selected, true, "\(name): the chosen voice is not selected")
-        XCTAssertTrue(chosen.contains { $0.type == .textField && $0.value == saved }, "\(name): the name field does not hold the chosen name")
+        XCTAssertEqual(chosen.first { $0.type == .textField && $0.value == saved }?.label, words.rightToLeft ? "שם" : "Name", "\(name): the filled name field has no name of its own")
         let save = words.rightToLeft ? "שמירה" : "Save"
         XCTAssertTrue(chosen.contains { $0.isButton && $0.label == save }, "\(name): no save button")
     }

@@ -1553,7 +1553,7 @@ struct LiveCaptionView: View {
         }
         let critical = alert.event.importance == .critical
         announceAlert(
-            critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
+            SoundAlertBanner.spoken(alert),
             critical: critical,
             queued: queued
         )
@@ -1946,8 +1946,8 @@ struct LiveCaptionView: View {
                 .ozenGlassButton(prominent: true)
                 .tint(statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
-                .accessibilityValue(current.actionLabel == nil ? "" : current.title)
-                .accessibilityHint(current.stateDetail ?? "")
+                .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
+                .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
             statusStateLine(current)
@@ -1959,6 +1959,11 @@ struct LiveCaptionView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func failureReason(_ current: PhasePresentation) -> String {
+        guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
+        return current.stateDetail ?? ""
     }
 
     /// Room for two lines of the button's words at the bar's largest text

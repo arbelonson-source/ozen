@@ -94,7 +94,11 @@ struct ModelManagerView: View {
                         .foregroundStyle(.secondary)
                 }
                 if let chosen = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant) {
-                    FitLabel(fit: DeviceModelAdvisor.fit(of: chosen, on: check))
+                    let fit = FitLabel(fit: DeviceModelAdvisor.fit(of: chosen, on: check))
+                    fit
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(chosen.displayName)
+                        .accessibilityValue(fit.text)
                 }
                 let recommended = viewModel.settings.recommendedWhisperVariant
                 if recommended != viewModel.settings.whisperModelVariant,
