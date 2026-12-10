@@ -9,7 +9,7 @@ private func makeSoundsPipeline(
     built: BuiltEngines = BuiltEngines(),
     detector: FakeSoundDetector = FakeSoundDetector(),
     audio: FakeAudioCapturer = FakeAudioCapturer(),
-    audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
+    audioWatchdog: AudioStallWatchdog = .disabled,
     now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
 ) -> CaptionPipeline {
     CaptionPipeline(
@@ -305,6 +305,7 @@ struct SoundsOnlyTests {
     func silentMicrophoneIsRestarted() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        pipeline.soundsOnlyWatchSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         #expect(pipeline.isListeningForSoundsOnly)
@@ -341,6 +342,7 @@ struct SoundsOnlyTests {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
         pipeline.soundsOnlyRetryWait = { _ in }
+        pipeline.soundsOnlyWatchSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
 
@@ -530,11 +532,14 @@ struct SoundsOnlyTests {
     func audioArrivingIsFine() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
-        for _ in 0..<30 {
+        for sent in 1...30 {
             audio.push([Float](repeating: 0, count: 1_024))
-            try await Task.sleep(for: .milliseconds(100))
+            #expect(await eventually { pipeline.soundsOnlyChunksArrived == sent })
+            await ticks.tick()
         }
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.isListeningForSoundsOnly)
@@ -545,9 +550,11 @@ struct SoundsOnlyTests {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
         await pipeline.start(settings: .default)
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.listenForSoundsOnly()
         pipeline.systemInterruptionChanged(active: true)
-        try await Task.sleep(for: .seconds(1.5))
+        await ticks.tick(5)
         #expect(pipeline.stats.audioStalls == 0)
     }
 
@@ -556,15 +563,20 @@ struct SoundsOnlyTests {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
         await pipeline.start(settings: .default)
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.listenForSoundsOnly()
         let before = audio.calls.filter { $0 == "startCapture" }.count
         audio.isRecoveringSession = true
-        try await Task.sleep(for: .seconds(2))
+        await ticks.tick(5)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.soundsOnlyChosen)
         #expect(audio.calls.filter { $0 == "startCapture" }.count == before)
 
         audio.isRecoveringSession = false
+        for _ in 0..<5 where pipeline.stats.audioStalls == 0 {
+            await ticks.tick()
+        }
         #expect(await eventually { pipeline.stats.audioStalls == 1 })
     }
 
@@ -572,9 +584,11 @@ struct SoundsOnlyTests {
     func slowRecoveryIsNotACaptionsStall() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         audio.isRecoveringSession = true
         await pipeline.start(settings: .default)
-        try await Task.sleep(for: .seconds(2))
+        await ticks.tick(12)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.phase.isListening)
     }

@@ -14,6 +14,7 @@ struct CloudWaitTests {
             embedder: FakeEmbedder(),
             soundDetector: detector,
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
         captions.cloudWaitSeconds = 0.05
@@ -125,7 +126,8 @@ struct CloudWaitTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.cloudWaitSeconds = 0.05
         return captions

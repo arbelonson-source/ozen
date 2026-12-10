@@ -87,7 +87,8 @@ struct PipelineSoundNearMissTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine() },
             embedder: FakeEmbedder(),
-            soundDetector: detector
+            soundDetector: detector,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: AppSettings.default)
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.45, timestamp: 1_000))

@@ -1192,7 +1192,8 @@ struct HomeServerCoverTests {
                 audio: FakeAudioCapturer(),
                 engineFactory: { $0.engine == .homeServer ? server : phone },
                 embedder: FakeEmbedder(),
-                recovery: .disabled
+                recovery: .disabled,
+                audioWatchdog: .disabled
             )
             await captions.start(settings: serverSettings)
             #expect(await eventually { captions.phase == .listening }, "\(kind)")
@@ -1209,7 +1210,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : FakeEngine(kind: .whisperKit) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening })
@@ -1224,7 +1226,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
@@ -1239,7 +1242,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine(kind: .homeServer) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         #expect(HomeServerEngine.defaultApprovalSeconds < captions.homeServerRecheckSeconds)
     }
@@ -1252,7 +1256,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1275,7 +1280,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1299,7 +1305,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1320,7 +1327,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1341,7 +1349,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         var settings = serverSettings
         settings.soundAlerts.isEnabled = true
@@ -1365,7 +1374,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1386,7 +1396,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         #expect(captions.homeServerWaitSeconds * 4 <= captions.homeServerRecheckSeconds)
         captions.homeServerRecheckSeconds = 1000
@@ -1415,7 +1426,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 1000
         captions.homeServerWaitSeconds = 0.05
@@ -1459,7 +1471,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.scheduledRetry != nil && captions.stats.soundDetectionRunning })
@@ -1525,7 +1538,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1557,7 +1571,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1584,7 +1599,8 @@ struct HomeServerCoverTests {
                 return settings.whisperModelVariant == "second-pick" ? secondPick : firstPick
             },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1608,7 +1624,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1631,7 +1648,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1657,7 +1675,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1684,7 +1703,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1710,7 +1730,8 @@ struct HomeServerCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1739,7 +1760,8 @@ struct HomeServerCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.2], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.2], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 60
         captions.homeServerWaitSeconds = 60
@@ -1776,7 +1798,8 @@ struct HomeServerCoverTests {
                 return phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1809,7 +1832,8 @@ struct HomeServerCoverTests {
                 return phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
@@ -1829,7 +1853,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -1849,7 +1874,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.3
         captions.homeServerWaitSeconds = 0.3
@@ -1878,6 +1904,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
         captions.homeServerRecheckSeconds = 0.05
@@ -1928,6 +1955,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: embedder,
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
         defer {
@@ -1977,6 +2005,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: embedder,
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.read() }
         )
         defer {
@@ -2024,6 +2053,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: embedder,
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.read() }
         )
         defer {
@@ -2068,7 +2098,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -2100,6 +2131,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
         captions.homeServerRecheckSeconds = 2
@@ -2150,6 +2182,7 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
         captions.homeServerRecheckSeconds = 0.2
@@ -2198,7 +2231,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -2243,7 +2277,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
@@ -2296,7 +2331,8 @@ struct HomeServerCoverTests {
                 return settings.engine == .homeServer ? server : phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
@@ -2320,7 +2356,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         // Long enough that the phone's turn outlasts a busy one-core
         // runner's scheduling delay: at 0.02 s the switch back could
@@ -2353,7 +2390,8 @@ struct HomeServerCoverTests {
                 audio: FakeAudioCapturer(),
                 engineFactory: { $0.engine == .homeServer ? server : phone },
                 embedder: FakeEmbedder(),
-                recovery: .disabled
+                recovery: .disabled,
+                audioWatchdog: .disabled
             )
             captions.homeServerRecheckSeconds = 0.05
             captions.homeServerWaitSeconds = 0.05
@@ -2386,7 +2424,8 @@ struct HomeServerCoverTests {
                 return FakeEngine(kind: .homeServer)
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening })

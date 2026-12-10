@@ -45,7 +45,7 @@ struct ProvisionalVoiceClaimTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = ProvisionalVoiceGate()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         var room = Room(pipeline: pipeline, engine: engine, audio: audio, embedder: embedder)
         for _ in 0..<2 { embedder.release() }

@@ -10,7 +10,8 @@ struct CloudCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
     }
 
@@ -103,7 +104,8 @@ struct CloudCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: delays, downloadDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: delays, downloadDelays: []),
+            audioWatchdog: .disabled
         )
     }
 
@@ -186,7 +188,8 @@ struct CloudCoverTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
@@ -209,7 +212,8 @@ struct CloudCoverTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
@@ -234,7 +238,8 @@ struct CloudCoverTests {
                 return settings.homeServerAddress == "10.0.0.9" ? fixed : old
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .homeServer
@@ -384,7 +389,8 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.cloudRecheckSeconds = 1
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -540,7 +546,8 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
@@ -563,7 +570,8 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })

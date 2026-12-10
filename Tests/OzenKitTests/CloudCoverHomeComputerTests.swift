@@ -16,7 +16,8 @@ struct CloudCoverHomeComputerTests {
                 }
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
     }
 

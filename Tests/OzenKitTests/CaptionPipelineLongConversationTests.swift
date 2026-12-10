@@ -25,6 +25,7 @@ private struct Conversation {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { 1_000 }
         )
         pipeline.staleCommitSleep = { _ in try? await Task.sleep(for: .seconds(3_600)) }

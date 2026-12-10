@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct SettingsTakenUpPipelineTests {
     private func pipeline() -> CaptionPipeline {
-        CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder(), recovery: .disabled)
+        CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
     }
 
     private func saved() -> AppSettings {

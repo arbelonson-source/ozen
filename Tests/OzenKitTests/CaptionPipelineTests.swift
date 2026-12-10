@@ -499,7 +499,7 @@ private func makePipeline(
     engines: [TranscriptionEngineKind: FakeEngine] = [.whisperKit: FakeEngine()],
     soundDetector: (any SoundEventDetecting)? = nil,
     recovery: AutoRecoveryPolicy = .disabled,
-    audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
+    audioWatchdog: AudioStallWatchdog = .disabled,
     now: @escaping @Sendable () -> TimeInterval = { 1_000 }
 ) -> (CaptionPipeline, FakeAudioCapturer, FactoryLog) {
     let log = FactoryLog()
@@ -516,6 +516,7 @@ private func makePipeline(
         now: now,
         buzzClock: now
     )
+    pipeline.slowLoadWait = { try? await Task.sleep(for: .seconds(86_400)) }
     return (pipeline, audio, log)
 }
 
@@ -785,7 +786,7 @@ struct CaptionPipelineTokenTests {
     func recentAudioDoesNotWaitForTheVoiceReader() async {
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.phase == .listening })
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -953,7 +954,7 @@ struct CaptionPipelineTokenTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
 
         let first = UUID()
@@ -1060,7 +1061,7 @@ struct CaptionPipelineTokenTests {
         // The lines' clock, as in makePipeline: on the real clock a line
         // stamped 1,000 is long stale, and the next tick closed it before
         // the voice windows could name it.
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: ThresholdTestEmbedder(), recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: ThresholdTestEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
 
         let id = UUID()
@@ -1123,7 +1124,8 @@ struct CaptionPipelineTokenTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine() },
             embedder: NoModel(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         #expect(pipeline.canRecognize(SpeakerProfile(name: "דנה", embedding: [1, 0])))
     }
@@ -1478,7 +1480,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         var turbo = AppSettings.default
@@ -1506,7 +1509,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .homeServer
@@ -1529,7 +1533,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         pipeline.stop()
@@ -1548,7 +1553,8 @@ struct CaptionPipelineLifecycleTests {
             audio: FakeAudioCapturer(),
             engineFactory: { FakeEngine(kind: $0.engine) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         pipeline.handleMemoryWarning(footprintBytes: 851_443_712)
         #expect(pipeline.eventLog.events.last?.kind == .memoryWarning(footprintMegabytes: 851))
@@ -1565,7 +1571,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         pipeline.handleMemoryWarning()
@@ -1588,7 +1595,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .cloud
@@ -1620,7 +1628,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .cloud
@@ -1649,7 +1658,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         pipeline.pause()
@@ -1673,7 +1683,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         pipeline.pause()
@@ -1699,7 +1710,8 @@ struct CaptionPipelineLifecycleTests {
                     return engine
                 },
                 embedder: FakeEmbedder(),
-                recovery: retryComing ? AutoRecoveryPolicy(glitchDelays: [600], downloadDelays: [], microphoneTailDelays: []) : .disabled
+                recovery: retryComing ? AutoRecoveryPolicy(glitchDelays: [600], downloadDelays: [], microphoneTailDelays: []) : .disabled,
+                audioWatchdog: .disabled
             )
             await pipeline.start(settings: .default)
             #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
@@ -1911,7 +1923,8 @@ struct CaptionPipelineLifecycleTests {
                 }
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
@@ -1970,7 +1983,8 @@ struct CaptionPipelineLifecycleTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.whisperModelVariant == "big" ? big : small },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var bigSettings = AppSettings.default
         bigSettings.whisperModelVariant = "big"
@@ -2026,7 +2040,8 @@ struct CaptionPipelineLifecycleTests {
                 }
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
@@ -2546,7 +2561,8 @@ struct CaptionPipelineCloudServiceTests {
                 return FakeEngine()
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .cloud
@@ -2814,7 +2830,8 @@ struct CaptionPipelineEnrollmentTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var recording: Task<[Float], Never>?
         phone.duringPendingDownloadCheck = {
@@ -3753,7 +3770,7 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -3774,7 +3791,7 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -3800,7 +3817,7 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "שלום"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -3821,7 +3838,7 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -4057,6 +4074,7 @@ struct CaptionPipelineAlertHookTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine() },
             embedder: FakeEmbedder(),
+            audioWatchdog: .disabled,
             now: { wall.now },
             buzzClock: { uptime.now }
         )
@@ -4499,10 +4517,13 @@ struct CaptionPipelineAudioStallTests {
         // delays one 50 ms sleep past a tick doesn't fail it, while the
         // audio still runs twice as long as the window.
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(stallSeconds: 1))
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
-        for _ in 0..<40 {
+        for sent in 1...40 {
             audio.push([Float](repeating: 0, count: 800))
-            try await Task.sleep(for: .milliseconds(50))
+            #expect(await eventually { pipeline.stats.audioChunksReceived == sent })
+            await ticks.tick()
         }
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
@@ -4511,12 +4532,15 @@ struct CaptionPipelineAudioStallTests {
     @Test("no failure while a phone call holds the microphone, and the watch resumes after it")
     func phoneCallIsNotAStall() async throws {
         let (pipeline, _, _) = makePipeline(audioWatchdog: quickWatchdog)
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
-        try await Task.sleep(for: .milliseconds(1_200))
+        await ticks.tick(12)
         #expect(pipeline.phase.isListening)
 
         pipeline.systemInterruptionChanged(active: false)
+        await ticks.tick(12)
         #expect(await eventually { pipeline.phase.failure?.kind == .audioSessionFailed })
     }
 
@@ -4612,7 +4636,8 @@ struct CaptionPipelineEmbeddingThreadTests {
             audio: audio,
             engineFactory: { _ in FakeEngine() },
             embedder: embedder,
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -4660,6 +4685,7 @@ struct CaptionPipelineDownloadNetworkTests {
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
             recovery: recovery,
+            audioWatchdog: .disabled,
             network: network
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
@@ -4679,7 +4705,8 @@ struct CaptionPipelineDownloadNetworkTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         #expect(!pipeline.mayLoadModels)
         await pipeline.start(settings: .default)
@@ -5007,6 +5034,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(),
+            audioWatchdog: .disabled,
             network: network,
             returnClock: { clock.seconds }
         )
@@ -5099,6 +5127,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5118,6 +5147,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5143,6 +5173,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5163,6 +5194,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5183,6 +5215,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
         pipeline.systemInterruptionChanged(active: true)
@@ -5207,6 +5240,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(glitchDelays: [0.3], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5267,6 +5301,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
         await pipeline.start(settings: settings())
@@ -5293,7 +5328,7 @@ struct CaptionPipelineSilencePhraseTests {
     @Test("thanks invented again and again while nobody talks shows once, and real speech after it shows")
     func thanksLoop() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         await pipeline.start(settings: .default)
         for _ in 0..<4 {
             engine.emit(TranscriptToken(utteranceID: UUID(), text: "תודה.", isFinal: true, timestamp: 1))
@@ -5309,7 +5344,7 @@ struct CaptionPipelineSilencePhraseTests {
         // The clock agrees with the tokens' times: against today's date every
         // line looked decades quiet, so on a slow CI machine the stale-commit
         // safety net finished it before the final and counted it twice.
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1 })
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "תודה", isFinal: false, timestamp: 0))
@@ -5330,7 +5365,7 @@ struct CaptionPipelineNaNEmbeddingTests {
     @Test("a voice print full of NaNs is skipped instead of opening a phantom speaker")
     func nanSkipped() async {
         let audio = FakeAudioCapturer()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 48_000))
         #expect(await eventually { pipeline.stats.audioChunksReceived == 1 && !pipeline.isReadingVoice })
@@ -5340,7 +5375,7 @@ struct CaptionPipelineNaNEmbeddingTests {
     @Test("damaged audio from the microphone is counted for the diagnostics report")
     func glitchedAudioCounted() async {
         let audio = FakeAudioCapturer()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         await pipeline.start(settings: .default)
         var glitched = [Float](repeating: 0.1, count: 1_600)
         glitched[7] = .nan
@@ -5391,6 +5426,7 @@ struct CaptionPipelineStorageTests {
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
             recovery: AutoRecoveryPolicy(),
+            audioWatchdog: .disabled,
             network: FakeNetworkMonitor(.wifi),
             availableStorageBytes: freeSpace
         )
@@ -6321,7 +6357,7 @@ struct CaptionPipelineSpeakerSplitTests {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         for _ in 0..<3 { embedder.release() }
         let id = UUID()
