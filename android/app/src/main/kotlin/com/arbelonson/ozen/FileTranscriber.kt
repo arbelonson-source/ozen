@@ -72,6 +72,8 @@ class FileTranscriber(
     private var duration: Double? = null
     private var language = UILanguage.Hebrew
     private var chosenModel: String? = null
+    // Which models are on the phone, as last looked at off the main thread: the page is built on it.
+    @Volatile private var installed: Set<String> = emptySet()
     private val work = FileTranscriptionJob(shown, scope, Dispatchers.Default)
 
     internal val busyNotice = BusyNotice()
@@ -124,13 +126,18 @@ class FileTranscriber(
     private fun openNow(uri: Uri): Boolean {
         if (!busyNotice.accept(busy)) return false
         source = uri
-        name = displayName(uri)
+        name = tr("הקלטה", "Recording")
         language = settings.current.value.spokenLanguage
         chosenModel = null
         duration = null
         scope.launch {
-            val probe = withContext(Dispatchers.IO) { AudioFileDecoder.probe(context, uri) }
+            // The name is asked of the app that shared it, which can read its own disk to answer.
+            val (probe, called) = withContext(Dispatchers.IO) {
+                lookForModels()
+                AudioFileDecoder.probe(context, uri) to displayName(uri)
+            }
             if (source != uri) return@launch
+            name = called
             when (probe) {
                 is AudioFileDecoder.Probe.Playable -> {
                     duration = probe.durationSeconds
@@ -185,7 +192,7 @@ class FileTranscriber(
         }
         val uri = source ?: return
         val first = ready.model ?: ready.toDownload
-        val opening = working(first, if (File(captions.modelDirectory, first.file).isFile) Stage.Loading else Stage.Downloading)
+        val opening = working(first, if (first.file in installed) Stage.Loading else Stage.Downloading)
         work.start(opening, backTo = ::readyPage) {
             textKept = false
             leftForRecovery = false
@@ -200,6 +207,8 @@ class FileTranscriber(
             } catch (failure: Exception) {
                 shown.value = FileTranscription.Failed(name, FileTranscriptionProblem.Unexpected, textKept)
             } finally {
+                // A download may have landed, or a damaged file gone, before the page comes back.
+                lookForModels()
                 captions.recordingTranscriptionDone()
             }
         }
@@ -211,12 +220,16 @@ class FileTranscriber(
 
     private fun readyPage(): FileTranscription.Ready? {
         if (source == null) return null
-        val installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+        val installed = installed
         val downloaded = FileModelChoice.downloaded(language, installed)
         val memory = totalMemory()
         val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, memory)
         val toDownload = FileModelChoice.toDownload(language, settings.current.value.gflopsOn(Build.MODEL.orEmpty()), memory)
         return FileTranscription.Ready(name, language, model, downloaded, toDownload, duration, captions.captionsActive())
+    }
+
+    private fun lookForModels() {
+        installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
     }
 
     private fun totalMemory(): Long? =

@@ -2,7 +2,6 @@ package com.arbelonson.ozen
 
 import android.app.UiAutomation
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -10,6 +9,7 @@ import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -122,7 +122,8 @@ class StrictModeSessionDeviceTest {
     fun theWalkthroughAndATranscribedRecordingBreakNoNewStrictModeRule() {
         val clip = File(app.filesDir, "device-test/clip.wav")
         assumeTrue("put clip.wav in ${clip.parent} and the model in ${app.filesDir}", clip.exists() && File(app.filesDir, CaptionSession.MODEL_FILE).exists())
-        val recording = File(app.cacheDir, "strict-mode-recording.wav")
+        // Shared through the app's own provider, as another app's voice note arrives.
+        val recording = File(app.cacheDir, "shared/strict-mode-recording.wav").apply { parentFile?.mkdirs() }
         DeviceClips.writeWav(recording, DeviceClips.readWav(clip).copyOf(16_000 * 8))
         val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
         val kept = history.listSummaries().map { it.id }.toSet()
@@ -139,7 +140,7 @@ class StrictModeSessionDeviceTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 finishTheWalkthrough()
                 stopCaptions()
-                onMain { app.transcriber.open(Uri.fromFile(recording)) }
+                onMain { app.transcriber.open(FileProvider.getUriForFile(app, "${app.packageName}.share", recording)) }
                 waitFor(60, "the recording's page") { app.transcriber.state.value is FileTranscription.Ready }
                 onMain { app.transcriber.start() }
                 waitFor(600, "the recording's text") { app.transcriber.state.value.let { it is FileTranscription.Done || it is FileTranscription.Failed } }
