@@ -18,7 +18,7 @@ class OzenApplication : Application() {
     val settings by lazy { SettingsHolder(SettingsStore(File(filesDir, "ozen-settings.json"))) }
     val homeServerCode by lazy { HomeServerCodeStore(File(noBackupFilesDir, "home-server-code"), KeystoreCodeCipher()) }
     val cloudKeys by lazy { CloudKeyStore(File(noBackupFilesDir, "cloud-keys"), KeystoreCodeCipher("ozen-cloud-keys")) }
-    val pairing by lazy { PairingRequests(settings, homeServerCode::save).also { it.onPaired = { engineSettings.pairedWithAComputer() } } }
+    val pairing by lazy { PairingRequests(settings, { code -> homeServerCode.save(code).also { homeServerCode.read() } }).also { it.onPaired = { engineSettings.pairedWithAComputer() } } }
     @Volatile
     var cloudKeyCheckHTTP: CloudHTTP = UrlConnectionCloudHTTP()
     val engineSettings by lazy {

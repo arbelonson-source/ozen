@@ -45,11 +45,39 @@ class PairingBackupOfferDeviceTest {
         Localization.language = languageBefore
     }
 
-    @Test
-    fun theOfferGoesAwayWhenTheLookAtThePhoneFindsTheBackupThere() {
+    private fun ask() {
         val variant = PhoneModelCatalog.recommended(UILanguage.Hebrew).variant
         compose.runOnUiThread { compose.activity.setContent { PairingDialogs(app.pairing, backup, UILanguage.Hebrew, variant) } }
         compose.runOnUiThread { app.pairing.paired.value = true }
+    }
+
+    private fun theLookFinishes(status: BackupModelStatus) {
+        backup.backupStatus.value = status
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aLookThatFinishesAfterTheQuestionOpensAndFindsTheBackupMakesNoOffer() {
+        backup.backupStatus.value = BackupModelStatus.NotNeeded
+        ask()
+        compose.onNodeWithText("Close").assertExists()
+        theLookFinishes(BackupModelStatus.Ready)
+        compose.onNodeWithText("Download the backup").assertDoesNotExist()
+        compose.onNodeWithText("Close").assertExists()
+    }
+
+    @Test
+    fun aLookThatFinishesAfterTheQuestionOpensAndFindsNoBackupOffersIt() {
+        backup.backupStatus.value = BackupModelStatus.NotNeeded
+        ask()
+        compose.onNodeWithText("Download the backup").assertDoesNotExist()
+        theLookFinishes(BackupModelStatus.Missing(575))
+        compose.onNodeWithText("Download the backup").assertExists()
+    }
+
+    @Test
+    fun theOfferGoesAwayWhenTheLookAtThePhoneFindsTheBackupThere() {
+        ask()
         compose.onNodeWithText("Download the backup").assertExists()
         backup.backupStatus.value = BackupModelStatus.Ready
         compose.waitForIdle()

@@ -12,7 +12,10 @@ import java.net.URI
 class OzenTestRunner : AndroidJUnitRunner() {
     private var watchStartup = false
 
+    private var timeStartup = false
+
     override fun onCreate(arguments: Bundle?) {
+        timeStartup = arguments?.getString("class").orEmpty() == "com.arbelonson.ozen.StartupWaitDeviceTest"
         watchStartup = arguments?.getString("class").orEmpty().split(',').all { it.substringBefore('#').endsWith("StrictModeSessionDeviceTest") }
         super.onCreate(arguments)
     }
@@ -20,10 +23,12 @@ class OzenTestRunner : AndroidJUnitRunner() {
     override fun callApplicationOnCreate(app: Application) {
         if (watchStartup) StrictModeWatch.install()
         CaptionSession.newModelFetcher = { NoDownloads }
+        if (timeStartup) StartupWait.prepare(app as OzenApplication)
         super.callApplicationOnCreate(app)
+        if (timeStartup) StartupWait.launch(app as OzenApplication)
         for (permission in ListeningPermissions.wanted(Build.VERSION.SDK_INT)) uiAutomation.grantRuntimePermission(app.packageName, permission)
         (app as OzenApplication).settings.change { it.hasCompletedOnboarding = true }
-        app.captions.launchHandled = true
+        app.captions.launchHandled = !timeStartup
         app.captions.modelFetcher = NoDownloads
     }
 }
