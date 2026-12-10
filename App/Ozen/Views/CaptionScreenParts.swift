@@ -454,7 +454,7 @@ struct KeywordHitPill: View {
     }
 
     static func spokenLabel(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> AttributedString {
-        let said = KeywordPill.spoken(said: match, speaker: speaker, line: line, in: language)
+        let said = CaptionSpeechText.quote(match, speaker: speaker, line: line, in: language)
         guard !said.quote.isEmpty else { return AttributedString(said.before) }
         return CaptionSpeechText.label(before: said.before, caption: said.quote, after: said.after, languageCode: languageCode)
     }

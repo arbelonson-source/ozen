@@ -1560,14 +1560,19 @@ struct LiveCaptionView: View {
     }
 
     private func announceHeardWord(_ hit: KeywordHit) {
+        guard UIAccessibility.isVoiceOverRunning else {
+            #if DEBUG
+            VoiceOverWalkFixtures.logAnnouncement(KeywordPill.text(for: hit, speaker: viewModel.speakerName(for: hit)), posted: false)
+            #endif
+            return
+        }
         let line = viewModel.segments.first { $0.id == hit.segmentID }
         let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
         let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
-        #if DEBUG
-        VoiceOverWalkFixtures.logAnnouncement(announcement.string)
-        #endif
-        guard UIAccessibility.isVoiceOverRunning else { return }
         UIAccessibility.post(notification: .announcement, argument: announcement)
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(announcement.string, posted: true)
+        #endif
     }
 
     /// A doorbell, an alarm or her name, read out by VoiceOver as soon as
@@ -1578,10 +1583,11 @@ struct LiveCaptionView: View {
     /// or "Captions stopped" a moment later left "Attention! Smoke alarm"
     /// unheard.
     private func announceAlert(_ text: String, critical: Bool = false, queued: Bool = false) {
+        let voiceOverRunning = UIAccessibility.isVoiceOverRunning
         #if DEBUG
-        VoiceOverWalkFixtures.logAnnouncement(text)
+        VoiceOverWalkFixtures.logAnnouncement(text, posted: voiceOverRunning)
         #endif
-        guard UIAccessibility.isVoiceOverRunning else { return }
+        guard voiceOverRunning else { return }
         guard critical || queued else {
             UIAccessibility.post(notification: .announcement, argument: text)
             return

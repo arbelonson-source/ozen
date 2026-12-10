@@ -47,13 +47,16 @@ final class VoiceOverWalkUITests: XCTestCase {
         (try? String(contentsOf: announcementLog, encoding: .utf8)) ?? ""
     }
 
-    private func expectAnnouncement(_ text: String, _ name: String) {
+    /// Alerts and heard words are posted only while VoiceOver runs, which it
+    /// doesn't here: `gated` expects the app to have got as far as that check.
+    private func expectAnnouncement(_ text: String, _ name: String, gated: Bool = false) {
+        let entry = (gated ? "skipped, VoiceOver off: " : "posted: ") + text
         var heard = announced()
-        for _ in 0..<20 where !heard.contains(text) {
+        for _ in 0..<20 where !heard.contains(entry) {
             Thread.sleep(forTimeInterval: 0.25)
             heard = announced()
         }
-        XCTAssertTrue(heard.contains(text), "\(name): '\(text)' was never announced; announced: \(heard)")
+        XCTAssertTrue(heard.contains(entry), "\(name): no '\(entry)' in the log: \(heard)")
     }
 
     private func spoken(_ node: XCUIElementSnapshot) -> Spoken {
@@ -256,7 +259,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(name): no alarm banner reads '\(words.alarm)'")
         let found = walk(app, name)
         XCTAssertEqual(found.filter { $0.label == words.alarm }.count, 1, "\(name): the alarm is read twice")
-        expectAnnouncement(words.alarmAnnounced, name)
+        expectAnnouncement(words.alarmAnnounced, name, gated: true)
     }
 
     func testWalkAlarmEnglish() { alarm(Self.english, name: "alarm-en") }
@@ -274,7 +277,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertFalse(rows.isEmpty, "\(name): no caption lines are read")
         XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "\(name): the lines are read out of order")
         XCTAssertLessThan(index(found, name, "pill") { $0.identifier == "keywordHitPill" }, index(found, name, "a line") { $0.identifier == "captionRow" }, "\(name): the pill above the lines is read after them")
-        expectAnnouncement(words.pill, name)
+        expectAnnouncement(words.pill, name, gated: true)
     }
 
     func testWalkKeywordPillEnglish() { keywordPill(Self.english, name: "keyword-en") }

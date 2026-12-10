@@ -4,11 +4,11 @@ import OzenKit
 
 enum Announcement {
     static func post(_ text: String) {
-        #if DEBUG
-        VoiceOverWalkFixtures.logAnnouncement(text)
-        #endif
         let announcement = NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true])
         UIAccessibility.post(notification: .announcement, argument: announcement)
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(text, posted: true)
+        #endif
     }
 
     static func added(_ item: String) {
