@@ -163,6 +163,7 @@ struct BuiltInWhileWaitingPipelineTests {
         pipeline.staleCommitSleep = { await staleChecks.sleep($0) }
         let waits = ManualTicks()
         pipeline.switchBackSleep = { await waits.sleep($0) }
+        pipeline.switchBackBreathWaitSeconds = 0.1
         await onBuiltIn(pipeline)
         let id = UUID()
         builtIn.emit(line(id, "still talking", final: false))
@@ -170,7 +171,7 @@ struct BuiltInWhileWaitingPipelineTests {
 
         network.change(to: .wifi)
         #expect(await eventually { model.prepareCount == 1 && !pipeline.waitingModelGettingReady })
-        #expect(await waits.tick(8) == 8)
+        #expect(await waits.tick(2) == 2)
         #expect(waits.asked.contains(0.1) && waits.asked.contains(0.02), "the switch never looked for a pause")
         #expect(pipeline.activeEngineKind == .appleSpeech, "switched in the middle of a line")
 
