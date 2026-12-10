@@ -958,18 +958,14 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
     // that worked looks like nothing happened, to TalkBack too. A newer
     // link's question goes first, so this can't cover it.
     if (paired && pending == null) {
-        var offer by remember { mutableStateOf<BackupModelStatus?>(null) }
         var refused by remember { mutableStateOf(false) }
         val status by backup.backupStatus.collectAsStateWithLifecycle()
         val refusal = if (refused) backupMessage(status) else null
         val context = LocalContext.current
         LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
         LaunchedEffect(Unit) { backup.refreshBackup() }
-        // The answer comes once the phone's files have been looked at.
-        LaunchedEffect(status) {
-            if (offer == null) offer = status.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
-        }
-        val offered = offer
+        // Follows the status: the answer from before the look at the phone's files may no longer hold.
+        val offered = status.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
         AlertDialog(
             onDismissRequest = { pairing.paired.value = false },
             text = {
