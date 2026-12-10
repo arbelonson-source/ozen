@@ -2,7 +2,7 @@
 
 The 36 FLEURS Hebrew clips, from saved output only (no new speech runs). Every wrong word in the fair score of `scripts/model-release/wer.py` was aligned with its reference and put in one group.
 
-**Short answer:** about 4 in 10 of the home computer's "wrong" words (39 of 93) are not caption mistakes. The recording does not say what the reference says, or the score misreads a number. On the iPhone the biggest real group is cut-off sentence endings. After that, the rest is what the model mishears.
+**Short answer:** about 4 in 10 of the home computer's "wrong" words (39 of 93) are not caption mistakes. The recording does not say what the reference says, or the score misreads a number. On the iPhone the biggest real group is wrong words (38), then cut-off sentence endings (25), which #1004 addresses. The rest is what the model mishears.
 
 ## Runs used
 
@@ -97,7 +97,7 @@ he-34: "אם צפיתם בסרט אוצר לאומי, אתם עשויים לחש
 
 ## What to do, in order
 
-1. **Check the four clips, then fix the test set.** A person who reads Hebrew listens to he-00, he-22, he-24 and he-31 (about 30 seconds). If the order and brackets are confirmed, change those references to what was said, and read "3:2" as spoken. Gain: about 4.5 points on every platform's score, 2.5 more if he-22 and he-31 are confirmed. **No change for people using Ozen.** Confidence: high for the order, medium for the brackets and missing words. The nightly guard's baseline must be rewritten with it. Without this, 4 in 10 of the errors point nowhere.
+1. **Check the eight clips, then fix the test set.** A person who reads Hebrew listens to every clip behind a change: he-00, he-14 and he-24 (order), he-09 and he-21 (brackets), he-11 ("3:2"), and he-22 and he-31 (missing words), about a minute in all. Only a change confirmed by listening is made. If the order and brackets are confirmed, change those references to what was said, and read "3:2" as spoken. Gain: about 4.5 points on every platform's score, 2.5 more if he-22 and he-31 are confirmed. **No change for people using Ozen.** Confidence: high for the order, medium for the brackets and missing words. The nightly guard's baseline must be rewritten with it. Without this, 4 in 10 of the errors point nowhere.
 2. **iPhone: finish #1004.** A real gain, only on iPhone: 25 words are at stake, up to 5 points. Expect 3 to 5. Confidence: medium; the after run decides.
 3. **The model.** Wrong words, forms and names are the largest real group on every platform (43 home, 57 Android, 61 iPhone). What is known:
    - The home computer's larger model with beam search gets 13 fewer words than Android (about 2.5 points), after the reference problems.
