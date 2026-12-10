@@ -50,13 +50,16 @@ final class VoiceOverWalkUITests: XCTestCase {
     /// Alerts and heard words are posted only while VoiceOver runs, which it
     /// doesn't here: `gated` expects the app to have got as far as that check.
     private func expectAnnouncement(_ text: String, _ name: String, gated: Bool = false) {
-        let entry = (gated ? "skipped, VoiceOver off: " : "posted: ") + text
+        let prefix = gated ? "skipped, VoiceOver off: " : "posted: "
+        func logged(_ log: String) -> Bool {
+            log.split(separator: "\n").contains { $0.hasPrefix(prefix) && $0.contains(text) }
+        }
         var heard = announced()
-        for _ in 0..<20 where !heard.contains(entry) {
+        for _ in 0..<20 where !logged(heard) {
             Thread.sleep(forTimeInterval: 0.25)
             heard = announced()
         }
-        XCTAssertTrue(heard.contains(entry), "\(name): no '\(entry)' in the log: \(heard)")
+        XCTAssertTrue(logged(heard), "\(name): no '\(prefix)\(text)' in the log: \(heard)")
     }
 
     private func spoken(_ node: XCUIElementSnapshot) -> Spoken {
