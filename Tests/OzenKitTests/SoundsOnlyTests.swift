@@ -569,7 +569,7 @@ struct SoundsOnlyTests {
         for sent in 1...30 {
             audio.push([Float](repeating: 0, count: 1_024))
             #expect(await eventually { pipeline.soundsOnlyChunksArrived == sent })
-            await ticks.tick()
+            #expect(await ticks.tick() == 1)
         }
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.isListeningForSoundsOnly)
@@ -584,8 +584,9 @@ struct SoundsOnlyTests {
         let ticks = ManualTicks()
         pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.listenForSoundsOnly()
+        #expect(await ticks.tick() == 1)
         pipeline.systemInterruptionChanged(active: true)
-        await ticks.tick(5)
+        #expect(ticks.sleepers == 0)
         #expect(pipeline.stats.audioStalls == 0)
     }
 
@@ -600,7 +601,7 @@ struct SoundsOnlyTests {
         await pipeline.listenForSoundsOnly()
         let before = audio.calls.filter { $0 == "startCapture" }.count
         audio.isRecoveringSession = true
-        await ticks.tick(5)
+        #expect(await ticks.tick(5) == 5)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.soundsOnlyChosen)
         #expect(audio.calls.filter { $0 == "startCapture" }.count == before)
@@ -621,7 +622,7 @@ struct SoundsOnlyTests {
         pipeline.staleCommitSleep = { await ticks.sleep($0) }
         audio.isRecoveringSession = true
         await pipeline.start(settings: .default)
-        await ticks.tick(12)
+        #expect(await ticks.tick(12) == 12)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.phase.isListening)
     }

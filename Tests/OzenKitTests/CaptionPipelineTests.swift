@@ -4724,7 +4724,7 @@ struct CaptionPipelineAudioStallTests {
         for sent in 1...40 {
             audio.push([Float](repeating: 0, count: 800))
             #expect(await eventually { pipeline.stats.audioChunksReceived == sent })
-            await ticks.tick()
+            #expect(await ticks.tick() == 1)
         }
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
@@ -4738,11 +4738,12 @@ struct CaptionPipelineAudioStallTests {
         pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
-        await ticks.tick(12)
+        #expect(await ticks.tick(12) == 12)
         #expect(pipeline.phase.isListening)
 
         pipeline.systemInterruptionChanged(active: false)
-        await ticks.tick(12)
+        #expect(await eventually { ticks.sleepers == 1 })
+        ticks.releaseOldest()
         #expect(await eventually { pipeline.phase.failure?.kind == .audioSessionFailed })
     }
 

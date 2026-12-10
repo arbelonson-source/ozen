@@ -26,12 +26,14 @@ final class ManualTicks: @unchecked Sendable {
         }
     }
 
-    private func release(_ id: Int) {
+    @discardableResult
+    private func release(_ id: Int) -> Bool {
         let found = lock.withLock { () -> (() -> Void)? in
             guard let index = waiting.firstIndex(where: { $0.id == id }) else { return nil }
             return waiting.remove(at: index).resume
         }
         found?()
+        return found != nil
     }
 
     func releaseOldest() {
@@ -40,12 +42,15 @@ final class ManualTicks: @unchecked Sendable {
     }
 
     @MainActor
-    func tick(_ count: Int = 1) async {
+    @discardableResult
+    func tick(_ count: Int = 1) async -> Int {
+        var ended = 0
         for _ in 0..<count {
-            guard await eventually(within: .seconds(3), { sleepers > 0 }) else { return }
+            guard await eventually(within: .seconds(3), { sleepers > 0 }) else { break }
             let first = lock.withLock { waiting.first?.id }
-            if let first { release(first) }
+            if let first, release(first) { ended += 1 }
             _ = await eventually(within: .seconds(3), { sleepers > 0 })
         }
+        return ended
     }
 }
