@@ -48,11 +48,12 @@ there have been answered. On the last page the button changes to **Start**
    models that run on the phone can't write Amharic well yet, and the home
    computer can't be trusted with it either. A cloud service that takes Amharic
    may do better. The page says this instead of suggesting a model, and the
-   button then reads **Let Ozen choose the model**. Hindi is written poorly by
-   the models on the phone too: Tiny, Base and Small can't write it, and even Turbo,
-   the best of them, gets many words wrong. The app says so where a model is
-   chosen. For Hindi, as for Amharic, the home computer or a cloud service gives
-   much better captions; on the phone, Turbo is the only model worth trying.
+   button then reads **Let Ozen choose the model**. Hindi is weak on the
+   phone too: Tiny and Base can't write it, Small writes it badly, with most
+   words wrong, and even Turbo, the best of them, gets many words wrong. The
+   app says so where a model is chosen. On the phone, Turbo is the only model
+   worth trying for Hindi, and the app suggests the home computer or a cloud
+   service instead.
 4. **One-time setup.** You choose how the captions are written. See the
    next section.
 5. **Choose the speech model.** Only when the captions use a downloaded
@@ -197,7 +198,7 @@ weight and a second color, so they are not missed. This works for digits,
 and also for numbers said as words ("three pills at ten thirty") when the
 captions are in Hebrew, English, Spanish, Russian, French, German,
 Portuguese, Ukrainian or Arabic. In the other languages only digits stand out.
-On the yellow-on-black colors the numbers stay white and each one gets a thin
+On the yellow-on-black colors the numbers stay white and each one on a finished line gets a thin
 white box around it, which is easier to see than a second yellow. "Bold
 numbers" (hadgashat misparim) in Settings, under Display, turns it off.
 
@@ -216,7 +217,9 @@ messages take turns instead of speaking together.
 
 If the captions are written by a cloud service and the internet drops, or the
 service doesn't answer, the phone keeps trying and the captions come back by
-themselves when it answers again. Sound alerts keep working meanwhile. A
+themselves when it answers again. If sound alerts are on, they keep working
+meanwhile. With sound alerts off and the screen off, the captions may only come
+back when you next wake the phone (Android) or open Ozen (iPhone). A
 problem with the cloud key or credit still needs to be fixed in Settings.
 
 ### Typing a reply
@@ -266,10 +269,10 @@ Press and hold a line to open its menu:
   report; nothing is sent until you pick a contact or an app there. See
   [Troubleshooting](troubleshooting.md).
 
-When one person answers or interrupts straight away, with no pause, their
-words start a new line under their own name, and each line keeps the voice
-it was really spoken in, so a name given to one person doesn't spill onto
-the next.
+When one person answers or interrupts straight away, with no pause, Ozen
+usually starts a new line for them under their own name. It does not always
+manage it: a short answer, above all from someone it has not heard yet, can
+stay on the other person's line under their name.
 
 Speaker names can be turned on or off with **Show speaker names** (hatzagat
 shemot ha-dovrim) in Settings, under Display.

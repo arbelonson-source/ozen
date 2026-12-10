@@ -330,25 +330,30 @@ says where to look on the common ones.
   in Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
   Arabic: "three pills at ten thirty"), stand out so they aren't missed: yellow among white text,
   white among yellow text, dark blue on a white background. On yellow-on-black the
-  numbers stay white and each has a thin white box around it. Settings → Display (tetzuga) →
+  numbers stay white, and on a finished line each has a thin white box around it
+  (not while the line is still being written). Settings → Display (tetzuga) →
   "Bold numbers" (hadgashat misparim) turns it off.
 - **Amharic captions are mostly wrong, or Hindi is poor on the
   phone.** This is known. The models that run on the phone can't write
-  Amharic well yet, and the home computer can't be trusted with it either, so
-  Ozen doesn't hand Amharic captions to them when a cloud service or the home
+  Amharic well yet, and the home computer can't be trusted with it either, so Ozen doesn't hand Amharic captions to the phone's models when a cloud service or the home
   computer drops out: captions pause and try again instead of showing
   nonsense. Use a cloud service that takes Amharic (see
   [Cloud services](cloud-services.md)) and check anything important with the
-  person speaking. Hindi is also written poorly on the phone: Tiny, Base and
-  Small can't write it, and even Turbo, the best of them, gets many words wrong
-  (the model list says so). For Hindi, as for Amharic, the home computer or a
-  cloud service gives much better captions. On the phone, Turbo is the only
-  model worth trying.
+  person speaking. Hindi is also weak on the phone: Tiny and Base
+  can't write it, Small writes it badly, with most words wrong, and even
+  Turbo, the best of them, gets many words wrong. On the phone, Turbo is the
+  only model worth trying. The app suggests the home computer or a cloud
+  service. Neither was measured on Hindi, but the home computer's model got
+  fewer words wrong than the phone in a test on a computer, though still many.
 - **Cloud captions stopped because the internet dropped or the service
   didn't answer.** The phone keeps trying by itself, and the captions come
-  back by themselves when the service answers again. Sound alerts keep working
-  meanwhile, so a doorbell or smoke alarm still alerts. Nothing needs to be
-  tapped. A problem with the cloud key or the credit is different: the person
+  back by themselves when the service answers again. If sound alerts are on, they keep working
+  meanwhile, so a doorbell or smoke alarm still alerts, and nothing needs to be
+  tapped. With sound alerts off it can take longer: on Android, after about
+  ten minutes with the screen off, the phone no longer stays awake just to
+  ask, so the captions come back the next time the phone wakes. On an iPhone,
+  iOS may pause Ozen once it is out of sight, and it asks again when Ozen is
+  opened. A problem with the cloud key or the credit is different: the person
   has to fix it in Settings, because trying again would not help.
 - **A line takes a few seconds to settle, and captions look paused
   meanwhile (Android).** After someone stops talking, the phone reads the
@@ -358,10 +363,11 @@ says where to look on the common ones.
   more words right. If the wait is too long for the person, pick another
   model in Settings → **Speech model on the phone**, or use the home
   computer.
-- **Two people talk one after the other and each gets their own line.** When
-  one person answers or interrupts with no pause, Ozen ends the first line at
-  their last words and starts a new line for the new voice. A name given to
-  one of them stays with that person's lines. One stray sound in the middle
+- **Two people talk one after the other.** When one person answers or
+  interrupts with no pause, Ozen usually ends the first line at their last
+  words and starts a new line for the new voice. It does not always manage
+  it: a short answer, above all from someone it has not heard yet, can stay
+  on the other person's line under their name. One stray sound in the middle
   doesn't split a line.
 - **The screen reader is silent for a moment, or reads a banner late.** A
   doorbell, alarm or name alert is read out first. Notes and banners wait

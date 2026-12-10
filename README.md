@@ -191,7 +191,7 @@ Open a section for the details.
     (be'od shvu'ayim)). Number words are marked when the captions are in
     Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
     Arabic ("three pills at ten thirty"). On yellow-on-black they stay
-    white, each with a thin white box around it.
+    white; once a line is finished, each gets a thin white box.
   - Long stretches of speech broken into short paragraphs at sentence
     ends.
   - The screen stays awake while listening (and locks as usual after a
