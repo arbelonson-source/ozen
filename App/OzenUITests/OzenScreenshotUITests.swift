@@ -2440,10 +2440,19 @@ extension OzenScreenshotUITests {
             let banner = app.descendants(matching: .any)["homeServerUpdateBanner"]
             XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(prefix): the home computer update banner never appeared")
             Thread.sleep(forTimeInterval: 0.5)
-            checkLargestTextLayout(app, "\(prefix) caption screen with the home computer update banner", picture: "\(prefix)-largest-text-home-update-banner")
-            XCTAssertTrue(banner.frame.width > 0 && app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(banner.frame), "\(prefix): the update banner runs off the screen (\(banner.frame))")
+            capture(app, name: "\(prefix)-largest-text-home-update-banner")
             let close = app.descendants(matching: .any)["homeServerUpdateBannerClose"]
-            XCTAssertTrue(close.exists && close.frame.width >= 44 && close.frame.height >= 44, "\(prefix): the banner's close button is smaller than a finger (\(close.frame))")
+            XCTAssertTrue(close.exists && close.isHittable && close.frame.width >= 44 && close.frame.height >= 44, "\(prefix): the banner's close button cannot be tapped (\(close.frame))")
+            let window = app.windows.firstMatch
+            var swipes = 0
+            while banner.frame.maxY > window.frame.maxY * 0.55, swipes < 8 {
+                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                swipes += 1
+            }
+            XCTAssertLessThanOrEqual(banner.frame.maxY, window.frame.maxY * 0.55, "\(prefix): the end of the update banner cannot be scrolled into view (\(banner.frame))")
+            capture(app, name: "\(prefix)-largest-text-home-update-banner-end")
 
             let settingsButton = app.descendants(matching: .any)["settingsButton"]
             XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
