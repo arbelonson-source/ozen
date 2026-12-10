@@ -1560,10 +1560,13 @@ struct LiveCaptionView: View {
     }
 
     private func announceHeardWord(_ hit: KeywordHit) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
         let line = viewModel.segments.first { $0.id == hit.segmentID }
         let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
         let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(announcement.string)
+        #endif
+        guard UIAccessibility.isVoiceOverRunning else { return }
         UIAccessibility.post(notification: .announcement, argument: announcement)
     }
 
