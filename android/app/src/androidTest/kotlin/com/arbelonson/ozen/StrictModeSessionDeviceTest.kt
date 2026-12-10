@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.app.UiAutomation
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
@@ -136,14 +137,7 @@ class StrictModeSessionDeviceTest {
             replaceCaptions(null)
             app.settings.change { it.hasCompletedOnboarding = false }
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitNode("the walkthrough") { node -> words(node).any { it == "Next" } }
-                var pages = 0
-                while (find(automation.rootInActiveWindow) { node -> words(node).any { it == "Start" } } == null) {
-                    assertTrue("the walkthrough does not end", pages++ < 20)
-                    tap("Next")
-                }
-                tap("Start")
-                waitFor(30, "the end of the walkthrough") { app.settings.current.value.hasCompletedOnboarding }
+                finishTheWalkthrough()
                 stopCaptions()
                 onMain { app.transcriber.open(Uri.fromFile(recording)) }
                 waitFor(60, "the recording's page") { app.transcriber.state.value is FileTranscription.Ready }
@@ -153,6 +147,21 @@ class StrictModeSessionDeviceTest {
                 SystemClock.sleep(3_000)
                 scroll(forward = 3, back = 3)
             }
+        }
+    }
+
+    private fun finishTheWalkthrough() {
+        waitNode("the walkthrough") { node -> words(node).any { it == "Next" } }
+        val gives = SystemClock.elapsedRealtime() + 120_000
+        while (!app.settings.current.value.hasCompletedOnboarding) {
+            assertTrue("the walkthrough did not end", SystemClock.elapsedRealtime() < gives)
+            // A page slides in slowly on an emulator, and the tree read a moment ago can be the page before.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+            val root = automation.rootInActiveWindow
+            var target = find(root) { node -> words(node).any { it == "Start" } } ?: find(root) { node -> words(node).any { it == "Next" } }
+            while (target != null && !target.isClickable) target = target.parent
+            target?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            SystemClock.sleep(2_000)
         }
     }
 
