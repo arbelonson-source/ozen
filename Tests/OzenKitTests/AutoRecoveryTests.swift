@@ -208,6 +208,7 @@ struct CaptionPipelineRecoveryTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: policy,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
     }
