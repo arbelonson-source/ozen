@@ -188,6 +188,7 @@ enum ScreenshotFixtures {
         case .homeServer, .cloud:
             viewModel.setAppLanguage(.hebrew)
         case .homeServerOutOfDate, .homeServerOutOfDateGerman:
+            viewModel.notifyWhenInBackground = false
             viewModel.homeServerAnswered(address: viewModel.settings.homeServerAddress, release: nil)
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)

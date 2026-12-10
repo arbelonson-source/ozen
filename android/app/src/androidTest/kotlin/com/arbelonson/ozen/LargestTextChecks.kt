@@ -36,7 +36,7 @@ internal class LargestTextChecks(private val compose: ComposeTestRule, private v
         for ((i, a) in texts.withIndex()) for (b in texts.drop(i + 1)) {
             val across = minOf(a.boundsInRoot.right, b.boundsInRoot.right) - maxOf(a.boundsInRoot.left, b.boundsInRoot.left)
             val down = minOf(a.boundsInRoot.bottom, b.boundsInRoot.bottom) - maxOf(a.boundsInRoot.top, b.boundsInRoot.top)
-            if (across >= 2f && down >= 2f) problems += "overlap: \"${wordsOf(a)}\" and \"${wordsOf(b)}\""
+            if (across >= 2f && down >= 2f) problems += "overlap: \"${wordsOf(a)}\" at ${a.boundsInRoot} and \"${wordsOf(b)}\" at ${b.boundsInRoot}"
         }
         assertTrue("$where: ${problems.joinToString("; ")}", problems.isEmpty())
     }

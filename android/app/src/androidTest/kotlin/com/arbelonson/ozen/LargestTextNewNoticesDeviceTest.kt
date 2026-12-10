@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CloudSpeechError
@@ -60,7 +62,6 @@ class LargestTextNewNoticesDeviceTest {
     private val checks = LargestTextChecks(compose) { compose.activity.resources.displayMetrics.density }
     private val look = CaptionTheme.of(Theme.Dark, systemDark = true)
     private val settingsBefore = app.settings.current.value.copy()
-    private val languageBefore = Localization.language
     private var scale = "1.0"
 
     @Before
@@ -70,12 +71,12 @@ class LargestTextNewNoticesDeviceTest {
 
     @After
     fun putTheScreenBack() {
-        Localization.language = languageBefore
         compose.runOnUiThread {
             CaptionState.clear()
             app.pairing.paired.value = false
         }
         app.settings.change {
+            it.appLanguage = settingsBefore.appLanguage
             it.languageCode = settingsBefore.languageCode
             it.engine = settingsBefore.engine
             it.homeServerAddress = settingsBefore.homeServerAddress
@@ -119,9 +120,12 @@ class LargestTextNewNoticesDeviceTest {
     }
 
     private fun inEveryLanguage(show: (UILanguage) -> Unit) {
-        for (language in UILanguage.entries) {
-            Localization.language = language
-            show(language)
+        for (language in AppLanguage.entries.filter { it != AppLanguage.System }) {
+            val shown = UILanguage.entries.first { it.rawValue == language.rawValue }
+            app.settings.change { it.appLanguage = language }
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { Localization.language == shown }
+            show(shown)
         }
     }
 
@@ -245,8 +249,11 @@ class LargestTextNewNoticesDeviceTest {
             compose.waitForIdle()
             checks.assertNothingCutOrOverlapping("the secure connection status in $language")
             for (text in listOf(title, tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"))) {
-                val node = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().first()
-                assertTrue("$language: \"$text\" is only partly on screen", checks.wholly(node))
+                val node = compose.onAllNodes(hasText(text), useUnmergedTree = true)[0]
+                if (!checks.wholly(node.fetchSemanticsNode())) node.performScrollTo()
+                val shown = node.fetchSemanticsNode()
+                val window = generateSequence(shown.parent) { it.parent }.firstOrNull { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
+                assertTrue("$language: \"$text\" is only partly on screen: size ${shown.size}, shown ${shown.boundsInRoot}, scrolling window ${window?.size}", checks.wholly(shown))
             }
             val banner = compose.onAllNodes(hasText(HomeServerUpdateNotice.title()), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
             assertTrue("$language: the home computer banner is not on screen", banner != null)

@@ -972,11 +972,12 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
                 if (offered == null || refused) {
                     TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) }
                 } else {
-                    TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                    // Side by side, the two overlapped at the largest text.
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                        TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) }
+                    }
                 }
-            },
-            dismissButton = if (offered == null || refused) null else {
-                { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) } }
             },
         )
     }

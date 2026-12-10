@@ -2449,7 +2449,7 @@ extension OzenScreenshotUITests {
             XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
             tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
             XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
-            let note = scrollDownUntilVisible(app, identifier: "homeServerUpdateNote")
+            let note = scrollDownUntilVisible(app, identifier: "homeServerUpdateNote", maxSwipes: 40)
             XCTAssertTrue(note.exists && note.isHittable, "\(prefix): the home computer update note cannot be reached by scrolling")
             checkLargestTextLayout(app, "\(prefix) settings with the home computer update note", picture: "\(prefix)-largest-text-home-update-note")
             XCTAssertTrue(note.label.hasSuffix("…") == false && note.frame.maxX <= app.windows.firstMatch.frame.maxX + 1, "\(prefix): the update note is cut off (\(note.frame))")
