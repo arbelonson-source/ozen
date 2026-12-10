@@ -2252,12 +2252,8 @@ public final class CaptionPipeline {
     }
 
     public func hearKeywordForScreenshots() {
-        guard segments.count > 1 else { return }
-        keywordHits.append(KeywordHit(
-            segmentID: segments[1].id,
-            match: KeywordMatch(alertID: UUID(), phrase: tr("תרופות", "medications"), matchedText: tr("שני כדורים", "two pills"), wordIndex: 0),
-            timestamp: now()
-        ))
+        guard let seeded = keywordHits.first else { return }
+        keywordHits.append(KeywordHit(segmentID: seeded.segmentID, match: seeded.match, timestamp: now()))
     }
 
     public func loseMicrophoneForScreenshots() {

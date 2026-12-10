@@ -167,7 +167,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let micTitle: String
         let alarm: String
         let alarmAnnounced: String
-        let twoPills: String
+        let pill: String
         let settingsRowHistory: String
         let search: String
         let dana: String
@@ -181,7 +181,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "Your home computer’s Ozen is out of date. Download the setup again and run it. If someone else set it up, ask them. On Linux, get the newer files first.",
         updateTitle: "Your home computer’s Ozen is out of date. Download the setup again and run it.",
         updateHelp: "How to update the computer", micTitle: "disconnected",
-        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", twoPills: "שני כדורים",
+        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", pill: "Speaker 1 said: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "Dana", noam: "Dana Abrahami", summary: "Summary", numbers: "Numbers mentioned"
     )
 
@@ -190,7 +190,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו. אם מישהו עזר בהתקנה, כדאי לבקש עזרה שוב. ב־Linux מורידים קודם את הקבצים החדשים.",
         updateTitle: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.",
         updateHelp: "איך מעדכנים את המחשב", micTitle: "התנתק",
-        alarm: "התראה: גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", twoPills: "שני כדורים",
+        alarm: "התראה: גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", pill: "דובר 1 — נאמר: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "דנה", noam: "דנה אברהמי", summary: "סיכום", numbers: "מספרים שנאמרו"
     )
 
@@ -268,13 +268,13 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertTrue(pill.waitForExistence(timeout: 20), "\(name): no keyword pill")
         let found = walk(app, name)
         guard let heard = element(found, id: "keywordHitPill", name) else { return }
-        XCTAssertTrue(heard.label.hasSuffix(words.twoPills), "\(name): the pill reads \(heard.label)")
+        XCTAssertEqual(heard.label, words.pill, "\(name): the pill reads wrongly")
         XCTAssertTrue(heard.isButton)
         let rows = found.filter { $0.identifier == "captionRow" }
         XCTAssertFalse(rows.isEmpty, "\(name): no caption lines are read")
         XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "\(name): the lines are read out of order")
         XCTAssertLessThan(index(found, name, "pill") { $0.identifier == "keywordHitPill" }, index(found, name, "a line") { $0.identifier == "captionRow" }, "\(name): the pill above the lines is read after them")
-        expectAnnouncement(words.twoPills, name)
+        expectAnnouncement(words.pill, name)
     }
 
     func testWalkKeywordPillEnglish() { keywordPill(Self.english, name: "keyword-en") }
