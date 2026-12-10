@@ -372,7 +372,7 @@ class CaptionSessionDeviceTest {
         }
         try {
             withContext(Dispatchers.Main) { session.refreshBackup() }
-            assertEquals(BackupModelStatus.Missing(575), session.backupStatus.value)
+            assertNotNull("never looked: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Missing(575) } })
 
             withContext(Dispatchers.Main) { session.downloadBackup() }
             assertNotNull("never failed: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Failed } })
@@ -1120,13 +1120,13 @@ class CaptionSessionDeviceTest {
                 session.appIsActive = true
                 session.refreshBackup()
             }
-            assertTrue("${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.NotEnoughRoom)
+            assertNotNull("${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
             free.set(Long.MAX_VALUE / 4)
             withContext(Dispatchers.Main) {
                 session.appIsActive = false
                 session.appIsActive = true
             }
-            assertTrue("still short of room after she made some: ${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.Missing)
+            assertNotNull("still short of room after she made some: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.Missing } })
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             work.deleteRecursively()

@@ -21,7 +21,7 @@ class PreferencesMarkerStore(context: Context) : MarkerStore {
     }
 
     override fun clear() {
-        preferences.edit().remove(KEY).commit()
+        preferences.edit().remove(KEY).apply()
     }
 
     private companion object {
