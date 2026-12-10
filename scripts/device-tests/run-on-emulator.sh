@@ -10,7 +10,7 @@ PORT=5554
 emu=
 started_adb=
 
-refuse() { echo "emulator already in use by another job: $1. Nothing was started or stopped. Wait for that job to end, or pass --reuse-emulator to run on its emulator."; exit 3; }
+refuse() { echo "emulator already in use by another job: $1. Nothing was started or stopped. Wait for that job to end, or, if no other run of this script is going, pass --reuse-emulator to run on the running emulator."; exit 3; }
 running() { pgrep -f '[e]mulator/qemu/|[e]mulator .*-avd ' > /dev/null 2>&1; }
 attached() { adb devices 2> /dev/null | awk '$1 ~ /^emulator-/ { print $1 }'; }
 mine() { ss -ltnpH "( sport = :$PORT )" 2> /dev/null | grep -q "pid=$emu,"; }
@@ -36,8 +36,7 @@ cd "$(dirname "$0")/../../android" || exit 2
 mkdir -p app/build
 
 exec 9> "${OZEN_EMULATOR_LOCK:-$HOME/.ozen-emulator.lock}"
-locked=1
-flock -n 9 || { [ -n "$reuse" ] || refuse "another device-test run holds the lock"; locked=; }
+flock -n 9 || refuse "another device-test run holds the lock"
 [ -n "$reuse" ] || ! running || refuse "an emulator process is running"
 
 trap stop EXIT
@@ -51,10 +50,11 @@ echo "== built in $(( $(date +%s) - started )) s"
 
 found=$(attached)
 if [ -n "$reuse" ] && [ -n "$found" ]; then
-  export ANDROID_SERIAL=${ANDROID_SERIAL:-$(printf '%s\n' "$found" | head -n 1)}
+  printf '%s\n' "$found" | grep -qx "${ANDROID_SERIAL:-}" || ANDROID_SERIAL=$(printf '%s\n' "$found" | head -n 1)
+  export ANDROID_SERIAL
   echo "== reusing $ANDROID_SERIAL; it is left running"
 else
-  [ -n "$locked" ] && [ -z "$found" ] && ! running || refuse "another job took it"
+  [ -z "$found" ] && ! running || refuse "another job took it"
   export ANDROID_SERIAL=emulator-$PORT
   emulator -avd ozen-test -port $PORT -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none > app/build/emulator.log 2>&1 < /dev/null 9>&- &
   emu=$!
@@ -77,4 +77,5 @@ rc=$?
 out=app/build/instrument.txt
 echo "== device tests: $(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' "$out") passed, $(grep -c -E '^INSTRUMENTATION_STATUS_CODE: -[12]$' "$out") failed, $(grep -c -E '^INSTRUMENTATION_STATUS_CODE: -[34]$' "$out") skipped, exit $rc, $(( $(date +%s) - started )) s in all"
 grep -E '^(OK \(|Tests run|FAILURES|INSTRUMENTATION_FAILED)' "$out"
+bash ../scripts/device-tests/check-instrument.sh "$out" skips-allowed || { [ $rc != 0 ] || rc=1; }
 exit $rc

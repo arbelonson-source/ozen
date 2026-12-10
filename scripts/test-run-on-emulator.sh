@@ -27,7 +27,8 @@ cat > "$tmp/bin/emulator" <<'L'
 echo "emulator $*" >> "$S/calls"
 port=5554
 while [ $# -gt 0 ]; do [ "$1" = -port ] && port=$2; shift; done
-if [ -e "$S/refuses" ]; then touch "$S/emulator-$port"; exit 1; fi
+if [ -e "$S/port-taken" ]; then touch "$S/emulator-$port"; exit 1; fi
+if [ -e "$S/start-fails" ]; then touch "$S/emulator-$port"; sleep 1; rm "$S/emulator-$port"; exit 1; fi
 echo $$ > "$S/pid-emulator-$port"
 touch "$S/emulator-$port"
 exec sleep 60
@@ -50,18 +51,20 @@ setup() {
   S=$case/state
   mkdir -p "$S" "$case/android" "$case/scripts/device-tests"
   : > "$S/calls"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$case/android/gradlew"
+  printf '#!/usr/bin/env bash\necho "gradlew $*" >> "$S/calls"\n' > "$case/android/gradlew"
   chmod +x "$case/android/gradlew"
   cp "$runner" "$case/scripts/device-tests/runner.sh"
+  cp "$here/device-tests/check-instrument.sh" "$case/scripts/device-tests/"
   cat > "$case/scripts/device-tests/run-instrument.sh" <<'L'
 echo "tests on $ANDROID_SERIAL" >> "$S/calls"
 [ -e "$S/second" ] && touch "$S/emulator-5556"
-echo "INSTRUMENTATION_STATUS_CODE: 0" > app/build/instrument.txt
+if [ -e "$S/result" ]; then cat "$S/result"; else printf 'INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1\n'; fi > app/build/instrument.txt
 L
 }
+asked=
 run() {
   status=0
-  (cd "$case" && env -u ANDROID_SERIAL S="$S" HOME="$case" PATH="$tmp/bin:$PATH" timeout 90 bash scripts/device-tests/runner.sh "$@") > "$case/out" 2>&1 || status=$?
+  (cd "$case" && env -u ANDROID_SERIAL ${asked:+ANDROID_SERIAL="$asked"} S="$S" HOME="$case" PATH="$tmp/bin:$PATH" timeout 90 bash scripts/device-tests/runner.sh "$@") > "$case/out" 2>&1 || status=$?
 }
 called() { grep -q -- "$1" "$S/calls"; }
 refused() {
@@ -71,6 +74,7 @@ refused() {
   if called "kill-server"; then fail "$1: killed the adb server"; fi
   if called "^emulator "; then fail "$1: started an emulator"; fi
   if called "^tests on"; then fail "$1: ran the tests"; fi
+  if called "^gradlew "; then fail "$1: built before refusing"; fi
 }
 
 setup attached
@@ -94,6 +98,7 @@ exec 8>&-
 setup own
 run all
 [ "$status" = 0 ] || fail "own emulator: the run failed ($status)"
+called "^gradlew .*:app:assembleDebug" || fail "own emulator: the app was not built"
 called "^tests on emulator-5554$" || fail "own emulator: tests did not run on it"
 called "^adb -s emulator-5554 emu kill$" || fail "own emulator: not killed by its serial"
 if called "^adb emu kill"; then fail "own emulator: killed without a serial"; fi
@@ -113,12 +118,21 @@ called "^adb -s emulator-5554 emu kill$" || fail "second emulator: own emulator 
 if called "kill-server"; then fail "the adb server was killed under another emulator"; fi
 [ -e "$S/emulator-5556" ] || fail "the other emulator is gone"
 
-setup refuses
-touch "$S/refuses"
+setup port-taken
+touch "$S/port-taken"
+run all
+[ "$status" != 0 ] || fail "port taken by another job: the run passed"
+if called "emu kill"; then fail "port taken by another job: killed another job's emulator"; fi
+if called "kill-server"; then fail "port taken by another job: killed the adb server under another emulator"; fi
+
+setup start-fails
+touch "$S/start-fails"
 run all
 [ "$status" != 0 ] || fail "emulator that did not start: the run passed"
-if called "emu kill"; then fail "emulator that did not start: killed another job's emulator"; fi
-if called "kill-server"; then fail "emulator that did not start: killed the adb server under another emulator"; fi
+grep -q "the emulator did not boot" "$case/out" || fail "emulator that did not start: the failure was not reported"
+if called "emu kill"; then fail "emulator that did not start: sent emu kill"; fi
+if called "^tests on"; then fail "emulator that did not start: ran the tests"; fi
+called "kill-server" || fail "emulator that did not start: its own adb server was left running"
 
 setup reuse
 touch "$S/server" "$S/qemu" "$S/emulator-5554"
@@ -134,5 +148,54 @@ flock -n 8
 run --reuse-emulator all
 refused "reuse with nothing to reuse while another run holds the lock"
 exec 8>&-
+
+setup reuse-locked
+touch "$S/server" "$S/qemu" "$S/emulator-5554"
+exec 8> "$case/.ozen-emulator.lock"
+flock -n 8
+run --reuse-emulator all
+refused "reuse while another run holds the lock"
+exec 8>&-
+
+setup reuse-launches
+touch "$S/server"
+run --reuse-emulator all
+[ "$status" = 0 ] || fail "reuse with nothing to reuse: the run failed ($status)"
+called "^tests on emulator-5554$" || fail "reuse with nothing to reuse: tests did not run"
+called "^adb -s emulator-5554 emu kill$" || fail "reuse with nothing to reuse: left its own emulator running"
+
+setup reuse-phone
+touch "$S/server" "$S/qemu" "$S/emulator-5554"
+asked=R5CT1234
+run --reuse-emulator all
+[ "$status" = 0 ] || fail "reuse with a phone's serial set: the run failed ($status)"
+called "^tests on emulator-5554$" || fail "reuse with a phone's serial set: tests did not run on the emulator"
+
+setup own-phone
+asked=R5CT1234
+run all
+called "^tests on emulator-5554$" || fail "own emulator with a phone's serial set: tests did not run on the emulator"
+
+setup reuse-chosen
+touch "$S/server" "$S/qemu" "$S/emulator-5554" "$S/emulator-5556"
+asked=emulator-5556
+run --reuse-emulator all
+called "^tests on emulator-5556$" || fail "reuse: the chosen emulator was not used"
+asked=
+
+result() {
+  setup "result-$1"
+  printf '%b' "$2" > "$S/result"
+  run all
+  called "^adb -s emulator-5554 emu kill$" || fail "$1: own emulator not killed"
+}
+done_line='INSTRUMENTATION_CODE: -1\n'
+passed='INSTRUMENTATION_STATUS_CODE: 0\n'
+for bad in "failed:${passed}INSTRUMENTATION_STATUS_CODE: -2\n$done_line" "errored:${passed}INSTRUMENTATION_STATUS_CODE: -1\n$done_line" "unfinished:$passed" "crashed:${passed}shortMsg=Process crashed.\n$done_line" "not-started:INSTRUMENTATION_FAILED: x\n" "nothing-passed:$done_line"; do
+  result "${bad%%:*}" "${bad#*:}"
+  [ "$status" != 0 ] || fail "${bad%%:*}: the run passed"
+done
+result skipped "${passed}INSTRUMENTATION_STATUS_CODE: -3\nINSTRUMENTATION_STATUS_CODE: -4\n$done_line"
+[ "$status" = 0 ] || fail "skipped tests beside passing ones failed the run ($status)"
 
 echo "run-on-emulator: ok"

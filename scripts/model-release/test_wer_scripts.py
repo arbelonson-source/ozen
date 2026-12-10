@@ -71,5 +71,38 @@ class ProvisionWerClips(unittest.TestCase):
             self.assertNotEqual(run.returncode, 0)
 
 
+class AndroidWer(unittest.TestCase):
+    def score(self, device_exit):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            here = root / "scripts" / "model-release"
+            (here / "clips").mkdir(parents=True)
+            source = Path(__file__).resolve().parent
+            for name in ("android-wer.sh", "wer.py"):
+                (here / name).write_bytes((source / name).read_bytes())
+            (here / "clips" / "refs.jsonl").write_text('{"file": "a.wav", "ref": "one two", "language": "en"}\n')
+            (root / "bin").mkdir()
+            checksum = root / "bin" / "sha256sum"
+            checksum.write_text("#!/bin/sh\nexit 0\n")
+            checksum.chmod(0o755)
+            heard = [json.dumps({"model": m, "language": "en", "file": "a.wav", "text": "one two"}) for m in ("ggml-base-q5_1.bin", "ggml-small-q5_1.bin", "ggml-ozen-a3-q5_0.bin")]
+            device = root / "device.sh"
+            device.write_text("mkdir -p android/app/build\n" + "".join(f"echo 'INSTRUMENTATION_STATUS: ozenwer={line}' >> android/app/build/instrument.txt\n" for line in heard) + f"exit {device_exit}\n")
+            env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "OZEN_DEVICE_TEST": f"bash {device}", "OZEN_MODELS_DIR": str(root / "models")}
+            env.pop("OZEN_WER_CLIPS", None)
+            env.pop("WER_TESTS", None)
+            run = subprocess.run(["bash", str(here / "android-wer.sh")], capture_output=True, text=True, env=env)
+            build = root / "android" / "app" / "build"
+            return run, (build / "wer-table.txt").exists(), (build / "wer" / "hypotheses.jsonl").exists()
+
+    def test_a_passed_device_run_is_scored(self):
+        run, table, heard = self.score(0)
+        self.assertEqual((run.returncode, table, heard), (0, True, True), run.stdout + run.stderr)
+
+    def test_a_failed_device_run_keeps_what_was_heard_and_is_not_scored(self):
+        run, table, heard = self.score(1)
+        self.assertEqual((run.returncode, table, heard), (1, False, True), run.stdout + run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
