@@ -14,6 +14,7 @@ struct CloudWaitTests {
             embedder: FakeEmbedder(),
             soundDetector: detector,
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
         captions.cloudWaitSeconds = 0.05
@@ -30,6 +31,7 @@ struct CloudWaitTests {
     func comesBackByItself() async {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         var notes: [String] = []
         captions.onEvent = { event in notes.append(event.description) }
         await captions.start(settings: cloudSettings)
@@ -44,6 +46,7 @@ struct CloudWaitTests {
     func keyProblemNotAskedAgain() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.cloudKeyNeeded, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase.failure != nil })
         let asked = cloud.prepareCount
@@ -58,6 +61,7 @@ struct CloudWaitTests {
     func keyProblemDuringTheWaitIsShown() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         cloud.availability = .unavailable(.cloudKeyNeeded, "test")
@@ -71,6 +75,7 @@ struct CloudWaitTests {
     func stopDuringTheWait() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         captions.stop()
@@ -98,6 +103,7 @@ struct CloudWaitTests {
     func noInternetComesBackByItself() async {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         var notes: [String] = []
         captions.onEvent = { event in notes.append(event.description) }
         await captions.start(settings: cloudSettings)
@@ -113,6 +119,7 @@ struct CloudWaitTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, CloudSpeechError.timedOutDetail))
         let detector = FakeSoundDetector()
         let captions = pipeline(cloud: cloud, detector: detector)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         #expect(await eventually { captions.isListeningForSoundsOnly && captions.stats.soundDetectionRunning })
@@ -125,7 +132,8 @@ struct CloudWaitTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.cloudWaitSeconds = 0.05
         return captions
@@ -137,6 +145,7 @@ struct CloudWaitTests {
             let cloud = FakeEngine(kind: .cloud, availability: .unavailable(kind, "test"))
             let phone = FakeEngine(kind: .whisperKit)
             let captions = withPhoneModel(cloud: cloud, phone: phone)
+            defer { captions.stop() }
             var notes: [String] = []
             captions.onEvent = { event in notes.append(event.description) }
             var settings = cloudSettings
@@ -159,6 +168,7 @@ struct CloudWaitTests {
             let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
             let phone = FakeEngine(kind: .whisperKit)
             let captions = withPhoneModel(cloud: cloud, phone: phone)
+            defer { captions.stop() }
             var settings = cloudSettings
             settings.languageCode = code
             await captions.start(settings: settings)
@@ -174,6 +184,7 @@ struct CloudWaitTests {
         for kind in [EngineUnavailability.Kind.cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered] {
             let cloud = FakeEngine(kind: .cloud, availability: .unavailable(kind, "test"))
             let captions = pipeline(cloud: cloud)
+            defer { captions.stop() }
             var notes: [String] = []
             captions.onEvent = { event in notes.append(event.description) }
             await captions.start(settings: cloudSettings)
@@ -191,6 +202,7 @@ struct CloudWaitTests {
     func tapEndsTheWait() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         cloud.availability = .available
@@ -205,6 +217,7 @@ struct CloudWaitTests {
     func settingsChangeEndsTheWait() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         var other = cloudSettings
@@ -221,6 +234,7 @@ struct CloudWaitTests {
     func stopDuringNoInternetWait() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let captions = pipeline(cloud: cloud)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { cloud.prepareCount >= 4 && captions.scheduledRetry == nil })
         captions.stop()
