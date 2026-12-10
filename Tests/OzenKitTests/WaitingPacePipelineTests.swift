@@ -13,6 +13,7 @@ struct WaitingPacePipelineTests {
             engineFactory: { $0.engine == .whisperKit ? phone : chosen },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
     }
@@ -101,6 +102,8 @@ struct WaitingPacePipelineTests {
         let network = FakeNetworkMonitor(.wifi)
         let captions = pipeline(cloud, network: network)
         captions.cloudWaitSeconds = 1.0
+        let waits = ManualTicks()
+        captions.waitingSleep = { await waits.sleep($0) }
         var started = false
         captions.onEvent = { event in
             if event.description.hasPrefix("waiting for") { started = true }
@@ -110,11 +113,13 @@ struct WaitingPacePipelineTests {
         await captions.start(settings: noComputer)
         #expect(await eventually { started })
         cloud.availability = .available
+        #expect(await eventually { waits.sleepers == 1 })
+        waits.releaseOldest()
         #expect(await eventually { cloud.streamsStarted >= 1 })
         cloud.endStream(throwing: CloudSpeechError.serverTrouble(status: 500))
         #expect(await eventually { captions.phase.failure != nil && (captions.cloudWaitPace?.paced ?? 0) > 0 })
         cloud.availability = .unavailable(.temporarilyUnavailable, "test")
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(await eventually { waits.sleepers == 1 })
         network.change(to: .cellular)
         #expect(await eventually { captions.cloudWaitPace?.paced == 0 })
         captions.stop()
