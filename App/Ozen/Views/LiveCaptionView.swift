@@ -1766,10 +1766,10 @@ struct LiveCaptionView: View {
                 statusControl
                     .accessibilitySortPriority(1)
             }
-            // At large text "Einstellungen" is wider than the other
-            // buttons' words. Where the four don't fit side by side with
-            // it whole, they take two rows rather than cut it.
-            if statusOwnRow && showsWholeSettingsWord {
+            // At large text "Einstellungen", or "Microphone", is wider
+            // than a button's usual room. Where the four don't fit side by
+            // side with their words whole, they take two rows.
+            if statusOwnRow && showsWholeBarWords {
                 ViewThatFits(in: .horizontal) {
                     barButtonRow
                     barButtonGrid
@@ -1805,13 +1805,14 @@ struct LiveCaptionView: View {
         .foregroundStyle(theme.chrome)
     }
 
-    private var showsWholeSettingsWord: Bool {
+    private var showsWholeBarWords: Bool {
         dynamicTypeSize >= .xLarge
     }
 
     private var barButtonRow: some View {
-        HStack(alignment: .center, spacing: 8) {
-            micButton()
+        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        return HStack(alignment: .center, spacing: 8) {
+            micButton(maxWidth: width)
             if statusOwnRow {
                 Spacer(minLength: 0)
             } else {
@@ -1820,9 +1821,9 @@ struct LiveCaptionView: View {
                     .layoutPriority(-1)
                     .accessibilitySortPriority(1)
             }
-            typeToSpeakButton()
-            clearButton()
-            settingsButton(maxWidth: showsWholeSettingsWord ? nil : Self.barButtonMaximumWidth)
+            typeToSpeakButton(maxWidth: width)
+            clearButton(maxWidth: width)
+            settingsButton(maxWidth: width)
         }
     }
 
@@ -1839,7 +1840,7 @@ struct LiveCaptionView: View {
         }
     }
 
-    private func micButton(maxWidth: CGFloat? = Self.barButtonMaximumWidth) -> some View {
+    private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
@@ -1865,7 +1866,7 @@ struct LiveCaptionView: View {
     /// long as it talks (see `TypeToSpeakView`), so cutting it off here,
     /// without first reopening the sheet and finding its own Stop button,
     /// gets real conversation moving again as soon as possible.
-    private func typeToSpeakButton(maxWidth: CGFloat? = Self.barButtonMaximumWidth) -> some View {
+    private func typeToSpeakButton(maxWidth: CGFloat?) -> some View {
         Button {
             if viewModel.isSpeaking {
                 viewModel.stopSpeaking()
@@ -1896,7 +1897,7 @@ struct LiveCaptionView: View {
     /// put the trash exactly where Say had been, and with History on one
     /// tap there wiped the screen without a word. Now it stays put, greyed
     /// while there is nothing to clear, and always asks, as on Android.
-    private func clearButton(maxWidth: CGFloat? = Self.barButtonMaximumWidth) -> some View {
+    private func clearButton(maxWidth: CGFloat?) -> some View {
         Button {
             clearQuestion = viewModel.clearQuestion
         } label: {

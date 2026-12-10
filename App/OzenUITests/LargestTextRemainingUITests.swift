@@ -2,13 +2,17 @@ import UIKit
 import XCTest
 
 extension OzenScreenshotUITests {
-    private static let remainingScreenLanguages = [("english", "Settings"), ("german", "Einstellungen"), ("hebrew", "הגדרות")]
+    private static let remainingScreenLanguages = [
+        ("english", ["Microphone", "Say", "Clear", "Settings"]),
+        ("german", ["Mikrofon", "Sagen", "Löschen", "Einstellungen"]),
+        ("hebrew", ["מיקרופון", "להגיד", "ניקוי", "הגדרות"]),
+    ]
 
     func testRemainingScreensAtLargestText() throws {
         continueAfterFailure = true
         try? FileManager.default.createDirectory(atPath: "/tmp/ozen-screenshots", withIntermediateDirectories: true)
-        for (language, settingsWord) in Self.remainingScreenLanguages {
-            checkSettingsWordInBar(language, settingsWord)
+        for (language, barWords) in Self.remainingScreenLanguages {
+            checkWordsInBar(language, barWords)
             checkSecureConnectionStatus(language)
             checkBackupQuestion(language)
         }
@@ -43,17 +47,17 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(element.exists && window.contains(element.frame), "\(what) is not wholly on screen (\(element.exists ? "\(element.frame)" : "missing") in \(window))")
     }
 
-    private func checkSettingsWordInBar(_ language: String, _ word: String) {
+    private func checkWordsInBar(_ language: String, _ words: [String]) {
         let app = launchAtLargestText(language, ["-uiTestPaused"])
         let button = app.buttons["settingsButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "\(language): no settings button")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-bar")
-        let needed = textSize(word, style: .caption1).width
-        XCTAssertGreaterThanOrEqual(button.frame.width, needed, "\(language): \"\(word)\" is cut off in the bar")
         let identifiers = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
         for (index, identifier) in identifiers.enumerated() {
             assertInsideScreen(app, app.buttons[identifier], "\(language): \(identifier)")
+            let needed = textSize(words[index], style: .caption1).width
+            XCTAssertGreaterThanOrEqual(app.buttons[identifier].frame.width, needed, "\(language): \"\(words[index])\" is cut off in the bar")
             for other in identifiers.dropFirst(index + 1) {
                 let shared = app.buttons[identifier].frame.intersection(app.buttons[other].frame)
                 XCTAssertTrue(shared.isNull || shared.width <= 2 || shared.height <= 2, "\(language): \(identifier) and \(other) overlap")
@@ -95,9 +99,18 @@ extension OzenScreenshotUITests {
                 XCTAssertTrue(button.isHittable, "\(language): the button \(button.label) cannot be tapped")
             }
         }
-        alert.swipeUp()
-        Thread.sleep(forTimeInterval: 1)
-        keepPicture(app, "\(language)-largest-text-backup-question-end")
+        let message = alert.staticTexts.allElementsBoundByIndex.max { $0.label.count < $1.label.count }
+        if let message, let buttonsTop = buttons.map(\.frame.minY).min() {
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            for _ in 0..<6 where message.frame.maxY > buttonsTop {
+                let from = origin.withOffset(CGVector(dx: alert.frame.midX, dy: buttonsTop - 12))
+                let to = origin.withOffset(CGVector(dx: alert.frame.midX, dy: alert.frame.minY + 40))
+                from.press(forDuration: 0.05, thenDragTo: to)
+            }
+            Thread.sleep(forTimeInterval: 1)
+            keepPicture(app, "\(language)-largest-text-backup-question-end")
+            XCTAssertLessThanOrEqual(message.frame.maxY, (alert.buttons.allElementsBoundByIndex.map(\.frame.minY).min() ?? 0) + 2, "\(language): the end of the question's message cannot be read (\(message.frame))")
+        }
         app.terminate()
     }
 
@@ -121,7 +134,6 @@ extension OzenScreenshotUITests {
             app.terminate()
             return
         }
-        if row.exists && row.frame.maxY > app.windows.firstMatch.frame.maxY - 60 { dragUpAtTheEdge(app) }
         row.tap()
         let screen = app.descendants(matching: .any)["modelManagerScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "\(name): the model page never opened")
