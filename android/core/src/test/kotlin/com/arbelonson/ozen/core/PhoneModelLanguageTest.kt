@@ -25,15 +25,38 @@ class PhoneModelLanguageTest {
     }
 
     @Test
-    fun `Base is not rated as usable for Hindi, and the larger models keep their rating`() {
+    fun `Base and Small are not rated as usable for Hindi, and Turbo keeps its rating`() {
         Localization.withLanguage(UILanguage.English) {
-            assertEquals(0, model("base").quality(UILanguage.Hindi))
-            assertEquals(hindiNote, PhoneModelLanguage.note("base", UILanguage.Hindi))
-            assertNull(PhoneModelLanguage.everyModelNote(UILanguage.Hindi))
-            for (variant in listOf("small", "large-v3-v20240930_626MB")) {
-                assertTrue(model(variant).quality(UILanguage.Hindi) > 0, variant)
-                assertNull(PhoneModelLanguage.note(variant, UILanguage.Hindi), variant)
+            for (variant in listOf("base", "small")) {
+                assertEquals(0, model(variant).quality(UILanguage.Hindi), variant)
+                assertFalse(PhoneModelLanguage.writes(variant, UILanguage.Hindi), variant)
+                assertEquals(hindiNote, PhoneModelLanguage.note(variant, UILanguage.Hindi), variant)
             }
+            assertNull(PhoneModelLanguage.everyModelNote(UILanguage.Hindi))
+            assertTrue(PhoneModelLanguage.anyModelWrites(UILanguage.Hindi))
+            assertTrue(model("large-v3-v20240930_626MB").quality(UILanguage.Hindi) > 0)
+            assertNull(PhoneModelLanguage.note("large-v3-v20240930_626MB", UILanguage.Hindi))
+        }
+    }
+
+    @Test
+    fun `every size variant of Tiny, Base and Small is treated alike for Hindi, whatever its compression`() {
+        for (variant in listOf("tiny", "base", "small", "small_216MB", "small.en", "base_q5", "tiny_39MB")) {
+            assertFalse(PhoneModelLanguage.writes(variant, UILanguage.Hindi), variant)
+        }
+        for (variant in listOf("medium", "large-v3-v20240930_626MB", "large-v3_947MB", "large-v3")) {
+            assertTrue(PhoneModelLanguage.writes(variant, UILanguage.Hindi), variant)
+        }
+        for (model in PhoneModelCatalog.all.filter { it.variant.startsWith("small") || it.variant == "base" || it.variant == "tiny" }) {
+            assertFalse(PhoneModelLanguage.writes(model.variant, UILanguage.Hindi), model.variant)
+        }
+    }
+
+    @Test
+    fun `Small keeps its rating and gets no note in every other language`() {
+        for (language in UILanguage.entries - listOf(UILanguage.Amharic, UILanguage.Hindi)) {
+            assertTrue(PhoneModelLanguage.writes("small", language), "$language")
+            assertNull(PhoneModelLanguage.note("small", language), "$language")
         }
     }
 
@@ -88,15 +111,18 @@ class PhoneModelLanguageTest {
         assertFalse(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Amharic))
         assertFalse(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "base"))
         assertFalse(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "base"))
-        assertTrue(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "small"))
-        assertTrue(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "small"))
+        assertFalse(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "small"))
+        assertFalse(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "small"))
+        assertTrue(BackupModel.shouldOffer(unreachable, missing, UILanguage.Hindi, "large-v3-v20240930_626MB"))
+        assertTrue(BackupModel.shouldOfferAfterPairing(missing, UILanguage.Hindi, "large-v3-v20240930_626MB"))
         assertTrue(BackupModel.canStart(missing))
     }
 
     @Test
     fun `the walkthrough's button calls a model recommended only where it can write the language`() {
         Localization.withLanguage(UILanguage.English) {
-            assertEquals("Keep the recommended model", PhoneModelLanguage.keepModelTitle("small", UILanguage.Hindi))
+            assertEquals("Keep the recommended model", PhoneModelLanguage.keepModelTitle("large-v3-v20240930_626MB", UILanguage.Hindi))
+            assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("small", UILanguage.Hindi))
             assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("base", UILanguage.Hindi))
             assertEquals("Let Ozen choose the model", PhoneModelLanguage.keepModelTitle("large-v3-v20240930_626MB", UILanguage.Amharic))
         }
