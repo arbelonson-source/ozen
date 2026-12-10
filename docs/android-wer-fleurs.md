@@ -2,6 +2,8 @@
 
 The 36 one-sentence clips of `scripts/model-release/fetch-test-speech.sh` (522 reference words, 518 in the fair count) fed through the whole on-device engine, against plain whisper.cpp on the same clips. Run on 2026-12-05 on builder-24gb's x86_64 emulator (2 cores, software rendering), model `ggml-ozen-a3-q5_0` (Ozen Hebrew), language he, each clip played in real time 100 ms at a time with a second of silence after it, as `WerBaselineDeviceTest` does.
 
+The home-computer server on the same 36 clips (2026-12-09, 22.2% fair): [home-computer-wer.md](home-computer-wer.md).
+
 ## How the clips are scored
 
 `scripts/model-release/wer.py` prints three scores side by side. **Literal** compares the words as written. **Fair** also turns Hebrew number words into digits and gives units one spelling, so "2.5Ghz" and "שתיים נקודה חמש גיגהרץ" are one word (Hebrew number words from 0 to 9999, and decimals). **Numbers-normalised** (added 2026-12-09) is the fair score plus one rule: a number in digits and the same number in words are one word. It covers Hebrew and English, numbers 0 to 999,999, decimals, a spoken minus (before words or digits), a digit before "אלף" or "thousand" ("5 אלף"), and simple percentages ("5%", "חמישה אחוז", "five percent"). Hebrew gender forms ("חמש", "חמישה", "שתיים", "שניים", "עשרת") are one number and the "ו" prefix stays a separate word ("ושלוש" = "ו" + "3"). It does not cover millions, ordinals, years said in pairs ("nineteen eighty four"), fractions, currency words, or any language but Hebrew and English: for those the numbers score is the fair score. A wrong number is a wrong word in all three scores.
