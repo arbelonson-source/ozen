@@ -492,7 +492,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let top = walk(app, "\(name)-top")
         let fits = words.rightToLeft ? ["עומד בקצב", "מתעכב קצת", "איטי מדי בטלפון הזה"] : ["Keeps up", "A little behind", "Too slow on this phone"]
         XCTAssertFalse(top.contains { fits.contains($0.label) }, "\(name): a speed verdict is read without its model's name")
-        XCTAssertTrue(top.contains { fits.contains($0.value) && ($0.label.contains("Turbo") || $0.label.contains("טורבו")) }, "\(name): the chosen model's verdict does not name it")
+        XCTAssertTrue(top.contains { element in !element.isButton && (element.label.contains("Turbo") || element.label.contains("טורבו")) && fits.contains { element.label.hasSuffix($0) } }, "\(name): the chosen model's verdict does not name it")
         let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Turbo' OR label CONTAINS %@", "טורבו")).firstMatch
         scrollTo(app, selected)
         let found = walk(app, name)
