@@ -2332,12 +2332,14 @@ class SettingsScreenDeviceTest {
                 it.allowCellularModelDownload = true
             }
             compose.onNodeWithText("Settings").performClick()
+            // The row comes once the phone's files have been looked at, off the main thread.
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Download a backup to the phone (575\u00A0MB)").fetchSemanticsNodes().isNotEmpty() }
             val offer = compose.onNodeWithText("Download a backup to the phone (575\u00A0MB)")
             offer.performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("The backup download stopped. Try again.").fetchSemanticsNodes().isNotEmpty() }
 
             app.settings.change { it.spokenLanguage = UILanguage.Hebrew }
-            compose.waitForIdle()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("The backup download stopped. Try again.").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("The backup download stopped. Try again.").assertDoesNotExist()
             // Hebrew's backup is Ozen's own model, which downloads too now:
             // ready when it is on the phone, offered at its own size when it
