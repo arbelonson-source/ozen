@@ -66,9 +66,16 @@ class StrictModeSessionDeviceTest {
         // Whether the model's file is there, once each time captions start, and
         // once each time the home computer or the cloud fails.
         read("whisper.ModelFileLoader.load", "whisper.ModelFileLoader.pendingDownloadMegabytes", "whisper.ModelFileLoader.hasModelOnPhone")
+        // The sound heard while away is forgotten, and kept so, as the person comes back to it.
+        read("PreferencesAwaySoundStore.setRecord")
+        write("PreferencesAwaySoundStore.setRecord")
         // A socket without a traffic-statistics tag only counts under no label.
         add("UntaggedSocketViolation @ core.WebSocketConnector.connectToAny")
     }
+
+    // Allowed by who asked: whether a model that is not on the phone yet has a
+    // part of it there, once as captions start. The same file check anywhere else fails.
+    private val allowedFrom = listOf("com.arbelonson.ozen.whisper.ModelFileLoader.pendingDownloadMegabytes(")
 
     private fun MutableSet<String>.read(vararg places: String) = places.forEach { add("DiskReadViolation @ $it") }
 
@@ -322,7 +329,7 @@ class StrictModeSessionDeviceTest {
             Log.w(TAG, "${all.size}x $key")
             all.first().stack.lines().chunked(30).forEach { Log.w(TAG, it.joinToString("\n")) }
         }
-        val new = ours.keys - allowed
+        val new = (ours.keys - allowed).filterNot { key -> ours.getValue(key).all { seen -> allowedFrom.any { it in seen.stack } } }
         StrictModeWatch.seen.clear()
         assertTrue("new StrictMode violations from Ozen code:\n" + new.joinToString("\n") { "${ours.getValue(it).size}x $it" }, new.isEmpty())
     }
