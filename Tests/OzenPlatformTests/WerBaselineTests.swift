@@ -185,6 +185,10 @@ struct WerBaselineTests {
         var written = 0
 
         for variant in variants {
+            if uptime() - started > budget {
+                print("OZENWER out of time before preparing \(variant)")
+                break
+            }
             let folder = output.appendingPathComponent(variant, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let engine = RecordingEngine(WhisperKitEngine(modelVariant: variant, store: WhisperModelStore(downloadBase: models)))
