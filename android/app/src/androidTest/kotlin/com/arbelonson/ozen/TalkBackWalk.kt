@@ -57,7 +57,7 @@ internal object TalkBackWalk {
     private fun label(branch: Branch): String {
         val parts = mutableListOf(own(branch.node))
         if (branch.node.contentDescription.isNullOrBlank()) {
-            branch.children.filter { it.node.isVisibleToUser && !focusable(it.node) }.forEach { parts += label(it) }
+            branch.children.filter { !focusable(it.node) }.forEach { parts += label(it) }
         }
         parts += branch.node.hintText?.toString().orEmpty()
         return parts.filter { it.isNotBlank() }.distinct().joinToString(", ")

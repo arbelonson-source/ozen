@@ -13,8 +13,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -123,7 +125,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
     }
 
     private fun waitFor(text: String) = compose.waitUntil(15_000) {
-        compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        compose.onAllNodes(hasText(text, substring = true) or hasContentDescription(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
     private fun walk(screen: String): List<TalkBackStop> {
@@ -205,8 +207,10 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         }
         waitFor("10:30")
         val stops = walk("the caption screen")
-        for (button in listOf(tr("היסטוריה", "History"), tr("ניקוי", "Clear"), tr("הגדרות", "Settings"))) {
-            assertTrue(stops.named(button).actionable)
+        for (button in listOf(tr("היסטוריה", "History"), tr("בחירת מיקרופון", "Choose microphone"), tr("להגיד משהו בקול", "Say something out loud"), tr("ניקוי", "Clear"), tr("הגדרות", "Settings"))) {
+            val stop = stops.named(button)
+            assertTrue(stop.actionable)
+            assertTrue("a plain button is announced as a choice: $stop", !stop.checkable && !stop.selected)
         }
         val first = stops.indexOfFirst { "10:30" in it.label }
         val second = stops.indexOfFirst { "שלום לכולם" in it.label }
@@ -237,11 +241,10 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         }
         val title = tr("מודל הדיבור", "The speech model")
         for (turn in 0 until 8) {
-            if (compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()) break
+            if (TalkBackWalk.stops().any { it.label == title }) break
             compose.onNodeWithText(tr("הבא", "Next")).performClick()
             compose.waitForIdle()
         }
-        waitFor(title)
         walk("the setup model page").assertHeadings(title)
     }
 
@@ -329,7 +332,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
 
     @Test
     fun theWordsAndTheirFixes() {
-        page { WordsScreen(listOf("Herzl", "Dana"), listOf("Noa"), {}, listOf(WordFix("dina", "Dana")), {}, {}) }
+        show { WordsScreen(listOf("Herzl", "Dana"), listOf("Noa"), {}, listOf(WordFix("dina", "Dana")), {}, {}) }
         walk("names and words").assertHeadings(tr("תיקוני מילים", "Word fixes"))
     }
 
@@ -343,7 +346,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
     @Test
     fun theFixWordDialog() {
         show { FixWordDialog("Dina is here", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
-        compose.onNodeWithText("Dina").performClick()
+        compose.onNodeWithContentDescription("Dina").performClick()
         val stops = walk("fixing a word")
         assertTrue(stops.first { it.label.startsWith("Dina") && it.checkable }.checked)
     }
