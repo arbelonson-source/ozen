@@ -33,6 +33,32 @@ python3 -I scripts/sound-alerts/report-alarm-set.py <mixed>/index.tsv android=an
 - The Android run is the Gradle task `:core:replaySmokeAlarm` (`SmokeAlarmReplay.kt` in the test sources). The iPhone run is the small package in `scripts/sound-alerts/replay-swift`, which is not part of the main package, so it builds on Linux once `SmokeAlarmPattern.swift` is on the branch. Run both through `remote.sh` on a builder laptop.
 - `build-alarm-list.py` rebuilds `alarm-set.tsv` from the Zenodo metadata (deterministic: clips are picked by a hash of the file name). Rerun it only to change the selection.
 
+## Nightly guard
+
+The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job "Smoke alarm alert, recorded clips") runs every night, and by hand from the Actions tab. It mixes the set above and runs all 2272 tests through the Android smoke alert as the app decides it (YAMNet scores through `SoundEventPolicy` at its default floor, plus `SmokeAlarmPattern`) and through the iPhone's beat detector. It compares each test with `scripts/sound-alerts/alarm-baseline.tsv` and fails when:
+
+- a non-alarm test that did not alert in the baseline now does,
+- a real alarm test that alerted in the baseline no longer does,
+- a test has no result, or the set of tests differs from the baseline's.
+
+A test that got better is listed and does not fail. The guard does not cover the iPhone's classifier, the higher-sensitivity floor of 0.4, or the Q3d recordings.
+
+Run it by hand on a builder laptop, from the repository root:
+
+```
+remote.sh -- /home/shrek/ozen-tools/env scripts/sound-alerts/run-sound-guard.sh
+```
+
+The script uses the clips in `$OZEN_ALARM_SET` (the shared drive if it is mounted, else `~/ozen-alarm-set`, downloading what is missing) and installs the pinned `numpy` and `ai-edge-litert` of `requirements-guard.txt` into `~/.cache/ozen-sound-guard`.
+
+To change the baseline on purpose (a deliberate improvement, a new clip, or a loss that was decided on), do it in the same pull request as the change, with one line saying why:
+
+```
+remote.sh -g scripts/sound-alerts/alarm-baseline.tsv -- /home/shrek/ozen-tools/env scripts/sound-alerts/run-sound-guard.sh write --reason "why"
+```
+
+The reason is added to the lines at the top of the file. Check the diff: every changed row is a clip whose result changed.
+
 ## Result (2026-12-05, master 639c29b19 for Android, `origin/iphone-smoke-alarm-beat` 452e418db for iPhone)
 
 | real alarms alerted | Android | iPhone |

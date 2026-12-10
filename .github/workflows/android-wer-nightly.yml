@@ -1,4 +1,4 @@
-name: Android words wrong
+name: Nightly guards
 
 # Nightly (two hours after the device tests, so the two never share a
 # runner) and by hand. Feeds the 36 FLEURS Hebrew clips through the app's own
@@ -143,4 +143,58 @@ jobs:
             android/app/build/instrument.txt
             android/app/build/logcat.txt
             wer-guard.txt
+          if-no-files-found: ignore
+
+  # The smoke alarm alert over every recording of
+  # docs/sound-alerts-measurement.md, no emulator. Fails when a non-alarm clip
+  # newly raises it or a real alarm that was heard is now missed, against
+  # scripts/sound-alerts/alarm-baseline.tsv. How to change that file on
+  # purpose: the same document. The recordings are never committed.
+  sound-alerts:
+    name: Smoke alarm alert, recorded clips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/master' || github.event_name != 'schedule' }}
+      - name: Name the cache
+        id: keys
+        run: echo "clips=alarm-set-${{ hashFiles('scripts/sound-alerts/alarm-set.tsv') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the recordings
+        id: clips-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ozen-alarm-set
+          key: ${{ steps.keys.outputs.clips }}
+      - name: Download or check the recordings
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          swift --version
+          bash scripts/sound-alerts/fetch-alarm-set.sh ~/ozen-alarm-set
+      - name: Keep the recordings (master only, one copy)
+        if: github.ref == 'refs/heads/master' && steps.clips-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ozen-alarm-set
+          key: ${{ steps.keys.outputs.clips }}
+      - name: Run the detectors and compare with the baseline
+        run: |
+          status=0
+          bash scripts/sound-alerts/run-sound-guard.sh compare > sound-guard.txt 2>&1 || status=$?
+          cat sound-guard.txt
+          { echo '### Smoke alarm alert, recorded clips'; echo; echo '```'; tail -n 40 sound-guard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sound-alert-results
+          path: |
+            sound-guard.txt
+            android/core/build/sound-guard
           if-no-files-found: ignore
