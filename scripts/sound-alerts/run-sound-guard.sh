@@ -15,6 +15,7 @@ work="$root/android/core/build/sound-guard"
 
 mkdir -p "$work/mixed"
 find "$work" -type f -delete
+trap 'find "$work/mixed" -type f -delete' EXIT
 "$venv/bin/python" -I "$here/mix-alarm-set.py" "$clips/clips" "$here/alarm-set.tsv" "$work/mixed"
 "$venv/bin/python" -I "$here/replay-yamnet.py" "$root/android/app/src/main/assets/yamnet.tflite" \
   "$root/android/app/src/main/assets/yamnet_labels.txt" "$work/mixed" "$work/yamnet.tsv"
@@ -26,5 +27,4 @@ status=0
 "$venv/bin/python" -I "$here/sound_guard.py" "$command" "$work/mixed/index.tsv" "$work/android.tsv" "$work/iphone.tsv" \
   "$here/alarm-baseline.tsv" "$@" || status=$?
 cp "$work/mixed/index.tsv" "$work/index.tsv"
-find "$work/mixed" -type f -delete
 exit "$status"

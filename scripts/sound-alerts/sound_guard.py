@@ -50,6 +50,9 @@ def compare(table, path):
         failed.append("NOT IN the baseline: " + name)
     better = []
     for name in sorted(set(table) & set(baseline)):
+        if baseline[name]["kind"] != table[name]["kind"]:
+            failed.append("CHANGED KIND: " + name)
+            continue
         alarm = table[name]["kind"].startswith("alarm")
         for phone in PHONES:
             was, now = int(baseline[name][phone]), table[name][phone]

@@ -71,6 +71,13 @@ class SoundGuardTest(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("egg-tap-0", done.stdout)
 
+    def test_a_clip_that_changed_kind_fails(self):
+        self.index.write_text(lines(("name", "kind"), ("fire-alone", "other-alone"), *INDEX[1:]))
+        self.results((0, 0, 1, 0), (0, 0, 0, 0))
+        done = self.run_guard("compare")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("CHANGED KIND: fire-alone", done.stdout)
+
     def test_write_needs_a_reason_and_keeps_the_earlier_ones(self):
         self.assertNotEqual(0, self.run_guard("write").returncode)
         self.assertEqual(0, self.run_guard("write", "--reason", "second").returncode)

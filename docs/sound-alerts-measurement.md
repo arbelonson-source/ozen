@@ -39,7 +39,7 @@ The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job 
 
 - a non-alarm test that did not alert in the baseline now does,
 - a real alarm test that alerted in the baseline no longer does,
-- a test has no result, or the set of tests differs from the baseline's.
+- a test has no result or changed between alarm and non-alarm, or the set of tests differs from the baseline's.
 
 A test that got better is listed and does not fail. The guard does not cover the iPhone's classifier, the higher-sensitivity floor of 0.4, or the Q3d recordings.
 
@@ -183,7 +183,7 @@ def main(model, labels, mixed, out):
                 interpreter.set_tensor(source, sound[start:start + WINDOW])
                 interpreter.invoke()
                 scores = interpreter.get_tensor(target).reshape(-1)
-                values = "\t".join("%.4f" % scores[column] for column in columns)
+                values = "\t".join("%.9g" % scores[column] for column in columns)
                 handle.write("%s\t%.4f\t%s\n" % (file[:-4], start / 16000, values))
 
 
