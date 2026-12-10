@@ -57,6 +57,8 @@ class OnDeviceWhisperEngine(
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
     private val pauseSeconds: Double = 0.7,
+    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
+    private val trailingPadSeconds: Double = 0.3,
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
     finishedLineMinimumWindowSeconds: Double? = null,
@@ -123,9 +125,6 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
-    private val trailingPadSeconds = 0.3
-
     /**
      * How far past the loudness detector's last speech the voice model may
      * keep a line going. Soft words at the end of a sentence fall under that
@@ -385,7 +384,7 @@ class OnDeviceWhisperEngine(
         val finalPass = WhisperPassOptions.final(languageCode)
         val speechFilter = filter.forSpeech(languageCode)
         val pauseSamples = (pauseSeconds * sampleRate).toInt()
-        val padSamples = (trailingPadSeconds * sampleRate).toInt()
+        val padSamples = (minOf(trailingPadSeconds, pauseSeconds) * sampleRate).toInt()
         val keepSamples = (leadingKeepSeconds * sampleRate).toInt()
         val quietVoiceMostSamples = (quietVoiceMostSeconds * sampleRate).toInt()
         val firstPassSpeechSamples = (firstPassSpeechSeconds * sampleRate).toInt()

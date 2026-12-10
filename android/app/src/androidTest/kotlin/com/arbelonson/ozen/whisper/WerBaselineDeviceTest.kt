@@ -42,6 +42,15 @@ class WerBaselineDeviceTest {
     fun ozenPause10() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", 1.0)
 
     @Test
+    fun ozenPause13() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", 1.3, tag = "pause1.3")
+
+    @Test
+    fun ozenPad05() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", trailingPadSeconds = 0.5, tag = "pad0.5")
+
+    @Test
+    fun ozenPad07() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", trailingPadSeconds = 0.7, tag = "pad0.7")
+
+    @Test
     fun ozenFinishedLineFullWindow() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", finishedLineFullWindow = true, tag = "finished-full")
 
     @Test
@@ -93,7 +102,7 @@ class WerBaselineDeviceTest {
         transcribeEveryClip(fileName, tag = tag, finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds)
     }
 
-    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double? = null) = runBlocking {
+    private fun transcribeEveryClip(fileName: String, pauseSeconds: Double = 0.7, trailingPadSeconds: Double = 0.3, filter: WhisperResultFilter = WhisperResultFilter(), voiceCheck: Boolean = true, tag: String = "app", finishedLineFullWindow: Boolean = false, minimumWindowSeconds: Double = 0.0, finishedLineMinimumWindowSeconds: Double? = null) = runBlocking {
         val model = File(context.filesDir, fileName).takeIf { it.isFile }
         assumeTrue("put $fileName in ${context.filesDir.path}", model != null)
         val refsText = pushedClips?.let { File(it, "refs.jsonl").readText() } ?: assets.open("refs.jsonl").bufferedReader().readText()
@@ -104,6 +113,7 @@ class WerBaselineDeviceTest {
             modelName = model!!.name,
             loader = ModelFileLoader(model, context.applicationInfo.nativeLibraryDir, threads),
             pauseSeconds = pauseSeconds,
+            trailingPadSeconds = trailingPadSeconds,
             finishedLineFullWindow = finishedLineFullWindow,
             minimumWindowSeconds = minimumWindowSeconds,
             finishedLineMinimumWindowSeconds = finishedLineMinimumWindowSeconds,
@@ -120,6 +130,7 @@ class WerBaselineDeviceTest {
                 val language = ref.optString("language", "he")
                 val audio = (pushedClips?.let { DeviceClips.readWav(File(it, ref.getString("file"))) } ?: DeviceClips.asset(ref.getString("file"))) + FloatArray(16_000)
                 var speechEndMs = -1L
+                val streamStartMs = SystemClock.elapsedRealtime()
                 val chunks = flow {
                     for (start in audio.indices step 1_600) {
                         if (speechEndMs < 0 && start + 1_600 >= audio.size - 16_000) speechEndMs = SystemClock.elapsedRealtime()
@@ -130,9 +141,9 @@ class WerBaselineDeviceTest {
                 val tokens = ArrayList<com.arbelonson.ozen.core.TranscriptToken>()
                 val seenAt = ArrayList<Long>()
                 withTimeout(900_000) { engine.stream(language, chunks).collect { tokens.add(it); seenAt.add(SystemClock.elapsedRealtime()) } }
-                tokens.forEachIndexed { i, it -> Log.i("OzenWerTok", JSONObject().put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("final", it.isFinal).put("text", it.text).put("msAfterSpeechEnd", seenAt[i] - speechEndMs).toString()) }
+                tokens.forEachIndexed { i, it -> Log.i("OzenWerTok", JSONObject().put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("final", it.isFinal).put("text", it.text).put("pad", trailingPadSeconds).put("msAfterSpeechEnd", seenAt[i] - speechEndMs).put("msSinceStart", seenAt[i] - streamStartMs).toString()) }
                 val text = tokens.filter { it.isFinal }.joinToString(" ") { it.text }.trim()
-                val line = JSONObject().put("model", model.name).put("language", language).put("pause", pauseSeconds).put("variant", tag).put("file", ref.getString("file")).put("text", text).toString()
+                val line = JSONObject().put("model", model.name).put("language", language).put("pause", pauseSeconds).put("pad", trailingPadSeconds).put("variant", tag).put("file", ref.getString("file")).put("text", text).toString()
                 results.appendText(line + "\n")
                 Log.i("OzenWer", line)
                 InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("ozenwer", line) })
