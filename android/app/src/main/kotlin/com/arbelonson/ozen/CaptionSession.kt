@@ -49,6 +49,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionsStopAnnouncer
 import com.arbelonson.ozen.core.HomeServerEngine
 import com.arbelonson.ozen.core.StoppedCaptionsNotice
+import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.TorchFlash
 import com.arbelonson.ozen.core.TorchRunner
@@ -2173,6 +2174,11 @@ class CaptionSession(
 
     override fun refreshBackup() {
         val current = settings.current.value
+        // Run on every return to the app: with nothing to back up, no file or free-space check.
+        if (!BackupModel.appliesTo(current.engine)) {
+            backupState.value = BackupModelStatus.NotNeeded
+            return
+        }
         val language = current.spokenLanguage
         val source = current.phoneModel.source
         val model = modelFile(current)
@@ -2183,7 +2189,8 @@ class CaptionSession(
                 sizeMegabytes = ((source.bytes + 999_999) / 1_000_000).toInt(),
                 downloading = backupProgress.takeIf { backupLanguage == language },
                 failed = backupFailedLanguage == language,
-                shortfallMegabytes = PhoneModelDownloader(model, source, modelFetcher).shortfallMegabytes(freeSpace()),
+                shortfallMegabytes = PhoneModelDownloader(model, source, modelFetcher).pendingMegabytes()
+                    ?.let { StorageSpaceGate.shortfallMegabytes(it, freeSpace()) },
                 network = pipeline.networkConditions,
                 allowCellular = current.allowCellularModelDownload,
                 // As the loader checks it: a model this phone cannot run is

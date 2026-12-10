@@ -45,7 +45,28 @@ class StrictModeSessionDeviceTest {
     private val automation = instrumentation.uiAutomation
     private val app = instrumentation.targetContext.applicationContext as OzenApplication
 
-    private val allowed = emptySet<String>()
+    // Each of these is one small file check or write, once at start or at a
+    // single tap, never once a line of captions.
+    private val allowed = buildSet {
+        // Android finding or making the app's own folders as the process starts.
+        read("OzenApplication.cloudKeys_delegate", "OzenApplication.homeServerCode_delegate", "CaptionSession.<init>", "DeviceStorage.<init>")
+        // A preferences file opened at start; Android reads it on its own thread.
+        read("PreferencesListeningStore.<init>")
+        write("PreferencesListeningStore.<init>")
+        // Written when sounds-only is switched on or off, and kept at once so
+        // that a phone that ends the app starts again the way it was chosen.
+        read("PreferencesSoundsOnlyStore.setChosen")
+        write("PreferencesSoundsOnlyStore.setChosen")
+        // Which speech models are on the phone: once, as the first screen is
+        // built, and the size of the one in use as settings change.
+        read("PhoneModelChooser.onDisk", "core.PhoneModelStorage.list", "PhoneModelChooser.inUseBytes")
+        // Whether the model's file is there, once each time captions start.
+        read("whisper.ModelFileLoader.load", "whisper.ModelFileLoader.pendingDownloadMegabytes")
+    }
+
+    private fun MutableSet<String>.read(vararg places: String) = places.forEach { add("DiskReadViolation @ $it") }
+
+    private fun MutableSet<String>.write(vararg places: String) = places.forEach { add("DiskWriteViolation @ $it") }
 
     @Test
     fun aShortUseOfTheAppBreaksNoNewStrictModeRule() = useTheApp(seconds = 150)
