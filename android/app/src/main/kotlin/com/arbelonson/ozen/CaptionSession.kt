@@ -2284,7 +2284,7 @@ class CaptionSession(
     private fun voiceScore(): ((FloatArray) -> Float?)? {
         val scorer = voiceScorer ?: return null
         scorer.reset()
-        return { input -> scorer.score(input) }
+        return scorer.framed()
     }
 
     companion object {
