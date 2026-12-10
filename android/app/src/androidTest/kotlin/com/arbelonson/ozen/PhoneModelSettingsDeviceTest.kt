@@ -179,8 +179,11 @@ class PhoneModelSettingsDeviceTest {
             assertNotNull(app.settings.current.value.phoneModelFile)
         } finally {
             shell("settings put system font_scale 1.0")
-            compose.waitForTheSystemRebuildAt(1f)
-            compose.turnTheScreen(sideways = false)
+            try {
+                compose.waitForTheSystemRebuildAt(1f)
+            } finally {
+                compose.turnTheScreen(sideways = false)
+            }
         }
     }
 

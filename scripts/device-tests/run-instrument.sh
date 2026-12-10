@@ -45,11 +45,15 @@ dump_stacks() {
     echo "the app process was not found" > "$STACKS"
     return
   fi
+  sent=$(timeout 30 adb shell date +%s | tr -d '\r')
   timeout 30 adb shell run-as $APP kill -3 "$pid"
   sleep 10
   timeout 30 adb root > /dev/null 2>&1
   timeout 30 adb wait-for-device
   trace=$(timeout 30 adb shell 'ls -t /data/anr/* 2>/dev/null | head -n 1' | tr -d '\r')
+  if [ -n "$trace" ] && [ "$(timeout 30 adb shell stat -c %Y "$trace" | tr -d '\r')" -lt "${sent:-0}" ] 2>/dev/null; then
+    trace=""
+  fi
   if [ -n "$trace" ]; then
     timeout 60 adb shell cat "$trace" > "$STACKS" 2>&1
   else
