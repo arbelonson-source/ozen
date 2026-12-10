@@ -17,8 +17,16 @@ enum LargestTextFixtures {
             Task { await viewModel.setSpokenLanguage(spoken) }
         }
         if arguments.contains("-uiTestSecureLinkFailed") {
+            viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
-            viewModel.pipeline.failSecureLinkForScreenshots()
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                viewModel.pipeline.failSecureLinkForScreenshots()
+            }
+        }
+        if arguments.contains("-uiTestPaused") {
+            viewModel.pipeline.pauseForScreenshots()
+            _ = viewModel.takeFirstAppearance()
         }
         if arguments.contains("-uiTestBackupQuestion") {
             viewModel.backupOfferedAfterPairing = true

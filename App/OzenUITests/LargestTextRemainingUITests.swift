@@ -44,28 +44,33 @@ extension OzenScreenshotUITests {
     }
 
     private func checkSettingsWordInBar(_ language: String, _ word: String) {
-        let app = launchAtLargestText(language)
+        let app = launchAtLargestText(language, ["-uiTestPaused"])
         let button = app.buttons["settingsButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "\(language): no settings button")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-bar")
         let needed = textSize(word, style: .caption1).width
         XCTAssertGreaterThanOrEqual(button.frame.width, needed, "\(language): \"\(word)\" is cut off in the bar")
-        for identifier in ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"] {
+        let identifiers = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+        for (index, identifier) in identifiers.enumerated() {
             assertInsideScreen(app, app.buttons[identifier], "\(language): \(identifier)")
+            for other in identifiers.dropFirst(index + 1) {
+                let shared = app.buttons[identifier].frame.intersection(app.buttons[other].frame)
+                XCTAssertTrue(shared.isNull || shared.width <= 2 || shared.height <= 2, "\(language): \(identifier) and \(other) overlap")
+            }
         }
         app.terminate()
     }
 
     private func checkSecureConnectionStatus(_ language: String) {
+        let titles = ["english": "Can’t make a secure connection", "german": "Sichere Verbindung nicht möglich", "hebrew": "אי אפשר ליצור חיבור מאובטח"]
         let app = launchAtLargestText(language, ["-uiTestSecureLinkFailed"])
-        XCTAssertTrue(app.buttons["settingsButton"].waitForExistence(timeout: 15), "\(language): no bar")
+        let bar = app.descendants(matching: .any)["controlBar"]
+        let text = bar.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", titles[language] ?? "")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 20), "\(language): no status line (bar texts: \(bar.staticTexts.allElementsBoundByIndex.map(\.label)))")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-secure-connection")
-        let bar = app.descendants(matching: .any)["controlBar"]
-        let texts = bar.staticTexts.allElementsBoundByIndex.filter { $0.label.contains(" · ") }
-        XCTAssertEqual(texts.count, 1, "\(language): no status line (bar texts: \(bar.staticTexts.allElementsBoundByIndex.map(\.label)))")
-        for text in texts {
+        if text.exists {
             assertInsideScreen(app, text, "\(language): the secure connection status line")
             let needed = textSize(text.label, style: .footnote, width: text.frame.width + 1).height
             XCTAssertGreaterThanOrEqual(text.frame.height, needed * 0.9, "\(language): the status line is shorter than its words need (\(text.label))")
@@ -106,11 +111,16 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(name): settings never appeared")
         let row = app.buttons["modelManagerRow"]
         var swipes = 0
-        while !(row.exists && row.isHittable), swipes < 30 {
+        while !(row.exists && row.isHittable), swipes < 45 {
             dragUpAtTheEdge(app)
             swipes += 1
         }
-        XCTAssertTrue(row.exists && row.isHittable, "\(name): no way to the model page")
+        guard row.exists && row.isHittable else {
+            keepPicture(app, "\(name)-largest-text-settings-stuck")
+            XCTFail("\(name): no way to the model page")
+            app.terminate()
+            return
+        }
         if row.exists && row.frame.maxY > app.windows.firstMatch.frame.maxY - 60 { dragUpAtTheEdge(app) }
         row.tap()
         let screen = app.descendants(matching: .any)["modelManagerScreen"]
@@ -136,6 +146,6 @@ extension OzenScreenshotUITests {
     private func dragUpAtTheEdge(_ app: XCUIApplication) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25))
-        from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        from.press(forDuration: 0, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
     }
 }
