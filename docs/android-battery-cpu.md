@@ -16,7 +16,7 @@ The numbers come from an x86_64 emulator, so they are **only good for comparing 
 
 ## Results
 
-CPU-seconds per minute of audio. On 4 cores the most possible in a minute is 240. Where a number is higher, the emulator fell behind, and the figure counts all the CPU needed to finish the 3 minutes. The ratio is master divided by 0.4.0.
+CPU-seconds per minute of audio fed: all the CPU the app used from the first piece of audio until the last line was written, divided by the length of the audio (3 minutes, or 2 for silence). This is `cpuSecondsPerAudioMinute` in the test's output. It is not per minute of clock time: where the emulator fell behind it went on working after the audio ended, so a number can be above 240, which is all 4 cores can do in one minute. The ratio is master divided by 0.4.0.
 
 | model | audio | 0.4.0 | master | ratio |
 |---|---|---|---|---|
@@ -51,4 +51,4 @@ The Turbo difference is too small to see in the table. It is kept on purpose: wi
 - On the emulator's usual 2 cores, speech kept both cores busy for every model, so the figure only showed that they were busy.
 - Comparing separate sessions on a shared laptop moved with its load. Base with the screen away read 35 and 38 for 0.4.0 and 76 and 111 for master; in the runs taking turns it read 44 and 55. This is why Base and Small were measured again that way.
 
-Raw numbers and the driver scripts are in `/srv/nas/Agents/night-shift/ozen/battery/run1/`.
+Raw numbers and the driver scripts are in `/srv/nas/Agents/night-shift/ozen/battery/run1/`. The raw files were written by an earlier form of the test; there the figure is `cpuWithFlushSeconds` divided by the minutes of audio (`recompute_per_audio_minute.py`).

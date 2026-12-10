@@ -73,27 +73,22 @@ class CpuCostDeviceTest {
             for ((kind, audio, seconds) in cases) {
                 inFront = kind != "away"
                 var cpuBefore = 0.0
-                var cpu = 0.0
-                var startedMs = 0L
-                var wallMs = 0L
                 val chunks = flow {
                     delay(5_000)
                     cpuBefore = processCpuSeconds()
-                    startedMs = SystemClock.elapsedRealtime()
+                    val startedMs = SystemClock.elapsedRealtime()
                     for (index in 0 until seconds * 10) {
                         val start = index * CHUNK % audio.size
                         emit(audio.copyOfRange(start, minOf(start + CHUNK, audio.size)))
                         delay(maxOf(0L, startedMs + (index + 1) * 100L - SystemClock.elapsedRealtime()))
                     }
-                    cpu = processCpuSeconds() - cpuBefore
-                    wallMs = SystemClock.elapsedRealtime() - startedMs
                 }
                 var lines = 0
                 var previews = 0
                 engine.stream("he", chunks).collect { if (it.isFinal) lines++ else previews++ }
+                val cpu = processCpuSeconds() - cpuBefore
                 val line = JSONObject().put("model", fileName).put("kind", kind).put("threads", threads)
-                    .put("cpuSeconds", cpu).put("wallSeconds", wallMs / 1000.0).put("cpuPerMinute", cpu * 60_000 / wallMs)
-                    .put("cpuWithFlushSeconds", processCpuSeconds() - cpuBefore)
+                    .put("cpuSeconds", cpu).put("audioSeconds", seconds).put("cpuSecondsPerAudioMinute", cpu * 60 / seconds)
                     .put("lines", lines).put("previews", previews).put("tallySoFar", engine.diagnosticsSummary()).toString()
                 Log.i("OzenCpu", line)
                 InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("ozencpu", line) })
