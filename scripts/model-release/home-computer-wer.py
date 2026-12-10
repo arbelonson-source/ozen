@@ -5,16 +5,24 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
-import soundfile as sf
-import websockets
-
 RATE = 16_000
 CHUNK = 688
 SILENCE_SECONDS = 1.5
 
 
+def screen_lines(messages):
+    shown = {}
+    for m in messages:
+        text = m["text"].strip()
+        if text:
+            shown[m["utterance"]] = text
+    return [shown[number] for number in sorted(shown)]
+
+
 async def stream(url, token, language, audio):
+    import numpy as np
+    import websockets
+
     messages = []
     async with websockets.connect(url, max_size=2**22) as ws:
         await ws.send(json.dumps({"type": "hello", "version": 1, "token": token, "language": language, "vocabulary": []}))
@@ -44,6 +52,8 @@ async def stream(url, token, language, audio):
 
 
 async def main(url, token, clips, out, language="he"):
+    import soundfile as sf
+
     clips, out = Path(clips), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rows = [json.loads(line) for line in (clips / "refs.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -55,12 +65,12 @@ async def main(url, token, clips, out, language="he"):
             if rate != RATE:
                 raise SystemExit(f"{row['file']} is {rate} Hz; this needs 16 kHz mono")
             messages = await stream(url, token, language, audio)
-            finals = [m["text"].strip() for m in messages if m["final"] and m["text"].strip()]
+            lines_on_screen = screen_lines(messages)
             name = Path(row["file"]).stem
-            (out / f"{name}.txt").write_text(" ".join(finals), encoding="utf-8")
+            (out / f"{name}.txt").write_text(" ".join(lines_on_screen), encoding="utf-8")
             log.write(json.dumps({"clip": name, "messages": messages}, ensure_ascii=False) + "\n")
             log.flush()
-            print(name, len(finals), "lines:", " ".join(finals), flush=True)
+            print(name, len(lines_on_screen), "lines:", " ".join(lines_on_screen), flush=True)
 
 
 if __name__ == "__main__":
