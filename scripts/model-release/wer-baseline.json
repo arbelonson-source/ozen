@@ -1,14 +1,14 @@
 {
  "clip_set": "scripts/model-release/test-speech/he-clips.jsonl",
  "clips": 36,
- "commit": "c9fa17a1d565897cc08455f8359033f87a8f70ca",
+ "commit": "416f98bef",
  "date": "2026-12-10",
  "empty_clips": 0,
- "fair_percent": 20.2,
- "fair_percent_exact": "3500/173",
+ "fair_percent": 20.4,
+ "fair_percent_exact": "10600/519",
  "fair_words": 519,
  "language": "he",
- "literal_percent": 22.2,
+ "literal_percent": 22.4,
  "model": "ggml-ozen-a3-q5_0.bin",
  "per_clip": {
   "he-00.wav": {
@@ -94,7 +94,7 @@
   "he-10.wav": {
    "audio_sha256": "a94abe852888d184ac2e83f22d96db720f0efa24db9f797a9d53797be8f86262",
    "fair": [
-    1,
+    2,
     12
    ],
    "ref_sha256": "3ae7bf0be3c4bc831b1a05b9a09a99f190edd7b4af497a610a9656832002796d"
