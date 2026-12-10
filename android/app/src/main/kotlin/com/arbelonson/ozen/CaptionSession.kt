@@ -223,7 +223,7 @@ class CaptionSession(
         engineFactory = ::engine,
         embedder = CamPlusPlusEmbedder(context, note = { note(it) }),
         soundDetector = YamnetSoundDetector(context),
-        availableStorageBytes = { freeSpace() },
+        availableStorageBytes = { withContext(Dispatchers.IO) { freeSpace() } },
         network = network,
         retryWait = RetryWait(SystemClock::elapsedRealtime, retryAwake::keepAwake),
     )
@@ -681,6 +681,7 @@ class CaptionSession(
             summary?.let { gone ->
                 val next = summaries.filter { it.startedAt > gone.startedAt }.minOfOrNull { it.startedAt }
                 journal.removeCaptionLines(gone, running, next)
+                lastRead = null
             }
             forgetSharedCopy()
             // The caption screen is drawn on the main thread, at every word.
@@ -698,6 +699,7 @@ class CaptionSession(
             forgetSharedCopy()
             deleteMarkedCaptionLines()
             problemAudio.deleteAll()
+            lastRead = null
             onMainThread {
                 dismissRecentConversation()
                 publish()
@@ -1538,13 +1540,20 @@ class CaptionSession(
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
         lastExits,
+        modelFile(settings.current.value).exists(),
+        problemAudio.clips(),
     )
+
+    @Volatile
+    private var lastRead: DiagnosticsJournal? = null
+
+    override fun lastJournal() = lastRead ?: DiagnosticsJournal(emptyList(), false, lastFreeBytes, lastExits)
 
     private fun readExits() {
         lastExits = recentExits()
     }
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }).also { lastRead = it }
 
     override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
@@ -1577,7 +1586,7 @@ class CaptionSession(
             notificationsAllowed = AlertNotifier.allowed(context),
             canVibrate = phoneVibrator(context)?.hasVibrator() == true,
             network = pipeline.networkConditions,
-            modelInstalled = modelFile(settings.current.value).exists(),
+            modelInstalled = read.modelInstalled,
             thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) power.currentThermalStatus else null,
             batterySaver = power.isPowerSaveMode,
             batteryPercent = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }?.takeIf { it >= 0 },
@@ -1587,7 +1596,7 @@ class CaptionSession(
             memoryAvailableBytes = memory.availMem,
             memoryTotalBytes = memory.totalMem,
             builtInRecognition = BuiltInRecognition.answer,
-            problemClips = problemAudio.clips(),
+            problemClips = read.problemClips,
             inputLevel = pipeline.inputLevel,
             speakersIdentified = pipeline.speakerClusters.size,
             soundNearMisses = pipeline.soundNearMisses.copy(),
@@ -1599,7 +1608,11 @@ class CaptionSession(
         )
     }
 
-    override fun markProblem(): Boolean = markProblem(heldLine = null)
+    override suspend fun markProblem(): Boolean {
+        val note = noteProblem(heldLine = null)
+        if (note.sound.isEmpty()) return note.keep()
+        return withContext(NonCancellable + Dispatchers.IO) { note.keep() }
+    }
 
     override fun checkBuiltInRecognition() = BuiltInRecognition.check(context, listOf("he", settings.current.value.languageCode))
 
@@ -1611,7 +1624,11 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
-    fun markProblem(heldLine: UUID?): Boolean {
+    fun markProblem(heldLine: UUID?): Boolean = noteProblem(heldLine).keep()
+
+    private class ProblemNote(val sound: FloatArray, val keep: () -> Boolean)
+
+    private fun noteProblem(heldLine: UUID?): ProblemNote {
         checkBuiltInRecognition()
         val now = System.currentTimeMillis() / 1_000.0
         val lines = ProblemSnapshot.lines(
@@ -1631,15 +1648,24 @@ class CaptionSession(
         )
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
-        val clip = if (settings.current.value.saveHistory) problemAudio.save(pipeline.recentAudioSamples, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong())) else null
-        clip?.let { journal.append("  sound saved: ${it.name}", now) }
-        scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
-        return clip != null
+        val sound = if (settings.current.value.saveHistory) pipeline.recentAudioSamples else FloatArray(0)
+        return ProblemNote(sound) {
+            val clip = problemAudio.save(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
+            clip?.let { journal.append("  sound saved: ${it.name}", now) }
+            scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
+            clip != null
+        }
     }
 
-    override fun deleteMarkedCaptionLines() = journal.removeEntries(ProblemSnapshot::isCaptionLine)
+    override fun deleteMarkedCaptionLines() {
+        journal.removeEntries(ProblemSnapshot::isCaptionLine)
+        lastRead = null
+    }
 
-    override fun deleteProblemClip(clip: File) = problemAudio.remove(clip)
+    override fun deleteProblemClip(clip: File) {
+        problemAudio.remove(clip)
+        lastRead = null
+    }
 
     override suspend fun sendReportHome(text: String) = reportSender(text)
 

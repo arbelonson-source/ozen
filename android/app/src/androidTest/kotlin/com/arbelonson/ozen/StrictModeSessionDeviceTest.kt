@@ -10,6 +10,7 @@ import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,12 +20,18 @@ import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.AudioPortType
+import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.ProblemAudioStore
+import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
+import java.time.Instant
 import java.util.Random
 import java.util.UUID
 import kotlinx.coroutines.delay
@@ -73,10 +80,6 @@ class StrictModeSessionDeviceTest {
         // A socket without a traffic-statistics tag only counts under no label.
         add("UntaggedSocketViolation @ core.WebSocketConnector.connectToAny")
     }
-
-    // Allowed by who asked: whether a model that is not on the phone yet has a
-    // part of it there, once as captions start. The same file check anywhere else fails.
-    private val allowedFrom = listOf("com.arbelonson.ozen.whisper.ModelFileLoader.pendingDownloadMegabytes(")
 
     private fun MutableSet<String>.read(vararg places: String) = places.forEach { add("DiskReadViolation @ $it") }
 
@@ -184,6 +187,134 @@ class StrictModeSessionDeviceTest {
                 scroll(forward = 3, back = 3)
             }
         }
+    }
+
+    @Test
+    fun aStartWithoutTheModelOrTheRoomForItBreaksNoNewStrictModeRule() {
+        val noModel = File(app.cacheDir, "strict-mode-no-room").apply { deleteRecursively(); mkdirs() }
+        val engineBefore = app.settings.current.value.engine
+        val cellularBefore = app.settings.current.value.allowCellularModelDownload
+        File(noModel, "${app.settings.current.value.phoneModel.file}.part").writeBytes(ByteArray(1_000))
+        watched(
+            restore = {
+                replaceCaptions(null)
+                app.settings.change {
+                    it.engine = engineBefore
+                    it.allowCellularModelDownload = cellularBefore
+                }
+                noModel.deleteRecursively()
+            },
+        ) {
+            app.settings.change {
+                it.engine = TranscriptionEngineKind.WhisperKit
+                it.allowCellularModelDownload = true
+            }
+            replaceCaptions(LoopedAudio(FloatArray(16_000)), modelFolder = noModel)
+            // The phone is asked for its free space as always, and then answers that there is none.
+            onMain {
+                val asked = app.captions.freeSpace
+                app.captions.freeSpace = { asked(); 0L }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                onMain { ListeningService.start(app) }
+                waitFor(120, "the refusal for lack of room") { CaptionState.screen.value.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.NotEnoughStorage }
+                leaveAndComeBack()
+                stopCaptions()
+            }
+        }
+    }
+
+    @Test
+    fun theDiagnosticsScreenBreaksNoNewStrictModeRule() {
+        assumeTrue("put the model in ${app.filesDir}", File(app.filesDir, CaptionSession.MODEL_FILE).exists())
+        val folder = File(app.cacheDir, "strict-mode-diagnostics").apply { deleteRecursively(); mkdirs() }
+        val journalFile = File(folder, "journal.log")
+        // The app shares clips from this folder only; the phone's own wait beside it meanwhile.
+        val clips = File(app.filesDir, CaptionSession.PROBLEM_AUDIO_FOLDER)
+        val aside = File(app.filesDir, "${CaptionSession.PROBLEM_AUDIO_FOLDER}-strict-mode-aside")
+        if (!aside.exists()) clips.renameTo(aside)
+        val savingBefore = app.settings.current.value.saveHistory
+        val addressBefore = app.settings.current.value.homeServerAddress
+        val engineBefore = app.settings.current.value.engine
+        val codeBefore = app.homeServerCode.read()
+        val earlier = System.currentTimeMillis() / 1_000.0 - 60
+        SessionJournal(journalFile).apply {
+            append("${ProblemSnapshot.HEADER_PREFIX} engine test", earlier)
+            append("  line (final): an earlier line kept with a problem", earlier)
+            entries()
+        }
+        val seeded = ProblemAudioStore(clips).save(FloatArray(1_600), 16_000, Instant.ofEpochSecond(earlier.toLong()))!!
+        watched(
+            restore = {
+                replaceCaptions(null)
+                app.homeServerCode.save(codeBefore.orEmpty())
+                app.settings.change {
+                    it.saveHistory = savingBefore
+                    it.homeServerAddress = addressBefore
+                    it.engine = engineBefore
+                }
+                folder.deleteRecursively()
+                clips.deleteRecursively()
+                aside.renameTo(clips)
+            },
+        ) {
+            app.settings.change {
+                it.saveHistory = true
+                it.engine = TranscriptionEngineKind.WhisperKit
+                it.homeServerAddress = "127.0.0.1:9"
+            }
+            app.homeServerCode.save("code-for-the-test")
+            replaceCaptions(LoopedAudio(FloatArray(16_000)), journalFile = journalFile)
+            onMain { app.captions.reportSender = { true } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                onMain { ListeningService.start(app) }
+                // A marked problem keeps sound only once captions have heard some.
+                waitFor(300, "sound to keep") { app.captions.pipeline.recentAudioSamples.isNotEmpty() }
+                scenario.onActivity { activity -> activity.setContent { OzenTheme(dark = false) { DiagnosticsScreen(app.captions, onClose = {}) } } }
+                SystemClock.sleep(5_000)
+                press("Copy report")
+                press("Send the report to the home computer")
+                press("Send report")
+                back()
+                press("Mark a problem now")
+                node("what was kept") { it == ProblemNotes.marked(keptSound = true, keptCaptions = true) }
+                tap("OK")
+                press("Delete the caption lines kept here")
+                val title = DiagnosticsReport.clipLabel(seeded.name)
+                press(title)
+                back()
+                deleteByAction(title)
+                SystemClock.sleep(5_000)
+                stopCaptions()
+            }
+        }
+    }
+
+    private fun reach(label: String): AccessibilityNodeInfo {
+        for (action in listOf(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            repeat(30) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+                find(automation.rootInActiveWindow) { node -> node.isVisibleToUser && words(node).any { it == label } }?.let { return it }
+                find(automation.rootInActiveWindow) { it.isScrollable }?.performAction(action)
+                SystemClock.sleep(600)
+            }
+        }
+        return node(label) { it == label }
+    }
+
+    private fun press(label: String) {
+        var target: AccessibilityNodeInfo? = reach(label)
+        while (target != null && !target.isClickable) target = target.parent
+        assertTrue("$label could not be tapped", target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+        SystemClock.sleep(3_000)
+    }
+
+    private fun deleteByAction(label: String) {
+        var target: AccessibilityNodeInfo? = reach(label)
+        while (target != null && target.actionList.none { it.label == "Delete" }) target = target.parent
+        val delete = target?.actionList?.first { it.label == "Delete" }
+        assertTrue("$label could not be deleted", delete != null && target.performAction(delete.id))
+        SystemClock.sleep(3_000)
     }
 
     private fun finishTheWalkthrough() {
@@ -307,7 +438,11 @@ class StrictModeSessionDeviceTest {
         }
     }
 
-    private fun replaceCaptions(audio: AudioCapturing?, modelFolder: File = app.filesDir) {
+    private fun replaceCaptions(
+        audio: AudioCapturing?,
+        modelFolder: File = app.filesDir,
+        journalFile: File = File(app.filesDir, CaptionSession.JOURNAL_FILE),
+    ) {
         val was = StrictModeWatch.paused
         StrictModeWatch.paused = true
         onMain {
@@ -319,7 +454,7 @@ class StrictModeSessionDeviceTest {
             val next = if (audio == null) {
                 CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys)
             } else {
-                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, audio, modelFolder = modelFolder)
+                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, audio, modelFolder = modelFolder, journalFile = journalFile)
             }
             next.launchHandled = true
             app.replaceCaptions(next)
@@ -362,7 +497,7 @@ class StrictModeSessionDeviceTest {
             Log.w(TAG, "${all.size}x $key")
             all.first().stack.lines().chunked(30).forEach { Log.w(TAG, it.joinToString("\n")) }
         }
-        val new = (ours.keys - allowed).filterNot { key -> ours.getValue(key).all { seen -> allowedFrom.any { it in seen.stack } } }
+        val new = ours.keys - allowed
         StrictModeWatch.seen.clear()
         assertTrue("new StrictMode violations from Ozen code:\n" + new.joinToString("\n") { "${ours.getValue(it).size}x $it" }, new.isEmpty())
     }
