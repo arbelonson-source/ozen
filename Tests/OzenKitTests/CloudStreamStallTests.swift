@@ -287,7 +287,10 @@ struct CloudStreamStallTests {
         let giveUp = deadline { await socket.close() }
         let done = Finished()
         let listening = Task { await listen(engine, audio, done: done) }
-        _ = await waitUntil(within: 25) { clock.waiting == 1 }
+        // The 12 s fed so far go out without a wait; the clock is only waited
+        // on from the next piece, so there is nothing parked to wait for yet.
+        let fed = await waitUntil(within: 25) { await socket.sentChunks == 120 }
+        #expect(fed)
         _ = await waitUntil(within: 25) { await socket.receiverWaiting }
         var step = 0
         while !done.isSet, step < 600 {
