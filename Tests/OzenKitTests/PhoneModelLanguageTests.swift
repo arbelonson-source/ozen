@@ -150,4 +150,42 @@ struct PhoneModelLanguageTests {
             #expect(note != nil && note != arabic)
         }
     }
+
+    private let everySize = ["openai_whisper-tiny", "openai_whisper-base", "openai_whisper-small", "openai_whisper-large-v3-v20240930_626MB"]
+
+    private func slowCheck(timed variant: String) -> DeviceModelCheck {
+        let measurement = LivePassMeasurement(variant: variant, averageSeconds: 60, passes: 30, fitEligible: true)
+        return DeviceModelCheck(deviceName: "test", supported: everySize, measurement: measurement, checkedAt: 1)
+    }
+
+    @Test("a slow phone that speaks Arabic is never recommended Base or Tiny")
+    func slowPhoneInArabic() {
+        for timed in ["tiny", "base", "small", "large-v3-v20240930_626MB"] {
+            let recommended = DeviceModelAdvisor.recommendedVariant(for: .arabic, on: slowCheck(timed: timed))
+            #expect(recommended == "small", Comment(rawValue: timed))
+        }
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: slowCheck(timed: "small")) == "base")
+    }
+
+    @Test("a phone that can only hold Base and Tiny still gets one of them for Arabic")
+    func tinyListInArabic() {
+        let check = DeviceModelCheck(deviceName: "test", supported: ["openai_whisper-tiny", "openai_whisper-base"], checkedAt: 1)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .arabic, on: check) == "base")
+    }
+
+    @Test("a Small that falls behind in Arabic is not offered a swap to Base")
+    func noOfferOfAModelThatCantWrite() {
+        let check = slowCheck(timed: "small")
+        #expect(ModelFitWatch.offer(check: check, current: "small", language: .arabic, dismissed: [], device: "test") == nil)
+        #expect(ModelFitWatch.offer(check: check, current: "small", language: .english, dismissed: [], device: "test") == "base")
+    }
+
+    @Test("a Turbo that is only a little behind is recommended for Hindi over a Small that can't write it")
+    func turboOverSmallInHindi() {
+        let turbo = "large-v3-v20240930_626MB"
+        let measurement = LivePassMeasurement(variant: turbo, averageSeconds: InferenceCadence.baseSeconds * 1.5, passes: 30, fitEligible: true)
+        let check = DeviceModelCheck(deviceName: "test", supported: everySize, measurement: measurement, checkedAt: 1)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .hindi, on: check) == turbo)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: check) == "small")
+    }
 }

@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.app.ActivityManager
 import android.app.Application
 import android.os.Debug
 import android.os.Handler
@@ -21,11 +22,13 @@ class OzenApplication : Application() {
     @Volatile
     var cloudKeyCheckHTTP: CloudHTTP = UrlConnectionCloudHTTP()
     val engineSettings by lazy {
-        EngineSettings(settings, cloudKeys, homeServerCode, { captions.checkHomeComputer() }, errorGuardedScope { captions.noteUnrelatedError(it) }, http = { cloudKeyCheckHTTP.send(it) }) { captions.settingsChanged() }
+        EngineSettings(settings, cloudKeys, homeServerCode, { captions.checkHomeComputer() }, errorGuardedScope { captions.noteUnrelatedError(it) }, http = { cloudKeyCheckHTTP.send(it) }, totalMemory = ::totalMemory) { captions.settingsChanged() }
     }
     private val session = lazy { CaptionSession(this, settings, homeServerCode, cloudKeys) }
     val captions by session
     val transcriber by lazy { FileTranscriber(this, settings, captions) }
+
+    private fun totalMemory(): Long? = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java)?.getMemoryInfo(it) }.totalMem.takeIf { it > 0 }
 
     override fun onCreate() {
         super.onCreate()

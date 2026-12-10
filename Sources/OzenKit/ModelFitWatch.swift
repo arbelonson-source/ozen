@@ -77,6 +77,7 @@ public enum ModelFitWatch {
         guard recommended != current, let lighter = WhisperModelCatalog.option(for: recommended),
               lighter.speed > running.speed,
               DeviceModelAdvisor.fit(of: lighter, on: check) != .tooSlow,
+              PhoneModelLanguage.writes(recommended, language: language) || !PhoneModelLanguage.writes(current, language: language),
               !dismissed.contains(ModelFitDismissal(variant: recommended, deviceName: device))
         else { return nil }
         return recommended

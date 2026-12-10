@@ -7,6 +7,7 @@ import com.arbelonson.ozen.core.HomeServerCheck
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import java.io.File
@@ -694,5 +695,18 @@ class EngineSettingsTest {
         save.join()
         assertTrue(file.exists())
         assertTrue(racing.pairingCodeHeld.value)
+    }
+
+    @Test
+    fun `a slow phone on the recommended Base moves to a model that can write Arabic when Arabic is chosen`() {
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        settings.change {
+            it.phoneSpeed = PhoneSpeed(5.0, 2, 0.0)
+            it.phoneModelFile = "ggml-base-q5_1.bin"
+            it.whisperModelVariant = "base"
+        }
+        engineSettings.chooseSpokenLanguage(UILanguage.Arabic)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals("small", saved().whisperModelVariant)
     }
 }

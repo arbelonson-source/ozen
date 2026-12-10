@@ -7,6 +7,9 @@ import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServer
 import com.arbelonson.ozen.core.HomeServerCheck
+import com.arbelonson.ozen.core.PhoneModelChoice
+import com.arbelonson.ozen.core.PhoneModelEstimate
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
@@ -34,6 +37,7 @@ class EngineSettings(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val http: CloudHTTP = UrlConnectionCloudHTTP(),
+    private val totalMemory: () -> Long? = { null },
     private val restartIfRunning: () -> Unit,
 ) {
     private var beamRestart: Job? = null
@@ -63,7 +67,12 @@ class EngineSettings(
             // new one's comes along (its "may be misheard" cutoffs, and the
             // name saved with each conversation); one chosen by hand stays.
             val followsPhoneModel = it.whisperModelVariant == it.phoneModel.variant
+            val onRecommended = it.phoneModel == PhoneModelEstimate.recommend(it.spokenLanguage, it.effectiveGflops, totalMemory())
             it.spokenLanguage = language
+            if (onRecommended && !PhoneModelLanguage.writes(it.phoneModel.variant, language)) {
+                val fitted = PhoneModelEstimate.recommend(language, it.effectiveGflops, totalMemory())
+                it.phoneModelFile = PhoneModelChoice.storedFile(language, fitted)
+            }
             if (followsPhoneModel) it.whisperModelVariant = it.phoneModel.variant
         }
         restart()

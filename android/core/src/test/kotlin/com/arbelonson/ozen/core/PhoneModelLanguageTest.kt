@@ -157,4 +157,32 @@ class PhoneModelLanguageTest {
             assertNull(PhoneModelLanguage.note("base", language), "$language")
         }
     }
+
+    @Test
+    fun `a slow phone that speaks Arabic is never recommended Base`() {
+        for (memory in listOf(null, 2_000_000_000L, 4_000_000_000L, 8_000_000_000L)) {
+            for (speed in listOf(null, 1.0, 5.0, 15.0, 27.0, 40.0)) {
+                val picked = PhoneModelEstimate.recommend(UILanguage.Arabic, speed, memory).variant
+                assertTrue(PhoneModelLanguage.writes(picked, UILanguage.Arabic), "$speed $memory $picked")
+            }
+            assertEquals("base", PhoneModelEstimate.recommend(UILanguage.English, 5.0, memory).variant)
+            assertEquals("small", PhoneModelEstimate.recommend(UILanguage.Arabic, 5.0, memory).variant)
+        }
+        assertTrue(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Arabic, 5.0, 4_000_000_000))
+    }
+
+    @Test
+    fun `a Small that falls behind in Arabic is not offered a swap to Base`() {
+        val small = model("small")
+        val slow = LiveMeasurement(small.file, 5.3, 30, 15.0, 0.0, true)
+        assertNull(ModelFitWatch.offer(slow, small, UILanguage.Arabic, 8_000_000_000, emptyList(), "test"))
+        assertEquals("base", ModelFitWatch.offer(slow, small, UILanguage.English, 8_000_000_000, emptyList(), "test")?.variant)
+    }
+
+    @Test
+    fun `a Turbo that is only a little behind is recommended for Hindi over a Small that can't write it`() {
+        val speed = 200.0
+        assertEquals("large-v3-v20240930_626MB", PhoneModelEstimate.recommend(UILanguage.Hindi, speed, 8_000_000_000).variant)
+        assertEquals("small", PhoneModelEstimate.recommend(UILanguage.English, speed, 8_000_000_000).variant)
+    }
 }

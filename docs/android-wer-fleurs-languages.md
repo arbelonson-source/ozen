@@ -190,9 +190,11 @@ Fair words wrong per clip, in order ar-00 to ar-09:
 | Small | 64, 19, 36, 14, 18, 10, 41, 54, 22, 33% |
 | Base | 91, 57, 50, 36, 41, 38, 63, 62, 48, 50% |
 
-The bar is the one used for Hindi: a clip fails with at least 40% of its words wrong, and a model that fails most of a language's clips, or writes the wrong letters, cannot write that language yet. Base writes Arabic letters but fails 8 of 10 clips. Small and Turbo fail 3 and 2, so they are left as they were. Tiny was not measured; it is smaller than Base and is treated like it, as for Hindi.
+The bar is the one used for Hindi: a clip fails with at least 40% of its words wrong, and a model that fails most of a language's clips, or writes the wrong letters, cannot write that language yet. Base writes Arabic letters but fails 8 of 10 clips. Small and Turbo fail 3 and 2, so they are left as they were. Tiny, which only the iPhone offers, was not measured; it is smaller than Base and is treated like it there, as for Hindi.
 
-What the app does with this, on iPhone and Android: Base and Tiny say "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud." Android rates them 0 for Arabic. They are not shown as recommended, and are not offered as an unasked backup download. The iPhone's models are different files from the ones measured on Android; this follows the Android numbers.
+What the app does with this: Base on both phones, and Tiny on the iPhone, say "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud." Android rates Base 0 for Arabic. It is not shown as recommended and is not offered as an unasked backup download. The iPhone's models are different files from the ones measured on Android; this follows the Android numbers.
+
+The automatic choice skips a model that cannot write the language when one that can will run. A phone too slow for any of them gets Small for Arabic, which then lags behind the speech, not Base; nor is Base offered when Small falls behind. On Android, a phone on the recommended Base that changes to Arabic moves to the Arabic recommendation, as the iPhone already did. An iPhone whose memory holds only Tiny and Base still gets one of them, with the note. Where only Turbo can write a language and the phone cannot keep up with it, a lighter model is chosen as before, with the note.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run16-arabic-after-patch/`.
 
