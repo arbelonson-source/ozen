@@ -410,6 +410,24 @@ struct SmokeAlarmPatternTests {
         #expect(heardAt(repeated(6, notes)).isEmpty)
     }
 
+    @Test("two rounds whose six beeps drift more than 11 percent apart in pitch are not a smoke alarm")
+    func driftingRounds() {
+        func round(_ a: Double, _ b: Double, _ c: Double) -> [Float] {
+            joined(tone(a, 0.5), quiet(0.5), tone(b, 0.5), quiet(0.5), tone(c, 0.5), quiet(1.5))
+        }
+        let drifting = joined(round(3_000.0, 3_150.0, 3_300.0), round(3_000.0, 2_850.0, 2_750.0))
+        #expect(heardAt(repeated(3, drifting)).isEmpty)
+    }
+
+    @Test("pulsed low beeps beside a steady tone at three times their pitch are not taken for a square wave")
+    func steadyThirdHarmonic() {
+        let pulsed = repeated(4, beeps(3, hertz: 520.0))
+        let steady = tone(1_560.0, Double(pulsed.count) / Double(rate), level: 0.03)
+        var both = pulsed
+        for i in 0..<min(both.count, steady.count) { both[i] += steady[i] }
+        #expect(heardAt(both).isEmpty)
+    }
+
     @Test("a horn near 2 kHz whose pitch wavers is heard")
     func waveringHorn() {
         for (hertz, perSecond) in [(2_050.0, 3.0), (2_100.0, 0.5), (2_200.0, 0.37)] {

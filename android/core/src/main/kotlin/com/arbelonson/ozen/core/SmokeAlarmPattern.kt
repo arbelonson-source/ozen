@@ -37,7 +37,10 @@ import kotlin.math.sin
  * Low-frequency alarms, made for people who sleep through high beeps, sound a
  * 520 Hz square wave in the same beat. They are listened for separately, from
  * 470 to 600 Hz, and a beep there must carry the square wave's third harmonic,
- * so a hum or a pure low tone is not taken for one.
+ * which stops with the beep, so a hum, a pure low tone, or a pure tone beside
+ * a steady one at three times its pitch is not taken for one.
+ *
+ * All six beeps of the two rounds must share a pitch.
  *
  * Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
  * the sound and starts the count again. It answers true once it has heard
@@ -74,11 +77,15 @@ class SmokeAlarmPattern {
         val bins = IntArray(capacity)
         val framesWith = IntArray(held)
         var overtones = 0
+        var overtoneBin = 0
+        var overtonePower = 0.0
+        var gapPower = Double.POSITIVE_INFINITY
         var count = 0
 
         fun extend(now: Long, bin: Int) {
             if (start < 0) start = now
             last = now
+            gapPower = Double.POSITIVE_INFINITY
             if (count < bins.size) bins[count] = bin
             count++
         }
@@ -88,6 +95,8 @@ class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
+            overtonePower = 0.0
+            gapPower = Double.POSITIVE_INFINITY
             framesWith.fill(0)
         }
     }
@@ -180,7 +189,7 @@ class SmokeAlarmPattern {
         deep.levels[(now % LEVEL_FRAMES).toInt()] = level
         beep = isTone(deepBin, lowFloor, DEEP_PROMINENCE_DB) && level > loudest - LEVEL_DROP_DB
         val fine = finePitch(deepBin)
-        if (beep && hasOvertone(fine, level, floor)) deep.beepRun.overtones++
+        if (beep) countOvertone(deep.beepRun, fine, level, floor)
         track(deep, now, beep, fine, floor, lowFloor, loudest, wideBin, lowBin)
 
         val heardHigh = heardTwoRounds(high, seconds)
@@ -227,17 +236,28 @@ class SmokeAlarmPattern {
         return ((bin + offset) * FINE_STEPS).roundToInt()
     }
 
-    private fun hasOvertone(fine: Int, level: Double, floor: Double): Boolean {
+    private fun countOvertone(run: Run, fine: Int, level: Double, floor: Double) {
         val third = (3.0 * fine / FINE_STEPS).roundToInt()
         var peak = third - 1
         for (bin in third - 1..third + 1) if (power[bin] > power[peak]) peak = bin
-        return isTone(peak, floor, OVERTONE_PROMINENCE_DB) && decibels(peak) > level - OVERTONE_DROP_DB
+        if (isTone(peak, floor, OVERTONE_PROMINENCE_DB) && decibels(peak) > level - OVERTONE_DROP_DB) {
+            run.overtones++
+            run.overtoneBin = peak
+            run.overtonePower += power[peak]
+        }
     }
 
     private fun follow(beat: Beat, run: Run, on: Boolean, now: Long, bin: Int) {
         if (on) {
             run.extend(now, bin)
-        } else if (run.start >= 0 && now - run.last >= BRIDGED_FRAMES) {
+            return
+        }
+        // The overtone is the beep's own only if it dies away when the beep
+        // does; a steady tone at the same pitch stays.
+        if (run.start >= 0 && run.overtones > 0) {
+            run.gapPower = minOf(run.gapPower, power[run.overtoneBin])
+        }
+        if (run.start >= 0 && now - run.last >= BRIDGED_FRAMES) {
             close(beat, run)
         }
     }
@@ -273,7 +293,8 @@ class SmokeAlarmPattern {
 
     private fun deepPitches(run: Run): IntArray {
         val bins = sortedBins(run)
-        val square = run.overtones >= OVERTONE_FRAMES * run.count
+        val square = run.overtones >= OVERTONE_FRAMES * run.count &&
+            run.gapPower * OVERTONE_GAP_RATIO < run.overtonePower / run.overtones
         return if (square && steadyPitch(bins)) intArrayOf(bins[run.count / 2]) else NO_PITCH
     }
 
@@ -287,7 +308,6 @@ class SmokeAlarmPattern {
     private fun heardTwoRounds(beat: Beat, now: Double): Boolean {
         val sounds = beat.sounds
         while (sounds.isNotEmpty() && now - sounds.first().start > KEPT_SECONDS) sounds.removeAt(0)
-        var previous: Sound? = null
         var previousAt = -1
         for (k in 0..sounds.size - 3) {
             val a = sounds[k]
@@ -296,21 +316,24 @@ class SmokeAlarmPattern {
             if (!a.beep || !b.beep || !c.beep) continue
             if (b.start - a.start !in SPACING_SECONDS || c.start - b.start !in SPACING_SECONDS) continue
             if (b.start - a.end !in GAP_SECONDS || c.start - b.end !in GAP_SECONDS) continue
-            if (!samePitch(a, b, c)) continue
+            val round = sounds.subList(k, k + 3)
+            if (!samePitch(round)) continue
             val sounding = soundingSince(beat, now)
             val after = if (k + 3 < sounds.size) minOf(sounds[k + 3].start, sounding) else sounding
             if (after - c.start < PAUSE_SECONDS) continue
-            if (previous != null && previousAt + 3 == k && a.start - previous.start in CYCLE_SECONDS && samePitch(previous, a, a)) {
+            if (previousAt >= 0 && previousAt + 3 == k && a.start - sounds[previousAt].start in CYCLE_SECONDS &&
+                samePitch(sounds.subList(previousAt, k + 3))
+            ) {
                 return true
             }
-            previous = a
             previousAt = k
         }
         return false
     }
 
-    private fun samePitch(a: Sound, b: Sound, c: Sound) =
-        a.pitches.any { x -> b.pitches.any { y -> c.pitches.any { z -> maxOf(x, y, z).toDouble() / minOf(x, y, z) <= SAME_PITCH } } }
+    private fun samePitch(beeps: List<Sound>) = beeps.any { first ->
+        first.pitches.any { low -> beeps.all { beep -> beep.pitches.any { it >= low && it <= low * SAME_PITCH } } }
+    }
 
     private fun soundingSince(beat: Beat, now: Double): Double {
         var since = now
@@ -362,6 +385,7 @@ class SmokeAlarmPattern {
         private const val OVERTONE_PROMINENCE_DB = 12.0
         private const val OVERTONE_DROP_DB = 20.0
         private const val OVERTONE_FRAMES = 0.5
+        private const val OVERTONE_GAP_RATIO = 2.0
         private const val FINE_STEPS = 16
         private const val LOW_FIRST = 300 * FRAME / RATE
         private const val CONTEXT_FIRST = 1_000 * FRAME / RATE

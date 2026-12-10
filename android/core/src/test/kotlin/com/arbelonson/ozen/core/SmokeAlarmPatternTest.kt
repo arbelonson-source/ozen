@@ -351,6 +351,21 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `two rounds whose six beeps drift more than 11 percent apart in pitch are not a smoke alarm`() {
+        fun round(vararg hertz: Double) =
+            joined(tone(hertz[0], 0.5), quiet(0.5), tone(hertz[1], 0.5), quiet(0.5), tone(hertz[2], 0.5), quiet(1.5))
+        val drifting = joined(round(3_000.0, 3_150.0, 3_300.0), round(3_000.0, 2_850.0, 2_750.0))
+        assertEquals(emptyList(), heardAt(repeated(3, drifting)))
+    }
+
+    @Test
+    fun `pulsed low beeps beside a steady tone at three times their pitch are not taken for a square wave`() {
+        val pulsed = repeated(4, beeps(3, hertz = 520.0))
+        val steady = tone(1_560.0, pulsed.size.toDouble() / rate, level = 0.03)
+        assertEquals(emptyList(), heardAt(FloatArray(pulsed.size) { pulsed[it] + steady[it] }))
+    }
+
+    @Test
     fun `a horn near 2 kHz whose pitch wavers is heard`() {
         for ((hertz, perSecond) in listOf(2_050.0 to 3.0, 2_100.0 to 0.5, 2_200.0 to 0.37)) {
             assertTrue(heardAt(wobblingAlarm(hertz, perSecond)).isNotEmpty(), "$hertz Hz wavering $perSecond times a second")

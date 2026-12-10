@@ -29,7 +29,10 @@ import Foundation
 /// Low-frequency alarms, made for people who sleep through high beeps, sound a
 /// 520 Hz square wave in the same beat. They are listened for separately, from
 /// 470 to 600 Hz, and a beep there must carry the square wave's third harmonic,
-/// so a hum or a pure low tone is not taken for one.
+/// which stops with the beep, so a hum, a pure low tone, or a pure tone beside
+/// a steady one at three times its pitch is not taken for one.
+///
+/// All six beeps of the two rounds must share a pitch.
 ///
 /// Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
 /// the sound and starts the count again. It answers true once it has heard
@@ -67,6 +70,9 @@ public final class SmokeAlarmPattern {
         var bins: [Int]
         var framesWith: [Int]
         var overtones = 0
+        var overtoneBin = 0
+        var overtonePower = 0.0
+        var gapPower = Double.infinity
         var count = 0
 
         init(capacity: Int, shortest: Double, held: Int = 0) {
@@ -79,6 +85,7 @@ public final class SmokeAlarmPattern {
         mutating func extend(_ now: Int, _ bin: Int) {
             if start < 0 { start = now }
             last = now
+            gapPower = Double.infinity
             if count < capacity { bins[count] = bin }
             count += 1
         }
@@ -88,6 +95,8 @@ public final class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
+            overtonePower = 0
+            gapPower = Double.infinity
             for i in framesWith.indices { framesWith[i] = 0 }
         }
 
@@ -217,7 +226,7 @@ public final class SmokeAlarmPattern {
         deep.levels[now % Self.levelFrames] = level
         beep = isTone(deepBin, lowFloor, Self.deepProminenceDb) && level > loudest - Self.levelDropDb
         let fine = finePitch(deepBin)
-        if beep && hasOvertone(fine, level, floor) { deep.beepRun.overtones += 1 }
+        if beep { countOvertone(&deep.beepRun, fine, level, floor) }
         track(&deep, now, beep, fine, floor, lowFloor, loudest, wideBin, lowBin, deepPath: true)
 
         let heardHigh = heardTwoRounds(&high, seconds)
@@ -267,17 +276,28 @@ public final class SmokeAlarmPattern {
         return Int(((Double(bin) + offset) * Double(Self.fineSteps)).rounded())
     }
 
-    private func hasOvertone(_ fine: Int, _ level: Double, _ floor: Double) -> Bool {
+    private func countOvertone(_ run: inout Run, _ fine: Int, _ level: Double, _ floor: Double) {
         let third = Int((3 * Double(fine) / Double(Self.fineSteps)).rounded())
         var peak = third - 1
         for bin in (third - 1)...(third + 1) where power[bin] > power[peak] { peak = bin }
-        return isTone(peak, floor, Self.overtoneProminenceDb) && decibels(peak) > level - Self.overtoneDropDb
+        if isTone(peak, floor, Self.overtoneProminenceDb) && decibels(peak) > level - Self.overtoneDropDb {
+            run.overtones += 1
+            run.overtoneBin = peak
+            run.overtonePower += power[peak]
+        }
     }
 
     private func follow(_ run: inout Run, _ sounds: inout [Sound], _ on: Bool, _ now: Int, _ bin: Int, beeps: Bool, deepPath: Bool) {
         if on {
             run.extend(now, bin)
-        } else if run.start >= 0 && now - run.last >= Self.bridgedFrames {
+            return
+        }
+        // The overtone is the beep's own only if it dies away when the beep
+        // does; a steady tone at the same pitch stays.
+        if run.start >= 0 && run.overtones > 0 {
+            run.gapPower = min(run.gapPower, power[run.overtoneBin])
+        }
+        if run.start >= 0 && now - run.last >= Self.bridgedFrames {
             close(&run, &sounds, beeps: beeps, deepPath: deepPath)
         }
     }
@@ -317,6 +337,7 @@ public final class SmokeAlarmPattern {
     private func deepPitches(_ run: Run) -> [Int] {
         let bins = run.sortedBins()
         let square = Double(run.overtones) >= Self.overtoneFrames * Double(run.count)
+            && run.gapPower * Self.overtoneGapRatio < run.overtonePower / Double(run.overtones)
         return square && steadyPitch(bins) ? [bins[run.count / 2]] : []
     }
 
@@ -329,7 +350,6 @@ public final class SmokeAlarmPattern {
         while let first = beat.sounds.first, now - first.start > Self.keptSeconds { beat.sounds.removeFirst() }
         let sounds = beat.sounds
         guard sounds.count >= 3 else { return false }
-        var previous: Sound?
         var previousAt = -1
         for k in 0...(sounds.count - 3) {
             let a = sounds[k]
@@ -338,23 +358,25 @@ public final class SmokeAlarmPattern {
             if !a.beep || !b.beep || !c.beep { continue }
             if !Self.spacingSeconds.contains(b.start - a.start) || !Self.spacingSeconds.contains(c.start - b.start) { continue }
             if !Self.gapSeconds.contains(b.start - a.end) || !Self.gapSeconds.contains(c.start - b.end) { continue }
-            if !samePitch(a, b, c) { continue }
+            if !samePitch(sounds[k..<(k + 3)]) { continue }
             let sounding = soundingSince(beat, now)
             let after = k + 3 < sounds.count ? min(sounds[k + 3].start, sounding) : sounding
             if after - c.start < Self.pauseSeconds { continue }
-            if let previous, previousAt + 3 == k, Self.cycleSeconds.contains(a.start - previous.start), samePitch(previous, a, a) {
+            if previousAt >= 0 && previousAt + 3 == k && Self.cycleSeconds.contains(a.start - sounds[previousAt].start)
+                && samePitch(sounds[previousAt..<(k + 3)]) {
                 return true
             }
-            previous = a
             previousAt = k
         }
         return false
     }
 
-    private func samePitch(_ a: Sound, _ b: Sound, _ c: Sound) -> Bool {
-        a.pitches.contains { x in
-            b.pitches.contains { y in
-                c.pitches.contains { z in Double(max(x, y, z)) / Double(min(x, y, z)) <= Self.samePitchRatio }
+    private func samePitch(_ beeps: ArraySlice<Sound>) -> Bool {
+        beeps.contains { first in
+            first.pitches.contains { low in
+                beeps.allSatisfy { beep in
+                    beep.pitches.contains { $0 >= low && Double($0) <= Double(low) * Self.samePitchRatio }
+                }
             }
         }
     }
@@ -419,6 +441,7 @@ public final class SmokeAlarmPattern {
     private static let overtoneProminenceDb = 12.0
     private static let overtoneDropDb = 20.0
     private static let overtoneFrames = 0.5
+    private static let overtoneGapRatio = 2.0
     private static let fineSteps = 16
     private static let lowFirst = 300 * frame / rate
     private static let contextFirst = 1_000 * frame / rate
