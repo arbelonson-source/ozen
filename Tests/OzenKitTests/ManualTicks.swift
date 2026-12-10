@@ -52,7 +52,7 @@ final class ManualTicks: @unchecked Sendable {
             guard await eventually({ sleepers > 0 }) else { break }
             let first = lock.withLock { waiting.first?.id }
             if let first, release(first) { ended += 1 }
-            _ = await eventually { sleepers > 0 }
+            _ = await eventually(within: .seconds(3), { sleepers > 0 })
         }
         return ended
     }
