@@ -44,4 +44,4 @@ The "iPhone words wrong" workflow runs by hand only and holds a macOS runner for
 
     gh workflow run iphone-wer.yml -f variants=ozen-turbo-hebrew-a3-8bit -f first=0 -f count=36
 
-`first` and `count` split the clips over several runs; this run finished 32 within the default budget of 38 minutes of testing. `variants` takes several models separated by commas (`base`, `small`). The run's `iphone-wer-results` artifact holds one JSON report per clip and the `wer.py` output, which is only written when every clip of `refs.jsonl` has a report. To score part of a set, pass `--refs` a file with just those lines.
+`first` and `count` split the clips over several runs; this run finished 32 within the default budget of 38 minutes of testing. `variants` takes several models separated by commas (`base`, `small`). The run's `iphone-wer-results` artifact holds one JSON report per clip and the `wer.py` output, which scores the clips that have a report and names the ones left out. To combine runs, copy their reports into one folder and score it with `wer.py --present`.

@@ -219,6 +219,7 @@ struct WerBaselineTests {
         settings.languageCode = "he"
         settings.whisperModelVariant = variant
         let started = uptime()
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings)
         try #require(pipeline.phase.isListening, "\(pipeline.phase)")
 
