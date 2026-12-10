@@ -25,7 +25,8 @@ class OzenApplication : Application() {
     }
     private var session = lazy { CaptionSession(this, settings, homeServerCode, cloudKeys) }
     val captions: CaptionSession get() = session.value
-    val transcriber by lazy { FileTranscriber(this, settings, captions) }
+    private var recordings = lazy { FileTranscriber(this, settings, captions) }
+    val transcriber: FileTranscriber get() = recordings.value
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +37,7 @@ class OzenApplication : Application() {
 
     internal fun replaceCaptions(replacement: CaptionSession) {
         session = lazyOf(replacement)
+        recordings = lazy { FileTranscriber(this, settings, captions) }
     }
 
     override fun onTrimMemory(level: Int) {

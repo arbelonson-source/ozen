@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.app.UiAutomation
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
@@ -16,6 +17,7 @@ import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.AudioPortType
+import com.arbelonson.ozen.core.FileTranscription
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
@@ -34,9 +36,10 @@ import org.junit.runner.RunWith
 /**
  * Ozen in use under StrictMode: live captions from a looped recording, a word
  * alert, History, a long saved conversation and a search of it, a turn of the
- * phone, Settings, and leaving the app and coming back. A disk or network call
- * on the main thread, or something left open, fails it unless it is listed in
- * [allowed] with the reason it is fine.
+ * phone, Settings, and leaving the app and coming back; a home computer out of
+ * reach with its backup due; the walkthrough and a transcribed recording. A
+ * disk or network call on the main thread, or something left open, fails it
+ * unless it is listed in [allowed] with the reason it is fine.
  */
 @SdkSuppress(minSdkVersion = 28)
 @RunWith(AndroidJUnit4::class)
@@ -57,9 +60,8 @@ class StrictModeSessionDeviceTest {
         // that a phone that ends the app starts again the way it was chosen.
         read("PreferencesSoundsOnlyStore.setChosen")
         write("PreferencesSoundsOnlyStore.setChosen")
-        // Which speech models are on the phone: once, as the first screen is
-        // built, and the size of the one in use as settings change.
-        read("PhoneModelChooser.onDisk", "core.PhoneModelStorage.list", "PhoneModelChooser.inUseBytes")
+        // Which speech models are on the phone: once, as the first screen is built.
+        read("PhoneModelChooser.onDisk", "core.PhoneModelStorage.list")
         // Whether the model's file is there, once each time captions start.
         read("whisper.ModelFileLoader.load", "whisper.ModelFileLoader.pendingDownloadMegabytes")
     }
@@ -77,37 +79,122 @@ class StrictModeSessionDeviceTest {
         useTheApp(seconds = 600)
     }
 
-    private fun useTheApp(seconds: Int) {
+    @Test
+    fun aHomeComputerOutOfReachWithItsBackupDueBreaksNoNewStrictModeRule() {
+        val noModel = File(app.cacheDir, "strict-mode-no-model").apply { deleteRecursively(); mkdirs() }
+        val before = app.settings.current.value
+        val codeBefore = app.homeServerCode.read()
+        watched(
+            restore = {
+                replaceCaptions(null)
+                app.homeServerCode.save(codeBefore.orEmpty())
+                app.settings.change {
+                    it.engine = before.engine
+                    it.homeServerAddress = before.homeServerAddress
+                }
+                noModel.deleteRecursively()
+            },
+        ) {
+            app.settings.change {
+                it.engine = TranscriptionEngineKind.HomeServer
+                it.homeServerAddress = "127.0.0.1:9"
+            }
+            app.homeServerCode.save("code-for-the-test")
+            replaceCaptions(LoopedAudio(FloatArray(16_000)), modelFolder = noModel)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                onMain { ListeningService.start(app) }
+                waitFor(120, "an offer of the backup") { CaptionState.screen.value.status.action == PhasePresentation.Action.OpenBackupSettings }
+                leaveAndComeBack()
+                tap("Settings")
+                scroll(forward = 12, back = 12)
+                back()
+                leaveAndComeBack()
+                stopCaptions()
+            }
+        }
+    }
+
+    @Test
+    fun theWalkthroughAndATranscribedRecordingBreakNoNewStrictModeRule() {
         val clip = File(app.filesDir, "device-test/clip.wav")
         assumeTrue("put clip.wav in ${clip.parent} and the model in ${app.filesDir}", clip.exists() && File(app.filesDir, CaptionSession.MODEL_FILE).exists())
-        val samples = DeviceClips.readWav(clip)
+        val recording = File(app.cacheDir, "strict-mode-recording.wav")
+        DeviceClips.writeWav(recording, DeviceClips.readWav(clip).copyOf(16_000 * 8))
         val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
-        val saved = savedConversations().onEach(history::save)
-        val alertsBefore = app.settings.current.value.keywordAlerts
-        val hideBefore = app.settings.current.value.display.autoHideControls
+        val kept = history.listSummaries().map { it.id }.toSet()
+        watched(
+            restore = {
+                onMain { app.transcriber.close() }
+                app.settings.change { it.hasCompletedOnboarding = true }
+                history.listSummaries().filter { it.id !in kept }.forEach { history.delete(it.id) }
+                recording.delete()
+            },
+        ) {
+            replaceCaptions(null)
+            app.settings.change { it.hasCompletedOnboarding = false }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                waitNode("the walkthrough") { node -> words(node).any { it == "Next" } }
+                var pages = 0
+                while (find(automation.rootInActiveWindow) { node -> words(node).any { it == "Next" } } != null) {
+                    assertTrue("the walkthrough does not end", pages++ < 20)
+                    tap("Next")
+                }
+                tap("Start")
+                waitFor(30, "the end of the walkthrough") { app.settings.current.value.hasCompletedOnboarding }
+                stopCaptions()
+                onMain { app.transcriber.open(Uri.fromFile(recording)) }
+                waitFor(60, "the recording's page") { app.transcriber.state.value is FileTranscription.Ready }
+                onMain { app.transcriber.start() }
+                waitFor(600, "the recording's text") { app.transcriber.state.value.let { it is FileTranscription.Done || it is FileTranscription.Failed } }
+                assertTrue("${app.transcriber.state.value}", app.transcriber.state.value is FileTranscription.Done)
+                SystemClock.sleep(3_000)
+                scroll(forward = 3, back = 3)
+            }
+        }
+    }
+
+    private fun watched(restore: () -> Unit, use: () -> Unit) {
         try {
             onMain { StrictModeWatch.install() }
             checkTheWatchSees()
-            app.settings.change { it.display = it.display.copy(autoHideControls = false) }
-            aStartOnTheRealMicrophone()
-            replaceCaptions(LoopedAudio(samples))
-            onMain { for (word in WORDS) app.captions.addAlert(word) }
-            ActivityScenario.launch(MainActivity::class.java).use { drive(seconds) }
+            use()
             collectLeaks()
             checkTheWatchSees()
         } finally {
             StrictModeWatch.paused = true
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
-            replaceCaptions(null)
-            saved.forEach { history.delete(it.id) }
-            app.settings.change {
-                it.keywordAlerts = alertsBefore
-                it.display = it.display.copy(autoHideControls = hideBefore)
-            }
+            restore()
             app.settings.waitForWrites()
             StrictModeWatch.paused = false
         }
         report()
+    }
+
+    private fun useTheApp(seconds: Int) {
+        val clip = File(app.filesDir, "device-test/clip.wav")
+        assumeTrue("put clip.wav in ${clip.parent} and the model in ${app.filesDir}", clip.exists() && File(app.filesDir, CaptionSession.MODEL_FILE).exists())
+        val samples = DeviceClips.readWav(clip)
+        val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
+        val saved = savedConversations()
+        val alertsBefore = app.settings.current.value.keywordAlerts
+        val hideBefore = app.settings.current.value.display.autoHideControls
+        watched(
+            restore = {
+                replaceCaptions(null)
+                saved.forEach { history.delete(it.id) }
+                app.settings.change {
+                    it.keywordAlerts = alertsBefore
+                    it.display = it.display.copy(autoHideControls = hideBefore)
+                }
+            },
+        ) {
+            saved.forEach(history::save)
+            app.settings.change { it.display = it.display.copy(autoHideControls = false) }
+            aStartOnTheRealMicrophone()
+            replaceCaptions(LoopedAudio(samples))
+            onMain { for (word in WORDS) app.captions.addAlert(word) }
+            ActivityScenario.launch(MainActivity::class.java).use { drive(seconds) }
+        }
     }
 
     private fun drive(seconds: Int) {
@@ -136,15 +223,22 @@ class StrictModeSessionDeviceTest {
         scroll(forward = 12, back = 12)
         back()
 
-        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
-        SystemClock.sleep(8_000)
-        shell("am start -W -n ${app.packageName}/${MainActivity::class.java.name} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
-        SystemClock.sleep(3_000)
+        leaveAndComeBack()
 
         val before = CaptionState.screen.value.lines.lastOrNull()?.id
         waitFor(300, "captions still arriving") { CaptionState.screen.value.lines.lastOrNull()?.id != before }
         SystemClock.sleep(maxOf(0L, ends - SystemClock.elapsedRealtime()))
+        stopCaptions()
+    }
 
+    private fun leaveAndComeBack() {
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+        SystemClock.sleep(8_000)
+        shell("am start -W -n ${app.packageName}/${MainActivity::class.java.name} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        SystemClock.sleep(3_000)
+    }
+
+    private fun stopCaptions() {
         onMain { app.captions.stopFromNotification() }
         app.stopService(Intent(app, ListeningService::class.java))
         SystemClock.sleep(3_000)
@@ -156,13 +250,11 @@ class StrictModeSessionDeviceTest {
             // session as a crash, and the runner's fetcher then calls the file damaged.
             onMain { ListeningService.startSoundsOnly(app) }
             SystemClock.sleep(20_000)
-            onMain { app.captions.stopFromNotification() }
-            app.stopService(Intent(app, ListeningService::class.java))
-            SystemClock.sleep(2_000)
+            stopCaptions()
         }
     }
 
-    private fun replaceCaptions(audio: AudioCapturing?) {
+    private fun replaceCaptions(audio: AudioCapturing?, modelFolder: File = app.filesDir) {
         val was = StrictModeWatch.paused
         StrictModeWatch.paused = true
         onMain {
@@ -174,7 +266,7 @@ class StrictModeSessionDeviceTest {
             val next = if (audio == null) {
                 CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys)
             } else {
-                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, audio)
+                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, audio, modelFolder = modelFolder)
             }
             next.launchHandled = true
             app.replaceCaptions(next)
@@ -218,6 +310,7 @@ class StrictModeSessionDeviceTest {
             all.first().stack.lines().chunked(30).forEach { Log.w(TAG, it.joinToString("\n")) }
         }
         val new = ours.keys - allowed
+        StrictModeWatch.seen.clear()
         assertTrue("new StrictMode violations from Ozen code:\n" + new.joinToString("\n") { "${ours.getValue(it).size}x $it" }, new.isEmpty())
     }
 
