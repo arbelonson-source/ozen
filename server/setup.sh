@@ -475,12 +475,20 @@ ${cache_exports}if [[ $cpu == 0 ]]; then
     export LD_LIBRARY_PATH="\$(venv/bin/python -c 'import nvidia.cublas.lib, nvidia.cudnn.lib; print(list(nvidia.cublas.lib.__path__)[0] + ":" + list(nvidia.cudnn.lib.__path__)[0])'):\${LD_LIBRARY_PATH:-}"
 fi
 export OZEN_TOKEN="\$(cat pairing-code)"
+delay=5
 while true; do
     status=0
+    started=\$(date +%s)
     venv/bin/python ozen_server.py $defaults "\$@" || status=\$?
     [[ \$status == 3 || \$status == 4 ]] || exit \$status
+    if (( \$(date +%s) - started >= 600 )); then delay=5; fi
+    if [[ -f server.err ]] && (( \$(wc -c < server.err) > 5000000 )); then
+        cp server.err server.err.1 || true
+        : > server.err
+    fi
     echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2
-    sleep 5
+    sleep \$delay
+    delay=\$(( delay < 150 ? delay * 2 : 300 ))
 done
 RUN
 chmod 700 "$home_dir/run.sh"
@@ -535,6 +543,14 @@ UNIT
     fi
 fi
 
+show_log_tails() {
+    tail -n 15 "$1/server.log" >&2 || true
+    if [[ -s "$1/server.err" ]]; then
+        echo "The last lines of server.err:" >&2
+        tail -n 15 "$1/server.err" >&2 || true
+    fi
+}
+
 step "7 of 7" "starting the server and waiting until it answers (the first start loads the speech model, up to 5 minutes)"
 if [[ $dry == 1 ]]; then
     echo "DRY RUN: the server is not started and not waited for"
@@ -572,7 +588,7 @@ else
         if [[ $service == 1 ]]; then
             journalctl --user -u ozen-server -n 15 --no-pager >&2 || true
         else
-            tail -n 15 "$home_dir/server.log" >&2 || true
+            show_log_tails "$home_dir"
         fi
         echo >&2
         echo "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $log" >&2

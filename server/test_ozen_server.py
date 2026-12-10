@@ -9,6 +9,7 @@ import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2444,6 +2445,9 @@ class LogFileRotation(unittest.TestCase):
             if handler not in self.saved[1]:
                 self.root.removeHandler(handler)
                 handler.close()
+        for handler in self.saved[1]:
+            if handler not in self.root.handlers:
+                self.root.addHandler(handler)
         self.root.setLevel(self.saved[0])
         logging.getLogger("faster_whisper").setLevel(self.library_level)
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -2468,6 +2472,7 @@ class LogFileRotation(unittest.TestCase):
     def test_a_log_file_replaces_the_console_handler_so_lines_are_not_doubled(self):
         for handler in list(self.root.handlers):
             self.root.removeHandler(handler)
+        self.root.addHandler(logging.StreamHandler())
         S.setup_logging(self.path)
         kinds = [type(h) for h in self.root.handlers]
         self.assertEqual(kinds, [logging.handlers.RotatingFileHandler])
@@ -2477,16 +2482,112 @@ class LogFileRotation(unittest.TestCase):
         handler = next(h for h in self.root.handlers if isinstance(h, logging.handlers.RotatingFileHandler))
         self.assertEqual((handler.maxBytes, handler.backupCount), (5_000_000, 2))
 
-    def test_the_servers_own_log_calls_never_format_transcript_text(self):
+    def log_calls_with_transcript_text(self, source):
         import ast
-        tree = ast.parse(open(S.__file__).read())
-        risky = {"line", "transcript", "words", "segments", "reply", "final", "partial"}
-        for node in ast.walk(tree):
+        risky = {"text", "line", "transcript", "caption", "captions", "words", "segments", "reply", "final",
+                 "partial"}
+        found = []
+        for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                     and isinstance(node.func.value, ast.Name) and node.func.value.id == "log":
-                for arg in node.args[1:]:
-                    names = {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
-                    self.assertFalse(names & risky, f"log call on line {node.lineno} uses {names & risky}")
+                parts = [n for arg in node.args + [k.value for k in node.keywords] for n in ast.walk(arg)]
+                names = {n.id for n in parts if isinstance(n, ast.Name)}
+                names |= {n.attr for n in parts if isinstance(n, ast.Attribute)}
+                names |= {n.slice.value for n in parts
+                          if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)}
+                if names & risky:
+                    found.append((node.lineno, sorted(names & risky, key=str)))
+        return found
+
+    def test_the_servers_own_log_calls_never_format_transcript_text(self):
+        with open(S.__file__, encoding="utf-8") as f:
+            self.assertEqual(self.log_calls_with_transcript_text(f.read()), [])
+
+    def test_the_transcript_check_sees_every_way_of_putting_text_in_a_log_line(self):
+        for call in ['log.info(f"{transcript}")', 'log.info("%s" % text)', 'log.info("{}".format(caption))',
+                     'log.info(text)', 'log.info("heard " + line)', 'log.info("%s", result.text)',
+                     'log.info("%s", reply["segments"])']:
+            self.assertTrue(self.log_calls_with_transcript_text(call), call)
+        self.assertEqual(self.log_calls_with_transcript_text('log.info("session from %s", peer)'), [])
+
+
+class LaunchScripts(unittest.TestCase):
+    def script(self, name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+            return f.read()
+
+    def run_loop(self, runs, err_bytes=0):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        body = self.script("setup.sh").split('cat > "$home_dir/run.sh" <<RUN\n')[1].split("\nRUN\n")[0]
+        env = dict(os.environ, home_dir=home, defaults="", cache_exports="", cpu="1")
+        generated = subprocess.run(["bash", "-c", "cat <<RUN\n" + body + "\nRUN\n"], env=env, check=True,
+                                   capture_output=True, text=True).stdout
+        stubs = {
+            "date": '#!/bin/sh\ncat clock\n',
+            "sleep": '#!/bin/sh\necho "$1" >> delays\n',
+            "venv/bin/python": '#!/bin/sh\nread -r lasted status < runs\nsed -i 1d runs\n'
+                               'echo $(($(cat clock) + lasted)) > clock\nexit "$status"\n',
+        }
+        os.makedirs(os.path.join(home, "venv", "bin"))
+        for name, text in stubs.items():
+            path = os.path.join(home, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+        files = {"run.sh": generated, "clock": "1000\n", "pairing-code": "x\n",
+                 "runs": "".join(f"{lasted} {status}\n" for lasted, status in runs), "server.err": "e" * err_bytes}
+        for name, text in files.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+        with open(os.path.join(home, "server.err"), "a") as err:
+            done = subprocess.run(["bash", os.path.join(home, "run.sh")], stderr=err, timeout=60,
+                                  env=dict(os.environ, PATH=home + os.pathsep + os.environ["PATH"]))
+        return home, done.returncode
+
+    def read(self, home, name):
+        with open(os.path.join(home, name)) as f:
+            return f.read()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_restarts_wait_longer_each_time_up_to_five_minutes_and_start_over_after_a_long_run(self):
+        home, status = self.run_loop([(1, 3)] * 8 + [(700, 4), (1, 3), (1, 0)])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.read(home, "delays").split(),
+                         ["5", "10", "20", "40", "80", "160", "300", "300", "5", "10"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_restart_loop_rolls_server_err_over_in_place(self):
+        home, _ = self.run_loop([(1, 3), (1, 3), (1, 0)], err_bytes=5_000_001)
+        self.assertEqual(os.path.getsize(os.path.join(home, "server.err.1")), 5_000_001)
+        err = self.read(home, "server.err")
+        self.assertLess(len(err), 1000)
+        self.assertEqual(err.count("starting it again"), 2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "setup.sh is the Linux setup")
+    def test_a_failed_start_shows_the_end_of_both_log_files(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        function = re.search(r"^show_log_tails\(\) \{.*?^\}", self.script("setup.sh"), re.M | re.S).group(0)
+
+        def shown():
+            return subprocess.run(["bash", "-c", function + '\nshow_log_tails "$1"', "bash", home], check=True,
+                                  capture_output=True, text=True).stderr
+
+        with open(os.path.join(home, "server.log"), "w") as f:
+            f.write("a logged line\n")
+        open(os.path.join(home, "server.err"), "w").close()
+        self.assertIn("a logged line", shown())
+        self.assertNotIn("server.err", shown())
+        with open(os.path.join(home, "server.err"), "w") as f:
+            f.write("ModuleNotFoundError: numpy\n")
+        self.assertIn("a logged line", shown())
+        self.assertIn("ModuleNotFoundError: numpy", shown())
+
+    def test_the_windows_setup_shows_server_err_after_a_failed_start(self):
+        shown = self.script("setup-windows.ps1").split("The last lines of its log:")[1].split("exit 1")[0]
+        self.assertIn("server.err", shown)
+        self.assertRegex(shown, r"Get-Content \$serverErr -Tail 15")
 
 
 class Logging(unittest.TestCase):

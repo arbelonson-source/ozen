@@ -546,13 +546,13 @@ def smaller_compute_type(error, device, compute_type):
     every phone fell back to its own, weaker model. Any other failure, or
     models already in int8 or on the processor, would fail the same way
     again."""
-    text = str(error)
+    reason = str(error)
     if device == "cpu" or compute_type.startswith("int8"):
         return None
-    if "out of memory" not in text.lower() and "ALLOC_FAILED" not in text:
+    if "out of memory" not in reason.lower() and "ALLOC_FAILED" not in reason:
         return None
     log.warning("the graphics card is short of memory for the speech models in %s (%s); loading them in %s, "
-                "which takes about a third less of it", compute_type, text, SMALLER_COMPUTE_TYPE)
+                "which takes about a third less of it", compute_type, reason, SMALLER_COMPUTE_TYPE)
     return SMALLER_COMPUTE_TYPE
 
 

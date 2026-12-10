@@ -515,6 +515,11 @@ if ($dryRun) {
         Write-Host 'The last lines of its log:'
         $serverLog = Join-Path $Dir 'server.log'
         if (Test-Path $serverLog) { Get-Content $serverLog -Tail 15 | ForEach-Object { Write-Host "$_" } } else { Write-Host '(there is no server log yet)' }
+        $serverErr = Join-Path $Dir 'server.err'
+        if ((Test-Path $serverErr) -and (Get-Item $serverErr).Length -gt 0) {
+            Write-Host 'The last lines of server.err:'
+            Get-Content $serverErr -Tail 15 | ForEach-Object { Write-Host "$_" }
+        }
         Write-Host ''
         Write-Host "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $setupLog"
         Write-Host "Server log: $serverLog"

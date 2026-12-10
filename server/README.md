@@ -236,8 +236,11 @@ the file rolls over: `server.log` becomes `server.log.1`, that becomes
 `server.log.2`, and the oldest is deleted, so at most about 15 MB are used,
 on every platform and whenever the server runs. Lines hold times, addresses,
 counts and errors, never caption text or audio. A second file, `server.err`,
-catches only what the program prints outside the log (a crash message); on
-Windows it is moved aside to `server.err.1` at 5 MB when the server starts.
+catches only what the program prints outside the log (a crash message). At
+5 MB it is kept as `server.err.1` and started again: on Windows each time the
+server starts, on Linux each time `run.sh` restarts it. When the graphics card
+keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
+minutes.
 The systemd service does not use `--log-file`: its log stays in the journal
 (`journalctl --user -u ozen-server`), so no line is written twice.
 
