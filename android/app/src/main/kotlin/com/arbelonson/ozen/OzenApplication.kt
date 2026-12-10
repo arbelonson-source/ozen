@@ -9,6 +9,7 @@ import com.arbelonson.ozen.core.CloudHTTP
 import com.arbelonson.ozen.core.PhoneModelPartialCleanup
 import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.StartupResources
+import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
 import com.arbelonson.ozen.core.errorGuardedScope
 import java.io.File
@@ -31,8 +32,19 @@ class OzenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ClockFormat.phoneUses24Hours = { DateFormat.is24HourFormat(this) }
+        StartupResources.onMainThread = { mainLooper.isCurrentThread }
         Thread({ PhoneModelPartialCleanup.removeStale(filesDir, System.currentTimeMillis()) }, "ozen-part-cleanup").start()
         Thread({ runCatching { StartupResources.load(StartCaptionsRequest.appLanguage(settings)) } }, "ozen-translations").start()
+        Thread({ runCatching { openChosenCode() } }, "ozen-code").start()
+    }
+
+    private fun openChosenCode() {
+        val chosen = settings.current.value
+        when (chosen.engine) {
+            TranscriptionEngineKind.HomeServer -> homeServerCode.read()
+            TranscriptionEngineKind.Cloud -> cloudKeys.read(chosen.cloudProvider)
+            else -> Unit
+        }
     }
 
     internal fun replaceCaptions(replacement: CaptionSession) {

@@ -62,8 +62,11 @@ class StrictModeSessionDeviceTest {
         write("PreferencesSoundsOnlyStore.setChosen")
         // Which speech models are on the phone: once, as the first screen is built.
         read("PhoneModelChooser.onDisk", "core.PhoneModelStorage.list")
-        // Whether the model's file is there, once each time captions start.
-        read("whisper.ModelFileLoader.load", "whisper.ModelFileLoader.pendingDownloadMegabytes")
+        // Whether the model's file is there, once each time captions start, and
+        // once each time the home computer or the cloud fails.
+        read("whisper.ModelFileLoader.load", "whisper.ModelFileLoader.pendingDownloadMegabytes", "whisper.ModelFileLoader.hasModelOnPhone")
+        // A socket without a traffic-statistics tag only counts under no label.
+        add("UntaggedSocketViolation @ core.WebSocketConnector.connectToAny")
     }
 
     private fun MutableSet<String>.read(vararg places: String) = places.forEach { add("DiskReadViolation @ $it") }
@@ -135,7 +138,7 @@ class StrictModeSessionDeviceTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 waitNode("the walkthrough") { node -> words(node).any { it == "Next" } }
                 var pages = 0
-                while (find(automation.rootInActiveWindow) { node -> words(node).any { it == "Next" } } != null) {
+                while (find(automation.rootInActiveWindow) { node -> words(node).any { it == "Start" } } == null) {
                     assertTrue("the walkthrough does not end", pages++ < 20)
                     tap("Next")
                 }
