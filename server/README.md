@@ -273,6 +273,54 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
   an hour.
 
+## Security notes
+
+What this computer exposes, and why:
+
+- **Two ports, on every network address of the computer** (`--host` defaults to
+  `0.0.0.0`): 8765, plain `ws://`, and 8766, `wss://` with the computer's own
+  certificate, which the phone pins. Nothing else listens: no web page, no
+  admin port, no file access. The Windows firewall rules are for private
+  networks only, and Linux setup adds no rule.
+- **The plain port is open on the home network too.** A phone that was paired
+  by typing the address in, or before the encrypted port existed, sends the
+  code and the sound over it unencrypted; the QR code always prefers 8766 for a
+  home address. Someone on the same Wi-Fi who can see the traffic could read
+  that. To close both ports to the home network, first move every phone to the
+  Funnel address: turn Funnel on, make a new QR code with `pairing.py` and scan
+  it again on every phone, because a phone paired with a home-network code
+  keeps that address. Only then run the server with `--host 127.0.0.1`, which
+  Tailscale Funnel still reaches from this computer itself.
+- **Tailscale Funnel**, when the setup turns it on, makes port 8765 reachable
+  from the internet with a real certificate (`wss://`, the Funnel ends the
+  encryption). Only that one port is exposed, and only with the pairing code.
+- **Before the code is proven nothing happens**: no model is loaded, nothing is
+  transcribed, and a connection that says nothing is dropped after 10 s. At most
+  1024 connections wait for a hello at once; a message is at most 4 MB.
+- **The pairing code** is 96 random bits (`secrets.token_urlsafe(12)`), kept in
+  `pairing-code` readable by this account only, and compared in constant time.
+  It does not expire: change it by deleting `pairing-code`, running the setup
+  again, and scanning the new QR code on every phone. What stops guessing is
+  the code's length. Wrong codes are answered one a second in total, and while
+  32 are waiting, further wrong ones are dropped with no reply and no log line.
+  The right code is checked at once and never refused or slowed because of
+  other people's guesses.
+- **At most 16 sessions** run at once; a 17th paired phone is told "busy" and
+  captions by itself. Audio waiting for the graphics card is capped at two
+  minutes (the oldest is dropped), and a phone that stops sending still has to
+  answer the server's ping every 20 s or is disconnected.
+- **What is written down:** the log (`server.log`, or `journalctl --user -u
+  ozen-server`) holds the time, the phone's address, the app name (80
+  characters at most), counts and errors, never caption text, sound or the
+  pairing code. The setup log leaves the code out too. Only when a person
+  sends a diagnostics report from the phone does the server save it, as
+  `reports/<time>.txt` (this account only, newest 50 kept, cut at 1,000,000
+  characters each, so a UTF-8 file can be larger than 1 MB); it can hold lines of conversation, so delete that folder when it is no longer
+  needed. `pairing.html` holds the code: keep it private.
+- **The log's size:** the Windows start script moves `server.log` aside once it
+  is over 5 MB, but only when the server starts. A server that runs for months
+  can grow it past that; delete it now and then, or restart the server.
+
 ## Checking it
 
 ```
