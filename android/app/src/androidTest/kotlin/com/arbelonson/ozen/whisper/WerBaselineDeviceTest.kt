@@ -120,7 +120,7 @@ class WerBaselineDeviceTest {
             filter = filter,
             voiceScorerFactory = {
                 scorer.reset()
-                val score: (FloatArray) -> Float? = { input -> scorer.score(input) }
+                val score = scorer.framed()
                 if (voiceCheck) score else null
             },
         )
