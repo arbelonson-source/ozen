@@ -1,0 +1,146 @@
+name: Android words wrong
+
+# Nightly (two hours after the device tests, so the two never share a
+# runner) and by hand. Feeds the 36 FLEURS Hebrew clips through the app's own
+# captioning with Ozen's Hebrew model on an emulator, scores them with wer.py
+# and fails when the fair words-wrong score rose by 2.0 points or more over
+# scripts/model-release/wer-baseline.json. The whole per-clip output is kept as
+# an artifact on every run. How to change the baseline on purpose:
+# docs/android-wer-fleurs.md. The clips are never committed: provision-wer-clips.sh
+# makes them from the FLEURS archive and checks every file's SHA-256.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+
+concurrency:
+  group: android-wer-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  API_LEVEL: 35
+  PROFILE: pixel_6
+  RAM: 4096M
+  RUN_FOLDER: ggml-ozen-a3-q5_0-pause0.7-app-he
+
+jobs:
+  wer:
+    name: Hebrew clips, Ozen model, words wrong
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/master' || github.event_name != 'schedule' }}
+      - name: Name the caches
+        id: keys
+        run: |
+          echo "models=device-test-assets-${{ hashFiles('scripts/device-tests/provision-assets.sh', 'scripts/device-test-reading/there.txt') }}" >> "$GITHUB_OUTPUT"
+          echo "clips=wer-clips-${{ hashFiles('scripts/device-tests/provision-wer-clips.sh', 'scripts/model-release/fetch-test-speech.sh', 'scripts/model-release/test-speech/he-clips.jsonl') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the model files (the device tests' cache)
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/ozen-models
+            ~/ozen-reading
+            ~/ozen-reading-source
+          key: ${{ steps.keys.outputs.models }}
+      - name: Restore the clips
+        id: clips-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ozen-wer-clips
+          key: ${{ steps.keys.outputs.clips }}
+      - name: Check or download the model files and make the clips
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          bash scripts/device-tests/provision-assets.sh
+          bash scripts/device-tests/provision-wer-clips.sh
+      - name: Keep the clips (master only, one copy)
+        if: github.ref == 'refs/heads/master' && steps.clips-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ozen-wer-clips
+          key: ${{ steps.keys.outputs.clips }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the app and its device tests
+        working-directory: android
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Pandroid.injected.build.abi=x86_64
+      - name: Restore the emulator
+        id: avd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-google_apis-x86_64-${{ env.PROFILE }}-${{ env.RAM }}
+      - name: Create the emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          ram-size: ${{ env.RAM }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Emulator snapshot created."
+      - name: Keep the emulator (master only, one copy)
+        if: github.ref == 'refs/heads/master' && steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-google_apis-x86_64-${{ env.PROFILE }}-${{ env.RAM }}
+      - name: Run the clips through the app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          OZEN_WER_CLIPS: /home/runner/ozen-wer-clips
+          OZEN_DEVICE_TEST: bash scripts/device-tests/run-wer-instrument.sh
+          WER_TESTS: com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen
+          STALL_MINUTES: "100"
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          ram-size: ${{ env.RAM }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/model-release/android-wer.sh 110
+      - name: Compare with the baseline
+        if: always()
+        run: |
+          out=android/app/build/wer
+          python3 -I scripts/model-release/wer_guard.py compare "$out/$RUN_FOLDER/wer.txt" "$out/hypotheses.jsonl" scripts/model-release/wer-baseline.json | tee wer-guard.txt
+          status=${PIPESTATUS[0]}
+          { echo '### Words wrong, Ozen Hebrew, 36 clips'; echo; echo '```'; cat wer-guard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-wer-results
+          path: |
+            android/app/build/wer
+            android/app/build/wer-table.txt
+            android/app/build/instrument.txt
+            android/app/build/logcat.txt
+            wer-guard.txt
+          if-no-files-found: ignore

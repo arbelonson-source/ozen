@@ -3,9 +3,11 @@ public enum PhoneModelLanguage {
 
     public static func writes(_ variant: String, language: UILanguage) -> Bool {
         anyModelWrites(language)
-            && !(language == .hindi && ["tiny", "base"].contains(variant))
+            && !(language == .hindi && lightFamilies.contains(family(of: variant)))
             && !(language == .arabic && ["tiny", "base"].contains(family(of: variant)))
     }
+
+    private static let lightFamilies: Set<String> = ["tiny", "base", "small"]
 
     private static func family(of variant: String) -> String {
         String(variant.prefix { $0.isLetter })
