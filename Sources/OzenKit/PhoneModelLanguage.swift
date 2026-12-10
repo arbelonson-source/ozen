@@ -13,6 +13,10 @@ public enum PhoneModelLanguage {
         String(variant.prefix { $0.isLetter })
     }
 
+    public static func downloadsFirst(_ replacement: String, over current: String, language: UILanguage, isInstalled: (String) -> Bool) -> Bool {
+        replacement != current && !writes(current, language: language) && isInstalled(current) && !isInstalled(replacement)
+    }
+
     public static func everyModelNote(for language: UILanguage) -> String? {
         guard !anyModelWrites(language) else { return nil }
         return tr(

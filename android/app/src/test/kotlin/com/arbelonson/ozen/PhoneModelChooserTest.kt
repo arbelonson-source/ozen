@@ -1118,4 +1118,62 @@ class PhoneModelChooserTest {
         assertTrue(onPhone("ggml-small-q5_1.bin.part"))
         assertEquals(setOf("ggml-small-q5_1.bin"), chooser.partial.value.keys)
     }
+
+    private fun speak(language: UILanguage) {
+        val previous = settings.current.value
+        settings.change { it.spokenLanguage = language }
+        chooser.followLanguage(previous)
+    }
+
+    private fun slowEnglishPhoneOnBase() {
+        have("ggml-base-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+            it.phoneModelFile = "ggml-base-q5_1.bin"
+            it.whisperModelVariant = "base"
+        }
+    }
+
+    @Test
+    fun `a model queued for the new language takes over once a connection comes back and it is checked`() {
+        slowEnglishPhoneOnBase()
+        network = NetworkConditions.offline
+        speak(UILanguage.Arabic)
+        assertEquals("base", saved().phoneModel.variant)
+        assertEquals(PhoneModelSwitch.Offline("ggml-small-q5_1.bin"), chooser.switching.value)
+        assertEquals(0, applied)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals("small", saved().whisperModelVariant)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `a model queued for a language is dropped when the language changes back`() {
+        slowEnglishPhoneOnBase()
+        network = NetworkConditions.offline
+        speak(UILanguage.Arabic)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a model already on the phone takes over at once`() {
+        slowEnglishPhoneOnBase()
+        have("ggml-small-q5_1.bin")
+        speak(UILanguage.Arabic)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(1, applied)
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+    }
 }

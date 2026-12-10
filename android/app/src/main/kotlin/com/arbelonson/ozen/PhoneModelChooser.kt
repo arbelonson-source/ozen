@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ModelDownloadGate
 import com.arbelonson.ozen.core.ModelDownloadRetry
 import com.arbelonson.ozen.core.NetworkConditions
@@ -11,6 +12,7 @@ import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelFit
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelPartialCleanup
 import com.arbelonson.ozen.core.PhoneModelShelf
 import com.arbelonson.ozen.core.PhoneModelStorage
@@ -47,6 +49,14 @@ interface PhoneModels {
     fun shortfallMegabytes(file: String): Int?
 
     fun choose(file: String, byHand: Boolean = false)
+
+    /**
+     * The spoken language changed from [previous]'s. On the model recommended
+     * for it, one that can't write the new language gives way to one that
+     * can, which is downloaded first: until it is on the phone and checked,
+     * the model in use keeps running with its note.
+     */
+    fun followLanguage(previous: AppSettings) {}
 
     /** Like `choose`, for a model that suits the phone better: the model in use now is deleted once the new one is chosen and on the phone. */
     fun replaceWith(file: String)
@@ -106,6 +116,8 @@ class PhoneModelChooser(
 
     private var following = false
 
+    private var queuedForLanguage: String? = null
+
     private var stopDownload: AtomicBoolean? = null
 
     private var replaced: String? = null
@@ -137,6 +149,7 @@ class PhoneModelChooser(
 
     override fun choose(file: String, byHand: Boolean) {
         if (byHand) rememberChoiceAgainstWarning(file)
+        queuedForLanguage = null
         picks += 1
         following = false
         failures = 0
@@ -147,7 +160,34 @@ class PhoneModelChooser(
         start(file)
     }
 
+    override fun followLanguage(previous: AppSettings) {
+        synchronized(lock) {
+            val dropped = queuedForLanguage
+            if (dropped != null) stopQueued()
+            else if (switchState.value != PhoneModelSwitch.Idle) return
+            val current = settings.current.value
+            val speed = current.gflopsOn(device)
+            if (dropped == null && previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
+            if (PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage)) return
+            val fitted = PhoneModelEstimate.recommend(current.spokenLanguage, speed, totalMemory())
+            if (fitted == current.phoneModel) return
+            choose(fitted.file)
+            queuedForLanguage = fitted.file.takeIf { it != settings.current.value.phoneModel.file }
+        }
+    }
+
+    private fun stopQueued() {
+        queuedForLanguage = null
+        stopDownload?.set(true)
+        stopDownload = null
+        retryJob?.cancel()
+        retryJob = null
+        brokeOff = null
+        switchState.value = PhoneModelSwitch.Idle
+    }
+
     override fun replaceWith(file: String) {
+        queuedForLanguage = null
         picks += 1
         following = false
         failures = 0
@@ -224,6 +264,7 @@ class PhoneModelChooser(
 
     private fun use(model: PhoneModel) {
         val before = settings.current.value.phoneModel
+        if (queuedForLanguage == model.file) queuedForLanguage = null
         synchronized(lock) {
             settings.change {
                 it.phoneModelFile = PhoneModelChoice.storedFile(it.spokenLanguage, model)

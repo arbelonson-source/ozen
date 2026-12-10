@@ -7,9 +7,6 @@ import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServer
 import com.arbelonson.ozen.core.HomeServerCheck
-import com.arbelonson.ozen.core.PhoneModelChoice
-import com.arbelonson.ozen.core.PhoneModelEstimate
-import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
@@ -37,7 +34,7 @@ class EngineSettings(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val http: CloudHTTP = UrlConnectionCloudHTTP(),
-    private val totalMemory: () -> Long? = { null },
+    private val followLanguage: (AppSettings) -> Unit = {},
     private val restartIfRunning: () -> Unit,
 ) {
     private var beamRestart: Job? = null
@@ -61,20 +58,17 @@ class EngineSettings(
 
     /** Every engine is told the language, so captions running on any of them start again in the new one. */
     fun chooseSpokenLanguage(language: UILanguage) {
-        if (settings.current.value.spokenLanguage == language) return
+        val previous = settings.current.value
+        if (previous.spokenLanguage == language) return
         settings.change {
             // As on the iPhone: on the old language's recommended model, the
             // new one's comes along (its "may be misheard" cutoffs, and the
             // name saved with each conversation); one chosen by hand stays.
             val followsPhoneModel = it.whisperModelVariant == it.phoneModel.variant
-            val onRecommended = it.phoneModel == PhoneModelEstimate.recommend(it.spokenLanguage, it.effectiveGflops, totalMemory())
             it.spokenLanguage = language
-            if (onRecommended && !PhoneModelLanguage.writes(it.phoneModel.variant, language)) {
-                val fitted = PhoneModelEstimate.recommend(language, it.effectiveGflops, totalMemory())
-                it.phoneModelFile = PhoneModelChoice.storedFile(language, fitted)
-            }
             if (followsPhoneModel) it.whisperModelVariant = it.phoneModel.variant
         }
+        followLanguage(previous)
         restart()
     }
 

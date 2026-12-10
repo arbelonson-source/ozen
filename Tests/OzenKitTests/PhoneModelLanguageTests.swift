@@ -188,4 +188,14 @@ struct PhoneModelLanguageTests {
         #expect(DeviceModelAdvisor.recommendedVariant(for: .hindi, on: check) == turbo)
         #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: check) == "small")
     }
+
+    @Test("a model that can write Arabic is downloaded before it takes over from one on the phone that can't")
+    func downloadsBeforeSwitching() {
+        let nothingElse: (String) -> Bool = { $0 == "base" }
+        #expect(PhoneModelLanguage.downloadsFirst("small", over: "base", language: .arabic, isInstalled: nothingElse))
+        #expect(!PhoneModelLanguage.downloadsFirst("small", over: "base", language: .arabic, isInstalled: { _ in true }))
+        #expect(!PhoneModelLanguage.downloadsFirst("small", over: "base", language: .arabic, isInstalled: { _ in false }))
+        #expect(!PhoneModelLanguage.downloadsFirst("small", over: "base", language: .english, isInstalled: nothingElse))
+        #expect(!PhoneModelLanguage.downloadsFirst("base", over: "base", language: .arabic, isInstalled: nothingElse))
+    }
 }
