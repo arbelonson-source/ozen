@@ -197,6 +197,9 @@ public final class CaptionPipeline {
     /// than a minute left", stayed on screen all that time.
     public var downloadQuietSeconds: Double = 30
     public var downloadQuietGaps: Double = 3
+    /// How the quiet time above is waited out, so a test decides when it
+    /// has passed instead of racing a busy machine's real clock.
+    public var downloadQuietWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// After this many checks in a row found it back, switch at the next
     /// finished line even without a quiet moment: a TV or a lively table
     /// may never go quiet for long, and every minute on the phone's own
@@ -446,7 +449,12 @@ public final class CaptionPipeline {
     private var staleCommitNap: Task<Void, Never>?
     public static let idleCheckSeconds = 1.0
     public var staleCommitSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How the wait between two checks of the home computer or the cloud
+    /// is slept, so a test decides when a check is due.
+    var waitingSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
+    private var soundsOnlyArrivals: ArrivalCounter?
+    var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
     private var utteranceClusterAssignments: [UUID: Int] = [:]
     /// The newest voice print heard for each recent line, so a line the
     /// user says belongs to someone else can seed that person's cluster.
@@ -3173,8 +3181,9 @@ public final class CaptionPipeline {
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
         let quiet = downloadEstimator.quietLimit(floor: downloadQuietSeconds, gaps: downloadQuietGaps)
+        let wait = downloadQuietWait
         downloadQuiet = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(quiet))
+            await wait(quiet)
             guard !Task.isCancelled else { return }
             self?.downloadSecondsRemaining = nil
         }
@@ -4152,6 +4161,7 @@ public final class CaptionPipeline {
         guard let soundDetector else { return }
         let run = runID
         let arrivals = ArrivalCounter()
+        soundsOnlyArrivals = arrivals
         let fan = AudioFanOut(source: source, count: 1, onChunk: { [arrivals] _ in arrivals.increment() })
         fanOut = fan
         isListeningForSoundsOnly = true
@@ -4513,7 +4523,8 @@ public final class CaptionPipeline {
     /// the pipeline alive.
     private func sleepBeforeNextCheck(_ pace: inout WaitingPace, since seen: Int) -> Task<Void, Never> {
         let seconds = waitNudges == seen ? pace.next(watched: watched) : 0
-        let sleep = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        let wait = waitingSleep
+        let sleep = Task { await wait(seconds) }
         waitSleep = sleep
         return sleep
     }

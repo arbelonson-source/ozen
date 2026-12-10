@@ -499,7 +499,7 @@ private func makePipeline(
     engines: [TranscriptionEngineKind: FakeEngine] = [.whisperKit: FakeEngine()],
     soundDetector: (any SoundEventDetecting)? = nil,
     recovery: AutoRecoveryPolicy = .disabled,
-    audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
+    audioWatchdog: AudioStallWatchdog = .disabled,
     now: @escaping @Sendable () -> TimeInterval = { 1_000 }
 ) -> (CaptionPipeline, FakeAudioCapturer, FactoryLog) {
     let log = FactoryLog()
@@ -516,6 +516,7 @@ private func makePipeline(
         now: now,
         buzzClock: now
     )
+    pipeline.slowLoadWait = { try? await Task.sleep(for: .seconds(86_400)) }
     return (pipeline, audio, log)
 }
 
@@ -550,6 +551,7 @@ struct CaptionPipelineStartupTests {
     @Test("happy path lands in .listening and asks for permission, session, then capture, in that order")
     func happyPath() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(pipeline.phase == .listening)
@@ -562,6 +564,7 @@ struct CaptionPipelineStartupTests {
     func inputsListedBeforeEngineLoads() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var inputsSeenDuringPrepare: [AudioInputDescriptor] = []
         var phaseSeenDuringPrepare: PipelinePhase = .idle
         engine.duringPrepare = {
@@ -584,6 +587,7 @@ struct CaptionPipelineStartupTests {
         ]
         let engine = FakeEngine(progressUpdates: updates)
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var seen: [EnginePreparationProgress] = []
         engine.duringPrepare = {
             if let progress = pipeline.phase.preparationProgress { seen.append(progress) }
@@ -603,6 +607,7 @@ struct CaptionPipelineStartupTests {
         }
         let engine = FakeEngine(progressUpdates: updates)
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var shown: Double?
         engine.duringPrepare = { shown = pipeline.phase.preparationProgress?.fraction }
 
@@ -617,6 +622,7 @@ struct CaptionPipelineStartupTests {
         audio.permissionAnswer = .denied
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
 
         await pipeline.start(settings: .default)
 
@@ -633,6 +639,7 @@ struct CaptionPipelineStartupTests {
         audio.holdPrepare = true
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
 
         let starting = Task { await pipeline.start(settings: .default) }
         #expect(await eventually { audio.isHoldingPrepare })
@@ -652,6 +659,7 @@ struct CaptionPipelineStartupTests {
         var settings = AppSettings.default
         settings.engine = .appleSpeech
         let (pipeline, audio, _) = makePipeline(engines: [.appleSpeech: engine])
+        defer { pipeline.stop() }
 
         await pipeline.start(settings: settings)
 
@@ -672,6 +680,7 @@ struct CaptionPipelineStartupTests {
         var settings = AppSettings.default
         settings.engine = .appleSpeech
         let (pipeline, _, _) = makePipeline(engines: [.appleSpeech: engine])
+        defer { pipeline.stop() }
 
         await pipeline.start(settings: settings)
 
@@ -684,6 +693,7 @@ struct CaptionPipelineStartupTests {
         let audio = FakeAudioCapturer()
         audio.prepareError = TestError()
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
 
         await pipeline.start(settings: .default)
 
@@ -696,6 +706,7 @@ struct CaptionPipelineStartupTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = []
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
 
         await pipeline.start(settings: .default)
 
@@ -705,6 +716,7 @@ struct CaptionPipelineStartupTests {
     @Test("start() while already listening is a no-op")
     func startWhileListeningIsNoop() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.start(settings: .default)
 
@@ -724,6 +736,7 @@ struct CaptionPipelineTokenTests {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let chunksBefore = pipeline.stats.audioChunksReceived
 
@@ -748,6 +761,7 @@ struct CaptionPipelineTokenTests {
     func replaceTextOnlyOnFinishedLines() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         let done = UUID()
@@ -763,6 +777,7 @@ struct CaptionPipelineTokenTests {
     func directionMarksAreDropped() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "\u{202B}שלום סבתא\u{202C}", final: true))
         #expect(await eventually { pipeline.segments.first?.isCommitted == true })
@@ -773,6 +788,7 @@ struct CaptionPipelineTokenTests {
     func keepsRecentAudio() async {
         let audio = FakeAudioCapturer()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: FakeEngine()])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.phase == .listening })
         audio.push([0.25, -0.5, 0.75])
@@ -785,7 +801,7 @@ struct CaptionPipelineTokenTests {
     func recentAudioDoesNotWaitForTheVoiceReader() async {
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.phase == .listening })
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -801,6 +817,7 @@ struct CaptionPipelineTokenTests {
     func keepsOnlyTheLastHalfMinute() async throws {
         let audio = FakeAudioCapturer()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: FakeEngine()])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.phase == .listening })
         for second in 0..<31 {
@@ -840,6 +857,7 @@ struct CaptionPipelineTokenTests {
     func tokensBecomeSegments() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
 
@@ -861,6 +879,7 @@ struct CaptionPipelineTokenTests {
     func staleCommit() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "מילה", at: 1_000))
@@ -883,6 +902,7 @@ struct CaptionPipelineTokenTests {
         let engine = FakeEngine()
         let clock = TestClock()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], audioWatchdog: .disabled, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "מילה", at: clock.now))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -895,6 +915,7 @@ struct CaptionPipelineTokenTests {
     func finalPassIsNotRaced() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "מה שלו", at: 1_000))
@@ -915,6 +936,7 @@ struct CaptionPipelineTokenTests {
     func lateFinalAfterTheSafetyNet() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let wait = CaptionStabilizer.defaultSilenceCommitThreshold + 0.5
 
@@ -953,7 +975,8 @@ struct CaptionPipelineTokenTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         let first = UUID()
@@ -988,6 +1011,7 @@ struct CaptionPipelineTokenTests {
     func speakerAssignment() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         let id = UUID()
@@ -1017,6 +1041,7 @@ struct CaptionPipelineTokenTests {
     func clearingStartsVoicesOver() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         pipeline.enroll(profile: SpeakerProfile(name: "דנה", embedding: [0, 1, 0]))
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "מי מדבר"))
@@ -1032,6 +1057,7 @@ struct CaptionPipelineTokenTests {
     func speakerSurvivesStaleCommit() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         engine.emit(token(UUID(), "מי מדבר"))
@@ -1060,7 +1086,8 @@ struct CaptionPipelineTokenTests {
         // The lines' clock, as in makePipeline: on the real clock a line
         // stamped 1,000 is long stale, and the next tick closed it before
         // the voice windows could name it.
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: ThresholdTestEmbedder(), recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: ThresholdTestEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         let id = UUID()
@@ -1086,6 +1113,7 @@ struct CaptionPipelineTokenTests {
     func nameSpeaker() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "היי"))
@@ -1102,6 +1130,7 @@ struct CaptionPipelineTokenTests {
     func enrolledProfileNamesFirstUtterance() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         pipeline.enroll(profile: SpeakerProfile(name: "דנה", embedding: [1, 0, 0]))
         await pipeline.start(settings: .default)
         let id = UUID()
@@ -1123,7 +1152,8 @@ struct CaptionPipelineTokenTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine() },
             embedder: NoModel(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         #expect(pipeline.canRecognize(SpeakerProfile(name: "דנה", embedding: [1, 0])))
     }
@@ -1132,6 +1162,7 @@ struct CaptionPipelineTokenTests {
     func mismatchedProfileLengthIsNotEnrolled() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         // FakeEmbedder always returns length-3 vectors; this profile is
         // from a shorter, older embedder and can never match live speech.
         let old = SpeakerProfile(name: "דנה", embedding: [1, 0])
@@ -1155,6 +1186,7 @@ struct CaptionPipelineTokenTests {
     func clearTranscript() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "x"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -1169,6 +1201,7 @@ struct CaptionPipelineTokenTests {
     func clearMidSentence() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של"))
@@ -1186,6 +1219,7 @@ struct CaptionPipelineTokenTests {
     func clearTwiceMidSentence() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של"))
@@ -1204,6 +1238,7 @@ struct CaptionPipelineTokenTests {
     func secondClearAfterShorterResend() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של הרופא שלך"))
@@ -1225,6 +1260,7 @@ struct CaptionPipelineTokenTests {
     func clearMidSentenceRewritten() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של"))
@@ -1240,6 +1276,7 @@ struct CaptionPipelineTokenTests {
     func clearedFinalFinishesTheLeftover() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של"))
@@ -1258,6 +1295,7 @@ struct CaptionPipelineTokenTests {
     func clearAgainAfterWholeRewrite() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "את המספר של"))
@@ -1276,6 +1314,7 @@ struct CaptionPipelineTokenTests {
     func clearMidSentenceFinishedDifferently() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "אני צריך לקבוע תור לרופא עיניים"))
@@ -1299,6 +1338,7 @@ struct CaptionPipelineTokenTests {
     func clearMidSentenceFinishedWithAWordLeftOut() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "קבענו תור מחר"))
@@ -1314,6 +1354,7 @@ struct CaptionPipelineTokenTests {
     func clearedSentenceSplitIntoSpeakerTurns() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "שלום מה שלומך אני בסדר"))
@@ -1331,6 +1372,7 @@ struct CaptionPipelineTokenTests {
     func wordsShownAfterClearNotRepeatedBySpeakerTurn() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let open = UUID()
         engine.emit(token(open, "שלום מה שלומך אני"))
@@ -1354,6 +1396,7 @@ struct CaptionPipelineLifecycleTests {
     func engineStreamEndsUnexpectedly() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         engine.endStream(throwing: TestError())
@@ -1370,6 +1413,7 @@ struct CaptionPipelineLifecycleTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs.append(AudioInputDescriptor(uid: "usb", portName: "USB Microphone", portType: .usb))
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: engine], recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []))
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "builtin"
         await pipeline.start(settings: settings)
@@ -1393,6 +1437,7 @@ struct CaptionPipelineLifecycleTests {
     func retryTapGivesFreshAttempts() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []))
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.phase == .listening })
         engine.endStream(throwing: TestError())
@@ -1412,6 +1457,7 @@ struct CaptionPipelineLifecycleTests {
     @Test("stop() returns to idle and stops capture")
     func stop() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.stop()
 
@@ -1424,6 +1470,7 @@ struct CaptionPipelineLifecycleTests {
         let whisper = FakeEngine(kind: .whisperKit)
         let apple = FakeEngine(kind: .appleSpeech)
         let (pipeline, audio, log) = makePipeline(engines: [.whisperKit: whisper, .appleSpeech: apple])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         whisper.emit(token(UUID(), "לפני"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -1448,6 +1495,7 @@ struct CaptionPipelineLifecycleTests {
     func restartReusesCachedEngine() async {
         let whisper = FakeEngine(kind: .whisperKit)
         let (pipeline, _, log) = makePipeline(engines: [.whisperKit: whisper])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.restart(settings: .default)
 
@@ -1459,6 +1507,7 @@ struct CaptionPipelineLifecycleTests {
     @Test("a different Whisper model variant is a different engine")
     func modelVariantChangesEngineKey() async {
         let (pipeline, _, log) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         var settings = AppSettings.default
         settings.whisperModelVariant = "large-v3_turbo"
@@ -1478,8 +1527,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         var turbo = AppSettings.default
         turbo.whisperModelVariant = "large-v3_turbo"
@@ -1506,8 +1557,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.engine = .homeServer
         settings.homeServerBeam = 5
@@ -1529,8 +1582,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.stop()
         pipeline.handleMemoryWarning(footprintBytes: 812_000_000)
@@ -1548,7 +1603,8 @@ struct CaptionPipelineLifecycleTests {
             audio: FakeAudioCapturer(),
             engineFactory: { FakeEngine(kind: $0.engine) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         pipeline.handleMemoryWarning(footprintBytes: 851_443_712)
         #expect(pipeline.eventLog.events.last?.kind == .memoryWarning(footprintMegabytes: 851))
@@ -1565,8 +1621,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.handleMemoryWarning()
         #expect(pipeline.phase == .listening)
@@ -1588,7 +1646,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .cloud
@@ -1620,7 +1679,8 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         var settings = AppSettings.default
         settings.engine = .cloud
@@ -1649,8 +1709,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         pipeline.handleMemoryWarning()
@@ -1673,8 +1735,10 @@ struct CaptionPipelineLifecycleTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         pipeline.handleMemoryWarning(pausedForSpeech: true)
@@ -1699,8 +1763,10 @@ struct CaptionPipelineLifecycleTests {
                     return engine
                 },
                 embedder: FakeEmbedder(),
-                recovery: retryComing ? AutoRecoveryPolicy(glitchDelays: [600], downloadDelays: [], microphoneTailDelays: []) : .disabled
+                recovery: retryComing ? AutoRecoveryPolicy(glitchDelays: [600], downloadDelays: [], microphoneTailDelays: []) : .disabled,
+                audioWatchdog: .disabled
             )
+            defer { pipeline.stop() }
             await pipeline.start(settings: .default)
             #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
             #expect((pipeline.scheduledRetry != nil) == retryComing)
@@ -1722,6 +1788,7 @@ struct CaptionPipelineLifecycleTests {
         let audio = FakeAudioCapturer()
         audio.startError = TestError()
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
 
@@ -1737,6 +1804,7 @@ struct CaptionPipelineLifecycleTests {
     @Test("pause stops capture and resume starts again")
     func pauseAndResume() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         #expect(pipeline.phase == .paused)
@@ -1749,6 +1817,7 @@ struct CaptionPipelineLifecycleTests {
     @Test("resume picks up settings changed while paused, not the ones from before the pause")
     func resumeWithFreshSettingsPicksUpAChange() async {
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: FakeEngine(kind: .whisperKit), .appleSpeech: FakeEngine(kind: .appleSpeech)])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
 
@@ -1765,6 +1834,7 @@ struct CaptionPipelineLifecycleTests {
         let audio = FakeAudioCapturer()
         audio.startError = TestError()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: FakeEngine(kind: .whisperKit), .appleSpeech: FakeEngine(kind: .appleSpeech)])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
 
@@ -1781,6 +1851,7 @@ struct CaptionPipelineLifecycleTests {
     func staleProgressIsIgnored() async {
         let slow = FakeEngine(progressUpdates: [EnginePreparationProgress(stage: .downloadingModel, fraction: 0.1)])
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         // Let the first run get as far as requesting permission, then
         // restart underneath it.
@@ -1798,6 +1869,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         pipeline.stop()
@@ -1818,6 +1890,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         await pipeline.waitOutAbandonedLoad()
         #expect(slow.downloadCancels == 0)
 
@@ -1849,6 +1922,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let captions = Task { await pipeline.start(settings: .default) }
         while slow.heldPrepares == 0 { await Task.yield() }
         pipeline.stop()
@@ -1875,6 +1949,7 @@ struct CaptionPipelineLifecycleTests {
         slow.prepareGate = gate
         let home = FakeEngine(kind: .homeServer)
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow, .homeServer: home])
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         var homeSettings = AppSettings.default
@@ -1911,8 +1986,10 @@ struct CaptionPipelineLifecycleTests {
                 }
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         var middleSettings = AppSettings.default
@@ -1939,6 +2016,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let slowness = PrepareGate()
         pipeline.slowLoadWait = { await slowness.wait() }
         var seenWhileWaiting: PipelinePhase?
@@ -1970,8 +2048,10 @@ struct CaptionPipelineLifecycleTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.whisperModelVariant == "big" ? big : small },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         var bigSettings = AppSettings.default
         bigSettings.whisperModelVariant = "big"
         var smallSettings = AppSettings.default
@@ -1993,6 +2073,7 @@ struct CaptionPipelineLifecycleTests {
         let rest = PrepareGate()
         big.afterProgressGate = rest
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: big])
+        defer { pipeline.stop() }
 
         let first = Task { await pipeline.start(settings: .default) }
         while pipeline.phase != .preparingEngine(downloading) { await Task.yield() }
@@ -2026,8 +2107,10 @@ struct CaptionPipelineLifecycleTests {
                 }
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         var middleSettings = AppSettings.default
@@ -2053,6 +2136,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let slowness = PrepareGate()
         pipeline.slowLoadWait = { await slowness.wait() }
         let first = Task { await pipeline.start(settings: .default) }
@@ -2078,6 +2162,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let slowness = PrepareGate()
         pipeline.slowLoadWait = { await slowness.wait() }
         let first = Task { await pipeline.start(settings: .default) }
@@ -2101,6 +2186,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         engine.afterProgressGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         let slowness = PrepareGate()
         pipeline.slowLoadWait = { await slowness.wait() }
         let start = Task { await pipeline.start(settings: .default) }
@@ -2121,6 +2207,7 @@ struct CaptionPipelineLifecycleTests {
         let gate = PrepareGate()
         engine.afterProgressGate = gate
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         pipeline.slowLoadWait = { try? await Task.sleep(for: .milliseconds(50)) }
         let start = Task { await pipeline.start(settings: .default) }
         #expect(await eventually { pipeline.phase == .preparingEngine(firstTime) })
@@ -2132,6 +2219,7 @@ struct CaptionPipelineLifecycleTests {
         pipeline.stop()
         let quick = FakeEngine(progressUpdates: [EnginePreparationProgress(stage: .loadingModel, detail: "base")])
         let (fast, _, _) = makePipeline(engines: [.whisperKit: quick])
+        defer { fast.stop() }
         fast.slowLoadWait = { try? await Task.sleep(for: .milliseconds(50)) }
         await fast.start(settings: .default)
         try? await Task.sleep(for: .milliseconds(150))
@@ -2145,6 +2233,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("stopping captions hands the audio session back, so music and podcasts carry on")
     func stopHandsItBack() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(audio.endSessionCalls == 0)
 
@@ -2156,6 +2245,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("pausing by hand hands the session back, and resuming takes it again")
     func pauseByHandHandsItBack() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.requiresPreparedSession = true
         await pipeline.start(settings: .default)
         #expect(pipeline.phase == .listening)
@@ -2174,6 +2264,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("a plain pause keeps the session, as the phone talking over captions needs")
     func plainPauseKeepsIt() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.requiresPreparedSession = true
         await pipeline.start(settings: .default)
 
@@ -2192,6 +2283,7 @@ struct CaptionPipelineAudioSessionTests {
             soundDetector: FakeSoundDetector(),
             recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
         )
+        defer { pipeline.stop() }
         audio.requiresPreparedSession = true
         await pipeline.start(settings: .default)
 
@@ -2207,6 +2299,7 @@ struct CaptionPipelineAudioSessionTests {
             audio: audio,
             recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
@@ -2223,6 +2316,7 @@ struct CaptionPipelineAudioSessionTests {
             audio: audio,
             recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(pipeline.phase.failure?.kind == .noAudioInputs)
@@ -2233,6 +2327,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("a microphone permission turned off hands back the session captions held")
     func deniedPermissionHandsItBack() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase == .listening)
 
@@ -2252,6 +2347,7 @@ struct CaptionPipelineAudioSessionTests {
             audio: audio,
             recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
 
@@ -2263,6 +2359,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("stopping while a voice sample is recording hands the session back once the recording is over", .timeLimit(.minutes(1)))
     func stopDuringVoiceSample() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
         #expect(await eventually { pipeline.isRecordingVoice })
@@ -2277,6 +2374,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("captions started again after a stop during a voice sample keep the session", .timeLimit(.minutes(1)))
     func restartAfterStopDuringVoiceSample() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
         #expect(await eventually { pipeline.isRecordingVoice })
@@ -2291,6 +2389,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("stopping while the session is still being set up hands it back once the setup is over", .timeLimit(.minutes(1)))
     func stopDuringSetup() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.holdPrepare = true
         let starting = Task { await pipeline.start(settings: .default) }
         #expect(await eventually { audio.isHoldingPrepare })
@@ -2306,6 +2405,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("a stopped setup that finishes after captions were started again leaves the new session alone", .timeLimit(.minutes(1)))
     func finishedSetupAfterStartingAgain() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.holdPrepare = true
         let abandoned = Task { await pipeline.start(settings: .default) }
         #expect(await eventually { audio.isHoldingPrepare })
@@ -2323,6 +2423,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("stopping while the session is still being set up, when the set-up then fails, still hands it back", .timeLimit(.minutes(1)))
     func stopDuringSetupThatFails() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.holdPrepare = true
         audio.prepareError = NSError(domain: "FakeAudio", code: 3)
         let starting = Task { await pipeline.start(settings: .default) }
@@ -2339,6 +2440,7 @@ struct CaptionPipelineAudioSessionTests {
     @Test("the session is only handed back once capture has stopped, as the system refuses otherwise")
     func handedBackAfterCaptureStopped() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause(releasingAudio: true)
         await pipeline.resume()
@@ -2356,6 +2458,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs.append(AudioInputDescriptor(uid: "airpods", portName: "AirPods", portType: .bluetooth))
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(pipeline.selectInput(uid: "airpods"))
@@ -2367,6 +2470,7 @@ struct CaptionPipelineInputTests {
     @Test("a failed selection keeps the previous input and doesn't fail the pipeline")
     func selectUnknownInputIsHarmless() async {
         let (pipeline, _, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(pipeline.selectInput(uid: "ghost") == false)
@@ -2382,6 +2486,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2405,6 +2510,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2424,6 +2530,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2442,6 +2549,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2463,6 +2571,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2481,6 +2590,7 @@ struct CaptionPipelineInputTests {
         let audio = FakeAudioCapturer()
         audio.availableInputs = [builtIn, lapel]
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.preferredInputUID = "usb-lav"
         await pipeline.start(settings: settings)
@@ -2518,6 +2628,7 @@ struct CaptionPipelineInputTests {
     @Test("a system route change refreshes the list without restarting")
     func routeChangeRefreshesInputs() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         audio.simulateRouteChange(inputs: [
@@ -2546,8 +2657,10 @@ struct CaptionPipelineCloudServiceTests {
                 return FakeEngine()
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.engine = .cloud
         await pipeline.start(settings: settings)
@@ -2568,6 +2681,7 @@ struct CaptionPipelineEnrollmentTests {
             soundDetector: FakeSoundDetector(),
             recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.scheduledRetry != nil && pipeline.stats.soundDetectionRunning })
 
@@ -2583,6 +2697,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("enrollment records through the live capture path, pausing and resuming captions around it")
     func enrollmentPausesAndResumes() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         var progress: [Double] = []
@@ -2604,6 +2719,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("captions that start again after a voice recording keep their microphone once the recording's time is up", .timeLimit(.minutes(1)))
     func recordingLeavesTheResumedCaptionsAlone() async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         pipeline.enrollmentStallSeconds = 0.2
         await pipeline.start(settings: .default)
         let recording = Task { @MainActor in await pipeline.captureEnrollmentSamples(seconds: 0.1) }
@@ -2621,6 +2737,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("stopping a voice recording ends it at once, not after its full length", .timeLimit(.minutes(1)))
     func enrollmentCancelledStopsAtOnce() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 30)
         }
@@ -2638,6 +2755,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("a start or resume asked for during a voice recording leaves the recording its microphone", .timeLimit(.minutes(1)))
     func startDuringEnrollmentWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.5)
         }
@@ -2659,6 +2777,7 @@ struct CaptionPipelineEnrollmentTests {
         let gate = PrepareGate()
         slow.prepareGate = gate
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: slow])
+        defer { pipeline.stop() }
         let starting = Task { await pipeline.start(settings: .default) }
         while slow.prepareCount == 0 { await Task.yield() }
         #expect(pipeline.phase.isTransitioning)
@@ -2677,6 +2796,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("a restart asked for while a voice sample records waits for it, then runs with the new settings", .timeLimit(.minutes(1)))
     func restartDuringEnrollmentWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase == .listening)
         let recording = Task { @MainActor in
@@ -2697,6 +2817,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("captions stopped by hand while a restart waits for a voice sample stay stopped", .timeLimit(.minutes(1)))
     func stopDropsRestartHeldForEnrollment() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.5)
@@ -2713,6 +2834,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("enrollment while idle leaves the pipeline idle afterwards")
     func enrollmentFromIdle() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.5)
         }
@@ -2727,6 +2849,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("a glitched buffer during enrollment is recorded as silence, so the voice print can still be made")
     func enrollmentGlitch() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.5)
         }
@@ -2745,6 +2868,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("enrollment before captions ever ran sets up the audio session itself")
     func enrollmentWithoutSession() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.requiresPreparedSession = true
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.5)
@@ -2760,6 +2884,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("a microphone that delivers nothing ends the recording instead of hanging it", .timeLimit(.minutes(1)))
     func enrollmentStalls() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         pipeline.enrollmentStallSeconds = 0.1
         let recording = Task { @MainActor in
             await pipeline.captureEnrollmentSamples(seconds: 0.1)
@@ -2786,6 +2911,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("stopping an enrollment midway ends the recording at once and brings captions back", .timeLimit(.minutes(1)))
     func enrollmentCancelled() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         pipeline.enrollmentStallSeconds = 3_600
         await pipeline.start(settings: .default)
         var heard = 0.0
@@ -2814,8 +2940,10 @@ struct CaptionPipelineEnrollmentTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         var recording: Task<[Float], Never>?
         phone.duringPendingDownloadCheck = {
             guard recording == nil else { return }
@@ -2835,6 +2963,7 @@ struct CaptionPipelineEnrollmentTests {
     @Test("without microphone permission enrollment records nothing and sets nothing up")
     func enrollmentWithoutPermission() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         audio.requiresPreparedSession = true
         audio.permissionAnswer = .denied
         let samples = await pipeline.captureEnrollmentSamples(seconds: 0.5)
@@ -2847,6 +2976,7 @@ struct CaptionPipelineEnrollmentTests {
     func emptyNewTokenIgnored() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), ""))
         engine.emit(token(UUID(), "ממשי"))
@@ -2863,6 +2993,7 @@ struct CaptionPipelineAlertTests {
     func keywordFiresOncePerUtterance() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
         await pipeline.start(settings: settings)
@@ -2888,6 +3019,7 @@ struct CaptionPipelineAlertTests {
     func keywordHitsAreCapped() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
         await pipeline.start(settings: settings)
@@ -2904,6 +3036,7 @@ struct CaptionPipelineAlertTests {
     func keywordTakenBack() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
         await pipeline.start(settings: settings)
@@ -2921,6 +3054,7 @@ struct CaptionPipelineAlertTests {
     func cutOffLiveWordNoAlert() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "טל")]
         await pipeline.start(settings: settings)
@@ -2948,6 +3082,7 @@ struct CaptionPipelineAlertTests {
     func keywordBackInFinalText() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
         await pipeline.start(settings: settings)
@@ -2968,6 +3103,7 @@ struct CaptionPipelineAlertTests {
     func nameCutOffThenCompletedBuzzesOnce() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
         await pipeline.start(settings: settings)
@@ -2987,6 +3123,7 @@ struct CaptionPipelineAlertTests {
     func nameGrowingFromShortStubBuzzesOnce() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
         await pipeline.start(settings: settings)
@@ -3006,6 +3143,7 @@ struct CaptionPipelineAlertTests {
     func liveNameThenFinishedLineBuzzesOnce() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
         await pipeline.start(settings: settings)
@@ -3022,6 +3160,7 @@ struct CaptionPipelineAlertTests {
     func elidedNameInFrenchBuzzes() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.languageCode = "fr"
         settings.keywordAlerts = [KeywordAlert(phrase: "Olga")]
@@ -3035,6 +3174,7 @@ struct CaptionPipelineAlertTests {
     func keywordListChanges() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "דנה הגיעה"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -3054,6 +3194,7 @@ struct CaptionPipelineAlertTests {
     func editedAlertFiresOnPendingSentence() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let alert = KeywordAlert(phrase: "דנה")
         pipeline.setKeywordAlerts([alert])
@@ -3072,6 +3213,7 @@ struct CaptionPipelineAlertTests {
     func clearedSentenceAlertsAgain() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setKeywordAlerts([KeywordAlert(phrase: "דנה")])
         let sentence = UUID()
@@ -3087,6 +3229,7 @@ struct CaptionPipelineAlertTests {
     func keywordAddedMidSessionSurvivesRestart() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setKeywordAlerts([KeywordAlert(phrase: "דנה")])
 
@@ -3101,6 +3244,7 @@ struct CaptionPipelineAlertTests {
     func soundClassifierKeepsFailing() async {
         let detector = FlakySoundDetector(broken: false)
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.stats.soundDetectionRunning)
         #expect(!pipeline.soundAlertsNotWorking)
@@ -3116,6 +3260,7 @@ struct CaptionPipelineAlertTests {
     func soundClassifierComesBack() async {
         let detector = FlakySoundDetector(broken: true)
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         for _ in 0..<8 { audio.push([Float](repeating: 0.1, count: 1_024)) }
         #expect(await eventually { pipeline.soundAlertsNotWorking })
@@ -3130,6 +3275,7 @@ struct CaptionPipelineAlertTests {
     func soundAlertsOffClearsTheReport() async {
         let healthy = FlakySoundDetector(broken: false)
         let (steady, steadyAudio, _) = makePipeline(soundDetector: healthy)
+        defer { steady.stop() }
         await steady.start(settings: .default)
         for _ in 0..<8 { steadyAudio.push([Float](repeating: 0.1, count: 1_024)) }
         try? await Task.sleep(for: .milliseconds(100))
@@ -3138,6 +3284,7 @@ struct CaptionPipelineAlertTests {
 
         let detector = FlakySoundDetector(broken: true)
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { pipeline.soundAlertsNotWorking })
@@ -3149,6 +3296,7 @@ struct CaptionPipelineAlertTests {
     func soundsOnlyEndingClearsTheNotWorkingReport() async {
         let detector = ReportingSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         #expect(pipeline.isListeningForSoundsOnly)
@@ -3170,6 +3318,7 @@ struct CaptionPipelineAlertTests {
     func reportFromAnOldRunIsIgnored() async {
         let detector = ReportingSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let old = detector.runs - 1
         pipeline.stop()
@@ -3189,6 +3338,7 @@ struct CaptionPipelineAlertTests {
     func soundAlerts() async {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         audio.push([Float](repeating: 0.1, count: 1_024))
@@ -3216,6 +3366,7 @@ struct CaptionPipelineAlertTests {
     func screenSoundAlert() async {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3243,6 +3394,7 @@ struct CaptionPipelineAlertTests {
     func sameReadingEqualImportance() async {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var announced: [String] = []
         pipeline.onSoundAlert = { announced.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3263,6 +3415,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3280,6 +3433,7 @@ struct CaptionPipelineAlertTests {
     func lineKeepsItsScorer() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         let a3 = "ozen-turbo-hebrew-a3-8bit"
         let line = "נפגשים מחר בבוקר אצל הרופא"
         var ivrit = AppSettings.default
@@ -3307,6 +3461,7 @@ struct CaptionPipelineAlertTests {
     func lineKeepsItsLanguage() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var hebrew = AppSettings.default
         hebrew.languageCode = "he"
         var english = hebrew
@@ -3334,6 +3489,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         var announced: [String] = []
         pipeline.onSoundAlert = { announced.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3361,6 +3517,7 @@ struct CaptionPipelineAlertTests {
             let clock = TestClock()
             let detector = FakeSoundDetector()
             let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+            defer { pipeline.stop() }
             await pipeline.start(settings: .default)
             audio.push([Float](repeating: 0.1, count: 1_024))
             #expect(await eventually { detector.chunksSeen == 1 })
@@ -3386,6 +3543,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3406,6 +3564,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3422,6 +3581,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3447,6 +3607,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3462,6 +3623,7 @@ struct CaptionPipelineAlertTests {
         let clock = TestClock()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3486,6 +3648,7 @@ struct CaptionPipelineAlertTests {
     func soundAlertsAreCapped() async {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { detector.chunksSeen == 1 })
@@ -3503,6 +3666,7 @@ struct CaptionPipelineAlertTests {
     func soundPreferencesApplied() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.soundAlerts = SoundAlertPreferences(isEnabled: false)
         await pipeline.start(settings: settings)
@@ -3521,6 +3685,7 @@ struct CaptionPipelineAlertTests {
         let engine = FakeEngine()
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine], soundDetector: detector)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.soundAlerts = SoundAlertPreferences(isEnabled: false)
         await pipeline.start(settings: settings)
@@ -3541,6 +3706,7 @@ struct CaptionPipelineAlertTests {
     func noDetector() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.1, count: 1_024))
         #expect(await eventually { engine.chunksSeen == 1 })
@@ -3556,6 +3722,7 @@ struct CaptionPipelineVocabularyTests {
     func vocabularyPassedOnStart() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.vocabulary = [" אבי ", "רותי", "אבי", ""]
         await pipeline.start(settings: settings)
@@ -3567,6 +3734,7 @@ struct CaptionPipelineVocabularyTests {
     func vocabularyUpdatedLive() async throws {
         let engine = FakeEngine()
         let (pipeline, _, log) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let callsAfterStart = log.calls
         await pipeline.setVocabulary(["סבתא", "דני"])
@@ -3580,6 +3748,7 @@ struct CaptionPipelineVocabularyTests {
     func vocabularyWhileStopped() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.setVocabulary(["דני"])
         #expect(engine.vocabularySeen.isEmpty)
         await pipeline.start(settings: .default)
@@ -3590,6 +3759,7 @@ struct CaptionPipelineVocabularyTests {
     func keywordAlertsPrimeVocabularyOnStart() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.vocabulary = ["רותי"]
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא"), KeywordAlert(phrase: "אמבולנס", isEnabled: false)]
@@ -3601,6 +3771,7 @@ struct CaptionPipelineVocabularyTests {
     func keywordAlertAlreadyInVocabularyIsNotDuplicated() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.vocabulary = ["סבתא"]
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
@@ -3612,6 +3783,7 @@ struct CaptionPipelineVocabularyTests {
     func settingKeywordAlertsRepriomesVocabularyLive() async throws {
         let engine = FakeEngine()
         let (pipeline, _, log) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.vocabulary = ["רותי"]
         await pipeline.start(settings: settings)
@@ -3647,6 +3819,7 @@ struct CaptionPipelineSpeakerNameTests {
     func renameAndForget() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         pipeline.enroll(profile: SpeakerProfile(name: "אבי", embedding: [1, 0, 0]))
         await pipeline.start(settings: .default)
 
@@ -3690,6 +3863,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("correcting one line to a name another cluster already has moves only that line")
     func correctionToExistingNameMovesOnlyTheLine() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let danaID = pipeline.segments[0].speakerClusterID
         let yossiBefore = pipeline.speakerClusters.first { $0.name == "Yossi" }
@@ -3707,6 +3881,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("a new name typed on a named voice's line opens a cluster from that line's own voice")
     func newNameOpensItsOwnCluster() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
         let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Moshe")
@@ -3721,6 +3896,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("a new name on a line whose own voice is no longer kept does not copy the old speaker's voice")
     func newNameWithoutTheLinesVoiceSavesNoPrint() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let earlier = pipeline.segments[0]
         pipeline.startNewConversation()
@@ -3735,6 +3911,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("a new name on a line that opened after its voice was heard still gets that voice")
     func newNameOnLineHeardBeforeItOpenedKeepsTheVoice() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         let heardBefore = pipeline.speakerClusters.first { $0.name == "Dana" }?.sampleCount ?? 0
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { (pipeline.speakerClusters.first { $0.name == "Dana" }?.sampleCount ?? 0) > heardBefore })
@@ -3753,7 +3930,8 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -3774,7 +3952,8 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -3800,7 +3979,8 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         engine.emit(token(UUID(), "שלום"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -3821,7 +4001,8 @@ struct CaptionPipelineNamingLineTests {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -3845,6 +4026,7 @@ struct CaptionPipelineNamingLineTests {
     func lineFromAnEarlierConversationCanBeNamed() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let earlier = pipeline.segments[0]
@@ -3859,6 +4041,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("fixing a spelling on a named voice's line still renames that voice everywhere")
     func spellingFixRenamesTheVoice() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
         pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dane")
@@ -3872,6 +4055,7 @@ struct CaptionPipelineNamingLineTests {
     @Test("a name one letter away, given to this line only, moves the line and leaves the voice its name")
     func nearNameForThisLineOnlyMovesTheLine() async {
         let (pipeline, engine, audio) = await listening()
+        defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         #expect(pipeline.isRespelling("Dane", ofLine: pipeline.segments[0]))
 
@@ -3892,6 +4076,7 @@ struct CaptionPipelineAlertHookTests {
     func keywordHook() async {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "סבתא")]
         var calls: [(Int, String)] = []
@@ -3911,6 +4096,7 @@ struct CaptionPipelineAlertHookTests {
     func soundHook() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3922,6 +4108,7 @@ struct CaptionPipelineAlertHookTests {
     func weakerLabelOfOneReadingNotForwarded() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3938,6 +4125,7 @@ struct CaptionPipelineAlertHookTests {
     func differentSoundSameReadingAnnounced() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3958,6 +4146,7 @@ struct CaptionPipelineAlertHookTests {
     func lesserSoundKeepsScreen() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3972,6 +4161,7 @@ struct CaptionPipelineAlertHookTests {
     func lookalikeOfAnyTakenHeldBack() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -3986,6 +4176,7 @@ struct CaptionPipelineAlertHookTests {
     func secondSoundOfAReadingHasOwnCue() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.95, timestamp: 1_000))
         #expect(await eventually { pipeline.soundAlerts.count == 1 })
@@ -4003,6 +4194,7 @@ struct CaptionPipelineAlertHookTests {
     func staleOwnCueDropped() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.95, timestamp: 1_000))
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_000))
@@ -4019,6 +4211,7 @@ struct CaptionPipelineAlertHookTests {
     func ownCueBuzzPick() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         detector.push(SoundObservation(identifier: "civil_defense_siren", confidence: 0.95, timestamp: 1_000))
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_000))
@@ -4057,6 +4250,7 @@ struct CaptionPipelineAlertHookTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine() },
             embedder: FakeEmbedder(),
+            audioWatchdog: .disabled,
             now: { wall.now },
             buzzClock: { uptime.now }
         )
@@ -4085,6 +4279,7 @@ struct CaptionPipelineAlertHookTests {
         let detector = FakeSoundDetector()
         let clock = TestClock()
         let (pipeline, _, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let pattern = AlertVibration.pattern(for: .critical)
         pipeline.ignoreSounds(whileVibrating: pattern, importance: .critical)
@@ -4108,6 +4303,7 @@ struct CaptionPipelineAlertHookTests {
     func sirenLabelsOfOneReadingOneNotification() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         var raised: [String] = []
         pipeline.onSoundAlert = { raised.append($0.event.identifier) }
         await pipeline.start(settings: .default)
@@ -4125,6 +4321,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     func silenceOpensNothing() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "..."))
@@ -4142,6 +4339,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     func shortReplyGetsRecentSpeaker() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -4158,6 +4356,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     func shortReplyAfterAnotherLineStaysUnnamed() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let question = UUID()
         engine.emit(token(question, "תה?"))
@@ -4176,6 +4375,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     func splitTurnKeepsNoVoice() async {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -4196,6 +4396,7 @@ struct CaptionPipelineSilenceSpeakerTests {
         let clock = TestClock()
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine], now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         audio.push([Float](repeating: 0.5, count: 24_000))
@@ -4215,6 +4416,7 @@ struct CaptionPipelineSoundStatusTests {
     func soundStatus() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
         #expect(pipeline.stats.soundDetectionRunning == false)
         await pipeline.start(settings: .default)
         #expect(pipeline.stats.soundDetectionRunning)
@@ -4227,6 +4429,7 @@ struct CaptionPipelineSoundStatusTests {
     @Test("stopping captions marks sound detection as not running")
     func stopClears() async {
         let (pipeline, _, _) = makePipeline(soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.stop()
         #expect(pipeline.stats.soundDetectionRunning == false)
@@ -4266,6 +4469,7 @@ struct CaptionPipelineAudioStallTests {
             audio: audio, engineFactory: { _ in engine }, embedder: embedder,
             recovery: .disabled, audioWatchdog: quickWatchdog, now: { 1_000 }
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -4287,6 +4491,7 @@ struct CaptionPipelineAudioStallTests {
             audio: audio, engineFactory: { _ in engine }, embedder: embedder,
             recovery: .disabled, audioWatchdog: quickWatchdog, now: { 1_000 }
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
@@ -4298,6 +4503,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a microphone that stops delivering audio becomes a visible audio failure")
     func deadMicrophoneFails() async {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: quickWatchdog)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0, count: 1_600))
 
@@ -4309,6 +4515,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("captions started again after a stop mid-stall get the watchdog's whole wait, not what was left of it", .timeLimit(.minutes(1)))
     func restartGetsTheWholeWait() async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(stallSeconds: 4))
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0, count: 1_600))
         try await Task.sleep(for: .seconds(3))
@@ -4324,6 +4531,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a microphone the phone gave up setting up again fails at once, not after the watchdog's wait")
     func captureLostFailsAtOnce() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0, count: 1_600))
         #expect(pipeline.phase.isListening)
@@ -4337,6 +4545,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a microphone given up during a phone call is left to the call's end, like a stall")
     func captureLostDuringCallIsNotAFailure() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
         audio.onCaptureLost?()
@@ -4348,6 +4557,7 @@ struct CaptionPipelineAudioStallTests {
     func microphoneChangeRetriesAfterRetriesRanOut() async {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.onCaptureLost?()
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
@@ -4374,6 +4584,7 @@ struct CaptionPipelineAudioStallTests {
         let (pipeline, audio, _) = makePipeline(
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []), now: { clock.now }
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.onCaptureLost?()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
@@ -4391,6 +4602,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a microphone change during a phone call does not restart captions stopped for a microphone problem")
     func microphoneChangeDuringCallWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.onCaptureLost?()
         pipeline.systemInterruptionChanged(active: true)
@@ -4405,6 +4617,7 @@ struct CaptionPipelineAudioStallTests {
         let audio = FakeAudioCapturer()
         audio.prepareError = NSError(domain: "AVAudioSession", code: 561_017_449)
         let (pipeline, _, _) = makePipeline(audio: audio)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
 
@@ -4416,6 +4629,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("captions asked to resume during a voice recording come back once the recording ends", .timeLimit(.minutes(1)))
     func resumeDuringVoiceRecordingWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
@@ -4430,6 +4644,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("captions asked to start during a voice recording start once the recording ends", .timeLimit(.minutes(1)))
     func startDuringVoiceRecordingWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.stop()
         let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
@@ -4444,6 +4659,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a resume held during one voice recording does not resume captions paused before a later recording", .timeLimit(.minutes(1)))
     func heldResumeIsNotLeftBehind() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let first = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
         #expect(await eventually { pipeline.isRecordingVoice })
@@ -4463,6 +4679,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a stop during a voice recording cancels the held resume", .timeLimit(.minutes(1)))
     func stopCancelsHeldResume() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
@@ -4478,6 +4695,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a microphone that comes back during a voice recording brings captions back once the recording ends")
     func microphoneChangeDuringVoiceRecordingWaits() async {
         let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.onCaptureLost?()
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
@@ -4499,10 +4717,14 @@ struct CaptionPipelineAudioStallTests {
         // delays one 50 ms sleep past a tick doesn't fail it, while the
         // audio still runs twice as long as the window.
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(stallSeconds: 1))
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
-        for _ in 0..<40 {
+        for sent in 1...40 {
             audio.push([Float](repeating: 0, count: 800))
-            try await Task.sleep(for: .milliseconds(50))
+            #expect(await eventually { pipeline.stats.audioChunksReceived == sent })
+            #expect(await ticks.tick() == 1)
         }
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
@@ -4511,12 +4733,17 @@ struct CaptionPipelineAudioStallTests {
     @Test("no failure while a phone call holds the microphone, and the watch resumes after it")
     func phoneCallIsNotAStall() async throws {
         let (pipeline, _, _) = makePipeline(audioWatchdog: quickWatchdog)
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
-        try await Task.sleep(for: .milliseconds(1_200))
+        #expect(await ticks.tick(12) == 12)
         #expect(pipeline.phase.isListening)
 
         pipeline.systemInterruptionChanged(active: false)
+        #expect(await eventually { ticks.sleepers == 1 })
+        ticks.releaseOldest()
         #expect(await eventually { pipeline.phase.failure?.kind == .audioSessionFailed })
     }
 
@@ -4526,6 +4753,7 @@ struct CaptionPipelineAudioStallTests {
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
             audioWatchdog: quickWatchdog
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         #expect(await eventually { audio.calls.filter { $0 == "startCapture" }.count == 2 })
@@ -4550,6 +4778,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("the journal is told each step of getting ready and how long the one before took, the microphone, and every logged event")
     func journalLines() async {
         let (pipeline, _, _) = makePipeline(audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         var lines: [String] = []
         pipeline.onEvent = { lines.append($0.description) }
         await pipeline.start(settings: .default)
@@ -4564,6 +4793,7 @@ struct CaptionPipelineAudioStallTests {
     @Test("a phone call is logged when it starts and ends, once each")
     func phoneCallLogged() async {
         let (pipeline, _, _) = makePipeline(audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
         pipeline.systemInterruptionChanged(active: true)
@@ -4612,8 +4842,10 @@ struct CaptionPipelineEmbeddingThreadTests {
             audio: audio,
             engineFactory: { _ in FakeEngine() },
             embedder: embedder,
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
 
@@ -4660,6 +4892,7 @@ struct CaptionPipelineDownloadNetworkTests {
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
             recovery: recovery,
+            audioWatchdog: .disabled,
             network: network
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
@@ -4679,8 +4912,10 @@ struct CaptionPipelineDownloadNetworkTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         #expect(!pipeline.mayLoadModels)
         await pipeline.start(settings: .default)
         #expect(await eventually { pipeline.scheduledRetry != nil })
@@ -4693,6 +4928,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func wifiDuringRecordingWaits() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, engine) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
         #expect(!pipeline.mayLoadModels)
@@ -4711,6 +4947,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func overlappingTranscriptionsStayHeld() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, engine) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         pipeline.beginRecordingTranscription()
         pipeline.beginRecordingTranscription()
@@ -4731,6 +4968,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func stoppedDuringRecordingStaysStopped() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, engine) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         pipeline.beginRecordingTranscription()
         network.change(to: .wifi)
@@ -4746,6 +4984,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a start that arrives while a recording is transcribed waits and runs once, when it is done", .timeLimit(.minutes(1)))
     func startDuringRecordingWaits() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.wifi), pendingDownload: nil)
+        defer { pipeline.stop() }
         pipeline.beginRecordingTranscription()
         await pipeline.start(settings: settings())
         try? await Task.sleep(for: .milliseconds(100))
@@ -4760,6 +4999,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a start held for a recording is dropped when captions are stopped meanwhile", .timeLimit(.minutes(1)))
     func stoppedStartDuringRecordingIsDropped() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.wifi), pendingDownload: nil)
+        defer { pipeline.stop() }
         pipeline.beginRecordingTranscription()
         await pipeline.start(settings: settings())
         pipeline.stop()
@@ -4772,6 +5012,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a stop right after the recording ends cancels the start that was about to run", .timeLimit(.minutes(1)))
     func stopRightAfterRecordingEndsCancelsHeldStart() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.wifi), pendingDownload: nil)
+        defer { pipeline.stop() }
         pipeline.beginRecordingTranscription()
         await pipeline.start(settings: settings())
         pipeline.endRecordingTranscription()
@@ -4784,6 +5025,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("on cellular, a model that still has to download waits for Wi-Fi and says how big it is")
     func cellularWaits() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular), recovery: AutoRecoveryPolicy())
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
 
         let why = pipeline.phase.failure?.engineUnavailability
@@ -4800,6 +5042,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func lateFirstReportOnCellularWaits() async {
         let monitor = FakeNetworkMonitor(nil)
         let (pipeline, engine) = makePipeline(network: monitor)
+        defer { pipeline.stop() }
         // The wait ends as soon as the report comes; a short one lost the
         // race on a busy machine running every suite at once.
         pipeline.networkFirstReportWaitSeconds = 5
@@ -4815,6 +5058,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("Low Data Mode waits the same way")
     func lowDataModeWaits() async {
         let (pipeline, _) = makePipeline(network: FakeNetworkMonitor(NetworkConditions(isConnected: true, isConstrained: true)))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
     }
@@ -4823,11 +5067,13 @@ struct CaptionPipelineDownloadNetworkTests {
     func proceeds() async {
         for (network, pending) in [(FakeNetworkMonitor(.wifi), 626), (FakeNetworkMonitor(.cellular), nil), (FakeNetworkMonitor(nil), 626)] as [(FakeNetworkMonitor, Int?)] {
             let (pipeline, engine) = makePipeline(network: network, pendingDownload: pending)
+            defer { pipeline.stop() }
             await pipeline.start(settings: settings())
             #expect(pipeline.phase.isListening)
             #expect(engine.prepareCount == 1)
         }
         let (unmonitored, _) = makePipeline(network: nil)
+        defer { unmonitored.stop() }
         await unmonitored.start(settings: settings())
         #expect(unmonitored.phase.isListening)
     }
@@ -4835,6 +5081,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("with no connection at all it fails as a download problem without trying")
     func offline() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.offline))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed)
         #expect(engine.prepareCount == 0)
@@ -4843,6 +5090,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("the setting to allow cellular downloads lets it go ahead")
     func settingAllows() async {
         let (pipeline, _) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings(allowCellular: true))
         #expect(pipeline.phase.isListening)
     }
@@ -4850,6 +5098,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("download now anyway starts the download over cellular")
     func approveOnce() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
 
@@ -4861,6 +5110,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("turning on the setting while waiting starts the download")
     func settingTurnedOnWhileWaiting() async {
         let (pipeline, _) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         await pipeline.setAllowCellularModelDownload(true)
         #expect(pipeline.phase.isListening)
@@ -4869,15 +5119,18 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("the engine hears whether its download may use cellular: not on Wi-Fi alone, yes once she says download now")
     func engineToldAboutCellular() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.wifi))
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(engine.cellularAllowedSeen == [false])
 
         let (onCellular, waiting) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { onCellular.stop() }
         await onCellular.start(settings: settings())
         await onCellular.approveCellularDownload()
         #expect(waiting.cellularAllowedSeen == [true])
 
         let (allowed, allowedEngine) = makePipeline(network: FakeNetworkMonitor(.wifi))
+        defer { allowed.stop() }
         await allowed.start(settings: settings(allowCellular: true))
         #expect(allowedEngine.cellularAllowedSeen == [true])
     }
@@ -4886,6 +5139,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func wifiDropsMidDownload() async {
         let network = FakeNetworkMonitor(.wifi)
         let (pipeline, engine) = makePipeline(network: network)
+        defer { pipeline.stop() }
         engine.availability = .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline.")
         engine.duringPrepare = { network.change(to: .cellular) }
         await pipeline.start(settings: settings())
@@ -4905,6 +5159,7 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a failed load with nothing left to download is retried on its timer even on cellular, not shown as waiting for Wi-Fi")
     func failureWithNothingToDownloadOnCellular() async {
         let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular), pendingDownload: nil, recovery: AutoRecoveryPolicy())
+        defer { pipeline.stop() }
         engine.availability = .unavailable(.modelDownloadFailed, "tokenizer fetch failed")
         await pipeline.start(settings: settings())
 
@@ -4916,6 +5171,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func wifiBackBeforeTheRefusalIsReported() async {
         let network = FakeNetworkMonitor(.wifi)
         let (pipeline, engine) = makePipeline(network: network, recovery: AutoRecoveryPolicy())
+        defer { pipeline.stop() }
         engine.availability = .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline.")
         engine.duringPrepare = {
             network.change(to: .cellular)
@@ -4931,6 +5187,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func cellularAllowedMidDownload() async {
         let network = FakeNetworkMonitor(.wifi)
         let (pipeline, engine) = makePipeline(network: network, recovery: AutoRecoveryPolicy())
+        defer { pipeline.stop() }
         let gate = PrepareGate()
         engine.prepareGate = gate
         engine.availability = .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline.")
@@ -4949,6 +5206,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func soundsWhileWaitingForWiFi() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, _) = makePipeline(network: network, soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
         #expect(pipeline.isListeningForSoundsOnly)
@@ -4962,6 +5220,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func wifiArrives() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, engine) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
 
         network.change(to: .cellular)
@@ -4976,6 +5235,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func connectionReturns() async {
         let network = FakeNetworkMonitor(.offline)
         let (pipeline, _) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure != nil)
 
@@ -4987,6 +5247,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func mobileDataReturnsWhenAllowed() async {
         let network = FakeNetworkMonitor(.offline)
         let (pipeline, _) = makePipeline(network: network)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings(allowCellular: true))
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed)
 
@@ -5007,6 +5268,7 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(),
+            audioWatchdog: .disabled,
             network: network,
             returnClock: { clock.seconds }
         )
@@ -5019,6 +5281,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func flapsDoNotRestartTheDownload() async {
         let clock = ReturnClock()
         let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { pipeline.stop() }
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed)
 
         network.change(to: .offline)
@@ -5040,6 +5303,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func returnAfterTheWaitRetries() async {
         let clock = ReturnClock()
         let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { pipeline.stop() }
         defer { withExtendedLifetime(pipeline) {} }
         network.change(to: .offline)
         network.change(to: .wifi)
@@ -5056,6 +5320,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func heldBackReturnStartsLater() async {
         let clock = ReturnClock()
         let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { pipeline.stop() }
         pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
         network.change(to: .offline)
         network.change(to: .wifi)
@@ -5073,6 +5338,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func heldBackReturnWaitsForTheClock() async {
         let clock = ReturnClock()
         let (pipeline, engine, network) = await flappingPipeline(clock)
+        defer { pipeline.stop() }
         pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
         network.change(to: .offline)
         network.change(to: .wifi)
@@ -5099,8 +5365,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(engine.prepareCount == 1)
 
@@ -5118,8 +5386,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == kind)
         #expect(engine.prepareCount == 1)
@@ -5143,8 +5413,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(engine.prepareCount == 1)
 
@@ -5163,8 +5435,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(engine.prepareCount == 1)
 
@@ -5183,8 +5457,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         pipeline.systemInterruptionChanged(active: true)
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == kind)
@@ -5207,8 +5483,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: AutoRecoveryPolicy(glitchDelays: [0.3], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(await eventually { engine.prepareCount == 2 && pipeline.phase.failure != nil && pipeline.scheduledRetry == nil })
 
@@ -5224,6 +5502,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func wifiReturnsDuringCall() async {
         let network = FakeNetworkMonitor(.cellular)
         let (pipeline, engine) = makePipeline(network: network, recovery: AutoRecoveryPolicy())
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
 
@@ -5247,6 +5526,7 @@ struct CaptionPipelineDownloadNetworkTests {
     func unrelatedFailuresIgnored() async {
         let network = FakeNetworkMonitor(.offline)
         let (pipeline, engine) = makePipeline(network: network, pendingDownload: nil)
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.isListening)
 
@@ -5267,8 +5547,10 @@ struct CaptionPipelineDownloadNetworkTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             network: network
         )
+        defer { pipeline.stop() }
         await pipeline.start(settings: settings())
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == kind)
         #expect(engine.prepareCount == 1)
@@ -5293,7 +5575,8 @@ struct CaptionPipelineSilencePhraseTests {
     @Test("thanks invented again and again while nobody talks shows once, and real speech after it shows")
     func thanksLoop() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         for _ in 0..<4 {
             engine.emit(TranscriptToken(utteranceID: UUID(), text: "תודה.", isFinal: true, timestamp: 1))
@@ -5309,7 +5592,8 @@ struct CaptionPipelineSilencePhraseTests {
         // The clock agrees with the tokens' times: against today's date every
         // line looked decades quiet, so on a slow CI machine the stale-commit
         // safety net finished it before the final and counted it twice.
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "תודה", isFinal: false, timestamp: 0))
@@ -5330,7 +5614,8 @@ struct CaptionPipelineNaNEmbeddingTests {
     @Test("a voice print full of NaNs is skipped instead of opening a phantom speaker")
     func nanSkipped() async {
         let audio = FakeAudioCapturer()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 48_000))
         #expect(await eventually { pipeline.stats.audioChunksReceived == 1 && !pipeline.isReadingVoice })
@@ -5340,7 +5625,8 @@ struct CaptionPipelineNaNEmbeddingTests {
     @Test("damaged audio from the microphone is counted for the diagnostics report")
     func glitchedAudioCounted() async {
         let audio = FakeAudioCapturer()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         var glitched = [Float](repeating: 0.1, count: 1_600)
         glitched[7] = .nan
@@ -5391,6 +5677,7 @@ struct CaptionPipelineStorageTests {
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
             recovery: AutoRecoveryPolicy(),
+            audioWatchdog: .disabled,
             network: FakeNetworkMonitor(.wifi),
             availableStorageBytes: freeSpace
         )
@@ -5401,6 +5688,7 @@ struct CaptionPipelineStorageTests {
     func notEnoughRoom() async {
         let storage = FakeStorage(megabytes: 300)
         let (pipeline, engine, _) = makePipeline(storage: storage)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
 
         let why = pipeline.phase.failure?.engineUnavailability
@@ -5417,6 +5705,7 @@ struct CaptionPipelineStorageTests {
     @Test("while the model waits for room on the phone the microphone stays on for sound alerts")
     func soundsWhileWaitingForRoom() async {
         let (pipeline, _, _) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .notEnoughStorage)
         #expect(pipeline.isListeningForSoundsOnly)
@@ -5425,6 +5714,7 @@ struct CaptionPipelineStorageTests {
     @Test("sound alerts switched off while sounds are the fallback of a failure close the microphone, and on again reopen it")
     func fallbackClosesWithTheSwitch() async {
         let (pipeline, _, audio) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.isListeningForSoundsOnly)
         #expect(!pipeline.soundsOnlyChosen)
@@ -5446,6 +5736,7 @@ struct CaptionPipelineStorageTests {
     @Test("a microphone that fails to open when alerts come back is tried again by the next switch on")
     func fallbackReopenRetriesAfterAFailedOpen() async {
         let (pipeline, _, audio) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
         audio.startError = TestError()
@@ -5459,6 +5750,7 @@ struct CaptionPipelineStorageTests {
     @Test("alerts switched off in the fallback, then Stop, do not reopen the microphone when they come back")
     func fallbackSwitchedOffThenStopStaysClosed() async {
         let (pipeline, _, _) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
         pipeline.stop()
@@ -5470,6 +5762,7 @@ struct CaptionPipelineStorageTests {
     @Test("alerts off through a retry that fails again, then on, open the microphone again")
     func fallbackReopensAfterARetryUnderOff() async {
         let (pipeline, _, _) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
         await pipeline.retry()
@@ -5481,6 +5774,7 @@ struct CaptionPipelineStorageTests {
     @Test("captions that fail while alerts are off, then alerts on, open the microphone")
     func fallbackOpensWhenAlertsComeOnAfterTheFailure() async {
         let (pipeline, _, _) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: FakeSoundDetector())
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.soundAlerts = SoundAlertPreferences(isEnabled: false)
         await pipeline.start(settings: settings)
@@ -5494,6 +5788,7 @@ struct CaptionPipelineStorageTests {
     func soundsOnlyStopsWithTheSwitch() async {
         let detector = FakeSoundDetector()
         let (pipeline, _, audio) = makePipeline(storage: FakeStorage(megabytes: 300), soundDetector: detector)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.isListeningForSoundsOnly)
         audio.push([Float](repeating: 0.1, count: 1_024))
@@ -5521,6 +5816,7 @@ struct CaptionPipelineStorageTests {
         ]
         for (storage, pending) in cases {
             let (pipeline, engine, _) = makePipeline(storage: storage, pendingDownload: pending)
+            defer { pipeline.stop() }
             await pipeline.start(settings: .default)
             #expect(pipeline.phase.isListening)
             #expect(engine.prepareCount == 1)
@@ -5531,6 +5827,7 @@ struct CaptionPipelineStorageTests {
     func roomForTheCompile() async {
         let storage = FakeStorage(megabytes: 1_400)
         let (pipeline, engine, _) = makePipeline(storage: storage, pendingDownload: 819)
+        defer { pipeline.stop() }
         engine.pendingInstall = 1_638
         await pipeline.start(settings: .default)
         let why = pipeline.phase.failure?.engineUnavailability
@@ -5551,6 +5848,7 @@ struct CaptionPipelineStorageTests {
     func freedUpRoom() async {
         let storage = FakeStorage(megabytes: 300)
         let (pipeline, engine, audio) = makePipeline(storage: storage)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.failure?.engineUnavailability?.kind == .notEnoughStorage)
 
@@ -5571,12 +5869,14 @@ struct CaptionPipelineStorageTests {
     @Test("coming back to the app leaves every other state alone")
     func otherStatesUntouched() async {
         let (listening, engine, _) = makePipeline(storage: FakeStorage(megabytes: 20_000))
+        defer { listening.stop() }
         await listening.start(settings: .default)
         await listening.appDidBecomeActive()
         #expect(listening.phase.isListening)
         #expect(engine.prepareCount == 1)
 
         let (idle, idleEngine, _) = makePipeline(storage: FakeStorage(megabytes: 20_000))
+        defer { idle.stop() }
         await idle.appDidBecomeActive()
         #expect(idle.phase == .idle)
         #expect(idleEngine.prepareCount == 0)
@@ -5605,6 +5905,7 @@ struct CaptionPipelineOpenLineTests {
     @Test("pausing finishes the line that was being written")
     func pauseFinishesLine() async {
         let (pipeline, _, _) = await startWithOpenLine()
+        defer { pipeline.stop() }
         #expect(pipeline.segments.first?.isCommitted == false)
         #expect(pipeline.stats.hasOpenLine)
 
@@ -5618,6 +5919,7 @@ struct CaptionPipelineOpenLineTests {
     @Test("stopping finishes it too, and a line already final isn't counted twice")
     func stopFinishesLine() async {
         let (pipeline, engine, _) = await startWithOpenLine()
+        defer { pipeline.stop() }
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "כן", isFinal: true, timestamp: Date().timeIntervalSince1970))
         _ = await eventually { pipeline.segments.count == 2 }
         #expect(pipeline.stats.segmentsCommitted == 1)
@@ -5642,6 +5944,7 @@ struct CaptionPipelineRetryGuardTests {
             recovery: .disabled,
             audioWatchdog: .disabled
         )
+        defer { pipeline.stop() }
         var phaseWhenAsked: PipelinePhase?
         engine.duringPrepare = {
             phaseWhenAsked = pipeline.phase
@@ -5848,6 +6151,7 @@ struct CaptionPipelineHomeLossTests {
     @Test("a final that comes long after its speech does not move the replay start forward")
     func slowFinalKeepsReplayStart() async {
         let (pipeline, audio, home, phone) = rig()
+        defer { pipeline.stop() }
         await pipeline.start(settings: homeSettings)
         audio.push([Float](repeating: 0, count: 1_600))
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 0.05 })
@@ -5926,6 +6230,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("an answer right after the question, with no pause, becomes its own line for the other person", .timeLimit(.minutes(1)))
     func answerWithoutPause() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = UUID()
         engine.emit(token(id, "how are you today"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -5953,6 +6258,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("someone cutting in mid-sentence takes the words said after, once two windows agree", .timeLimit(.minutes(1)))
     func cutOffMidSentence() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let hello = UUID()
         engine.emit(token(hello, "hello"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -5994,6 +6300,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("one stray window of another voice neither splits a line nor renames it", .timeLimit(.minutes(1)))
     func strayWindowChangesNothing() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let hello = UUID()
         engine.emit(token(hello, "hello"))
         #expect(await eventually { pipeline.segments.count == 1 })
@@ -6042,6 +6349,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a revised sentence after a split does not put the first person's words in the second line", .timeLimit(.minutes(1)))
     func revisedSentenceKeepsWordsOnce() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are", voice: voiceA)
         engine.emit(token(id, "how are fine thanks"))
         audio.push(voiceB)
@@ -6056,6 +6364,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a sentence the engine rewrites from the start is not shown twice after a split", .timeLimit(.minutes(1)))
     func rewrittenSentenceNotShownTwice() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "i scream", voice: voiceA)
         engine.emit(token(id, "i scream is cold today"))
         audio.push(voiceB)
@@ -6082,6 +6391,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a reply shorter than one window, known voice, mixed with the end of the question, still gets its own line", .timeLimit(.minutes(1)))
     func quickReplyInsideOneWindow() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, b) = await knownSecondPerson(pipeline, engine, audio)
         #expect(a != b)
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
@@ -6101,6 +6411,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a reply of one window of the second voice ending the line is split off when the engine finishes it", .timeLimit(.minutes(1)))
     func quickReplyOneWholeWindow() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, b) = await knownSecondPerson(pipeline, engine, audio)
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         engine.emit(token(id, "how are you yes sure"))
@@ -6117,6 +6428,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a stray window of another voice right before the engine finishes a line with no words in it changes nothing", .timeLimit(.minutes(1)))
     func strayWindowWithNoWordsBeforeFinal() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, _) = await knownSecondPerson(pipeline, engine, audio)
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         audio.push(voiceB)
@@ -6131,6 +6443,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("one person talking keeps their lines and ids exactly", .timeLimit(.minutes(1)))
     func onePersonUnchanged() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let first = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         engine.emit(token(first, "how are you today my friend"))
         audio.push(voiceA)
@@ -6150,6 +6463,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("one window of a very different sound in the middle of a line does not split it or open a speaker for good", .timeLimit(.minutes(1)))
     func loneNewSoundDoesNotSplit() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "this is a sentence", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         engine.emit(token(id, "this is a sentence that goes on"))
@@ -6169,6 +6483,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a short reply that fills only part of a window still names its own line after the person stops", .timeLimit(.minutes(1)))
     func shortReplyLineGetsItsVoice() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (_, b) = await knownSecondPerson(pipeline, engine, audio)
         let id = UUID()
         engine.emit(token(id, "yes sure"))
@@ -6186,6 +6501,7 @@ struct CaptionPipelineSpeakerSplitTests {
         var settings = AppSettings.default
         settings.wordFixes = [WordFix(heard: "cannot", written: "can not")]
         let (pipeline, engine, audio) = await start(settings: settings)
+        defer { pipeline.stop() }
         let id = UUID()
         engine.emit(token(id, "I cannot go"))
         #expect(await eventually { pipeline.segments.last?.text == "I can not go" })
@@ -6204,6 +6520,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a confirmed change waits for the engine's words and still splits when they come", .timeLimit(.minutes(1)))
     func confirmedChangeWaitsForWords() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         audio.push(voiceB)
@@ -6223,6 +6540,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a confirmed change whose words never come leaves the line with the voice heard most", .timeLimit(.minutes(1)))
     func confirmedChangeWithoutWords() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         audio.push(voiceB)
@@ -6238,6 +6556,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a line the engine went quiet on still splits when the second voice is heard and the words come", .timeLimit(.minutes(1)))
     func provisionallyFinishedLineStillSplits() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         pipeline.commitStaleSegments(now: 1_000 + CaptionStabilizer.defaultSilenceCommitThreshold + 0.5)
@@ -6258,6 +6577,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a final that brings the first words past a confirmed boundary still splits the line", .timeLimit(.minutes(1)))
     func finalBringsTheWords() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         audio.push(voiceB)
@@ -6274,6 +6594,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a doubtful window between two windows of another voice breaks the run", .timeLimit(.minutes(1)))
     func doubtfulWindowBreaksTheRun() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, _) = await knownSecondPerson(pipeline, engine, audio)
         let id = await startLine(pipeline, engine, audio, text: "this is a sentence", voice: voiceA)
         engine.emit(token(id, "this is a sentence that goes on"))
@@ -6291,6 +6612,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a doubtful window the voices match only loosely does not count as a second window of that voice", .timeLimit(.minutes(1)))
     func doubtfulWindowOfAKnownVoiceIsNotAMatch() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, _) = await knownSecondPerson(pipeline, engine, audio)
         let id = await startLine(pipeline, engine, audio, text: "this is a sentence", voice: voiceA)
         engine.emit(token(id, "this is a sentence that goes on"))
@@ -6306,6 +6628,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a revised word count in the first part (can not / cannot) keeps the second person's first words", .timeLimit(.minutes(1)))
     func joinedWordsInTheFirstPart() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "can not", voice: voiceA)
         engine.emit(token(id, "can not go tomorrow"))
         audio.push(voiceB)
@@ -6321,7 +6644,7 @@ struct CaptionPipelineSpeakerSplitTests {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let embedder = GatedEmbedder()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { 1_000 })
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 })
         await pipeline.start(settings: .default)
         for _ in 0..<3 { embedder.release() }
         let id = UUID()
@@ -6347,6 +6670,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a rewritten final that drops one of the spoken words does not take the second person's first word", .timeLimit(.minutes(1)))
     func finalDroppingASpokenWord() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "we will see you soon", voice: voiceA)
         engine.emit(token(id, "we will see you soon ok bye"))
         audio.push(voiceB)
@@ -6360,6 +6684,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a rewrite of the first speaker's words does not swallow the whole second reply", .timeLimit(.minutes(1)))
     func rewriteDoesNotSwallowTheReply() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "we should go and get food", voice: voiceA)
         engine.emit(token(id, "we should go and get food ok thanks"))
         audio.push(voiceB)
@@ -6373,6 +6698,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a final much shorter than the words already said does not stop the captions", .timeLimit(.minutes(1)))
     func finalShorterThanSpokenWords() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "one two three four five", voice: voiceA)
         engine.emit(token(id, "one two three four five six seven"))
         audio.push(voiceB)
@@ -6386,6 +6712,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a line whose words were cleared from the screen is not split afterwards", .timeLimit(.minutes(1)))
     func clearedSuccessorIsNotSplit() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         engine.emit(token(id, "how are you fine thanks"))
         audio.push(voiceB)
@@ -6405,6 +6732,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a revision before the cut moves the cut with it", .timeLimit(.minutes(1)))
     func revisionBeforeTheCut() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "can not", voice: voiceA)
         engine.emit(token(id, "cannot go"))
         audio.push(voiceB)
@@ -6422,6 +6750,7 @@ struct CaptionPipelineSpeakerSplitTests {
         settings.languageCode = "en"
         settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
         let (pipeline, engine, audio) = await start(settings: settings)
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         engine.emit(token(id, "how are you take medicine"))
         #expect(await eventually { pipeline.keywordHits.count == 1 })
@@ -6442,6 +6771,7 @@ struct CaptionPipelineSpeakerSplitTests {
         settings.languageCode = "en"
         settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
         let (pipeline, engine, audio) = await start(settings: settings)
+        defer { pipeline.stop() }
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         audio.push(voiceB)
         audio.push(voiceB)
@@ -6458,6 +6788,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a different known voice starting a new run moves the cut to its own start", .timeLimit(.minutes(1)))
     func newRunMovesTheBoundary() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         _ = await knownSecondPerson(pipeline, engine, audio)
         let third = await startLine(pipeline, engine, audio, text: "ok", voice: [Float](repeating: 0.25, count: 24_000))
         engine.emit(token(third, "ok", final: true))
@@ -6479,6 +6810,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("the first part of a split line keeps the speaker the screen shows, not an older one", .timeLimit(.minutes(1)))
     func keptPartKeepsTheShownSpeaker() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         let (a, _) = await knownSecondPerson(pipeline, engine, audio)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "how are you", isFinal: false, timestamp: 1_000, speakerClusterID: 7))
@@ -6496,6 +6828,7 @@ struct CaptionPipelineSpeakerSplitTests {
     @Test("a window of a third voice while a change waits for words does not replace the voice stored for the new line", .timeLimit(.minutes(1)))
     func thirdVoiceDuringAWait() async {
         let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
         _ = await knownSecondPerson(pipeline, engine, audio)
         let id = await startLine(pipeline, engine, audio, text: "how are you", voice: voiceA)
         audio.push(voiceB)

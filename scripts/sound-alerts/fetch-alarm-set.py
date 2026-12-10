@@ -18,7 +18,7 @@ def main(listing, dest):
             kept += 1
             continue
         split = row["split"]
-        if split == "freesound":
+        if row["url"]:
             request = urllib.request.Request(row["url"], headers=fsd50k.AGENT)
             data = urllib.request.urlopen(request, timeout=120).read()
         else:
@@ -32,9 +32,14 @@ def main(listing, dest):
     with open(os.path.join(dest, "manifest.tsv"), "w") as out:
         out.write("file\tlabel\tlicence\tattribution\n")
         for row in rows:
-            via = "Freesound preview" if row["split"] == "freesound" else "via FSD50K, Zenodo 4060432"
-            credit = "%s, \"%s\", https://freesound.org/s/%s/ (%s)" % (
-                row["uploader"], row["title"], row["file"][:-4], via)
+            stem = row["file"][:-4]
+            if row["split"] == "soundbible":
+                page = "https://soundbible.com/%s-%s.html" % (stem.split("-")[1], row["title"].replace(" ", "-"))
+                via = "SoundBible"
+            else:
+                page = "https://freesound.org/s/%s/" % stem
+                via = "Freesound preview" if row["split"] == "freesound" else "via FSD50K, Zenodo 4060432"
+            credit = "%s, \"%s\", %s (%s)" % (row["uploader"], row["title"], page, via)
             out.write("\t".join([row["file"], row["label"], row["licence"], credit]) + "\n")
     print("%d clips in %s (%d already present)" % (len(rows), dest, kept))
 

@@ -348,8 +348,8 @@ $run = @(
     "set HF_HOME=$Dir\hf"
     "set /p OZEN_TOKEN=<`"$codeFile`""
     ':start'
-    "for %%F in (`"$Dir\server.log`") do if %%~zF GTR 5000000 move /y `"$Dir\server.log`" `"$Dir\server.log.1`" >nul"
-    "`"$venvPython`" `"$Dir\ozen_server.py`"$options >> `"$Dir\server.log`" 2>&1"
+    "for %%F in (`"$Dir\server.err`") do if %%~zF GTR 5000000 move /y `"$Dir\server.err`" `"$Dir\server.err.1`" >nul"
+    "`"$venvPython`" `"$Dir\ozen_server.py`"$options --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
     'ping -n 6 127.0.0.1 >nul'
     'goto start'
 ) -join "`r`n"
@@ -515,6 +515,11 @@ if ($dryRun) {
         Write-Host 'The last lines of its log:'
         $serverLog = Join-Path $Dir 'server.log'
         if (Test-Path $serverLog) { Get-Content $serverLog -Tail 15 | ForEach-Object { Write-Host "$_" } } else { Write-Host '(there is no server log yet)' }
+        $serverErr = Join-Path $Dir 'server.err'
+        if ((Test-Path $serverErr) -and (Get-Item $serverErr).Length -gt 0) {
+            Write-Host 'The last lines of server.err:'
+            Get-Content $serverErr -Tail 15 | ForEach-Object { Write-Host "$_" }
+        }
         Write-Host ''
         Write-Host "Run this setup again, or send these lines and the setup log to whoever gave you Ozen. Setup log: $setupLog"
         Write-Host "Server log: $serverLog"
