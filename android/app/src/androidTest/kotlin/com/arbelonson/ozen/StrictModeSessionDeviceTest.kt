@@ -131,7 +131,9 @@ class StrictModeSessionDeviceTest {
 
     private fun aStartOnTheRealMicrophone() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            onMain { ListeningService.start(app) }
+            // Sounds only: a model load left half done here reads to the next
+            // session as a crash, and the runner's fetcher then calls the file damaged.
+            onMain { ListeningService.startSoundsOnly(app) }
             SystemClock.sleep(20_000)
             onMain { app.captions.stopFromNotification() }
             app.stopService(Intent(app, ListeningService::class.java))
