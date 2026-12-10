@@ -35,7 +35,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       demand are still on their way, so the phone does not give up.
     {"type": "error", "code": "unauthorized" | "bad_request" | "unsupported_language"
                               | "transcription_failed" | "models_unavailable"
-                              | "report_not_saved",
+                              | "report_not_saved" | "busy",
      "detail": "..."}
       "transcription_failed" and "models_unavailable" come after "ready",
       just before the server closes with 1011, so the phone can say the
@@ -57,10 +57,12 @@ import gc
 import hmac
 import json
 import logging
+import logging.handlers
 import math
 import os
 import re
 import signal
+import threading
 import time
 import traceback
 import unicodedata
@@ -194,6 +196,16 @@ GENERAL_IDLE_MINUTES = 10
 NAMES_TOKENS = 100
 
 
+SILERO_LOCK = threading.Lock()
+
+
+def speech_stamps(audio):
+    """Where Silero hears a voice in `audio`. One call at a time: the voice
+    gate and the line-end check run it from different threads."""
+    with SILERO_LOCK:
+        return get_speech_timestamps(audio, SPEECH_OPTIONS)
+
+
 def voice_samples(audio):
     """How many samples of `audio` the Silero voice detector hears as a voice.
 
@@ -201,7 +213,7 @@ def voice_samples(audio):
     running tap as loudly as a word, and the ivrit.ai models turn that
     into confident Hebrew. A line with almost no voice in it is dropped
     before the model sees it (measured in accuracy/bench_gate.py)."""
-    stamps = get_speech_timestamps(audio, SPEECH_OPTIONS)
+    stamps = speech_stamps(audio)
     return sum(t["end"] - t["start"] for t in stamps)
 
 
@@ -545,13 +557,13 @@ def smaller_compute_type(error, device, compute_type):
     every phone fell back to its own, weaker model. Any other failure, or
     models already in int8 or on the processor, would fail the same way
     again."""
-    text = str(error)
+    reason = str(error)
     if device == "cpu" or compute_type.startswith("int8"):
         return None
-    if "out of memory" not in text.lower() and "ALLOC_FAILED" not in text:
+    if "out of memory" not in reason.lower() and "ALLOC_FAILED" not in reason:
         return None
     log.warning("the graphics card is short of memory for the speech models in %s (%s); loading them in %s, "
-                "which takes about a third less of it", compute_type, text, SMALLER_COMPUTE_TYPE)
+                "which takes about a third less of it", compute_type, reason, SMALLER_COMPUTE_TYPE)
     return SMALLER_COMPUTE_TYPE
 
 
@@ -764,6 +776,13 @@ class Session:
     max_utterance = 28.0
     cut_look_back = 2.0
     cut_frame = 0.05
+    # How far past the energy detector's last speech Silero may keep a line
+    # going: a voice it never hears again (a quiet TV) must not hold it.
+    quiet_voice_most = 3.0
+    # How much before the line's end Silero is given, to settle on the voice
+    # before it judges where it stops. Over the 36 FLEURS Hebrew clips it
+    # then agreed with a read of the whole buffer within 0.06 s.
+    quiet_lead = 5.0
     # About four of the longest lines. A computer that keeps up has a second
     # or two waiting; two minutes means it transcribes slower than real time
     # and every caption is later than the last. Past the limit the oldest
@@ -788,6 +807,9 @@ class Session:
         self.unread = np.zeros(0, dtype=np.float32)
         self.offset = 0
         self.last_speech_end = None
+        # The same from the energy detector alone, counted from the start of
+        # the session, so cutting the buffer leaves it right.
+        self.detector_speech_end = 0
         # Where speech stopped for a pause before more of it came, in case
         # the loop was busy with a pass all through the pause.
         self.pauses = []
@@ -833,6 +855,7 @@ class Session:
                 if self.last_speech_end is not None and start + i - self.last_speech_end >= int(self.pause * RATE):
                     self.pauses.append(self.last_speech_end)
                 self.last_speech_end = start + i + DETECTOR_BLOCK
+                self.detector_speech_end = self.offset + self.last_speech_end
         self.unread = self.unread[whole:].copy()
         self.changed.set()
 
@@ -870,6 +893,25 @@ class Session:
             parts.append(self.previous_text[-200:])
         return " ".join(parts) or None
 
+    async def quiet_voice_end(self, line_end):
+        """Where the voice going at `line_end` stops, by Silero.
+
+        The energy detector loses soft words (the end of a sentence after a
+        comma, in FLEURS he-34 and he-32), and audio after its last speech
+        was never transcribed. Silero still hears them; a silence of `pause`
+        by its measure ends the voice here too. It reads only the audio the
+        answer can depend on, off the event loop, which goes on taking audio
+        meanwhile."""
+        most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
+        start = max(0, line_end - int(self.quiet_lead * RATE))
+        stamps = await asyncio.to_thread(speech_stamps, self.buf[start:most].copy())
+        end = line_end - start
+        for stamp in stamps:
+            if stamp["start"] - end >= int(self.pause * RATE):
+                break
+            end = max(end, stamp["end"])
+        return min(start + end, most)
+
     async def run(self):
         R = RATE
         pause, pad, keep = int(self.pause * R), int(self.trailing_pad * R), int(self.leading_keep * R)
@@ -897,6 +939,17 @@ class Session:
             pause_reached = bool(self.pauses) or total - end_speech >= pause
             too_long = total >= max_s
             final = pause_reached or too_long or self.finished
+            if final and not too_long:
+                voice_end = await self.quiet_voice_end(line_end)
+                if voice_end > line_end:
+                    self.last_speech_end = max(self.last_speech_end, voice_end)
+                    later = [at for at in self.pauses if at > voice_end]
+                    # A pause a slow pass left waiting still ends the line,
+                    # unless the voice is going on past it.
+                    if self.pauses and total - voice_end >= pause:
+                        later.insert(0, voice_end)
+                    self.pauses = later
+                    continue
             # Once the voice stops, another live pass reads the same words
             # plus silence and changes nothing on screen, but it holds the
             # GPU when the pause ends, so the finished pass had to wait for
@@ -999,11 +1052,34 @@ def report_order(name):
     return parts[:2], int(count) if count.isdigit() else 0
 
 
-def setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+LOG_MAX_BYTES = 5_000_000
+LOG_BACKUPS = 2
+
+
+class OwnerOnlyRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """The log names who connected and when: on a shared Linux machine a
+    file made at rollover would get the default permissions. Windows keeps
+    the install folder's access list."""
+
+    def _open(self):
+        stream = super()._open()
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.chmod(self.baseFilename, 0o600)
+        return stream
+
+
+def setup_logging(log_file="", max_bytes=LOG_MAX_BYTES, backups=LOG_BACKUPS):
+    if log_file:
+        handler = OwnerOnlyRotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,
+                                                       encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     # faster-whisper logs every pass ("Processing audio with duration ..."),
     # several a second while captions run: 94% of the lines in a night's
-    # log, and on Windows server.log is only trimmed when the server starts.
+    # log.
     # Its warnings still show.
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
@@ -1170,7 +1246,49 @@ async def read_hello(ws, peer):
         return None
 
 
+# A wrong code is answered one a second at most, however many arrive at once:
+# a Funnel is public and every connection through it comes from this computer,
+# so a block per address would lock the family out. Past this many waiting,
+# a wrong code is dropped with no reply and no log line. The right code is
+# never held back: a phone told "unauthorized" asks to be paired again. So
+# this keeps the log small; what stops guessing is the code's 96 bits.
+WRONG_CODE_DELAY = 1.0
+MAX_QUEUED_WRONG_CODES = 32
+wrong_code_slot = 0.0
+
+# Several phones of a family at most; a paired phone that opens more would
+# keep the graphics card busy for everyone.
+MAX_SESSIONS = 16
+open_sessions = 0
+BUSY_LOG_EVERY = 60
+busy_logged_at = None
+busy_refused = 0
+
+
+def note_busy(peer):
+    global busy_logged_at, busy_refused
+    busy_refused += 1
+    now = time.monotonic()
+    if busy_logged_at is not None and now - busy_logged_at < BUSY_LOG_EVERY:
+        return
+    log.warning("refused %s: %d sessions are open (%d refused since the last line)", peer, open_sessions, busy_refused)
+    busy_logged_at, busy_refused = now, 0
+
+
+def wrong_code_queue_full():
+    return wrong_code_slot - time.monotonic() > WRONG_CODE_DELAY * MAX_QUEUED_WRONG_CODES
+
+
+async def wait_for_wrong_code_turn():
+    global wrong_code_slot
+    now = time.monotonic()
+    slot = max(now, wrong_code_slot)
+    wrong_code_slot = slot + WRONG_CODE_DELAY
+    await asyncio.sleep(slot - now)
+
+
 async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None):
+    global open_sessions
     peer = ws.remote_address
     hello = await read_hello(ws, peer)
     if not isinstance(hello, dict):
@@ -1181,6 +1299,9 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     # so it is refused like any wrong code instead of crashing the handler.
     guess = str(hello.get("token", "")).encode(errors="surrogatepass")
     if hello.get("type") != "hello" or not hmac.compare_digest(guess, token.encode()):
+        if wrong_code_queue_full():
+            return
+        await wait_for_wrong_code_turn()
         log.warning("refused %s", peer)
         await refuse(ws, "unauthorized", "")
         return
@@ -1192,6 +1313,10 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         log.warning("refused %s: language %.20r", peer, hello.get("language"))
         await refuse(ws, "unsupported_language", "")
         return
+    if open_sessions >= MAX_SESSIONS:
+        note_busy(peer)
+        await refuse(ws, "busy", "")
+        return
     if general is not None and not speaks_hebrew(language):
         transcriber = general
     on_demand = isinstance(transcriber, OnDemandTranscriber)
@@ -1201,6 +1326,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     waiting = None
     session = None
     purpose = str(hello.get("purpose", "captions"))[:20]
+    open_sessions += 1
     try:
         # A check or a report sends no sound: loading for one would take
         # the graphics card for a phone that only asked whether the
@@ -1270,6 +1396,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     except Exception as error:
         log.error("session from %s ended with %r", peer, error)
     finally:
+        open_sessions -= 1
         if worker is not None:
             worker.cancel()
         if waiting is not None:
@@ -1310,11 +1437,14 @@ async def main():
     p.add_argument("--unload-after", type=float, default=0.0,
                    help="load the models only when a phone connects, and free the graphics card after this many "
                         "minutes with no phone connected; 0 loads them at startup and keeps them")
+    p.add_argument("--log-file", default="",
+                   help="write the log to this file, rolled over at 5 MB with 2 older files kept; "
+                        "empty logs to the console (the systemd service's journal)")
     args = p.parse_args()
     token = pairing_code(os.environ.get("OZEN_TOKEN", ""))
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")
-    setup_logging()
+    setup_logging(args.log_file) if args.log_file else setup_logging()
     raise_open_file_limit()
     general = OnDemandTranscriber(lambda: load_general(args), args.general_model, args.beam,
                                   (args.unload_after or GENERAL_IDLE_MINUTES) * 60, args.context) if args.general_model else None

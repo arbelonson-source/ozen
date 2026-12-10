@@ -97,7 +97,7 @@ jobs:
           for folder in wer-out/*/; do
             [ -d "$folder" ] || continue
             echo "== $folder"
-            python3 scripts/model-release/wer.py "$folder" 100 --refs "$HOME/wer/clips/refs.jsonl" | tee "${folder}wer.txt" | grep -E "^total|left out|no report" || true
+            python3 scripts/model-release/wer.py --present "$folder" 100 --refs "$HOME/wer/clips/refs.jsonl" | tee "${folder}wer.txt" | grep -E "^total|left out|no report" || true
           done
       - uses: actions/upload-artifact@v7
         if: always()

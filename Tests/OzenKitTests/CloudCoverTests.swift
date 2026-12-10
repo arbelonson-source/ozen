@@ -10,7 +10,8 @@ struct CloudCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
     }
 
@@ -26,6 +27,7 @@ struct CloudCoverTests {
             let cloud = FakeEngine(kind: .cloud, availability: .unavailable(kind, "test"))
             let phone = FakeEngine(kind: .whisperKit)
             let captions = pipeline(cloud: cloud, phone: phone)
+            defer { captions.stop() }
             await captions.start(settings: cloudSettings)
             #expect(await eventually { captions.phase == .listening }, "\(kind)")
             #expect(captions.isCoveringForCloud)
@@ -40,6 +42,7 @@ struct CloudCoverTests {
         let phone = FakeEngine(kind: .whisperKit)
         phone.pendingDownload = 800
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { phone.pendingDownloadChecks > 0 })
         #expect(captions.phase.failure?.engineUnavailability?.kind == .cloudOutOfCredit)
@@ -76,6 +79,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         let causes = watchCauses(of: captions)
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.isCoveringForCloud })
@@ -89,6 +93,7 @@ struct CloudCoverTests {
         let phone = FakeEngine(kind: .whisperKit)
         phone.pendingDownload = 800
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         let causes = watchCauses(of: captions)
         await captions.start(settings: cloudSettings)
         #expect(await eventually {
@@ -103,7 +108,8 @@ struct CloudCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: delays, downloadDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: delays, downloadDelays: []),
+            audioWatchdog: .disabled
         )
     }
 
@@ -123,6 +129,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "test"))
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         var settings = cloudSettings
         settings.spokenLanguage = .amharic
         await captions.start(settings: settings)
@@ -137,6 +144,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone, retryAfter: [60])
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(captions.phase.failure?.engineUnavailability?.kind == .temporarilyUnavailable)
         #expect(captions.scheduledRetry != nil)
@@ -150,6 +158,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone, retryAfter: [0.01, 0.01])
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.isCoveringForCloud })
         #expect(captions.activeEngineKind == .whisperKit)
@@ -162,6 +171,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone, retryAfter: [0.01, 0.01])
+        defer { captions.stop() }
         let causes = watchCauses(of: captions)
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.isCoveringForCloud })
@@ -186,8 +196,10 @@ struct CloudCoverTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
         await captions.restart(settings: cloudSettings)
@@ -209,8 +221,10 @@ struct CloudCoverTests {
                 return engine
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
         let builtBefore = built.count
@@ -234,8 +248,10 @@ struct CloudCoverTests {
                 return settings.homeServerAddress == "10.0.0.9" ? fixed : old
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         var settings = AppSettings.default
         settings.engine = .homeServer
         settings.homeServerAddress = "10.0.0.5"
@@ -262,6 +278,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud)
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         captions.cloudRecheckSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 0
         await captions.start(settings: cloudSettings)
@@ -278,6 +295,7 @@ struct CloudCoverTests {
         let cloud = FakeEngine(kind: .cloud)
         let phone = FakeEngine(kind: .whisperKit)
         let captions = pipeline(cloud: cloud, phone: phone)
+        defer { captions.stop() }
         captions.cloudRecheckSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 1000
         captions.switchBackAfterAnsweredChecks = 2
@@ -384,7 +402,8 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.cloudRecheckSeconds = 1
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -518,6 +537,7 @@ struct CloudCoverTests {
             let cloud = FakeEngine(kind: .cloud, availability: .unavailable(kind, "test"))
             let phone = FakeEngine(kind: .whisperKit)
             let captions = pipeline(cloud: cloud, phone: phone)
+            defer { captions.stop() }
             captions.cloudRecheckSeconds = 0.05
             captions.homeServerSwitchBackQuietSeconds = 0
             await captions.start(settings: cloudSettings)
@@ -540,8 +560,10 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
@@ -563,8 +585,10 @@ struct CloudCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .cloud ? cloud : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: cloudSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))

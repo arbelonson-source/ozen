@@ -4,10 +4,12 @@ import errno
 import gc
 import json
 import logging
+import logging.handlers
 import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1102,6 +1104,131 @@ class DigitalSilence(unittest.TestCase):
         self.assertEqual(detector.floor, floor)
         self.assertEqual(sum(detector.is_speech(hum) for _ in range(50)), 0)
         self.assertTrue(detector.is_speech(0.05 * np.sin(np.arange(1024) * 0.3)))
+
+
+def silero_by_level(audio, options=None):
+    """Silero as it behaves on very quiet speech: it hears the words the
+    energy detector puts under its floor."""
+    stamps = []
+    for at in range(0, len(audio), 160):
+        if np.max(np.abs(audio[at:at + 160])) < 0.0007:
+            continue
+        end = min(at + 160, len(audio))
+        if stamps and at - stamps[-1]["end"] < S.RATE // 10:
+            stamps[-1]["end"] = end
+        else:
+            stamps.append({"start": at, "end": end})
+    return stamps
+
+
+class QuietEndOfASentence(unittest.TestCase):
+    """The end of a sentence said more softly than the energy detector
+    hears (FLEURS he-34 and he-32 lost their last words this way)."""
+
+    LOUD, SOFT, NOTHING = 0.3, 0.0012, 0.0
+
+    def play(self, stretches, step_seconds=0.02, silero=silero_by_level, live_seconds=0.01):
+        gpu = WindowGPU(live_seconds)
+        session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+
+        async def feed():
+            worker = asyncio.create_task(session.run())
+            step = int(0.1 * S.RATE) * 2
+            for seconds, level in stretches:
+                chunk = pcm(seconds, level)
+                for i in range(0, len(chunk), step):
+                    session.add_audio(chunk[i:i + step])
+                    await asyncio.sleep(step_seconds)
+            session.finished = True
+            session.changed.set()
+            await asyncio.wait_for(worker, 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", silero):
+            asyncio.run(feed())
+        frames = [json.loads(m) for m in session.ws.sent]
+        return [f["end_s"] for f in frames if f["final"]], [n / S.RATE for n, final in gpu.passes if final]
+
+    def test_soft_words_after_a_comma_are_in_the_line_with_the_words_before_it(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 3.9, delta=0.06)
+
+    def test_soft_words_the_stop_came_right_after_are_in_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.5, self.SOFT)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.6, delta=0.06)
+
+    def test_loud_words_after_soft_ones_do_not_write_any_of_them_twice(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.0, self.LOUD), (1.2, self.SOFT), (1.0, self.LOUD),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 4.1, delta=0.06)
+        # One window from the half second of lead-in on, so nothing in it twice.
+        self.assertEqual(len(lengths), 1, lengths)
+        self.assertAlmostEqual(lengths[0], ends[0] - (0.6 - S.Session.leading_keep), delta=0.05)
+
+    def test_a_voice_the_detector_never_hears_again_does_not_hold_the_line_open(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (9.0, self.SOFT)], step_seconds=0.01)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.1 + S.Session.quiet_voice_most + S.Session.trailing_pad, delta=0.1)
+
+    def test_a_soft_voice_after_a_real_pause_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.0, self.NOTHING), (1.0, self.SOFT),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+    def test_a_pause_a_slow_pass_left_waiting_still_ends_the_line_after_its_soft_tail(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.3, self.SOFT), (1.0, self.NOTHING),
+                                   (1.5, self.LOUD), (1.6, self.NOTHING)], step_seconds=0.1, live_seconds=1.5)
+        self.assertEqual(len(ends), 2, ends)
+        self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
+
+    def test_the_server_keeps_answering_while_silero_looks_for_the_end_of_the_voice(self):
+        checking, answered = threading.Event(), threading.Event()
+        waits = []
+
+        def slow_silero(audio, options=None):
+            checking.set()
+            waits.append(answered.wait(2))
+            return silero_by_level(audio)
+
+        async def another_phone():
+            other = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            while not checking.is_set():
+                await asyncio.sleep(0.01)
+            other.add_audio(pcm(0.1, self.LOUD))
+            answered.set()
+
+        async def both():
+            session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            session.add_audio(pcm(1.5, self.LOUD) + pcm(1.0, self.NOTHING))
+            session.finished = True
+            await asyncio.wait_for(asyncio.gather(session.run(), another_phone()), 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", slow_silero):
+            asyncio.run(both())
+        self.assertTrue(waits and all(waits), waits)
+
+    def test_silero_reads_only_the_end_of_a_long_line(self):
+        heard = []
+
+        def counting(audio, options=None):
+            heard.append(len(audio) / S.RATE)
+            return silero_by_level(audio)
+
+        ends, lengths = self.play([(12.0, self.LOUD), (1.0, self.SOFT), (1.6, self.NOTHING)], step_seconds=0.005,
+                                  silero=counting)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 13.3, delta=0.06)
+        self.assertTrue(heard)
+        self.assertLessEqual(max(heard), S.Session.quiet_lead + S.Session.quiet_voice_most + 0.1, heard)
+
+    def test_a_noise_silero_hears_no_voice_in_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)],
+                                  silero=lambda audio, options=None: [])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
 
 
 def tone(amplitude, count=1024):
@@ -2430,6 +2557,185 @@ class PromptBudget(unittest.TestCase):
         self.assertIsNone(session.hotwords())
 
 
+class LogFileRotation(unittest.TestCase):
+    def setUp(self):
+        self.root = logging.getLogger()
+        self.saved = self.root.level, list(self.root.handlers)
+        self.library_level = logging.getLogger("faster_whisper").level
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "server.log")
+
+    def tearDown(self):
+        for handler in list(self.root.handlers):
+            if handler not in self.saved[1]:
+                self.root.removeHandler(handler)
+                handler.close()
+        for handler in self.saved[1]:
+            if handler not in self.root.handlers:
+                self.root.addHandler(handler)
+        self.root.setLevel(self.saved[0])
+        logging.getLogger("faster_whisper").setLevel(self.library_level)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_the_log_file_rolls_over_by_size_and_keeps_a_bounded_number_of_files(self):
+        S.setup_logging(self.path, max_bytes=2000, backups=2)
+        for number in range(400):
+            S.log.info("line %d with some padding to fill the file up", number)
+        names = sorted(os.listdir(self.dir))
+        self.assertEqual(names, ["server.log", "server.log.1", "server.log.2"])
+        for name in names:
+            self.assertLessEqual(os.path.getsize(os.path.join(self.dir, name)), 2200)
+        with open(self.path) as f:
+            self.assertIn("line 399", f.read())
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps the folder's own permissions")
+    def test_every_log_file_stays_readable_by_the_owner_only_after_rolling_over(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        with open(self.path, "w"):
+            pass
+        os.chmod(self.path, 0o644)
+        S.setup_logging(self.path, max_bytes=200, backups=2)
+        for number in range(40):
+            S.log.info("line %d with some padding to fill the file up", number)
+        modes = {name: os.stat(os.path.join(self.dir, name)).st_mode & 0o777 for name in os.listdir(self.dir)}
+        self.assertEqual(modes, {"server.log": 0o600, "server.log.1": 0o600, "server.log.2": 0o600})
+
+    def test_without_a_log_file_nothing_is_written_to_disk(self):
+        S.setup_logging()
+        S.log.info("hello")
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(any(isinstance(h, logging.handlers.RotatingFileHandler) for h in self.root.handlers))
+
+    def test_a_log_file_replaces_the_console_handler_so_lines_are_not_doubled(self):
+        for handler in list(self.root.handlers):
+            self.root.removeHandler(handler)
+        self.root.addHandler(logging.StreamHandler())
+        S.setup_logging(self.path)
+        kinds = [type(h) for h in self.root.handlers]
+        self.assertEqual(kinds, [S.OwnerOnlyRotatingFileHandler])
+
+    def test_the_default_size_is_about_five_megabytes_and_three_files(self):
+        S.setup_logging(self.path)
+        handler = next(h for h in self.root.handlers if isinstance(h, logging.handlers.RotatingFileHandler))
+        self.assertEqual((handler.maxBytes, handler.backupCount), (5_000_000, 2))
+
+    def log_calls_with_transcript_text(self, source):
+        import ast
+        risky = {"text", "line", "transcript", "caption", "captions", "words", "segments", "reply", "final",
+                 "partial"}
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "log":
+                parts = [n for arg in node.args + [k.value for k in node.keywords] for n in ast.walk(arg)]
+                names = {n.id for n in parts if isinstance(n, ast.Name)}
+                names |= {n.attr for n in parts if isinstance(n, ast.Attribute)}
+                names |= {n.slice.value for n in parts
+                          if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)}
+                if names & risky:
+                    found.append((node.lineno, sorted(names & risky, key=str)))
+        return found
+
+    def test_the_servers_own_log_calls_never_format_transcript_text(self):
+        with open(S.__file__, encoding="utf-8") as f:
+            self.assertEqual(self.log_calls_with_transcript_text(f.read()), [])
+
+    def test_the_transcript_check_sees_every_way_of_putting_text_in_a_log_line(self):
+        for call in ['log.info(f"{transcript}")', 'log.info("%s" % text)', 'log.info("{}".format(caption))',
+                     'log.info(text)', 'log.info("heard " + line)', 'log.info("%s", result.text)',
+                     'log.info("%s", reply["segments"])']:
+            self.assertTrue(self.log_calls_with_transcript_text(call), call)
+        self.assertEqual(self.log_calls_with_transcript_text('log.info("session from %s", peer)'), [])
+
+
+class LaunchScripts(unittest.TestCase):
+    def script(self, name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+            return f.read()
+
+    def run_loop(self, runs, err_bytes=0, more_stubs=None):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        body = self.script("setup.sh").split('cat > "$home_dir/run.sh" <<RUN\n')[1].split("\nRUN\n")[0]
+        env = dict(os.environ, home_dir=home, defaults="", cache_exports="", cpu="1")
+        generated = subprocess.run(["bash", "-c", "cat <<RUN\n" + body + "\nRUN\n"], env=env, check=True,
+                                   capture_output=True, text=True).stdout
+        stubs = {
+            "date": '#!/bin/sh\ncat clock\n',
+            "sleep": '#!/bin/sh\necho "$1" >> delays\n',
+            "venv/bin/python": '#!/bin/sh\nread -r lasted status < runs\nsed -i 1d runs\n'
+                               'echo $(($(cat clock) + lasted)) > clock\nexit "$status"\n',
+        }
+        stubs.update(more_stubs or {})
+        os.makedirs(os.path.join(home, "venv", "bin"))
+        for name, text in stubs.items():
+            path = os.path.join(home, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+        files = {"run.sh": generated, "clock": "1000\n", "pairing-code": "x\n",
+                 "runs": "".join(f"{lasted} {status}\n" for lasted, status in runs), "server.err": "e" * err_bytes}
+        for name, text in files.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+        with open(os.path.join(home, "server.err"), "a") as err:
+            done = subprocess.run(["bash", os.path.join(home, "run.sh")], stderr=err, timeout=60,
+                                  env=dict(os.environ, PATH=home + os.pathsep + os.environ["PATH"]))
+        return home, done.returncode
+
+    def read(self, home, name):
+        with open(os.path.join(home, name)) as f:
+            return f.read()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_restarts_wait_longer_each_time_up_to_five_minutes_and_start_over_after_a_long_run(self):
+        home, status = self.run_loop([(1, 3)] * 8 + [(700, 4), (1, 3), (1, 0)])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.read(home, "delays").split(),
+                         ["5", "10", "20", "40", "80", "160", "300", "300", "5", "10"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_restart_loop_rolls_server_err_over_in_place(self):
+        home, _ = self.run_loop([(1, 3), (1, 3), (1, 0)], err_bytes=5_000_001)
+        self.assertEqual(os.path.getsize(os.path.join(home, "server.err.1")), 5_000_001)
+        err = self.read(home, "server.err")
+        self.assertLess(len(err), 1000)
+        self.assertEqual(err.count("starting it again"), 2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_server_err_is_kept_when_it_cannot_be_copied(self):
+        home, status = self.run_loop([(1, 3), (1, 0)], err_bytes=5_000_001,
+                                     more_stubs={"cp": "#!/bin/sh\nexit 1\n"})
+        self.assertEqual(status, 0)
+        self.assertGreater(os.path.getsize(os.path.join(home, "server.err")), 5_000_001)
+        self.assertIn("starting it again", self.read(home, "server.err"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "setup.sh is the Linux setup")
+    def test_a_failed_start_shows_the_end_of_both_log_files(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        function = re.search(r"^show_log_tails\(\) \{.*?^\}", self.script("setup.sh"), re.M | re.S).group(0)
+
+        def shown():
+            return subprocess.run(["bash", "-c", function + '\nshow_log_tails "$1"', "bash", home], check=True,
+                                  capture_output=True, text=True).stderr
+
+        with open(os.path.join(home, "server.log"), "w") as f:
+            f.write("a logged line\n")
+        open(os.path.join(home, "server.err"), "w").close()
+        self.assertIn("a logged line", shown())
+        self.assertNotIn("server.err", shown())
+        with open(os.path.join(home, "server.err"), "w") as f:
+            f.write("ModuleNotFoundError: numpy\n")
+        self.assertIn("a logged line", shown())
+        self.assertIn("ModuleNotFoundError: numpy", shown())
+
+    def test_the_windows_setup_shows_server_err_after_a_failed_start(self):
+        shown = self.script("setup-windows.ps1").split("The last lines of its log:")[1].split("exit 1")[0]
+        self.assertIn("server.err", shown)
+        self.assertRegex(shown, r"Get-Content \$serverErr -Tail 15")
+
+
 class Logging(unittest.TestCase):
     def test_the_log_keeps_the_servers_lines_but_not_one_per_model_pass(self):
         root, library = logging.getLogger(), logging.getLogger("faster_whisper")
@@ -3513,6 +3819,108 @@ class CleanedOffTheLoop(unittest.TestCase):
         self.assertEqual([level for level, _ in calls], [1000, 2000, 3000])
         self.assertTrue(all(thread != main for _, thread in calls), calls)
         self.assertGreater(len(ticks), 15)
+
+
+class GuessingTheCode(unittest.TestCase):
+    code = "example-code-123"
+
+    def guess(self, wrong):
+        return HelloSocket(json.dumps({"type": "hello", "token": self.code + str(wrong)}))
+
+    def flood(self, count):
+        sockets = [self.guess(i) for i in range(count)]
+
+        async def run():
+            await asyncio.gather(*(S.handle(ws, None, self.code, 1.0) for ws in sockets))
+
+        started = time.monotonic()
+        with mock.patch.object(S, "wrong_code_slot", 0.0), self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+        return sockets, logged.output, time.monotonic() - started
+
+    def test_wrong_codes_are_answered_one_at_a_time_however_many_arrive_together(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.1):
+            sockets, _, seconds = self.flood(6)
+        self.assertGreaterEqual(seconds, 0.45)
+        self.assertTrue(all("unauthorized" in ws.sent[0] for ws in sockets))
+
+    def test_a_flood_of_wrong_codes_fills_the_log_with_a_bounded_number_of_lines(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.05):
+            sockets, lines, _ = self.flood(S.MAX_QUEUED_WRONG_CODES * 4)
+        refused = [line for line in lines if "refused" in line]
+        self.assertLessEqual(len(refused), S.MAX_QUEUED_WRONG_CODES + 1)
+        answered = [ws.sent for ws in sockets if ws.sent]
+        self.assertEqual(len(answered), len(refused))
+        self.assertTrue(all("unauthorized" in sent[0] for sent in answered))
+
+    def test_the_right_code_is_not_slowed_down_by_wrong_ones_before_it(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 5.0), \
+                mock.patch.object(S, "wrong_code_slot", time.monotonic() + 10.0), \
+                self.assertLogs(S.log, "WARNING"):
+            started = time.monotonic()
+            asyncio.run(run())
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIn("unsupported_language", right.sent[0])
+
+    def test_the_right_code_is_accepted_while_the_wrong_code_queue_is_full(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+        wrong = self.guess(1)
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+            await asyncio.wait_for(S.handle(wrong, None, self.code, 1.0), 1.0)
+
+        with mock.patch.object(S, "wrong_code_slot", time.monotonic() + 1000.0), self.assertLogs(S.log, "WARNING"):
+            asyncio.run(run())
+        self.assertIn("unsupported_language", right.sent[0])
+        self.assertEqual(wrong.sent, [])
+
+
+class SessionLimit(unittest.TestCase):
+    def hello(self):
+        return PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+
+    def test_a_paired_phone_past_the_limit_is_told_the_computer_is_busy_and_no_session_starts(self):
+        ws = self.hello()
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "Session") as session, self.assertLogs(S.log, "WARNING"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual([json.loads(t)["code"] for t in ws.sent], ["busy"])
+        session.assert_not_called()
+
+    def test_a_flood_of_busy_refusals_adds_a_bounded_number_of_log_lines_with_a_count(self):
+        sockets = [self.hello() for _ in range(50)]
+
+        async def run():
+            for ws in sockets:
+                await S.handle(ws, NamesGPU(), "example-code-123", 1.0)
+
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "busy_logged_at", None), \
+                mock.patch.object(S, "busy_refused", 0), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+            self.assertLessEqual(len(logged.output), 3)
+            clock = time.monotonic() + S.BUSY_LOG_EVERY + 1
+            with mock.patch.object(S.time, "monotonic", lambda: clock):
+                asyncio.run(S.handle(self.hello(), NamesGPU(), "example-code-123", 1.0))
+        self.assertTrue(all(json.loads(ws.sent[0])["code"] == "busy" for ws in sockets))
+        self.assertIn("50", logged.output[-1])
+
+    def test_a_session_that_ends_gives_its_place_back(self):
+        before = S.open_sessions
+        ws = self.hello()
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual(S.open_sessions, before)
+        self.assertEqual(json.loads(ws.sent[0])["type"], "ready")
 
 
 if __name__ == "__main__":

@@ -81,7 +81,7 @@ Percent of words wrong, "fair / literal". Chinese is counted by character. Over 
 
 A typical failure (Small, French, no minimum): the sentence about Romanticism and cultural determinism ends as "Le romantic présenté un important de déten de la vidéo."
 
-**Amharic does not work on any of the three, and Hindi is poor on all but Turbo.** Plain whisper.cpp itself gets 112% to 197% of Amharic words wrong: Base writes it mostly in Arabic or Latin letters, Small in Hebrew or Latin letters, Turbo repeats one syllable or word. Base writes Hindi in Latin and Arabic letters (107% plain); Small gets 59.6% plain, Turbo 32.5%. The window setting does not fix that. Both languages are left out of the "nine languages" rows.
+**Amharic does not work on any of the three, and Hindi was poor on all but Turbo.** Hindi was measured again after the patch: [see below](#hindi-after-the-patch). Plain whisper.cpp itself gets 112% to 197% of Amharic words wrong: Base writes it mostly in Arabic or Latin letters, Small in Hebrew or Latin letters, Turbo repeats one syllable or word. Base writes Hindi in Latin and Arabic letters (107% plain); Small gets 59.6% plain, Turbo 32.5%. The window setting does not fix that. Both languages are left out of the "nine languages" rows.
 
 **The 15 s finished line does not close the gap for Turbo.** It leaves 22.1% against 4.9% plain. By clip length, over the nine languages:
 
@@ -153,6 +153,25 @@ The rule: drop a model's minimum if that costs no more than about 1 point of wor
 
 The 110-clip tables above were not run again. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
 
+## Hindi after the patch
+
+Run on 2026-12-09 on builder-48gb's emulator with the patched engine (`whisper-stale-window.patch`) and today's finished-line windows (Turbo 15 s minimum, Small and Base none), through the whole app pipeline as in [the second run](#second-run-after-the-patch): the 10 Hindi clips (127 s, 280 words), one run each. The first run's Hindi numbers were made before both fixes. Words wrong, fair / literal:
+
+| model | plain whisper.cpp | first run, no minimum | first run, 15 s | after the patch, today's default | empty clips (first run no minimum / 15 s -> now) | clips at least 40% wrong |
+|---|---|---|---|---|---|---|
+| Turbo | 32.5% | 83.9% | 72.9% | 50.4% / 50.4% | 2 / 1 -> 1 | 5 of 10 |
+| Small | 59.6% | 96.8% | 91.1% | 79.3% / 79.3% | 1 / 3 -> 3 | 10 of 10 |
+| Base | 107.1% | 102.9% | 100.7% | 103.6% / 103.6% | 0 / 0 -> 0 | 10 of 10 |
+
+- **Turbo** went from 72.9% to 50.4% (83.9% without the minimum). It writes Devanagari with many misspelt words, and it is still well behind plain whisper.cpp (32.5%). One clip (hi-05) came out empty with Turbo and with Small.
+- **Small** went from 91.1% to 79.3% (96.8% to 79.3% with its default, no minimum). It writes Devanagari, spelling words by their sound; 3 of the 10 clips ended with no line (hi-05, hi-07, hi-09) and a fourth with two words (hi-06).
+- **Base** is unchanged: 103.6%, every clip in Latin or Urdu letters. Confirmed unable to write Hindi.
+- The patch helped the two larger models by 12 to 22 points but did not bring them near plain whisper.cpp. Not run: Hindi without the 15 s minimum for Turbo, or with it for Small.
+
+The rule used to decide what the app says (`PhoneModelLanguage`): the doc's own bar for a failed clip is at least 40% of its words wrong (see above, "14 clips stayed at least 40% wrong"). A model that fails most of a language's clips by that bar, or writes the wrong letters, is marked as not writing the language: it is rated 0 and says so where it is chosen. Base and Small fail 10 of 10 Hindi clips; Turbo fails 5 of 10, which is not most, so it is left alone. Turbo is on the line (50.4% of words wrong, one run of 280 words), the best phone model for Hindi, and not good: plain whisper.cpp with the same Turbo file got 32.5% on the same clips. Arabic with Base (58% to 63% of words wrong in the app, above) has not been checked clip by clip against this bar and may need the same note.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run12-hindi-after-patch/` (`turbo`, `small-base`); the ten clips are in `.../test-speech/other-hi/`.
+
 ## Scoring changes, 2026-12-09
 
 `wer.py` got three changes after these runs, and one new score. All saved transcripts of the runs above (`run8-other-languages`, `run9-d35-small-hebrew`, `run10-minimum-after-patch`, 239 sets of clips counting each model, language and variant) were scored again with the old and the new script.
@@ -194,6 +213,8 @@ These are emulator seconds on two cores. Read them as an ordering and a rough ra
 Decided 2026-12-09, after the second run: the finished line reads at least 15 s (`WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS`) for Turbo and the ivrit.ai file. `PhoneModelCatalog` gives Ozen Hebrew, Small and Base none. This replaces D35 (2026-12-08), which had it for every model but Small.
 
 What a person sees while a finished line is being read: the engine runs one pass at a time. The line's last live text stays on screen, still marked as being heard, and live text for anyone who keeps talking does not appear until that pass ends, so captions can look paused for those seconds. A longer window makes that pass longer.
+
+Decided 2026-12-09, after the Hindi run: Small gets the Hindi note too (see above); Turbo does not.
 
 Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base for Hindi, with a plain note beside them; neither is shown as recommended there, and their accuracy is rated 0. The home computer writes languages other than Hebrew with `large-v3-turbo`, the same weights that failed Amharic here, so the Amharic note does not point to it. No home computer or cloud service was measured on Amharic.
 
