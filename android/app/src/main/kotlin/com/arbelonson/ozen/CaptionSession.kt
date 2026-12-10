@@ -2249,7 +2249,19 @@ class CaptionSession(
         backupLanguage = language
         showBackup()
         var stoppedForWiFi = false
+        val room = freeSpace
         scope.launch {
+            // A tap can come before the row's own look at the room has answered.
+            val short = withContext(Dispatchers.IO) { download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) } }
+            if (short != null) {
+                backupFiles = BackupFiles(model, installed = false, shortfallMegabytes = short)
+                if (backupLanguage == language) {
+                    backupProgress = null
+                    backupLanguage = null
+                }
+                showBackup()
+                return@launch
+            }
             val done = withContext(Dispatchers.IO) {
                 runCatching {
                     download.download { fraction ->

@@ -160,6 +160,10 @@ class StrictModeSessionDeviceTest {
         val kept = history.listSummaries().map { it.id }.toSet()
         watched(
             restore = {
+                // Still working if its wait ran out: stopped and waited for before the file goes.
+                onMain { app.transcriber.cancel() }
+                val gives = SystemClock.elapsedRealtime() + 60_000
+                while (app.transcriber.state.value is FileTranscription.Working && SystemClock.elapsedRealtime() < gives) SystemClock.sleep(100)
                 onMain { app.transcriber.close() }
                 app.settings.change { it.hasCompletedOnboarding = true }
                 history.listSummaries().filter { it.id !in kept }.forEach { history.delete(it.id) }

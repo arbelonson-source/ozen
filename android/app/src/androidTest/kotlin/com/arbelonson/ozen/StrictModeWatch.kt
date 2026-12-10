@@ -19,6 +19,7 @@ object StrictModeWatch {
     private var before: Pair<StrictMode.ThreadPolicy, StrictMode.VmPolicy>? = null
 
     private val testCode = Regex("""com\.arbelonson\.ozen\.(\w*DeviceTest(Kt)?|StrictModeWatch|LoopedAudio|ClipAudio|DeviceClips|OzenTestRunner)(\$.*)?""")
+    private val ozenClass = Regex("""class com\.arbelonson\.ozen\.([\w.]+)""")
     private val plumbing = setOf("invoke", "invokeSuspend", "run", "Companion", "lambda")
 
     fun install() {
@@ -61,7 +62,10 @@ object StrictModeWatch {
         val frame = chain.flatMap { it.stackTrace.asList() }
             .firstOrNull { it.className.startsWith("com.arbelonson.ozen.") && !testCode.matches(it.className) }
         val stack = chain.joinToString("\nCaused by: ") { link -> "$link\n" + link.stackTrace.take(60).joinToString("\n") { "    at $it" } }
-        seen += Seen(violation.javaClass.simpleName, frame?.let(::name), stack)
+        val kind = violation.javaClass.simpleName
+        // A leaked screen is counted, not caught in a call: only its class name says whose it is.
+        val leaked = if (kind == "InstanceCountViolation") ozenClass.find(violation.message.orEmpty())?.groupValues?.get(1) else null
+        seen += Seen(kind, frame?.let(::name) ?: leaked, stack)
     }
 
     private fun name(frame: StackTraceElement): String {

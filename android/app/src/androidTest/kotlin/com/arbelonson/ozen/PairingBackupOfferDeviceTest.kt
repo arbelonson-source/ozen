@@ -1,6 +1,6 @@
 package com.arbelonson.ozen
 
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PairingBackupOfferDeviceTest {
     @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = createAndroidComposeRule<MainActivity>()
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
     private val languageBefore = Localization.language
@@ -48,7 +48,7 @@ class PairingBackupOfferDeviceTest {
     @Test
     fun theOfferGoesAwayWhenTheLookAtThePhoneFindsTheBackupThere() {
         val variant = PhoneModelCatalog.recommended(UILanguage.Hebrew).variant
-        compose.setContent { PairingDialogs(app.pairing, backup, UILanguage.Hebrew, variant) }
+        compose.runOnUiThread { compose.activity.setContent { PairingDialogs(app.pairing, backup, UILanguage.Hebrew, variant) } }
         compose.runOnUiThread { app.pairing.paired.value = true }
         compose.onNodeWithText("Download the backup").assertExists()
         backup.backupStatus.value = BackupModelStatus.Ready
