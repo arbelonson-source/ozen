@@ -20,6 +20,14 @@ struct VoiceOverSpokenLanguageTests {
         #expect(language(of: "said", in: label) == nil)
     }
 
+    @Test("a heard word keeps its language after its line is gone", arguments: [String?.none, "קראו"])
+    func lineGone(line: String?) {
+        let match = KeywordMatch(alertID: UUID(), phrase: "אחות", matchedText: "אחות", wordIndex: 1)
+        let label = KeywordHitPill.spokenLabel(match, speaker: "Dana", line: line, languageCode: "he", in: .english)
+        #expect(String(label.characters) == "Dana said: אחות")
+        #expect(language(of: "אחות", in: label) == "he")
+    }
+
     @Test("a History preview line is said in its own language")
     func historyPreview() {
         let label = CaptionSpeechText.preview("קראו אחות", languageCode: "he")
