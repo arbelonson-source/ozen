@@ -173,6 +173,12 @@ import kotlinx.coroutines.withContext
 /** Told each time one of the facts read off the main thread reaches the screen, and for which settings; for device tests. */
 internal var onModelFactPublished: ((String, AppSettings) -> Unit)? = null
 
+/**
+ * [read] off the main thread, with the caller never carried onto the reading thread: the older device-test
+ * rule applies the screen's changes wherever a screen coroutine resumes, and composed there at random.
+ */
+private suspend fun <T> readAside(read: () -> T): T = withContext(Dispatchers.Main.immediate) { withContext(Dispatchers.IO) { read() } }
+
 class MainActivity : ComponentActivity() {
     private val showingSettings = mutableStateOf(false)
     private val settingsAtBackup = mutableStateOf(false)
@@ -507,12 +513,12 @@ private fun OzenApp(
     LifecycleEventEffect(Lifecycle.Event.ON_START) { comebacks++ }
     // Model files and free space are read off the main thread; both are asked again on every return to the app.
     val fitOffer by produceState<PhoneModel?>(null, current, comebacks) {
-        value = withContext(Dispatchers.IO) { app.captions.modelFitOffer() }
+        value = readAside { app.captions.modelFitOffer() }
         onModelFactPublished?.invoke("offer", current)
     }
     val phoneModels = app.captions.phoneModels
     val inUseModelBytes by produceState<Long?>(null, current, comebacks) {
-        value = withContext(Dispatchers.IO) { phoneModels.inUseBytes() }
+        value = readAside { phoneModels.inUseBytes() }
         onModelFactPublished?.invoke("inUse", current)
     }
     val loadCrash by app.captions.loadCrash.showing.collectAsStateWithLifecycle()
