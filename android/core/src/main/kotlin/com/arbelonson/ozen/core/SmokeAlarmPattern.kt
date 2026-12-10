@@ -77,15 +77,15 @@ class SmokeAlarmPattern {
         val bins = IntArray(capacity)
         val framesWith = IntArray(held)
         var overtones = 0
-        var overtoneBin = 0
-        var overtonePower = 0.0
-        var gapPower = Double.POSITIVE_INFINITY
+        val overtoneBins = IntArray(capacity)
+        val overtonePowers = DoubleArray(capacity)
+        val gapPowers = DoubleArray(OVERTONE_BINS) { Double.POSITIVE_INFINITY }
         var count = 0
 
         fun extend(now: Long, bin: Int) {
             if (start < 0) start = now
             last = now
-            gapPower = Double.POSITIVE_INFINITY
+            gapPowers.fill(Double.POSITIVE_INFINITY)
             if (count < bins.size) bins[count] = bin
             count++
         }
@@ -95,8 +95,7 @@ class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
-            overtonePower = 0.0
-            gapPower = Double.POSITIVE_INFINITY
+            gapPowers.fill(Double.POSITIVE_INFINITY)
             framesWith.fill(0)
         }
     }
@@ -241,9 +240,11 @@ class SmokeAlarmPattern {
         var peak = third - 1
         for (bin in third - 1..third + 1) if (power[bin] > power[peak]) peak = bin
         if (isTone(peak, floor, OVERTONE_PROMINENCE_DB) && decibels(peak) > level - OVERTONE_DROP_DB) {
-            run.overtones++
-            run.overtoneBin = peak
-            run.overtonePower += power[peak]
+            if (run.overtones < run.overtoneBins.size) {
+                run.overtoneBins[run.overtones] = peak
+                run.overtonePowers[run.overtones] = power[peak]
+                run.overtones++
+            }
         }
     }
 
@@ -253,9 +254,13 @@ class SmokeAlarmPattern {
             return
         }
         // The overtone is the beep's own only if it dies away when the beep
-        // does; a steady tone at the same pitch stays.
-        if (run.start >= 0 && run.overtones > 0) {
-            run.gapPower = minOf(run.gapPower, power[run.overtoneBin])
+        // does; a steady tone at the same pitch stays. A gliding beep moves from
+        // bin to bin, so every bin it used is listened to in the gap.
+        if (run.start >= 0) {
+            for (i in 0 until run.overtones) {
+                val used = run.overtoneBins[i]
+                run.gapPowers[used] = minOf(run.gapPowers[used], power[used])
+            }
         }
         if (run.start >= 0 && now - run.last >= BRIDGED_FRAMES) {
             close(beat, run)
@@ -293,8 +298,8 @@ class SmokeAlarmPattern {
 
     private fun deepPitches(run: Run): IntArray {
         val bins = sortedBins(run)
-        val square = run.overtones >= OVERTONE_FRAMES * run.count &&
-            run.gapPower * OVERTONE_GAP_RATIO < run.overtonePower / run.overtones
+        val faded = (0 until run.overtones).count { run.gapPowers[run.overtoneBins[it]] * OVERTONE_GAP_RATIO < run.overtonePowers[it] }
+        val square = faded >= OVERTONE_FRAMES * run.count
         return if (square && steadyPitch(bins)) intArrayOf(bins[run.count / 2]) else NO_PITCH
     }
 
@@ -386,6 +391,7 @@ class SmokeAlarmPattern {
         private const val OVERTONE_DROP_DB = 20.0
         private const val OVERTONE_FRAMES = 0.5
         private const val OVERTONE_GAP_RATIO = 2.0
+        private const val OVERTONE_BINS = 3 * DEEP_LAST + 4
         private const val FINE_STEPS = 16
         private const val LOW_FIRST = 300 * FRAME / RATE
         private const val CONTEXT_FIRST = 1_000 * FRAME / RATE

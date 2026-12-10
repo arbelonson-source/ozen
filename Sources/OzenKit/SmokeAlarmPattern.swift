@@ -70,9 +70,9 @@ public final class SmokeAlarmPattern {
         var bins: [Int]
         var framesWith: [Int]
         var overtones = 0
-        var overtoneBin = 0
-        var overtonePower = 0.0
-        var gapPower = Double.infinity
+        var overtoneBins: [Int]
+        var overtonePowers: [Double]
+        var gapPowers = [Double](repeating: Double.infinity, count: SmokeAlarmPattern.overtoneBinCount)
         var count = 0
 
         init(capacity: Int, shortest: Double, held: Int = 0) {
@@ -80,12 +80,14 @@ public final class SmokeAlarmPattern {
             self.shortest = shortest
             bins = [Int](repeating: 0, count: capacity)
             framesWith = [Int](repeating: 0, count: held)
+            overtoneBins = [Int](repeating: 0, count: capacity)
+            overtonePowers = [Double](repeating: 0, count: capacity)
         }
 
         mutating func extend(_ now: Int, _ bin: Int) {
             if start < 0 { start = now }
             last = now
-            gapPower = Double.infinity
+            for i in gapPowers.indices { gapPowers[i] = Double.infinity }
             if count < capacity { bins[count] = bin }
             count += 1
         }
@@ -95,8 +97,7 @@ public final class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
-            overtonePower = 0
-            gapPower = Double.infinity
+            for i in gapPowers.indices { gapPowers[i] = Double.infinity }
             for i in framesWith.indices { framesWith[i] = 0 }
         }
 
@@ -281,9 +282,11 @@ public final class SmokeAlarmPattern {
         var peak = third - 1
         for bin in (third - 1)...(third + 1) where power[bin] > power[peak] { peak = bin }
         if isTone(peak, floor, Self.overtoneProminenceDb) && decibels(peak) > level - Self.overtoneDropDb {
-            run.overtones += 1
-            run.overtoneBin = peak
-            run.overtonePower += power[peak]
+            if run.overtones < run.overtoneBins.count {
+                run.overtoneBins[run.overtones] = peak
+                run.overtonePowers[run.overtones] = power[peak]
+                run.overtones += 1
+            }
         }
     }
 
@@ -293,9 +296,13 @@ public final class SmokeAlarmPattern {
             return
         }
         // The overtone is the beep's own only if it dies away when the beep
-        // does; a steady tone at the same pitch stays.
-        if run.start >= 0 && run.overtones > 0 {
-            run.gapPower = min(run.gapPower, power[run.overtoneBin])
+        // does; a steady tone at the same pitch stays. A gliding beep moves from
+        // bin to bin, so every bin it used is listened to in the gap.
+        if run.start >= 0 {
+            for i in 0..<run.overtones {
+                let used = run.overtoneBins[i]
+                run.gapPowers[used] = min(run.gapPowers[used], power[used])
+            }
         }
         if run.start >= 0 && now - run.last >= Self.bridgedFrames {
             close(&run, &sounds, beeps: beeps, deepPath: deepPath)
@@ -336,8 +343,8 @@ public final class SmokeAlarmPattern {
 
     private func deepPitches(_ run: Run) -> [Int] {
         let bins = run.sortedBins()
-        let square = Double(run.overtones) >= Self.overtoneFrames * Double(run.count)
-            && run.gapPower * Self.overtoneGapRatio < run.overtonePower / Double(run.overtones)
+        let faded = (0..<run.overtones).filter { run.gapPowers[run.overtoneBins[$0]] * Self.overtoneGapRatio < run.overtonePowers[$0] }.count
+        let square = Double(faded) >= Self.overtoneFrames * Double(run.count)
         return square && steadyPitch(bins) ? [bins[run.count / 2]] : []
     }
 
@@ -442,6 +449,7 @@ public final class SmokeAlarmPattern {
     private static let overtoneDropDb = 20.0
     private static let overtoneFrames = 0.5
     private static let overtoneGapRatio = 2.0
+    private static let overtoneBinCount = 3 * deepLast + 4
     private static let fineSteps = 16
     private static let lowFirst = 300 * frame / rate
     private static let contextFirst = 1_000 * frame / rate

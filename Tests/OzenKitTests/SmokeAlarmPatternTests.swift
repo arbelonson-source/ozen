@@ -428,6 +428,18 @@ struct SmokeAlarmPatternTests {
         #expect(heardAt(both).isEmpty)
     }
 
+    @Test("gliding low beeps between two steady tones near three times their pitch are not taken for a square wave")
+    func steadyTonesBesideGlides() {
+        var sound = tone(1_500.0, 10.0, level: 0.04)
+        let second = tone(1_650.0, 10.0, level: 0.015)
+        for i in sound.indices { sound[i] += second[i] }
+        let glide = sliding(500.0, 550.0, 0.5)
+        for start in [0, 1, 2, 4, 5, 6] {
+            for (i, value) in glide.enumerated() { sound[start * rate + i] += value }
+        }
+        #expect(heardAt(sound).isEmpty)
+    }
+
     @Test("a horn near 2 kHz whose pitch wavers is heard")
     func waveringHorn() {
         for (hertz, perSecond) in [(2_050.0, 3.0), (2_100.0, 0.5), (2_200.0, 0.37)] {
