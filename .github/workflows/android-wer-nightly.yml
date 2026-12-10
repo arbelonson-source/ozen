@@ -153,7 +153,8 @@ jobs:
   sound-alerts:
     name: Smoke alarm alert, recorded clips
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The first download has taken from half an hour to over 90 minutes.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
@@ -172,7 +173,9 @@ jobs:
         with:
           path: ~/ozen-alarm-set
           key: ${{ steps.keys.outputs.clips }}
+          restore-keys: ${{ steps.keys.outputs.clips }}-part-
       - name: Download or check the recordings
+        timeout-minutes: 150
         run: |
           command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
           swift --version
@@ -183,6 +186,12 @@ jobs:
         with:
           path: ~/ozen-alarm-set
           key: ${{ steps.keys.outputs.clips }}
+      - name: Keep a partial download, so the next night resumes (master only)
+        if: (failure() || cancelled()) && github.ref == 'refs/heads/master' && steps.clips-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ozen-alarm-set
+          key: ${{ steps.keys.outputs.clips }}-part-${{ github.run_id }}
       - name: Run the detectors and compare with the baseline
         run: |
           status=0
