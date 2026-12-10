@@ -215,6 +215,21 @@ The iPhone does not shorten the encoder window for any model, Ozen Hebrew includ
 
 Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two cutoffs-off variants, tagged `nofilter` there, run4-fullwindow).
 
+## Quiet sentence endings (2026-12-10)
+
+A finished line ended 0.3 s after the last sound the loudness detector heard, and audio after that was never transcribed. These clips are very quiet, and words after a comma fall under that detector. In he-34 the finished passes got 0-2.67 s and 2.67-4.51 s of a clip where the voice model hears speech until about 5.12 s. The engine now asks the voice model (Silero, already run on every 256 ms of audio) where that voice stops before it ends a line, for at most 3 s past the loudness cut.
+
+Before is master `a18a93c69`, after is the same with the change (`c9fa17a1d`), both on builder-48gb's emulator, one run after the other. The wait is from the end of the clip to its last finished line; the seconds are the emulator's, not a phone's.
+
+| model | fair wrong (519) | literal wrong (523) | clips better / worse | median wait |
+|---|---|---|---|---|
+| Ozen Hebrew, before | 22.5% | 24.5% | | 36.8 s |
+| Ozen Hebrew, after | 20.2% | 22.2% | 6 / 0 | 36.5 s |
+| Base, before | 78.2% | 79.0% | | 2.5 s |
+| Base, after | 76.9% | 77.4% | 6 / 3 | 2.9 s |
+
+Ozen Hebrew, fair words wrong in the clips that changed: he-34 4 to 0, he-12 7 to 5, he-26 2 to 0, he-01 6 to 4, he-10 2 to 1, he-32 5 to 4. Base's worse clips are he-23 (11 to 13 of 11), he-26 (6 to 7 of 11) and he-32 (11 to 13 of 18), where Base gets most words wrong either way. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run19-android-quiet-endings/`.
+
 ## The nightly guard
 
 No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
@@ -230,7 +245,7 @@ It prints every clip that got worse, with the words expected and heard, and the 
 
 The clips are never committed. `scripts/device-tests/provision-wer-clips.sh` makes them from the FLEURS archive with `fetch-test-speech.sh`, which checks the SHA-256 of every source recording, and keeps them in `~/ozen-wer-clips` (cached on the runner like the models; the model files are the device tests' cache, made by `provision-assets.sh`). On a builder laptop: `bash scripts/device-tests/provision-wer-clips.sh` (needs ffmpeg), or point `OZEN_WER_CLIPS` at an existing copy such as `/srv/nas/Agents/night-shift/ozen/test-speech/he`.
 
-Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-09, master `4c3bc79be`, builder-48gb emulator, 42 minutes): Ozen Hebrew 22.5% fair (519 words) / 24.5% literal, 36 of 36 clips with a line. It differs from the 22.8% / 24.7% above by 0.3 points: a later master and a clip count of 519 fair words against 518.
+Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `c9fa17a1d`, builder-48gb emulator): Ozen Hebrew 20.2% fair (519 words) / 22.2% literal, 36 of 36 clips with a line. The baseline before it was 22.5% / 24.5% (2026-12-09, master `4c3bc79be`); the difference is the quiet sentence endings above.
 
 ### Changing the baseline on purpose
 

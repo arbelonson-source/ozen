@@ -1,14 +1,14 @@
 {
  "clip_set": "scripts/model-release/test-speech/he-clips.jsonl",
  "clips": 36,
- "commit": "4c3bc79be",
- "date": "2026-12-09",
+ "commit": "c9fa17a1d565897cc08455f8359033f87a8f70ca",
+ "date": "2026-12-10",
  "empty_clips": 0,
- "fair_percent": 22.5,
- "fair_percent_exact": "3900/173",
+ "fair_percent": 20.2,
+ "fair_percent_exact": "3500/173",
  "fair_words": 519,
  "language": "he",
- "literal_percent": 24.5,
+ "literal_percent": 22.2,
  "model": "ggml-ozen-a3-q5_0.bin",
  "per_clip": {
   "he-00.wav": {
@@ -22,7 +22,7 @@
   "he-01.wav": {
    "audio_sha256": "d1cfe263c5baf60f8dc5f8f64d26b9863f84a6d16385a52913e32d05c22b8a9d",
    "fair": [
-    6,
+    4,
     16
    ],
    "ref_sha256": "351691f99eca11f0100f7933d3c9a28f157b7d99dd15f5c95de88e77dbd9a362"
@@ -94,7 +94,7 @@
   "he-10.wav": {
    "audio_sha256": "a94abe852888d184ac2e83f22d96db720f0efa24db9f797a9d53797be8f86262",
    "fair": [
-    2,
+    1,
     12
    ],
    "ref_sha256": "3ae7bf0be3c4bc831b1a05b9a09a99f190edd7b4af497a610a9656832002796d"
@@ -110,7 +110,7 @@
   "he-12.wav": {
    "audio_sha256": "fb3e72d5dcfa42dc832bd9ff090e50f2b3dc9940eaa28c8721ecd591aa2d0e60",
    "fair": [
-    7,
+    5,
     21
    ],
    "ref_sha256": "023f6f88e11f6251e42868bb029692a6a076c456337cb5e2c3adf94b4bccad64"
@@ -222,7 +222,7 @@
   "he-26.wav": {
    "audio_sha256": "04e6b62db5749ad5d8a9f3d3a07dcecde440d02f16c182f9cde53beb057199c1",
    "fair": [
-    2,
+    0,
     11
    ],
    "ref_sha256": "d77743ad204dcd1d877427c468912286eddb1429f0c8dbf21e83090ced3e9d12"
@@ -270,7 +270,7 @@
   "he-32.wav": {
    "audio_sha256": "1138271c5b0014c48f52a3d308078a90e575a363f8fc64821c564e893c159a91",
    "fair": [
-    5,
+    4,
     18
    ],
    "ref_sha256": "df8f1ccc494410e04796cf010db2c5fe68b0f3e940c412c1a10ea72b2cc44899"
@@ -286,7 +286,7 @@
   "he-34.wav": {
    "audio_sha256": "792b1d826f420ef33932178b05b77187c5b7632ce38a80f9bde659f7c0457e2b",
    "fair": [
-    4,
+    0,
     16
    ],
    "ref_sha256": "3f1414ec3a9cc259041e27b1fe9e1844c0bd8ed12697fdd2f7ba399d6c069bc7"
