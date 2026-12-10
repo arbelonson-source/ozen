@@ -26,6 +26,7 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.SavedSpeaker
+import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
