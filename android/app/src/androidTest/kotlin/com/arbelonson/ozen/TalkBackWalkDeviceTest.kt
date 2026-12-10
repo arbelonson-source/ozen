@@ -223,7 +223,8 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
 
     private fun modelPicker(spoken: UILanguage) {
         app.settings.change { it.spokenLanguage = spoken }
-        page { PhoneModelPicker(app.settings.current.value, FakePhoneModels(app.settings), chooseBestAfterTest = false) }
+        val settings = app.settings.current.value
+        page { PhoneModelPicker(settings, FakePhoneModels(app.settings), chooseBestAfterTest = false) }
         val stops = walk("the model list for $spoken")
         val models = stops.filter { it.checkable }
         assertTrue("no model says whether it is chosen:\n${TalkBackWalk.describe(stops)}", models.isNotEmpty())
