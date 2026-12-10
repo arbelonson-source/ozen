@@ -358,6 +358,13 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `beeps that start at 2 kHz and glide down to 1900 Hz are heard`() {
+        val glide = sliding(2_000.0, 1_900.0, 0.5)
+        val alarm = repeated(4, joined(glide, quiet(0.5), glide, quiet(0.5), glide, quiet(1.5)))
+        assertTrue(heardAt(alarm).isNotEmpty())
+    }
+
+    @Test
     fun `a buzzing horn whose loudest overtone moves within a beep is heard`() {
         assertTrue(heardAt(buzzer(listOf(11, 10, 12, 10, 12))).isNotEmpty())
     }

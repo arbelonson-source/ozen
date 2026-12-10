@@ -261,7 +261,10 @@ class SmokeAlarmPattern {
         val bins = sortedBins(run)
         val median = bins[run.count / 2]
         val pitches = ArrayList<Int>()
-        if (steadyPitch(bins) && median >= LOWEST_BEEP_BIN) pitches.add(median)
+        // A glide may spend most of the beep below the band, so frames inside it
+        // vouch for the beep when its middle pitch does not.
+        val inBand = median >= LOWEST_BEEP_BIN || bins.count { it >= BAND_FIRST } >= GLIDE_IN_BAND_FRAMES
+        if (steadyPitch(bins) && inBand) pitches.add(median)
         for (bin in LOWEST_BEEP_BIN until run.framesWith.size) {
             if (run.framesWith[bin] >= PARTIAL_FRAMES * run.count) pitches.add(bin)
         }
@@ -350,6 +353,7 @@ class SmokeAlarmPattern {
         private const val BAND_LAST = 4_500 * FRAME / RATE
         private const val DIP_FIRST = 1_900 * FRAME / RATE + 1
         private const val LOWEST_BEEP_BIN = BAND_FIRST - 1
+        private const val GLIDE_IN_BAND_FRAMES = 3
         private const val PARTIAL_SHARE = 0.1
         private const val PARTIAL_FRAMES = 0.8
         private const val DEEP_FIRST = 470 * FRAME / RATE

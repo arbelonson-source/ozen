@@ -303,7 +303,10 @@ public final class SmokeAlarmPattern {
         let bins = run.sortedBins()
         let median = bins[run.count / 2]
         var pitches: [Int] = []
-        if steadyPitch(bins) && median >= Self.lowestBeepBin { pitches.append(median) }
+        // A glide may spend most of the beep below the band, so frames inside it
+        // vouch for the beep when its middle pitch does not.
+        let inBand = median >= Self.lowestBeepBin || bins.filter { $0 >= Self.bandFirst }.count >= Self.glideInBandFrames
+        if steadyPitch(bins) && inBand { pitches.append(median) }
         for bin in Self.lowestBeepBin..<run.framesWith.count
         where Double(run.framesWith[bin]) >= Self.partialFrames * Double(run.count) {
             pitches.append(bin)
@@ -407,6 +410,7 @@ public final class SmokeAlarmPattern {
     private static let bandLast = 4_500 * frame / rate
     private static let dipFirst = 1_900 * frame / rate + 1
     private static let lowestBeepBin = bandFirst - 1
+    private static let glideInBandFrames = 3
     private static let partialShare = 0.1
     private static let partialFrames = 0.8
     private static let deepFirst = 470 * frame / rate

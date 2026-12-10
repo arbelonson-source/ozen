@@ -417,6 +417,13 @@ struct SmokeAlarmPatternTests {
         }
     }
 
+    @Test("beeps that start at 2 kHz and glide down to 1900 Hz are heard")
+    func glidingDown() {
+        let glide = sliding(2_000.0, 1_900.0, 0.5)
+        let alarm = repeated(4, joined(glide, quiet(0.5), glide, quiet(0.5), glide, quiet(1.5)))
+        #expect(!heardAt(alarm).isEmpty)
+    }
+
     @Test("a buzzing horn whose loudest overtone moves within a beep is heard")
     func movingOvertone() {
         #expect(!heardAt(buzzer([11, 10, 12, 10, 12])).isEmpty)
