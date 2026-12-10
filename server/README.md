@@ -240,7 +240,9 @@ catches only what the program prints outside the log (a crash message). At
 5 MB it is kept as `server.err.1` and started again: on Windows each time the
 server starts, on Linux each time `run.sh` restarts it. When the graphics card
 keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
-minutes.
+minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
+left as it is. On Linux the log files are readable by your account only; on
+Windows they keep the install folder's permissions.
 The systemd service does not use `--log-file`: its log stays in the journal
 (`journalctl --user -u ozen-server`), so no line is written twice.
 

@@ -483,8 +483,7 @@ while true; do
     [[ \$status == 3 || \$status == 4 ]] || exit \$status
     if (( \$(date +%s) - started >= 600 )); then delay=5; fi
     if [[ -f server.err ]] && (( \$(wc -c < server.err) > 5000000 )); then
-        cp server.err server.err.1 || true
-        : > server.err
+        if cp server.err server.err.1; then : > server.err; fi
     fi
     echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2
     sleep \$delay

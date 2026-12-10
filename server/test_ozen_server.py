@@ -2463,6 +2463,18 @@ class LogFileRotation(unittest.TestCase):
         with open(self.path) as f:
             self.assertIn("line 399", f.read())
 
+    @unittest.skipIf(os.name == "nt", "Windows keeps the folder's own permissions")
+    def test_every_log_file_stays_readable_by_the_owner_only_after_rolling_over(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        with open(self.path, "w"):
+            pass
+        os.chmod(self.path, 0o644)
+        S.setup_logging(self.path, max_bytes=200, backups=2)
+        for number in range(40):
+            S.log.info("line %d with some padding to fill the file up", number)
+        modes = {name: os.stat(os.path.join(self.dir, name)).st_mode & 0o777 for name in os.listdir(self.dir)}
+        self.assertEqual(modes, {"server.log": 0o600, "server.log.1": 0o600, "server.log.2": 0o600})
+
     def test_without_a_log_file_nothing_is_written_to_disk(self):
         S.setup_logging()
         S.log.info("hello")
@@ -2475,7 +2487,7 @@ class LogFileRotation(unittest.TestCase):
         self.root.addHandler(logging.StreamHandler())
         S.setup_logging(self.path)
         kinds = [type(h) for h in self.root.handlers]
-        self.assertEqual(kinds, [logging.handlers.RotatingFileHandler])
+        self.assertEqual(kinds, [S.OwnerOnlyRotatingFileHandler])
 
     def test_the_default_size_is_about_five_megabytes_and_three_files(self):
         S.setup_logging(self.path)
@@ -2516,7 +2528,7 @@ class LaunchScripts(unittest.TestCase):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
             return f.read()
 
-    def run_loop(self, runs, err_bytes=0):
+    def run_loop(self, runs, err_bytes=0, more_stubs=None):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home, True)
         body = self.script("setup.sh").split('cat > "$home_dir/run.sh" <<RUN\n')[1].split("\nRUN\n")[0]
@@ -2529,6 +2541,7 @@ class LaunchScripts(unittest.TestCase):
             "venv/bin/python": '#!/bin/sh\nread -r lasted status < runs\nsed -i 1d runs\n'
                                'echo $(($(cat clock) + lasted)) > clock\nexit "$status"\n',
         }
+        stubs.update(more_stubs or {})
         os.makedirs(os.path.join(home, "venv", "bin"))
         for name, text in stubs.items():
             path = os.path.join(home, name)
@@ -2563,6 +2576,14 @@ class LaunchScripts(unittest.TestCase):
         err = self.read(home, "server.err")
         self.assertLess(len(err), 1000)
         self.assertEqual(err.count("starting it again"), 2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_server_err_is_kept_when_it_cannot_be_copied(self):
+        home, status = self.run_loop([(1, 3), (1, 0)], err_bytes=5_000_001,
+                                     more_stubs={"cp": "#!/bin/sh\nexit 1\n"})
+        self.assertEqual(status, 0)
+        self.assertGreater(os.path.getsize(os.path.join(home, "server.err")), 5_000_001)
+        self.assertIn("starting it again", self.read(home, "server.err"))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "setup.sh is the Linux setup")
     def test_a_failed_start_shows_the_end_of_both_log_files(self):

@@ -1004,9 +1004,22 @@ LOG_MAX_BYTES = 5_000_000
 LOG_BACKUPS = 2
 
 
+class OwnerOnlyRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """The log names who connected and when: on a shared Linux machine a
+    file made at rollover would get the default permissions. Windows keeps
+    the install folder's access list."""
+
+    def _open(self):
+        stream = super()._open()
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.chmod(self.baseFilename, 0o600)
+        return stream
+
+
 def setup_logging(log_file="", max_bytes=LOG_MAX_BYTES, backups=LOG_BACKUPS):
     if log_file:
-        handler = logging.handlers.RotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,
+        handler = OwnerOnlyRotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,
                                                        encoding="utf-8", delay=True)
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
         logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
