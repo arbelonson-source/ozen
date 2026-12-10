@@ -5,5 +5,6 @@ object StartupResources {
         TranslationTable.table(appLanguage)
         TranscriptSessionSummary.isGenericLabel("")
         WhisperLanguageLines.lines(appLanguage)
+        NumberWordProfile.profile(appLanguage.rawValue)
     }
 }
