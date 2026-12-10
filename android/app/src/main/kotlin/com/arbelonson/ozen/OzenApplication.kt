@@ -23,8 +23,8 @@ class OzenApplication : Application() {
     val engineSettings by lazy {
         EngineSettings(settings, cloudKeys, homeServerCode, { captions.checkHomeComputer() }, errorGuardedScope { captions.noteUnrelatedError(it) }, http = { cloudKeyCheckHTTP.send(it) }) { captions.settingsChanged() }
     }
-    private val session = lazy { CaptionSession(this, settings, homeServerCode, cloudKeys) }
-    val captions by session
+    private var session = lazy { CaptionSession(this, settings, homeServerCode, cloudKeys) }
+    val captions: CaptionSession get() = session.value
     val transcriber by lazy { FileTranscriber(this, settings, captions) }
 
     override fun onCreate() {
@@ -32,6 +32,10 @@ class OzenApplication : Application() {
         ClockFormat.phoneUses24Hours = { DateFormat.is24HourFormat(this) }
         Thread({ PhoneModelPartialCleanup.removeStale(filesDir, System.currentTimeMillis()) }, "ozen-part-cleanup").start()
         Thread({ runCatching { TranslationTable.table(StartCaptionsRequest.appLanguage(settings)) } }, "ozen-translations").start()
+    }
+
+    internal fun replaceCaptions(replacement: CaptionSession) {
+        session = lazyOf(replacement)
     }
 
     override fun onTrimMemory(level: Int) {

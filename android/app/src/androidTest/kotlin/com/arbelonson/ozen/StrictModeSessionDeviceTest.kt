@@ -1,0 +1,314 @@
+package com.arbelonson.ozen
+
+import android.app.UiAutomation
+import android.content.Intent
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.StrictMode
+import android.os.SystemClock
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AudioCapturing
+import com.arbelonson.ozen.core.AudioInputDescriptor
+import com.arbelonson.ozen.core.AudioPermission
+import com.arbelonson.ozen.core.AudioPortType
+import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.TranscriptHistoryStore
+import com.arbelonson.ozen.core.TranscriptSessionRecord
+import com.arbelonson.ozen.core.TranscriptionEngineKind
+import java.io.File
+import java.util.Random
+import java.util.UUID
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Ozen in use under StrictMode: live captions from a looped recording, a word
+ * alert, History, a long saved conversation and a search of it, a turn of the
+ * phone, Settings, and leaving the app and coming back. A disk or network call
+ * on the main thread, or something left open, fails it unless it is listed in
+ * [allowed] with the reason it is fine.
+ */
+@SdkSuppress(minSdkVersion = 28)
+@RunWith(AndroidJUnit4::class)
+class StrictModeSessionDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val automation = instrumentation.uiAutomation
+    private val app = instrumentation.targetContext.applicationContext as OzenApplication
+
+    private val allowed = emptySet<String>()
+
+    @Test
+    fun aShortUseOfTheAppBreaksNoNewStrictModeRule() = useTheApp(seconds = 150)
+
+    @Test
+    fun tenMinutesOfUseBreaksNoNewStrictModeRule() {
+        assumeTrue("name this method to run it", InstrumentationRegistry.getArguments().getString("class").orEmpty().contains("#tenMinutes"))
+        useTheApp(seconds = 600)
+    }
+
+    private fun useTheApp(seconds: Int) {
+        val clip = File(app.filesDir, "device-test/clip.wav")
+        assumeTrue("put clip.wav in ${clip.parent} and the model in ${app.filesDir}", clip.exists() && File(app.filesDir, CaptionSession.MODEL_FILE).exists())
+        val samples = DeviceClips.readWav(clip)
+        val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
+        val saved = savedConversations().onEach(history::save)
+        val alertsBefore = app.settings.current.value.keywordAlerts
+        val hideBefore = app.settings.current.value.display.autoHideControls
+        try {
+            onMain { StrictModeWatch.install() }
+            checkTheWatchSees()
+            app.settings.change { it.display = it.display.copy(autoHideControls = false) }
+            aStartOnTheRealMicrophone()
+            replaceCaptions(LoopedAudio(samples))
+            onMain { for (word in WORDS) app.captions.addAlert(word) }
+            ActivityScenario.launch(MainActivity::class.java).use { drive(seconds) }
+            collectLeaks()
+            checkTheWatchSees()
+        } finally {
+            StrictModeWatch.paused = true
+            automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+            replaceCaptions(null)
+            saved.forEach { history.delete(it.id) }
+            app.settings.change {
+                it.keywordAlerts = alertsBefore
+                it.display = it.display.copy(autoHideControls = hideBefore)
+            }
+            app.settings.waitForWrites()
+            StrictModeWatch.paused = false
+        }
+        report()
+    }
+
+    private fun drive(seconds: Int) {
+        val ends = SystemClock.elapsedRealtime() + seconds * 1_000L
+        onMain { ListeningService.start(app) }
+        waitFor(300, "a finished caption") { CaptionState.screen.value.lines.any { it.isFinal } }
+        waitFor(300, "a word alert") { CaptionState.screen.value.heard != null }
+        SystemClock.sleep(seconds * 200L)
+
+        tap("History")
+        type(SEARCHED)
+        tap(LONG_TITLE)
+        node("the open conversation") { it.contains("pomegranate", ignoreCase = true) || it.contains(LONG_TITLE) }
+        scroll(forward = 15, back = 5)
+        automation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        SystemClock.sleep(5_000)
+        scroll(forward = 3, back = 3)
+        automation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        SystemClock.sleep(3_000)
+        back()
+        type("")
+        scroll(forward = 6, back = 6)
+        back()
+
+        tap("Settings")
+        scroll(forward = 12, back = 12)
+        back()
+
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+        SystemClock.sleep(8_000)
+        shell("am start -W -n ${app.packageName}/${MainActivity::class.java.name} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        SystemClock.sleep(3_000)
+
+        val before = CaptionState.screen.value.lines.lastOrNull()?.id
+        waitFor(300, "captions still arriving") { CaptionState.screen.value.lines.lastOrNull()?.id != before }
+        SystemClock.sleep(maxOf(0L, ends - SystemClock.elapsedRealtime()))
+
+        onMain { app.captions.stopFromNotification() }
+        app.stopService(Intent(app, ListeningService::class.java))
+        SystemClock.sleep(3_000)
+    }
+
+    private fun aStartOnTheRealMicrophone() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            onMain { ListeningService.start(app) }
+            SystemClock.sleep(20_000)
+            onMain { app.captions.stopFromNotification() }
+            app.stopService(Intent(app, ListeningService::class.java))
+            SystemClock.sleep(2_000)
+        }
+    }
+
+    private fun replaceCaptions(audio: AudioCapturing?) {
+        val was = StrictModeWatch.paused
+        StrictModeWatch.paused = true
+        onMain {
+            app.captions.close()
+            CaptionState.clear()
+        }
+        StrictModeWatch.paused = was
+        onMain {
+            val next = if (audio == null) {
+                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys)
+            } else {
+                CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, audio)
+            }
+            next.launchHandled = true
+            app.replaceCaptions(next)
+        }
+    }
+
+    private fun savedConversations(): List<TranscriptSessionRecord> {
+        val now = System.currentTimeMillis() / 1_000.0
+        fun conversation(title: String?, startedAt: Double, lines: Int, text: (Int) -> String) = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + lines * 3,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = null,
+            inputName = null,
+            segments = List(lines) { SavedSegment(UUID.randomUUID(), text(it), null, null, startedAt + it * 3, true) },
+            title = title,
+        )
+        val long = conversation(LONG_TITLE, now - 86_400, 3_000) { "Line $it of the talk about the $SEARCHED harvest and the morning bus" }
+        return listOf(long) + List(60) { day -> conversation(null, now - (day + 2) * 86_400.0, 80) { "An ordinary line $it from an earlier day" } }
+    }
+
+    private fun checkTheWatchSees() {
+        val before = StrictModeWatch.seen.size
+        onMain { File(app.filesDir, "strict-mode-control").exists() }
+        instrumentation.waitForIdleSync()
+        assertTrue("StrictMode no longer reports the main thread: ${StrictMode.getThreadPolicy()}", StrictModeWatch.seen.size > before)
+    }
+
+    private fun collectLeaks() {
+        repeat(6) {
+            Runtime.getRuntime().gc()
+            System.runFinalization()
+            SystemClock.sleep(500)
+        }
+    }
+
+    private fun report() {
+        val ours = StrictModeWatch.seen.filter { it.where != null }.groupBy { it.key }.toSortedMap()
+        for ((key, all) in ours) {
+            Log.w(TAG, "${all.size}x $key")
+            all.first().stack.lines().chunked(30).forEach { Log.w(TAG, it.joinToString("\n")) }
+        }
+        val new = ours.keys - allowed
+        assertTrue("new StrictMode violations from Ozen code:\n" + new.joinToString("\n") { "${ours.getValue(it).size}x $it" }, new.isEmpty())
+    }
+
+    private fun onMain(step: () -> Unit) = instrumentation.runOnMainSync(step)
+
+    private fun waitFor(seconds: Int, what: String, done: () -> Boolean) {
+        val gives = SystemClock.elapsedRealtime() + seconds * 1_000L
+        while (!done()) {
+            assertTrue("no $what within $seconds s: ${CaptionState.screen.value.phase}", SystemClock.elapsedRealtime() < gives)
+            SystemClock.sleep(500)
+        }
+    }
+
+    private fun find(from: AccessibilityNodeInfo?, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (from == null) return null
+        if (matches(from)) return from
+        for (index in 0 until from.childCount) find(from.getChild(index), matches)?.let { return it }
+        return null
+    }
+
+    private fun words(node: AccessibilityNodeInfo) = listOfNotNull(node.text, node.contentDescription).map { it.toString() }
+
+    private fun waitNode(what: String, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        repeat(40) {
+            find(automation.rootInActiveWindow, matches)?.let { return it }
+            SystemClock.sleep(500)
+        }
+        val shown = mutableListOf<String>()
+        find(automation.rootInActiveWindow) { shown += words(it); false }
+        throw AssertionError("no $what on the screen, which shows $shown")
+    }
+
+    private fun node(what: String, matches: (String) -> Boolean) = waitNode(what) { node -> words(node).any(matches) }
+
+    private fun tap(label: String) {
+        var target: AccessibilityNodeInfo? = node(label) { it == label || label == LONG_TITLE && it.contains(label) }
+        while (target != null && !target.isClickable) target = target.parent
+        assertTrue("$label could not be tapped", target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+        SystemClock.sleep(2_000)
+    }
+
+    private fun type(text: String) {
+        val field = waitNode("search field") { it.isEditable }
+        val value = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        assertTrue("the search could not be typed", field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, value))
+        SystemClock.sleep(4_000)
+    }
+
+    private fun scroll(forward: Int, back: Int) {
+        for ((times, action) in listOf(forward to AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, back to AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            repeat(times) {
+                find(automation.rootInActiveWindow) { it.isScrollable }?.performAction(action)
+                SystemClock.sleep(400)
+            }
+        }
+    }
+
+    private fun back() {
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        SystemClock.sleep(2_000)
+    }
+
+    private fun shell(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+    }
+
+    private companion object {
+        const val TAG = "OzenStrict"
+        const val SEARCHED = "pomegranate"
+        const val LONG_TITLE = "The long strict mode talk"
+        val WORDS = listOf("עיר", "רחובות", "בית", "ומה", "שמה", "מחוז")
+    }
+}
+
+class LoopedAudio(private val samples: FloatArray) : AudioCapturing {
+    @Volatile
+    private var stopped = false
+
+    override val availableInputs = listOf(AudioInputDescriptor("builtInMic:clip", "Clip", AudioPortType.BuiltInMic))
+    override val selectedInputUID: String = availableInputs.first().uid
+    override val inputLevel = 0f
+    override var onInputsChanged: (() -> Unit)? = null
+    override var onCaptureLost: (() -> Unit)? = null
+
+    override suspend fun requestPermission() = AudioPermission.Granted
+
+    override suspend fun prepareSession(preferredInputUID: String?) {}
+
+    override fun startCapture(): Flow<FloatArray> = flow {
+        stopped = false
+        val room = Random(ClipAudio.ROOM_SEED)
+        while (!stopped) {
+            for (start in samples.indices step ClipAudio.CHUNK) {
+                if (stopped) return@flow
+                emit(samples.copyOfRange(start, minOf(start + ClipAudio.CHUNK, samples.size)))
+                delay(100)
+            }
+            repeat(PAUSE_CHUNKS) {
+                if (stopped) return@flow
+                emit(ClipAudio.roomNoise(room))
+                delay(100)
+            }
+        }
+    }
+
+    override fun stopCapture() {
+        stopped = true
+    }
+
+    override fun selectInput(uid: String) {}
+
+    override fun refreshInputs() {}
+
+    private companion object {
+        const val PAUSE_CHUNKS = 25
+    }
+}
