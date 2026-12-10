@@ -98,7 +98,7 @@ jobs:
           $run = Get-Content -Raw (Join-Path $big 'run.cmd')
           Expect ($run -match 'ozen_server\.py"\s+--final-model ivrit-ai/whisper-large-v3-ct2') 'big card: run.cmd uses the accurate model'
           Expect ($run -match 'HF_HOME=') 'big card: run.cmd sets HF_HOME'
-          Expect ($run -match '>> "[^"]*server\.log" 2>&1') 'big card: run.cmd writes server.log'
+          Expect ($run -match '--log-file "[^"]*server\.log" >> "[^"]*server\.err" 2>&1') 'big card: run.cmd writes server.log'
           Expect ($r.Out -match 'DRY RUN: nothing was installed') 'big card: says it is a dry run'
           Expect ($r.Out -match 'Set up in ') 'big card: prints where it set up'
           Expect ($r.Out -match 'Pairing code: \S+') 'big card: prints the pairing code'

@@ -78,7 +78,7 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) { content() }
     }
 
-    private fun walk(): List<TalkBackStop> {
+    private fun walk(screens: MutableList<List<TalkBackStop>> = mutableListOf()): List<TalkBackStop> {
         compose.waitForIdle()
         val seen = LinkedHashMap<String, TalkBackStop>()
         var last = ""
@@ -87,11 +87,21 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
             val now = stops.joinToString { "${it.label}@${it.bounds.top}" }
             if (now == last) break
             last = now
+            screens += stops
             stops.forEach { seen.putIfAbsent(it.label, it) }
             if (!TalkBackWalk.scrollForward()) break
             compose.waitForIdle()
         }
         return seen.values.toList()
+    }
+
+    private fun assertDeleteReadOnce(label: String) {
+        val screens = mutableListOf<List<TalkBackStop>>()
+        val stops = walk(screens)
+        val words = listOf("Delete", "מחיקה", "מחיקת")
+        val seen = screens.map { screen -> screen.map { it.label }.filter { said -> words.any { it in said } } }
+        val once = seen.any { it.isNotEmpty() } && seen.all { it.isEmpty() || it == listOf(label) }
+        assertTrue("Delete is not one stop saying \"$label\" in $language: $seen\n${TalkBackWalk.describe(stops)}", once)
     }
 
     private fun List<TalkBackStop>.assertSays(label: String) =
@@ -114,7 +124,7 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
             override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result = throw UnsupportedOperationException()
         }
         page { SavedSpeakersSection(listOf(SpeakerProfile(name = "Dana", embedding = FloatArray(512) { 0.1f })), speakers, onAdd = {}) }
-        walk().assertSays(tr("מחיקת %1", "Delete %1", listOf("Dana")))
+        assertDeleteReadOnce(tr("מחיקת %1", "Delete %1", listOf("Dana")))
     }
 
     @Test
@@ -123,8 +133,7 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
         val models = FakePhoneModels(app.settings).also { it.installed.value = setOf(base.file) }
         val settings = app.settings.current.value
         page { PhoneModelPicker(settings, models, chooseBestAfterTest = false) }
-        val stops = walk()
-        stops.assertSays(tr("מחיקת המודל ״⁨%1⁩״", "Delete model “%1”", listOf(base.displayName)))
+        assertDeleteReadOnce(tr("מחיקת המודל ״⁨%1⁩״", "Delete model “%1”", listOf(base.displayName)))
     }
 
     @Test
