@@ -22,7 +22,7 @@ struct LateLineVoiceTests {
         init() async {
             let engine = self.engine
             let clock = self.clock
-            pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, now: { clock.time })
+            pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: embedder, recovery: .disabled, audioWatchdog: .disabled, now: { clock.time })
             await pipeline.start(settings: .default)
         }
 
