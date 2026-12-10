@@ -13,7 +13,8 @@ public final class SpeechIntake: @unchecked Sendable {
     private var samples: [Float] = []
     private var speechStarts: [Int] = []
     private var lastSpeechEnd: Int?
-    private var pauses: [Int] = []
+    private var pauses: [(end: Int, resume: Int)] = []
+    private var held: (from: Int, to: Int)?
     private var finished = false
     private var detector: EnergyVoiceDetector
     private let pauseSamples: Int?
@@ -31,7 +32,7 @@ public final class SpeechIntake: @unchecked Sendable {
             samples.append(contentsOf: chunk)
             if detector.isSpeech(chunk) {
                 if let pauseSamples, let end = lastSpeechEnd, start - end >= pauseSamples {
-                    pauses.append(end)
+                    pauses.append((end, start))
                 }
                 speechStarts.append(start)
                 lastSpeechEnd = samples.count
@@ -48,13 +49,38 @@ public final class SpeechIntake: @unchecked Sendable {
         lock.withLock { evidence?.voicedChunks(inFirst: end) }
     }
 
+    /// Whether the voice model still hears the voice past `lineEnd`, where
+    /// the loudness detector stopped. Soft words at the end of a sentence
+    /// fall under that detector, and audio after a line's end is never
+    /// transcribed. The line's end moves to where the voice stops, at most
+    /// `most` samples past the loudness cut, so a quiet TV cannot hold it.
+    /// Also true while the model has yet to read far enough to tell.
+    public func holdForQuietVoice(lineEnd: Int, pad: Int, most: Int) -> Bool {
+        lock.withLock {
+            guard let pauseSamples, let evidence else { return false }
+            let again = held.flatMap { $0.to == lineEnd ? $0.from : nil }
+            let loudEnd = again ?? lineEnd
+            let voice = evidence.voiceEnd(from: loudEnd, pause: pauseSamples)
+            let end = min(voice, loudEnd + most, samples.count)
+            guard end - lineEnd > (again == nil ? pad : 0) else {
+                return !finished && voice < loudEnd + most && evidence.mayStillHear(after: voice, pause: pauseSamples)
+            }
+            let resume = pauses.last { $0.end <= end }?.resume
+            pauses.removeAll { $0.end <= end }
+            if let resume, end <= resume { pauses.insert((end, resume), at: 0) }
+            lastSpeechEnd = max(lastSpeechEnd ?? end, end)
+            held = (loudEnd, end)
+            return true
+        }
+    }
+
     public func markFinished() {
         lock.withLock { finished = true }
     }
 
     public func status() -> Status {
         lock.withLock {
-            Status(count: samples.count, firstSpeechStart: speechStarts.first, lastSpeechEnd: lastSpeechEnd, finished: finished, pauses: pauses)
+            Status(count: samples.count, firstSpeechStart: speechStarts.first, lastSpeechEnd: lastSpeechEnd, finished: finished, pauses: pauses.map(\.end))
         }
     }
 
@@ -70,7 +96,8 @@ public final class SpeechIntake: @unchecked Sendable {
             samples.removeFirst(dropped)
             evidence?.drop(prefix: dropped)
             speechStarts = speechStarts.compactMap { $0 >= dropped ? $0 - dropped : nil }
-            pauses = pauses.compactMap { $0 > dropped ? $0 - dropped : nil }
+            pauses = pauses.compactMap { $0.end > dropped ? ($0.end - dropped, $0.resume - dropped) : nil }
+            held = nil
             if let end = lastSpeechEnd {
                 lastSpeechEnd = end > dropped ? end - dropped : nil
             }
