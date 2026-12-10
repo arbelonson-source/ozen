@@ -75,6 +75,11 @@ class ModelDownloadServiceDeviceTest {
 
     @After
     fun putBack() {
+        // A download still waiting for Wi-Fi outlives the test in the app,
+        // and the model list in a later test showed it as the choice.
+        if (app.captions.phoneModels.switching.value != PhoneModelSwitch.Idle) {
+            compose.runOnUiThread { app.captions.phoneModels.choose(inUse.name) }
+        }
         release.countDown()
         app.getSystemService(NotificationManager::class.java).cancel(ModelDownloadService.ENDED_NOTIFICATION_ID)
         app.captions.networkNow = networkBefore
