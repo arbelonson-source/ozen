@@ -81,7 +81,10 @@ public final class CaptionPipeline {
     /// else.
     public private(set) var routedElsewhere: RoutedElsewhere?
     @ObservationIgnored private var routingCandidate: RoutedElsewhere?
-    @ObservationIgnored private var routingTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var routingTask: Task<Void, Never>?
+    /// How the settle time of a routing mismatch is waited out, so a test
+    /// decides when it has passed.
+    @ObservationIgnored var routingSettleWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// Her own pick stopped sending sound `fallbackAfterFailures` times in
     /// a row, so captions listen through the phone's own microphone until
     /// she picks one, the pick comes back after going away, or captions
@@ -493,7 +496,7 @@ public final class CaptionPipeline {
     static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
-    private var chunksArrived: Int { chunksArrivedCounter.value }
+    var chunksArrived: Int { chunksArrivedCounter.value }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -1715,8 +1718,9 @@ public final class CaptionPipeline {
         routingTask = nil
         routedElsewhere = nil
         guard let candidate else { return }
+        let wait = routingSettleWait
         routingTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(RoutedElsewhere.settleSeconds))
+            await wait(RoutedElsewhere.settleSeconds)
             guard !Task.isCancelled, let self, self.routingCandidate == candidate else { return }
             self.routedElsewhere = candidate
         }
