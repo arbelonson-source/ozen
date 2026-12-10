@@ -232,6 +232,7 @@ struct MicrophoneFallbackTests {
     func fallsBackAfterTwoStalls() async throws {
         let naps = HeldWaits()
         let (pipeline, audio) = Self.fedPipeline(naps)
+        defer { pipeline.stop() }
         await pipeline.start(settings: picked(lapelMic.uid))
 
         await feed(pipeline, audio, naps) { audio.preparedFor.count >= 3 && pipeline.phase.isListening }
@@ -289,6 +290,7 @@ struct MicrophoneFallbackTests {
     func stopEndsTheFallback() async throws {
         let naps = HeldWaits()
         let (pipeline, audio) = Self.fedPipeline(naps)
+        defer { pipeline.stop() }
         await pipeline.start(settings: picked(lapelMic.uid))
         await feed(pipeline, audio, naps) { audio.preparedFor.count >= 3 && pipeline.phase.isListening }
         try #require(audio.preparedFor.last == phoneMic.uid)
@@ -303,6 +305,7 @@ struct MicrophoneFallbackTests {
     func pickingEndsTheFallback() async throws {
         let naps = HeldWaits()
         let (pipeline, audio) = Self.fedPipeline(naps)
+        defer { pipeline.stop() }
         await pipeline.start(settings: picked(lapelMic.uid))
         await feed(pipeline, audio, naps) { audio.preparedFor.count >= 3 && pipeline.phase.isListening }
         await feed(pipeline, audio, naps) { pipeline.routedElsewhere != nil }
