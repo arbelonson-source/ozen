@@ -16,7 +16,7 @@ struct SpeechIntakeQuietEndingTests {
         case loud(Double), soft(Double), silence(Double), hiss(Double)
     }
 
-    private static var hearsSoftVoice: VoiceEvidence.Scorer { { EnergyVoiceDetector.rms($0) > 0.0006 ? 0.9 : 0 } }
+    private static var hearsSoftVoice: VoiceEvidence.Scorer { { EnergyVoiceDetector.rms($0) > 0.0006 ? Float(0.9) : 0 } }
 
     private func chunks(_ sounds: [Sound]) -> [[Float]] {
         sounds.flatMap { sound -> [[Float]] in
@@ -118,7 +118,7 @@ struct SpeechIntakeQuietEndingTests {
 
     @Test("a steady noise with no voice in it does not stretch the line")
     func steadyNoise() {
-        let lines = lines([.silence(0.6), .loud(1.5), .soft(12)], scorer: { $0.last ?? 0 > 0.1 ? 0.9 : 0 })
+        let lines = lines([.silence(0.6), .loud(1.5), .soft(12)], scorer: { $0.last ?? 0 > 0.1 ? Float(0.9) : 0 })
         #expect(lines.count == 1)
         #expect((lines.first?.end ?? 99) <= 2.5, "\(lines)")
         #expect((lines.first?.decidedAt ?? 99) <= 3, "\(lines)")
@@ -152,7 +152,7 @@ struct SpeechIntakeQuietEndingTests {
 
     @Test("a real pause in a room with a faint hiss is not bridged", arguments: [0.3, 0.5, 0.7, 0.9])
     func hissingPause(lead: Double) {
-        let hearsAboveTheHiss: VoiceEvidence.Scorer = { EnergyVoiceDetector.rms($0) > 0.0007 ? 0.9 : 0 }
+        let hearsAboveTheHiss: VoiceEvidence.Scorer = { EnergyVoiceDetector.rms($0) > 0.0007 ? Float(0.9) : 0 }
         let lines = lines([.hiss(lead), .loud(1.5), .hiss(0.8), .loud(1.5), .hiss(2)], scorer: hearsAboveTheHiss, passChunks: 30)
         #expect(lines.count == 2, "\(lines)")
     }
@@ -160,7 +160,7 @@ struct SpeechIntakeQuietEndingTests {
     @Test("waiting for the voice model to read a pause costs a finished line a third of a second at most")
     func waitIsShort() throws {
         let sounds: [Sound] = [.hiss(0.6), .loud(1.5), .hiss(2)]
-        let checked = try #require(lines(sounds, scorer: { EnergyVoiceDetector.rms($0) > 0.0007 ? 0.9 : 0 }).first)
+        let checked = try #require(lines(sounds, scorer: { EnergyVoiceDetector.rms($0) > 0.0007 ? Float(0.9) : 0 }).first)
         let unchecked = try #require(lines(sounds, scorer: nil).first)
         #expect(checked.end == unchecked.end)
         #expect((0...0.35).contains(checked.decidedAt - unchecked.decidedAt), "\(checked) \(unchecked)")
