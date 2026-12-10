@@ -4479,6 +4479,7 @@ struct CaptionPipelineAudioStallTests {
             audio.push([Float](repeating: 0.5, count: 1_600))
             #expect(await eventually { pipeline.chunksArrived == sent })
             #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         embedder.release()
         #expect(pipeline.phase.isListening)
@@ -4728,6 +4729,7 @@ struct CaptionPipelineAudioStallTests {
             audio.push([Float](repeating: 0, count: 800))
             #expect(await eventually { pipeline.stats.audioChunksReceived == sent })
             #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
