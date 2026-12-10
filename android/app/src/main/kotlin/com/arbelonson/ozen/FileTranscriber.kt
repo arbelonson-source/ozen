@@ -214,8 +214,15 @@ class FileTranscriber(
         }
     }
 
+    /** The page is shown on what is known at once, then again if a look at the phone finds other models: one can arrive while it is up. */
     private fun showReady() {
         readyPage()?.let { shown.value = it }
+        val asked = source ?: return
+        scope.launch {
+            val before = installed
+            withContext(Dispatchers.IO) { lookForModels() }
+            if (source == asked && installed != before && shown.value is FileTranscription.Ready) readyPage()?.let { shown.value = it }
+        }
     }
 
     private fun readyPage(): FileTranscription.Ready? {

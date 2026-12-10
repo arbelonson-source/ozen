@@ -397,6 +397,42 @@ class CaptionSessionDeviceTest {
     }
 
     @Test
+    fun aBackupAskedForBeforeThePhoneWasLookedAtDoesNotStartWithoutRoom(): Unit = runBlocking {
+        val work = File(context.cacheDir, "backup-early-tap-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = "127.0.0.1:9"
+            it.spokenLanguage = UILanguage.English
+            it.allowCellularModelDownload = true
+        }
+        val fetched = CopyOnWriteArrayList<Long>()
+        val fetcher = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                fetched += from
+                throw IOException("the phone is full")
+            }
+
+            override fun sha256(file: File): String = ""
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "models"), historyFolder = File(work, "history"))
+                .also {
+                    it.modelFetcher = fetcher
+                    it.freeSpace = { 1_000_000 }
+                }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.downloadBackup() }
+            assertNotNull("never said there is no room: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
+            assertEquals("the download started anyway", emptyList<Long>(), fetched.toList())
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun theBackupDownloadStopsWhenWiFiGoesWithCellularDownloadsOffAndIsNotCalledFailed(): Unit = runBlocking {
         val work = File(context.cacheDir, "backup-wifi-test").apply { deleteRecursively(); mkdirs() }
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))

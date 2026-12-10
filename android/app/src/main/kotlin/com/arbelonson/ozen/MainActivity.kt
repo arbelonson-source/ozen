@@ -129,6 +129,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
@@ -168,6 +169,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Told each time one of the facts read off the main thread reaches the screen, and for which settings; for device tests. */
+internal var onModelFactPublished: ((String, AppSettings) -> Unit)? = null
 
 class MainActivity : ComponentActivity() {
     private val showingSettings = mutableStateOf(false)
@@ -502,9 +506,15 @@ private fun OzenApp(
     var comebacks by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { comebacks++ }
     // Model files and free space are read off the main thread; both are asked again on every return to the app.
-    val fitOffer by produceState<PhoneModel?>(null, current, comebacks) { value = withContext(Dispatchers.IO) { app.captions.modelFitOffer() } }
+    val fitOffer by produceState<PhoneModel?>(null, current, comebacks) {
+        value = withContext(Dispatchers.IO) { app.captions.modelFitOffer() }
+        onModelFactPublished?.invoke("offer", current)
+    }
     val phoneModels = app.captions.phoneModels
-    val inUseModelBytes by produceState<Long?>(null, current, comebacks) { value = withContext(Dispatchers.IO) { phoneModels.inUseBytes() } }
+    val inUseModelBytes by produceState<Long?>(null, current, comebacks) {
+        value = withContext(Dispatchers.IO) { phoneModels.inUseBytes() }
+        onModelFactPublished?.invoke("inUse", current)
+    }
     val loadCrash by app.captions.loadCrash.showing.collectAsStateWithLifecycle()
     val listeningCut by app.captions.listeningCut.collectAsStateWithLifecycle()
     var repeatSilentNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -894,7 +904,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
+internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()

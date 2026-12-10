@@ -27,7 +27,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CopyOnWriteArrayList
 import com.arbelonson.ozen.core.UILanguage
 import org.junit.After
 import org.junit.Before
@@ -50,6 +50,7 @@ class ModelFitOfferDeviceTest {
 
     @Before
     fun readEnglish() {
+        onModelFactPublished = { fact, settings -> published += fact to settings }
         app.settings.change { it.appLanguage = AppLanguage.English }
         compose.activityRule.scenario.recreate()
         compose.waitUntil(10_000) { Localization.language == UILanguage.English }
@@ -57,6 +58,7 @@ class ModelFitOfferDeviceTest {
 
     @After
     fun restore() {
+        onModelFactPublished = null
         app.captions.freeSpace = freeSpaceBefore
         modelFiles.putBack()
         app.settings.change {
@@ -93,6 +95,14 @@ class ModelFitOfferDeviceTest {
     private fun awaitCard() = compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
 
     private fun awaitNoCard() = compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+
+    private val published = CopyOnWriteArrayList<Pair<String, AppSettings>>()
+
+    // Looking for nothing proves nothing until the answer for these settings is on the screen.
+    private fun awaitAnswer(fact: String) {
+        compose.waitUntil(10_000) { published.any { it.first == fact && it.second === app.settings.current.value } }
+        compose.waitForIdle()
+    }
 
     private fun offeredWhileStopped() {
         captionsStopped()
@@ -187,12 +197,10 @@ class ModelFitOfferDeviceTest {
     @Test
     fun aLighterModelThatLackedRoomIsOfferedOnceThePhoneIsBackWithRoomToSpare() {
         modelFiles.hold()
-        val asked = AtomicBoolean()
-        app.captions.freeSpace = { asked.set(true); 0L }
+        app.captions.freeSpace = { 0L }
         fallBehindOnTurbo()
         captionsStopped()
-        compose.waitUntil(10_000) { asked.get() }
-        compose.waitForIdle()
+        awaitAnswer("offer")
         compose.onNodeWithText(title).assertDoesNotExist()
         app.captions.freeSpace = { 8_000_000_000L }
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -247,7 +255,7 @@ class ModelFitOfferDeviceTest {
         modelFiles.hold()
         fallBehindOnTurbo()
         offeredWhileStopped()
-        compose.waitForIdle()
+        awaitAnswer("inUse")
         compose.onNodeWithTag("model-replaced-line").assertDoesNotExist()
     }
 }

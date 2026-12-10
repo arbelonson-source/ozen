@@ -8,11 +8,13 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class MainThreadReadTest {
     private val french = mapOf("Start captions" to "Démarrer les sous-titres")
+    private val waiting = setOf(Thread.State.BLOCKED, Thread.State.WAITING, Thread.State.TIMED_WAITING)
 
     @AfterTest
     fun noMainThread() {
@@ -50,7 +52,16 @@ class MainThreadReadTest {
         val main = thread(start = false, name = "main") { seen = tables[UILanguage.French]["Start captions"] }
         StartupResources.onMainThread = { Thread.currentThread() === main }
         main.start()
-        release.countDown()
+        try {
+            val gives = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (main.isAlive && main.state !in waiting && System.nanoTime() < gives) Thread.sleep(1)
+            main.join(200)
+            assertTrue(main.isAlive, "main did not wait for the load under way")
+            assertTrue(main.state in waiting, "main is ${main.state}")
+            assertNull(seen)
+        } finally {
+            release.countDown()
+        }
         main.join(10_000)
         startUp.join(10_000)
         assertEquals("Démarrer les sous-titres", seen)
