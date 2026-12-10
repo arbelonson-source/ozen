@@ -450,6 +450,10 @@ struct KeywordHitPill: View {
         .accessibilityIdentifier("keywordHitPill")
     }
 
+    static func spokenLabel(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> AttributedString {
+        AttributedString(KeywordPill.text(said: match, speaker: speaker, in: language))
+    }
+
     // A dash, not "X said" -- Hebrew's "said" is gendered and speakers
     // aren't tracked by gender.
     private var text: String {

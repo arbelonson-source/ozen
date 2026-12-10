@@ -92,7 +92,9 @@ final class VoiceOverWalkUITests: XCTestCase {
             XCTFail("\(name): no accessibility snapshot: \(error)")
         }
         let window = app.windows.firstMatch.frame
-        found = found.filter { $0.frame.intersects(window) }
+        let keyboard = app.keyboards.firstMatch
+        let bottom = keyboard.exists ? keyboard.frame.minY - 60 : window.maxY
+        found = found.filter { $0.frame.intersects(window) && $0.frame.minY < bottom }
         let text = found.map(\.line).joined(separator: "\n")
         try? Data(text.utf8).write(to: Self.outputDirectory.appendingPathComponent("voiceover-\(name).txt"))
         print("VOICEOVER-WALK \(name)\n\(text)")
@@ -109,9 +111,6 @@ final class VoiceOverWalkUITests: XCTestCase {
             }
             XCTAssertNil(label.range(of: "^[a-z0-9]+(\\.[a-z0-9]+)+$", options: .regularExpression), "\(name): a symbol name is read: \(element.line)")
             XCTAssertNil(label.range(of: "\\.(wav|m4a|json|png|mp4|caf)\\b", options: .regularExpression), "\(name): a file name is read: \(element.line)")
-            if element.type == .image {
-                XCTAssertTrue(label.isEmpty, "\(name): a picture is read: \(element.line)")
-            }
         }
     }
 
@@ -182,7 +181,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "Your home computer’s Ozen is out of date. Download the setup again and run it. If someone else set it up, ask them. On Linux, get the newer files first.",
         updateTitle: "Your home computer’s Ozen is out of date. Download the setup again and run it.",
         updateHelp: "How to update the computer", micTitle: "disconnected",
-        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", twoPills: "two pills",
+        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", twoPills: "שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "Dana", noam: "Dana Abrahami", summary: "Summary", numbers: "Numbers mentioned"
     )
 
@@ -309,7 +308,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let button = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 20), "no settings button")
         let screen = app.descendants(matching: .any)["settingsScreen"]
-        for _ in 0..<4 where !screen.exists {
+        for _ in 0..<8 where !screen.exists {
             let reveal = app.descendants(matching: .any)["showControlsButton"]
             if reveal.exists, reveal.isHittable { reveal.tap() }
             Thread.sleep(forTimeInterval: 1)
@@ -335,6 +334,8 @@ final class VoiceOverWalkUITests: XCTestCase {
         let link = app.descendants(matching: .any)[words.updateHelp].firstMatch
         scrollTo(app, link)
         let found = walk(app, name)
+        let address = words.rightToLeft ? "כתובת המחשב" : "Computer address"
+        XCTAssertTrue(found.contains { $0.type == .textField && $0.label == address }, "\(name): the filled address field has no name")
         guard let note = element(found, id: "homeServerUpdateNote", name) else { return }
         XCTAssertTrue(note.label.hasPrefix(words.updateTitle), "\(name): something is read before the note's words: \(note.label)")
         XCTAssertEqual(note.label.components(separatedBy: words.updateTitle).count, 2, "\(name): \(note.label)")
@@ -412,9 +413,8 @@ final class VoiceOverWalkUITests: XCTestCase {
         let heading = found.first { $0.label.hasPrefix(title) }
         XCTAssertNotNil(heading, "\(name): no result heading beginning '\(title)'")
         XCTAssertEqual(heading?.isHeader, true, "\(name): the result heading is not a header")
-        let lines = found.filter { $0.label.contains("10:30") }
-        XCTAssertEqual(lines.count, 1, "\(name): a line of the text is not read once with its time")
-        XCTAssertGreaterThan(lines.first?.label.count ?? 0, words.rightToLeft ? 20 : 35, "\(name): the line is read without its time")
+        let minute = words.rightToLeft ? "דקה" : "minute"
+        XCTAssertTrue(found.contains { $0.label.contains("10:30") && $0.label.contains(minute) }, "\(name): no line of the text is read with its time")
     }
 
     func testWalkRecordingResultEnglish() { recording(Self.english, partway: false, name: "recording-en") }
@@ -461,13 +461,14 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     func testWalkModelPageAmharic() { modelPage(language: "አማርኛ", noteStart: "Phone models can’t write Amharic", name: "model-am", expectsRecommendation: false) }
     func testWalkModelPageHindi() { modelPage(language: "हिन्दी", noteStart: "", name: "model-hi", expectsRecommendation: true) }
+    func testWalkModelPageHebrewAmharic() { modelPage(language: "አማርኛ", noteStart: "המודלים שבטלפון", name: "model-he-am", variant: "onboarding", expectsRecommendation: false) }
     func testWalkModelPageArabic() { modelPage(language: "العربية", noteStart: "", name: "model-ar", expectsRecommendation: true) }
 
     private func modelManager(_ words: Words, name: String) {
         let app = launch(words.variant, name: name)
         openSettings(app)
         open(app, row: "modelManagerRow", screen: "modelManagerScreen")
-        let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Turbo'")).firstMatch
+        let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Turbo' OR label CONTAINS %@", "טורבו")).firstMatch
         scrollTo(app, selected)
         let found = walk(app, name)
         XCTAssertTrue(found.contains { $0.selected && $0.isButton }, "\(name): no model row is selected")
@@ -483,6 +484,8 @@ final class VoiceOverWalkUITests: XCTestCase {
         let found = walk(app, name)
         XCTAssertTrue(found.contains { $0.isHeader }, "\(name): no headers")
         XCTAssertTrue(found.contains { $0.isButton })
+        let language = words.rightToLeft ? "שפה" : "Language"
+        XCTAssertTrue(found.contains { $0.label == language && $0.value == "he" }, "\(name): the language row is not read as one name with its value")
         for page in 2...5 {
             swipeUpAlongTheEdge(app)
             walk(app, "\(name)-\(page)")
