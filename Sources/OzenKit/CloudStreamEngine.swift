@@ -82,6 +82,14 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         vocabulary = terms
     }
 
+    private var connectionReport: (@Sendable () -> Void)?
+
+    public nonisolated var reportsConnection: Bool { true }
+
+    public func setConnectionReport(_ report: (@Sendable () -> Void)?) async {
+        connectionReport = report
+    }
+
     public func prepare(
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
@@ -174,8 +182,19 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 throw failure(after: error)
             }
         }
+        let connected = connectionReport
         let (started, start) = AsyncStream<Void>.makeStream()
-        if !Service.waitsForStart { start.finish() }
+        var handshake: Task<Void, Never>?
+        if !Service.waitsForStart {
+            start.finish()
+            if let connected {
+                handshake = Task {
+                    guard (try? await socket.ping()) != nil, !Task.isCancelled else { return }
+                    connected()
+                }
+            }
+        }
+        defer { handshake?.cancel() }
         let sender = Task {
             for await _ in started { break }
             if Task.isCancelled { return }
@@ -243,7 +262,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         // A socket's receive doesn't notice cancellation: stopping
         // captions closes the connection, which ends it.
         try await withTaskCancellationHandler {
-            try await receive(from: socket, key: key, languageCode: languageCode, opening: opening, liveness: liveness, stall: stall, start: start, continuation: continuation)
+            try await receive(from: socket, key: key, languageCode: languageCode, opening: opening, liveness: liveness, stall: stall, start: start, connected: connected, continuation: continuation)
         } onCancel: {
             Task { await socket.close() }
         }
@@ -257,6 +276,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         liveness: RunLiveness,
         stall: RunStall,
         start: AsyncStream<Void>.Continuation,
+        connected: (@Sendable () -> Void)?,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async throws {
         var lines = CloudStreamLines(spaced: CloudStreamLines.spaced(languageCode))
@@ -305,6 +325,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
             case .started:
                 opening.noteStarted()
                 start.finish()
+                if Service.waitsForStart { connected?() }
             case .failure(let error):
                 if let cut = lines.cutOff(at: now) {
                     continuation.yield(cut)

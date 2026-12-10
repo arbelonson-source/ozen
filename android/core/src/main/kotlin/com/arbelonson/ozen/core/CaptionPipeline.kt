@@ -1270,17 +1270,20 @@ class CaptionPipeline(
         heardVoices.clear()
         lineSpans.clear()
         awaitedVoices = null
+        val awaitsConnection = cloudWaitRestarted && engine.reportsConnection
+        if (awaitsConnection) {
+            connectionPendingRun = run
+            engine.setConnectionReport { scope.launch { confirmConnection(run) } }
+        } else {
+            connectionPendingRun = null
+            engine.setConnectionReport(null)
+        }
+        if (runID != run) return abandon(fan)
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
-        statsData.sessionStartedAt = now()
-        listeningStartedAt = statsData.sessionStartedAt
-        phase = PipelinePhase.Listening
-        logEvent(PipelineEvent.Kind.Listening)
-        listeningSince = now()
-        outageWaited = 0.0
-        audioWatchdog.reset()
+        if (!awaitsConnection) publishListening()
 
         embeddingTask = scope.launch {
             consumeEmbeddings(embedderAudio, run)
@@ -1305,6 +1308,7 @@ class CaptionPipeline(
             var stopReason: String? = null
             try {
                 tokens.takeWhile { runID == run }.collect { token ->
+                    confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
                     if (crossing?.tokenHandled() == true) endReplayOverlap(run)
@@ -1324,7 +1328,7 @@ class CaptionPipeline(
             // on its own (recognizer error, model crash) while audio is
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
-            if (runID != run || !phase.isListening) return@launch
+            if (runID != run || !(phase.isListening || connectionPendingRun == run)) return@launch
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -1367,6 +1371,7 @@ class CaptionPipeline(
 
     fun stop() {
         stopCount += 1
+        forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
         endWaitingModel()
         recentAudio.clear()
@@ -1643,6 +1648,7 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings) {
+        forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
         // with nothing to bring them back. The restart waits for it.
@@ -1699,6 +1705,7 @@ class CaptionPipeline(
      */
     suspend fun retryAfterTap(settings: AppSettings? = null) {
         if (phase !is PipelinePhase.Failed) return
+        forgetCloudWaitRestart()
         recovery.reset()
         outageWaited = 0.0
         retry(settings)
@@ -3589,7 +3596,7 @@ class CaptionPipeline(
      * audio engine: the same thing a manual stop and start would do.
      */
     private fun checkAudioIsArriving(elapsedTicks: Int = 1) {
-        if (!phase.isListening) return
+        if (!phase.isListening && !(connectionPendingRun != null && connectionPendingRun == runID)) return
         val stalled = audioWatchdog.tick(
             statsData.audioChunksReceived,
             systemInterrupted,
@@ -3661,7 +3668,7 @@ class CaptionPipeline(
     }
 
     private fun captureLost(run: UUID) {
-        if (runID != run || !(phase.isListening || earlyCaptureRun == run) || systemInterrupted) return
+        if (runID != run || !(phase.isListening || earlyCaptureRun == run || connectionPendingRun == run) || systemInterrupted) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         fail(PipelineFailure.Kind.AudioSessionFailed, "the microphone never settled after it changed", inputName = countPickFailure())
@@ -4317,7 +4324,10 @@ class CaptionPipeline(
                 val wasUsable = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
                 !wasUsable && ModelDownloadGate.canRetryDownload(conditions, allowCellular)
             }
-            EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable ->
+            EngineUnavailability.Kind.NoInternet ->
+                conditions.isConnected && !(homeServerRecheck?.isActive == true && settingsInUse?.engine == TranscriptionEngineKind.Cloud) &&
+                    (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
+            EngineUnavailability.Kind.HomeServerUnreachable ->
                 conditions.isConnected && (!asksOnItsOwn || previous == conditions || !(previous?.isConnected ?: false))
             else -> false
         }
@@ -4363,6 +4373,30 @@ class CaptionPipeline(
         kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.ModelDownloadFailed
 
     private var settingUpWait = false
+    private var cloudWaitRestarted = false
+    private var connectionPendingRun: UUID? = null
+
+    private fun forgetCloudWaitRestart() {
+        cloudWaitRestarted = false
+        connectionPendingRun = null
+    }
+
+    private fun publishListening() {
+        statsData.sessionStartedAt = now()
+        listeningStartedAt = statsData.sessionStartedAt
+        phase = PipelinePhase.Listening
+        logEvent(PipelineEvent.Kind.Listening)
+        listeningSince = now()
+        cloudWaitRestarted = false
+        outageWaited = 0.0
+        audioWatchdog.reset()
+    }
+
+    private fun confirmConnection(run: UUID) {
+        if (connectionPendingRun != run || runID != run) return
+        connectionPendingRun = null
+        publishListening()
+    }
 
     private val asksOnItsOwn: Boolean
         get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
@@ -4465,7 +4499,11 @@ class CaptionPipeline(
         if (systemInterrupted) return
         if (delaySeconds == null) {
             coverOnceRetriesRunOut(failure)
-            if (waitForHomeServer(failure) || comesBackWithoutTimer(failure)) {
+            val kind = failure.engineUnavailability?.kind
+            val phoneWrites = settingsInUse?.let { PhoneModelLanguage.anyModelWrites(it.spokenLanguage) } ?: true
+            val waitsForCloud = (kind == EngineUnavailability.Kind.NoInternet ||
+                (kind == EngineUnavailability.Kind.TemporarilyUnavailable && !phoneWrites)) && waitForCloud(failure)
+            if (waitForHomeServer(failure) || waitsForCloud || comesBackWithoutTimer(failure)) {
                 listenForSoundsMeanwhile(failure)
             }
             return
@@ -4862,6 +4900,7 @@ class CaptionPipeline(
         if (failure.engineUnavailability?.kind != EngineUnavailability.Kind.TemporarilyUnavailable) return
         val chosen = settingsInUse ?: return
         if (chosen.engine != TranscriptionEngineKind.Cloud) return
+        if (!PhoneModelLanguage.anyModelWrites(chosen.spokenLanguage)) return
         val onPhone = chosen.copy()
         onPhone.engine = TranscriptionEngineKind.WhisperKit
         pendingCover = failure
@@ -4954,14 +4993,19 @@ class CaptionPipeline(
      * a person, and `PhasePresentation` already points them to Settings.
      */
     private fun waitForCloud(failure: PipelineFailure): Boolean {
-        if (failure.engineUnavailability?.kind != EngineUnavailability.Kind.TemporarilyUnavailable ||
+        val kind = failure.engineUnavailability?.kind
+        if ((kind != EngineUnavailability.Kind.TemporarilyUnavailable && kind != EngineUnavailability.Kind.NoInternet) ||
             settingsInUse?.engine != TranscriptionEngineKind.Cloud
         ) {
             return false
         }
         homeServerRecheck?.cancel()
         val nudgedAtFailure = retryWait.nudged
-        logEvent(PipelineEvent.Kind.Note("waiting for the cloud, asking it every ${formatG(cloudWaitSeconds)} s"))
+        val restartedByTheWait = cloudWaitRestarted
+        cloudWaitRestarted = false
+        if (!restartedByTheWait) {
+            logEvent(PipelineEvent.Kind.Note("waiting for the cloud, asking it every ${formatG(cloudWaitSeconds)} s"))
+        }
         homeServerRecheck = scope.launch {
             retryWait.whileDue {
                 val pace = WaitingPace(cloudWaitSeconds, alreadyWaited = outageWaited)
@@ -4989,7 +5033,7 @@ class CaptionPipeline(
                     }
                     logEvent(PipelineEvent.Kind.Note("the cloud answers again, starting captions"))
                     homeServerRecheck = null
-                    recovery.reset()
+                    cloudWaitRestarted = true
                     retry()
                     return@launch
                 }
@@ -5025,7 +5069,8 @@ class CaptionPipeline(
      * does a stop or a Retry tap.
      */
     /** The waits [nextCheckWait] and [keepsUpForQuickRetry] have counted since captions last ran; see there. */
-    private var outageWaited = 0.0
+    internal var outageWaited = 0.0
+        private set
 
     private suspend fun nextCheckWait(pace: WaitingPace, seen: Long, asked: String) {
         val step = pace.next(watched)

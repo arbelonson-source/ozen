@@ -268,6 +268,9 @@ public final class CaptionPipeline {
     static let replayWordsGraceSeconds = 8.0
     private var homeServerRecheck: Task<Void, Never>?
     private var cloudRecheck: Task<Void, Never>?
+    private var cloudWaitRestarted = false
+    private var connectionPendingRun: UUID?
+    private(set) var cloudWaitPace: WaitingPace?
     /// The room the last download refused for want of space needed, so a
     /// return to the app only retries once that much is free.
     private var storageNeededMegabytes: Int?
@@ -948,16 +951,23 @@ public final class CaptionPipeline {
         }
         replayedSamples = replay.count
         forgetHeardVoices()
+        let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
+        if awaitsConnection {
+            connectionPendingRun = run
+            await engine.setConnectionReport { [weak self] in
+                Task { @MainActor [weak self] in self?.confirmConnection(run: run) }
+            }
+            guard runID == run else { return }
+        } else {
+            connectionPendingRun = nil
+            await engine.setConnectionReport(nil)
+            guard runID == run else { return }
+        }
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
-        stats.sessionStartedAt = now()
-        listeningStartedAt = stats.sessionStartedAt
-        phase = .listening
-        logEvent(.listening)
-        listeningSince = now()
-        audioWatchdog.reset()
+        if !awaitsConnection { publishListening() }
 
         embeddingTask = Task { [weak self] in
             await self?.consumeEmbeddings(embedderAudio, run: run)
@@ -985,6 +995,7 @@ public final class CaptionPipeline {
             do {
                 for try await token in tokens {
                     guard self.runID == run else { break }
+                    self.confirmConnection(run: run)
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
@@ -1002,7 +1013,7 @@ public final class CaptionPipeline {
             // on its own (recognizer error, model crash) while audio is
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
-            guard self.runID == run, self.phase.isListening else { return }
+            guard self.runID == run, self.phase.isListening || self.connectionPendingRun == run else { return }
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -1038,6 +1049,29 @@ public final class CaptionPipeline {
         }
     }
 
+    private func forgetCloudWaitRestart() {
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        connectionPendingRun = nil
+    }
+
+    private func publishListening() {
+        stats.sessionStartedAt = now()
+        listeningStartedAt = stats.sessionStartedAt
+        phase = .listening
+        logEvent(.listening)
+        listeningSince = now()
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        audioWatchdog.reset()
+    }
+
+    private func confirmConnection(run: UUID) {
+        guard connectionPendingRun == run, runID == run else { return }
+        connectionPendingRun = nil
+        publishListening()
+    }
+
     private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
         AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
             Task { @MainActor [weak self] in
@@ -1058,6 +1092,7 @@ public final class CaptionPipeline {
 
     public func stop() {
         stopCount += 1
+        forgetCloudWaitRestart()
         recentAudio.clear()
         pendingReplay = []
         pendingReplayDedupe = []
@@ -1236,6 +1271,7 @@ public final class CaptionPipeline {
     /// language changed. The transcript is kept; a switch mid-conversation
     /// shouldn't wipe what was already read.
     public func restart(settings: AppSettings) async {
+        forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
         // with nothing to bring them back. The restart waits for it.
@@ -1293,6 +1329,7 @@ public final class CaptionPipeline {
     /// captions stopped again until someone noticed.
     public func retryAfterTap(settings: AppSettings? = nil) async {
         guard case .failed = phase else { return }
+        forgetCloudWaitRestart()
         recovery.reset()
         await retry(settings: settings)
     }
@@ -3220,7 +3257,7 @@ public final class CaptionPipeline {
     /// visible failure, which automatic recovery answers with a fresh
     /// audio engine: the same thing a manual stop and start would do.
     private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
-        guard phase.isListening else { return }
+        guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
         guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession, elapsedTicks: ticks) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
@@ -3254,7 +3291,7 @@ public final class CaptionPipeline {
     }
 
     private func captureLost(run: UUID) {
-        guard runID == run, phase.isListening || earlyCaptureRun == run, !systemInterrupted else { return }
+        guard runID == run, phase.isListening || earlyCaptureRun == run || connectionPendingRun == run, !systemInterrupted else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
         fail(.audioSessionFailed, detail: "the microphone never settled after it changed", inputName: countPickFailure())
@@ -3949,6 +3986,8 @@ public final class CaptionPipeline {
         case .waitingForWiFi, .modelDownloadFailed:
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
+        case .noInternet where homeServerRecheck != nil && activeSettings?.engine == .cloud:
+            returned = false
         case .noInternet, .homeServerUnreachable:
             returned = conditions.isConnected
         default:
@@ -4045,7 +4084,10 @@ public final class CaptionPipeline {
         guard !systemInterrupted else { return }
         guard let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
-            if waitForHomeServer(after: failure) || comesBackWithoutTimer(failure) {
+            let kind = failure.engineUnavailability?.kind
+            let phoneWrites = activeSettings.map { PhoneModelLanguage.anyModelWrites($0.spokenLanguage) } ?? true
+            let waitsForCloud = (kind == .noInternet || (kind == .temporarilyUnavailable && !phoneWrites)) && waitForCloud(after: failure)
+            if waitForHomeServer(after: failure) || waitsForCloud || comesBackWithoutTimer(failure) {
                 listenForSoundsMeanwhile(after: failure)
             }
             return
@@ -4330,7 +4372,8 @@ public final class CaptionPipeline {
     /// tapped retry. A single hiccup is still only retried.
     private func coverOnceRetriesRunOut(after failure: PipelineFailure) {
         guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
-              var onPhone = activeSettings, onPhone.engine == .cloud
+              var onPhone = activeSettings, onPhone.engine == .cloud,
+              PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
         pendingCover = failure
@@ -4401,22 +4444,30 @@ public final class CaptionPipeline {
     /// cloud that stayed unreachable through every quick retry, on a phone
     /// with no model installed, left captions stopped until a tap. Asks the
     /// cloud every `cloudWaitSeconds` and starts captions once it answers.
-    /// Only for a passing problem: a key, credit or permission problem needs
-    /// a person, and `PhasePresentation` already points them to Settings.
+    /// Only for a passing problem (busy, unreachable or timed out): a key,
+    /// credit or permission problem needs a person, and `PhasePresentation`
+    /// already points them to Settings. No change to the status: like the
+    /// home computer's wait, it keeps saying what stopped and that a tap tries again.
     private func waitForCloud(after failure: PipelineFailure) -> Bool {
-        guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
+        guard let kind = failure.engineUnavailability?.kind, kind == .temporarilyUnavailable || kind == .noInternet,
               activeSettings?.engine == .cloud
         else { return false }
         homeServerRecheck?.cancel()
-        logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        let restartedByTheWait = cloudWaitRestarted
+        cloudWaitRestarted = false
+        if !restartedByTheWait {
+            logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        }
         let nudgedAtFailure = waitNudges
+        let carriedPace = restartedByTheWait ? cloudWaitPace : nil
         homeServerRecheck = Task { [weak self] in
-            guard var pace = self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
+            guard var pace = carriedPace ?? self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
             var seen = nudgedAtFailure
             while !Task.isCancelled {
                 guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
                 await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
                 self?.startOverIfCutShort(&pace, since: seen, asking: "the cloud")
+                self?.cloudWaitPace = pace
                 seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 guard let chosen = self.activeSettings, chosen.engine == .cloud else { return }
@@ -4437,7 +4488,7 @@ public final class CaptionPipeline {
                 }
                 self.logEvent(.note("the cloud answers again, starting captions"))
                 self.homeServerRecheck = nil
-                self.recovery.reset()
+                self.cloudWaitRestarted = true
                 await self.retry()
                 return
             }

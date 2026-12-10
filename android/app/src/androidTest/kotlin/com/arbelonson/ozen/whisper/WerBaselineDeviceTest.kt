@@ -84,6 +84,12 @@ class WerBaselineDeviceTest {
     fun baseWithoutFinishedLineMinimum() = transcribePushedClips("ggml-base-q5_1.bin", finishedLineMinimumWindowSeconds = 0.0, tag = "no-min")
 
     @Test
+    fun ivritFinishedLineMinimum15() = transcribePushedClips("ggml-ivrit-large-v3-turbo.bin", finishedLineMinimumWindowSeconds = 15.0, tag = "finished-min15")
+
+    @Test
+    fun ivritWithoutFinishedLineMinimum() = transcribePushedClips("ggml-ivrit-large-v3-turbo.bin", finishedLineMinimumWindowSeconds = 0.0, tag = "no-min")
+
+    @Test
     fun ozenWithoutCutoffs() = transcribeEveryClip("ggml-ozen-a3-q5_0.bin", filter = WhisperResultFilter(noSpeechThreshold = 2f, logprobThreshold = -1000f, compressionRatioThreshold = 1000f), tag = "nocutoffs")
 
     @Test

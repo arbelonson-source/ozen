@@ -93,4 +93,30 @@ struct WaitingPacePipelineTests {
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
         captions.stop()
     }
+
+    @Test("a new connection during the cloud wait after a failed restart starts the saved pace over")
+    func nudgeResetsTheSavedPace() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.temporarilyUnavailable, "test"))
+        cloud.connects = true
+        let network = FakeNetworkMonitor(.wifi)
+        let captions = pipeline(cloud, network: network)
+        captions.cloudWaitSeconds = 1.0
+        var started = false
+        captions.onEvent = { event in
+            if event.description.hasPrefix("waiting for") { started = true }
+        }
+        var noComputer = settings(.cloud)
+        noComputer.homeServerAddress = ""
+        await captions.start(settings: noComputer)
+        #expect(await eventually { started })
+        cloud.availability = .available
+        #expect(await eventually { cloud.streamsStarted >= 1 })
+        cloud.endStream(throwing: CloudSpeechError.serverTrouble(status: 500))
+        #expect(await eventually { captions.phase.failure != nil && (captions.cloudWaitPace?.paced ?? 0) > 0 })
+        cloud.availability = .unavailable(.temporarilyUnavailable, "test")
+        try await Task.sleep(for: .milliseconds(100))
+        network.change(to: .cellular)
+        #expect(await eventually { captions.cloudWaitPace?.paced == 0 })
+        captions.stop()
+    }
 }
