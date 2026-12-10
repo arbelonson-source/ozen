@@ -77,7 +77,7 @@ esac
 
 mkdir -p app/build
 rm -f "$STACKS"
-timeout "${INSTRUMENT_MINUTES}m" adb shell am instrument -w -r $filter $APP.test/$APP.OzenTestRunner > "$OUT" &
+timeout "${INSTRUMENT_MINUTES}m" adb shell am instrument -w -r $filter ${INSTRUMENT_ARGS:-} $APP.test/$APP.OzenTestRunner > "$OUT" &
 run=$!
 stalled=0
 last=$(wc -c < "$OUT")
