@@ -61,6 +61,7 @@ import math
 import os
 import re
 import signal
+import threading
 import time
 import traceback
 import unicodedata
@@ -194,6 +195,16 @@ GENERAL_IDLE_MINUTES = 10
 NAMES_TOKENS = 100
 
 
+SILERO_LOCK = threading.Lock()
+
+
+def speech_stamps(audio):
+    """Where Silero hears a voice in `audio`. One call at a time: the voice
+    gate and the line-end check run it from different threads."""
+    with SILERO_LOCK:
+        return get_speech_timestamps(audio, SPEECH_OPTIONS)
+
+
 def voice_samples(audio):
     """How many samples of `audio` the Silero voice detector hears as a voice.
 
@@ -201,7 +212,7 @@ def voice_samples(audio):
     running tap as loudly as a word, and the ivrit.ai models turn that
     into confident Hebrew. A line with almost no voice in it is dropped
     before the model sees it (measured in accuracy/bench_gate.py)."""
-    stamps = get_speech_timestamps(audio, SPEECH_OPTIONS)
+    stamps = speech_stamps(audio)
     return sum(t["end"] - t["start"] for t in stamps)
 
 
@@ -767,6 +778,10 @@ class Session:
     # How far past the energy detector's last speech Silero may keep a line
     # going: a voice it never hears again (a quiet TV) must not hold it.
     quiet_voice_most = 3.0
+    # How much before the line's end Silero is given, to settle on the voice
+    # before it judges where it stops. Over the 36 FLEURS Hebrew clips it
+    # then agreed with a read of the whole buffer within 0.06 s.
+    quiet_lead = 5.0
     # About four of the longest lines. A computer that keeps up has a second
     # or two waiting; two minutes means it transcribes slower than real time
     # and every caption is later than the last. Past the limit the oldest
@@ -877,19 +892,24 @@ class Session:
             parts.append(self.previous_text[-200:])
         return " ".join(parts) or None
 
-    def quiet_voice_end(self, line_end):
+    async def quiet_voice_end(self, line_end):
         """Where the voice going at `line_end` stops, by Silero.
 
         The energy detector loses soft words (the end of a sentence after a
         comma, in FLEURS he-34 and he-32), and audio after its last speech
         was never transcribed. Silero still hears them; a silence of `pause`
-        by its measure ends the voice here too."""
-        end = line_end
-        for stamp in get_speech_timestamps(self.buf, SPEECH_OPTIONS):
+        by its measure ends the voice here too. It reads only the audio the
+        answer can depend on, off the event loop, which goes on taking audio
+        meanwhile."""
+        most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
+        start = max(0, line_end - int(self.quiet_lead * RATE))
+        stamps = await asyncio.to_thread(speech_stamps, self.buf[start:most].copy())
+        end = line_end - start
+        for stamp in stamps:
             if stamp["start"] - end >= int(self.pause * RATE):
                 break
             end = max(end, stamp["end"])
-        return min(end, self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE))
+        return min(start + end, most)
 
     async def run(self):
         R = RATE
@@ -919,7 +939,7 @@ class Session:
             too_long = total >= max_s
             final = pause_reached or too_long or self.finished
             if final and not too_long:
-                voice_end = self.quiet_voice_end(line_end)
+                voice_end = await self.quiet_voice_end(line_end)
                 if voice_end > line_end:
                     self.last_speech_end = max(self.last_speech_end, voice_end)
                     later = [at for at in self.pauses if at > voice_end]

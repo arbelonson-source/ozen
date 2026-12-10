@@ -1182,6 +1182,46 @@ class QuietEndOfASentence(unittest.TestCase):
         self.assertEqual(len(ends), 2, ends)
         self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
 
+    def test_the_server_keeps_answering_while_silero_looks_for_the_end_of_the_voice(self):
+        checking, answered = threading.Event(), threading.Event()
+        waits = []
+
+        def slow_silero(audio, options=None):
+            checking.set()
+            waits.append(answered.wait(2))
+            return silero_by_level(audio)
+
+        async def another_phone():
+            other = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            while not checking.is_set():
+                await asyncio.sleep(0.01)
+            other.add_audio(pcm(0.1, self.LOUD))
+            answered.set()
+
+        async def both():
+            session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            session.add_audio(pcm(1.5, self.LOUD) + pcm(1.0, self.NOTHING))
+            session.finished = True
+            await asyncio.wait_for(asyncio.gather(session.run(), another_phone()), 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", slow_silero):
+            asyncio.run(both())
+        self.assertTrue(waits and all(waits), waits)
+
+    def test_silero_reads_only_the_end_of_a_long_line(self):
+        heard = []
+
+        def counting(audio, options=None):
+            heard.append(len(audio) / S.RATE)
+            return silero_by_level(audio)
+
+        ends, lengths = self.play([(12.0, self.LOUD), (1.0, self.SOFT), (1.6, self.NOTHING)], step_seconds=0.005,
+                                  silero=counting)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 13.3, delta=0.06)
+        self.assertTrue(heard)
+        self.assertLessEqual(max(heard), S.Session.quiet_lead + S.Session.quiet_voice_most + 0.1, heard)
+
     def test_a_noise_silero_hears_no_voice_in_does_not_stretch_the_line(self):
         ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)],
                                   silero=lambda audio, options=None: [])
