@@ -3573,6 +3573,26 @@ class SessionLimit(unittest.TestCase):
         self.assertEqual([json.loads(t)["code"] for t in ws.sent], ["busy"])
         session.assert_not_called()
 
+    def test_a_flood_of_busy_refusals_adds_a_bounded_number_of_log_lines_with_a_count(self):
+        sockets = [self.hello() for _ in range(50)]
+
+        async def run():
+            for ws in sockets:
+                await S.handle(ws, NamesGPU(), "example-code-123", 1.0)
+
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "busy_logged_at", None), \
+                mock.patch.object(S, "busy_refused", 0), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+            self.assertLessEqual(len(logged.output), 3)
+            clock = time.monotonic() + S.BUSY_LOG_EVERY + 1
+            with mock.patch.object(S.time, "monotonic", lambda: clock):
+                asyncio.run(S.handle(self.hello(), NamesGPU(), "example-code-123", 1.0))
+        self.assertTrue(all(json.loads(ws.sent[0])["code"] == "busy" for ws in sockets))
+        self.assertIn("50", logged.output[-1])
+
     def test_a_session_that_ends_gives_its_place_back(self):
         before = S.open_sessions
         ws = self.hello()

@@ -1183,6 +1183,19 @@ wrong_code_slot = 0.0
 # keep the graphics card busy for everyone.
 MAX_SESSIONS = 16
 open_sessions = 0
+BUSY_LOG_EVERY = 60
+busy_logged_at = None
+busy_refused = 0
+
+
+def note_busy(peer):
+    global busy_logged_at, busy_refused
+    busy_refused += 1
+    now = time.monotonic()
+    if busy_logged_at is not None and now - busy_logged_at < BUSY_LOG_EVERY:
+        return
+    log.warning("refused %s: %d sessions are open (%d refused since the last line)", peer, open_sessions, busy_refused)
+    busy_logged_at, busy_refused = now, 0
 
 
 def wrong_code_queue_full():
@@ -1225,7 +1238,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         await refuse(ws, "unsupported_language", "")
         return
     if open_sessions >= MAX_SESSIONS:
-        log.warning("refused %s: %d sessions are open", peer, open_sessions)
+        note_busy(peer)
         await refuse(ws, "busy", "")
         return
     if general is not None and not speaks_hebrew(language):
