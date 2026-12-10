@@ -375,7 +375,7 @@ class OnDeviceWhisperEngine(
         val finalPass = WhisperPassOptions.final(languageCode)
         val speechFilter = filter.forSpeech(languageCode)
         val pauseSamples = (pauseSeconds * sampleRate).toInt()
-        val padSamples = (trailingPadSeconds * sampleRate).toInt()
+        val padSamples = (minOf(trailingPadSeconds, pauseSeconds) * sampleRate).toInt()
         val keepSamples = (leadingKeepSeconds * sampleRate).toInt()
         val firstPassSpeechSamples = (firstPassSpeechSeconds * sampleRate).toInt()
         val longCutLookBack = (longCutLookBackSeconds * sampleRate).toInt()
