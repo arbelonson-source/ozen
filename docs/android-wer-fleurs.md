@@ -275,7 +275,7 @@ It prints every clip that got worse, with the words expected and heard, and the 
 
 The clips are never committed. `scripts/device-tests/provision-wer-clips.sh` makes them from the FLEURS archive with `fetch-test-speech.sh`, which checks the SHA-256 of every source recording, and keeps them in `~/ozen-wer-clips` (cached on the runner like the models; the model files are the device tests' cache, made by `provision-assets.sh`). On a builder laptop: `bash scripts/device-tests/provision-wer-clips.sh` (needs ffmpeg), or point `OZEN_WER_CLIPS` at an existing copy such as `/srv/nas/Agents/night-shift/ozen/test-speech/he`.
 
-Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, builder-48gb emulator): Ozen Hebrew 20.4% fair (519 words) / 22.4% literal, 36 of 36 clips with a line. The baseline before it was 22.5% / 24.5% (2026-12-09, master `4c3bc79be`); the difference is the quiet sentence endings above.
+Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, builder-48gb emulator): Ozen Hebrew 20.4% fair (519 words) / 22.4% literal, 36 of 36 clips with a line. The baseline before it was 22.5% / 24.5% (2026-12-09, master `4c3bc79be`). The quiet-endings "before" run above, on master `a18a93c69`, measured the same 22.5% / 24.5%: the commits between the two change cloud captions, the model notes and the ivrit.ai file's minimum, not how the phone engine runs the Ozen Hebrew model. So the difference is the quiet sentence endings above.
 
 ### Changing the baseline on purpose
 
