@@ -61,6 +61,15 @@ public final class LiveCaptionViewModel {
         settings.homeServerAddress = "192.168.1.20:8765"
         homeServerAnswered(address: settings.homeServerAddress, release: "v0.1.0")
     }
+    func seedSavedVoicesForScreenshots(_ names: [String]) {
+        settings.speakerProfiles = names.enumerated().map { SpeakerProfile(name: $0.element, embedding: [0, 0, Float($0.offset + 1)]) }
+        persist()
+    }
+    func seedSpokenLanguageForScreenshots(_ language: UILanguage, model: String? = nil) {
+        settings.spokenLanguage = language
+        if let model { settings.whisperModelVariant = model }
+        persist()
+    }
     /// A screenshot fixture's doorbell, heard while the app was away.
     func seedAwaySoundForScreenshots(_ alert: SoundAlert, heardAt: TimeInterval) {
         awaySound.heard(alert, at: heardAt, appIsActive: false)

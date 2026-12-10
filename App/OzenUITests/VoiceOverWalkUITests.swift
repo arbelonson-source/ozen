@@ -149,6 +149,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let found = walk(app, name)
         guard let words = element(found, id: content, name), let button = element(found, id: close, name) else { return }
         XCTAssertEqual(words.label, label, "\(name): the banner reads wrongly")
+        XCTAssertTrue(words.isHeader, "\(name): the banner is not a heading")
         XCTAssertEqual(button.label, closeLabel, "\(name): the close button reads wrongly")
         XCTAssertTrue(button.isButton, "\(name): close is not a button")
         let first = index(found, name, content) { $0.identifier == content }
@@ -187,7 +188,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "Your home computer’s Ozen is out of date. Download the setup again and run it. If someone else set it up, ask them. On Linux, get the newer files first.",
         updateTitle: "Your home computer’s Ozen is out of date. Download the setup again and run it.",
         updateHelp: "How to update the computer", micTitle: "disconnected",
-        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", pill: "Speaker 1 said: שני כדורים",
+        alarm: "Attention! Smoke detector", alarmAnnounced: "Attention! Smoke detector", pill: "Speaker 1 said: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "Dana", noam: "Dana Abrahami", summary: "Summary", numbers: "Numbers mentioned"
     )
 
@@ -196,7 +197,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו. אם מישהו עזר בהתקנה, כדאי לבקש עזרה שוב. ב־Linux מורידים קודם את הקבצים החדשים.",
         updateTitle: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.",
         updateHelp: "איך מעדכנים את המחשב", micTitle: "התנתק",
-        alarm: "התראה: גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", pill: "דובר 1 — נאמר: שני כדורים",
+        alarm: "שימו לב! גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", pill: "דובר 1 — נאמר: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "דנה", noam: "דנה אברהמי", summary: "סיכום", numbers: "מספרים שנאמרו"
     )
 
@@ -217,6 +218,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let found = walk(app, name)
         guard let message = element(found, id: "microphoneDropBanner", name), let close = element(found, id: "microphoneDropBannerClose", name) else { return }
         XCTAssertTrue(message.isButton, "\(name): the banner is not a button")
+        XCTAssertTrue(message.isHeader, "\(name): the banner is not a heading")
         XCTAssertTrue(message.label.hasPrefix(words.rightToLeft ? "המיקרופון" : "USB mic"), "\(name): something is read before the banner's words: \(message.label)")
         XCTAssertEqual(close.label, words.close)
         expectAnnouncement(words.micTitle, name)
@@ -249,6 +251,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let found = walk(app, name)
         guard let message = element(found, id: "installExpiryCloseText", name), let close = element(found, id: "installExpiryClose", name) else { return }
         XCTAssertEqual(close.label, words.close)
+        XCTAssertTrue(message.isHeader, "\(name): the banner is not a heading")
         XCTAssertLessThan(index(found, name, "banner") { $0.identifier == "installExpiryCloseText" }, index(found, name, "close") { $0.identifier == "installExpiryClose" })
         expectAnnouncement(message.label, name)
     }
@@ -432,6 +435,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertEqual(heading?.isHeader, true, "\(name): the result heading is not a header")
         let minute = words.rightToLeft ? "דקה" : "minute"
         XCTAssertTrue(found.contains { $0.label.contains("10:30") && $0.label.contains(minute) }, "\(name): no line of the text is read with its time")
+        XCTAssertFalse(found.contains { $0.label.contains(".,") }, "\(name): a full stop is read before the comma after a time")
     }
 
     func testWalkRecordingResultEnglish() { recording(Self.english, partway: false, name: "recording-en") }
@@ -485,6 +489,10 @@ final class VoiceOverWalkUITests: XCTestCase {
         let app = launch(words.variant, name: name)
         openSettings(app)
         open(app, row: "modelManagerRow", screen: "modelManagerScreen")
+        let top = walk(app, "\(name)-top")
+        let fits = words.rightToLeft ? ["עומד בקצב", "מתעכב קצת", "איטי מדי בטלפון הזה"] : ["Keeps up", "A little behind", "Too slow on this phone"]
+        XCTAssertFalse(top.contains { fits.contains($0.label) }, "\(name): a speed verdict is read without its model's name")
+        XCTAssertTrue(top.contains { fits.contains($0.value) && ($0.label.contains("Turbo") || $0.label.contains("טורבו")) }, "\(name): the chosen model's verdict does not name it")
         let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Turbo' OR label CONTAINS %@", "טורבו")).firstMatch
         scrollTo(app, selected)
         let found = walk(app, name)
@@ -502,7 +510,13 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertTrue(found.contains { $0.isHeader }, "\(name): no headers")
         XCTAssertTrue(found.contains { $0.isButton })
         let language = words.rightToLeft ? "שפה" : "Language"
-        XCTAssertTrue(found.contains { $0.label == language && $0.value == "he" }, "\(name): the language row is not read as one name with its value")
+        let spoken = words.rightToLeft ? "עברית" : "Hebrew"
+        XCTAssertTrue(found.contains { $0.label == language && $0.value == spoken }, "\(name): the language row does not name the language")
+        let stage = words.rightToLeft ? "שלב" : "Stage"
+        let listening = words.rightToLeft ? "מאזינה" : "Listening"
+        XCTAssertEqual(found.first { $0.label == stage }?.value, listening, "\(name): the stage is not in the app's language")
+        let model = found.first { $0.label == (words.rightToLeft ? "מודל Whisper" : "Whisper model") }?.value ?? ""
+        XCTAssertTrue(model.contains("Turbo") || model.contains("טורבו"), "\(name): the model row does not name the model: '\(model)'")
         for page in 2...5 {
             swipeUpAlongTheEdge(app)
             walk(app, "\(name)-\(page)")
@@ -511,4 +525,123 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     func testWalkDiagnosticsEnglish() { diagnostics(Self.english, name: "diagnostics-en") }
     func testWalkDiagnosticsHebrew() { diagnostics(Self.hebrew, name: "diagnostics-he") }
+
+    private func namingSheet(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "savedVoices", name: name)
+        let line = app.descendants(matching: .any).matching(identifier: "captionRow").matching(NSPredicate(format: "label CONTAINS %@", "10:30")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 20), "\(name): no caption line")
+        let item = app.buttons[words.rightToLeft ? "מי מדבר?" : "Who is speaking?"]
+        let saved = words.noam
+        let voice = app.buttons[saved]
+        for _ in 0..<3 where !voice.exists {
+            line.press(forDuration: 1.2)
+            XCTAssertTrue(item.waitForExistence(timeout: 10), "\(name): no menu item")
+            item.tap()
+            _ = voice.waitForExistence(timeout: 8)
+        }
+        XCTAssertTrue(voice.exists, "\(name): no saved voice button reads '\(saved)'")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        for chip in [words.dana, saved] {
+            let button = found.first { $0.isButton && $0.label == chip }
+            XCTAssertNotNil(button, "\(name): no saved voice '\(chip)'")
+            XCTAssertEqual(button?.selected, false)
+        }
+        voice.tap()
+        Thread.sleep(forTimeInterval: 1)
+        let chosen = walk(app, "\(name)-chosen")
+        XCTAssertEqual(chosen.first { $0.isButton && $0.label == saved }?.selected, true, "\(name): the chosen voice is not selected")
+        XCTAssertTrue(chosen.contains { $0.type == .textField && $0.value == saved }, "\(name): the name field does not hold the chosen name")
+        let save = words.rightToLeft ? "שמירה" : "Save"
+        XCTAssertTrue(chosen.contains { $0.isButton && $0.label == save }, "\(name): no save button")
+    }
+
+    func testWalkNamingSheetEnglish() { namingSheet(Self.english, name: "naming-en") }
+    func testWalkNamingSheetHebrew() { namingSheet(Self.hebrew, name: "naming-he") }
+
+    private func backupOffer(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "backupOffer", name: name)
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 20), "\(name): no offer")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        let title = words.rightToLeft ? "לשמור גיבוי גם בטלפון?" : "Keep a backup on the phone too?"
+        let download = words.rightToLeft ? "להוריד גיבוי" : "Download the backup"
+        let later = words.rightToLeft ? "לא עכשיו" : "Not now"
+        let at = index(found, name, "title") { $0.label == title }
+        XCTAssertLessThan(at, index(found, name, "download") { $0.isButton && $0.label == download }, "\(name): a button is read before the title")
+        XCTAssertLessThan(at, index(found, name, "later") { $0.isButton && $0.label == later }, "\(name): a button is read before the title")
+        XCTAssertTrue(found.contains { $0.label.contains("MB") || $0.label.contains("GB") || $0.label.contains("מ״ב") || $0.label.contains("ג״ב") }, "\(name): the size is not read")
+    }
+
+    func testWalkBackupOfferEnglish() { backupOffer(Self.english, name: "backup-offer-en") }
+    func testWalkBackupOfferHebrew() { backupOffer(Self.hebrew, name: "backup-offer-he") }
+
+    private func secureLink(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "secureLinkFailed", name: name)
+        let title = words.rightToLeft ? "אי אפשר ליצור חיבור מאובטח" : "Can’t make a secure connection"
+        XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 20), "\(name): no error button")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        let why = words.rightToLeft ? "ייתכן שהרשת דורשת התחברות" : "The network may need a sign-in"
+        XCTAssertTrue(found.first { $0.isButton && $0.label == title }?.value.contains(why) == true, "\(name): the reason is only in a hint, which can be turned off")
+    }
+
+    func testWalkSecureLinkErrorEnglish() { secureLink(Self.english, name: "secure-link-en") }
+    func testWalkSecureLinkErrorHebrew() { secureLink(Self.hebrew, name: "secure-link-he") }
+
+    /// The language note under the Whisper settings and in the model list:
+    /// `inRows` for a note each model row carries, else one above the list.
+    private func languageNotes(_ words: Words, step: String, note: String, inRows: Bool, name: String) {
+        let app = launch(words.variant, walk: step, name: name)
+        openSettings(app)
+        let footer = app.descendants(matching: .any)["modelLanguageNote"].firstMatch
+        if !note.isEmpty {
+            scrollTo(app, footer)
+            let found = walk(app, "\(name)-settings")
+            XCTAssertEqual(found.filter { $0.label.hasPrefix(note) }.count, 1, "\(name): the note in Settings is not read once, on its own")
+        }
+        open(app, row: "modelManagerRow", screen: "modelManagerScreen")
+        let models = words.rightToLeft ? "מודלים" : "Models"
+        for _ in 0..<12 where !app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", models)).firstMatch.isHittable {
+            swipeUpAlongTheEdge(app)
+        }
+        var found = walk(app, "\(name)-list")
+        for page in 2...4 {
+            swipeUpAlongTheEdge(app)
+            found += walk(app, "\(name)-list-\(page)")
+        }
+        if note.isEmpty {
+            let hebrewOnly = "For Hebrew only"
+            XCTAssertTrue(found.contains { $0.isButton && $0.label.contains(hebrewOnly) }, "\(name): a model that is off limits does not say why")
+        } else if inRows {
+            XCTAssertTrue(found.contains { $0.isButton && $0.label.contains(note) }, "\(name): no model row reads its note")
+        } else {
+            XCTAssertTrue(found.contains { !$0.isButton && $0.label.hasPrefix(note) }, "\(name): the note above the models is not read")
+        }
+    }
+
+    func testWalkAmharicNotes() { languageNotes(Self.english, step: "spokenAmharic", note: "Phone models can’t write Amharic", inRows: false, name: "notes-am") }
+    func testWalkHindiNotes() { languageNotes(Self.english, step: "spokenHindi", note: "This model can’t write Hindi", inRows: true, name: "notes-hi") }
+    func testWalkArabicNotes() { languageNotes(Self.english, step: "spokenArabic", note: "", inRows: false, name: "notes-ar") }
+
+    private func loadingConversation(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "longHistory,slowHistory", name: name)
+        openSettings(app)
+        open(app, row: words.settingsRowHistory, screen: "historyScreen")
+        let row = app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS %@", words.noam)).firstMatch
+        scrollTo(app, row)
+        row.tap()
+        let spinner = app.activityIndicators.firstMatch
+        XCTAssertTrue(spinner.waitForExistence(timeout: 5), "\(name): nothing shows while the conversation loads")
+        let opening = words.rightToLeft ? "פותחים את השיחה" : "Opening the conversation"
+        XCTAssertEqual(spinner.label, opening, "\(name): the wait is not named")
+        walk(app, "\(name)-loading")
+        let summary = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", words.summary)).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 30), "\(name): the conversation never arrived")
+        walk(app, "\(name)-loaded")
+    }
+
+    func testWalkLoadingConversationEnglish() { loadingConversation(Self.english, name: "loading-en") }
+    func testWalkLoadingConversationHebrew() { loadingConversation(Self.hebrew, name: "loading-he") }
 }

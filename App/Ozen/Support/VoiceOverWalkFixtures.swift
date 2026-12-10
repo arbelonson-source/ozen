@@ -36,16 +36,30 @@ enum VoiceOverWalkFixtures {
         if steps.contains("longHistory") {
             _ = try? viewModel.historyStore.save(longConversation())
         }
+        if steps.contains("savedVoices") {
+            viewModel.seedSavedVoicesForScreenshots([tr("דנה", "Dana"), tr("דנה אברהמי", "Dana Abrahami")])
+        }
+        if steps.contains("spokenAmharic") {
+            viewModel.seedSpokenLanguageForScreenshots(.amharic)
+        }
+        if steps.contains("spokenHindi") {
+            viewModel.seedSpokenLanguageForScreenshots(.hindi, model: "small")
+        }
+        if steps.contains("spokenArabic") {
+            viewModel.seedSpokenLanguageForScreenshots(.arabic)
+        }
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast
         }
-        let later = steps.intersection(["alarm", "keyword", "microphoneDrop", "repeatNotHeard"])
+        let later = steps.intersection(["alarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed"])
         guard !later.isEmpty else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             if later.contains("microphoneDrop") { viewModel.pipeline.loseMicrophoneForScreenshots() }
             if later.contains("repeatNotHeard") { viewModel.seedRepeatNotHeardForScreenshots() }
             if later.contains("keyword") { viewModel.pipeline.hearKeywordForScreenshots() }
+            if later.contains("backupOffer") { viewModel.backupOfferedAfterPairing = true }
+            if later.contains("secureLinkFailed") { viewModel.pipeline.failSecureLinkForScreenshots() }
             if later.contains("alarm") { viewModel.pipeline.hearSoundForScreenshots("smoke_detector") }
         }
     }

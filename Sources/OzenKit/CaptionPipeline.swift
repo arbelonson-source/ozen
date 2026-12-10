@@ -2249,6 +2249,14 @@ public final class CaptionPipeline {
         committedLineCount = segments.count
     }
 
+    public func failSecureLinkForScreenshots() {
+        phase = .failed(PipelineFailure(
+            kind: .engineUnavailable,
+            detail: CloudSpeechError.secureLinkFailedDetail,
+            engineUnavailability: EngineUnavailability(kind: .noInternet, detail: CloudSpeechError.secureLinkFailedDetail)
+        ))
+    }
+
     public func hearSoundForScreenshots(_ identifier: String) {
         guard let event = SoundEventCatalog.event(for: identifier) else { return }
         let alert = SoundAlert(event: event, confidence: 0.99, timestamp: now())
