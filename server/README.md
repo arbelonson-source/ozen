@@ -286,9 +286,11 @@ What this computer exposes, and why:
   by typing the address in, or before the encrypted port existed, sends the
   code and the sound over it unencrypted; the QR code always prefers 8766 for a
   home address. Someone on the same Wi-Fi who can see the traffic could read
-  that. If every phone is paired by QR code, run the server with
-  `--host 127.0.0.1` and reach it only through Tailscale Funnel, which
-  forwards from this computer itself; the encrypted port then closes too.
+  that. To close both ports to the home network, first move every phone to the
+  Funnel address: turn Funnel on, make a new QR code with `pairing.py` and scan
+  it again on every phone, because a phone paired with a home-network code
+  keeps that address. Only then run the server with `--host 127.0.0.1`, which
+  Tailscale Funnel still reaches from this computer itself.
 - **Tailscale Funnel**, when the setup turns it on, makes port 8765 reachable
   from the internet with a real certificate (`wss://`, the Funnel ends the
   encryption). Only that one port is exposed, and only with the pairing code.
@@ -298,11 +300,11 @@ What this computer exposes, and why:
 - **The pairing code** is 96 random bits (`secrets.token_urlsafe(12)`), kept in
   `pairing-code` readable by this account only, and compared in constant time.
   It does not expire: change it by deleting `pairing-code`, running the setup
-  again, and scanning the new QR code on every phone. Wrong codes are answered
-  one a second in total, so guessing is hopeless and a flood adds at most 32
-  refusals to the log per 32 seconds; the right code is not slowed down.
-  While more than 32 wrong codes are waiting, new connections are refused
-  without being looked at, so during an attack a phone may need a second try.
+  again, and scanning the new QR code on every phone. What stops guessing is
+  the code's length. Wrong codes are answered one a second in total, and while
+  32 are waiting, further wrong ones are dropped with no reply and no log line.
+  The right code is checked at once and never refused or slowed because of
+  other people's guesses.
 - **At most 16 sessions** run at once; a 17th paired phone is told "busy" and
   captions by itself. Audio waiting for the graphics card is capped at two
   minutes (the oldest is dropped), and a phone that stops sending still has to
@@ -312,8 +314,8 @@ What this computer exposes, and why:
   characters at most), counts and errors, never caption text, sound or the
   pairing code. The setup log leaves the code out too. Only when a person
   sends a diagnostics report from the phone does the server save it, as
-  `reports/<time>.txt` (this account only, newest 50 kept, 1 MB each at most);
-  it can hold lines of conversation, so delete that folder when it is no longer
+  `reports/<time>.txt` (this account only, newest 50 kept, cut at 1,000,000
+  characters each, so a UTF-8 file can be larger than 1 MB); it can hold lines of conversation, so delete that folder when it is no longer
   needed. `pairing.html` holds the code: keep it private.
 - **The log's size:** the Windows start script moves `server.log` aside once it
   is over 5 MB, but only when the server starts. A server that runs for months

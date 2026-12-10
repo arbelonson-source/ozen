@@ -1173,8 +1173,9 @@ async def read_hello(ws, peer):
 # A wrong code is answered one a second at most, however many arrive at once:
 # a Funnel is public and every connection through it comes from this computer,
 # so a block per address would lock the family out. Past this many waiting,
-# the code is not even compared, which gives a guesser nothing and the log
-# no more than this many refusals per wait.
+# a wrong code is dropped with no reply and no log line. The right code is
+# never held back: a phone told "unauthorized" asks to be paired again. So
+# this keeps the log small; what stops guessing is the code's 96 bits.
 WRONG_CODE_DELAY = 1.0
 MAX_QUEUED_WRONG_CODES = 32
 wrong_code_slot = 0.0
@@ -1217,14 +1218,13 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     if not isinstance(hello, dict):
         await refuse(ws, "bad_request", "hello expected")
         return
-    if wrong_code_queue_full():
-        await refuse(ws, "unauthorized", "")
-        return
     # JSON can carry half of a character pair ("\ud800") that no text
     # encoding accepts; surrogatepass turns it into bytes no code matches,
     # so it is refused like any wrong code instead of crashing the handler.
     guess = str(hello.get("token", "")).encode(errors="surrogatepass")
     if hello.get("type") != "hello" or not hmac.compare_digest(guess, token.encode()):
+        if wrong_code_queue_full():
+            return
         await wait_for_wrong_code_turn()
         log.warning("refused %s", peer)
         await refuse(ws, "unauthorized", "")

@@ -3544,7 +3544,9 @@ class GuessingTheCode(unittest.TestCase):
             sockets, lines, _ = self.flood(S.MAX_QUEUED_WRONG_CODES * 4)
         refused = [line for line in lines if "refused" in line]
         self.assertLessEqual(len(refused), S.MAX_QUEUED_WRONG_CODES + 1)
-        self.assertTrue(all("unauthorized" in ws.sent[0] for ws in sockets))
+        answered = [ws.sent for ws in sockets if ws.sent]
+        self.assertEqual(len(answered), len(refused))
+        self.assertTrue(all("unauthorized" in sent[0] for sent in answered))
 
     def test_the_right_code_is_not_slowed_down_by_wrong_ones_before_it(self):
         right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
@@ -3559,6 +3561,19 @@ class GuessingTheCode(unittest.TestCase):
             asyncio.run(run())
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertIn("unsupported_language", right.sent[0])
+
+    def test_the_right_code_is_accepted_while_the_wrong_code_queue_is_full(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+        wrong = self.guess(1)
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+            await asyncio.wait_for(S.handle(wrong, None, self.code, 1.0), 1.0)
+
+        with mock.patch.object(S, "wrong_code_slot", time.monotonic() + 1000.0), self.assertLogs(S.log, "WARNING"):
+            asyncio.run(run())
+        self.assertIn("unsupported_language", right.sent[0])
+        self.assertEqual(wrong.sent, [])
 
 
 class SessionLimit(unittest.TestCase):
