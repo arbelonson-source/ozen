@@ -1315,9 +1315,9 @@ class CaptionScreenDeviceTest {
             app.settings.change { it.display = it.display.copy(showSpeakerNames = true) }
             modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
-            // With a model on the phone, its seconds of loading publish the
-            // captions' own empty lines over and over; looked at once they
-            // have started, what the notification shows holds still.
+            // The model files are set aside, so no model loads and captions
+            // settle within a second; looked at once they have started, what
+            // the notification shows holds still.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
             // Under the caption screen in front nobody sees the notification,
             // and its lines wait; pulled down, the shade shows them.
