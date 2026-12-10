@@ -452,6 +452,10 @@ public final class CaptionPipeline {
     /// How the wait between two checks of the home computer or the cloud
     /// is slept, so a test decides when a check is due.
     var waitingSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// The delay before an automatic retry, and before a network return that
+    /// was held back; a test ends them itself.
+    var retrySleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    var networkReturnSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
     private var soundsOnlyArrivals: ArrivalCounter?
     var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
@@ -493,7 +497,7 @@ public final class CaptionPipeline {
     static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
-    private var chunksArrived: Int { chunksArrivedCounter.value }
+    var chunksArrived: Int { chunksArrivedCounter.value }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -613,7 +617,7 @@ public final class CaptionPipeline {
     /// The person said this session's model may download over cellular.
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
-    private var networkRetryTask: Task<Void, Never>?
+    private(set) var networkRetryTask: Task<Void, Never>?
     @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
     @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
@@ -4026,7 +4030,7 @@ public final class CaptionPipeline {
             while let self, !Task.isCancelled {
                 let left = networkReturnReset.waitLeft(at: returnClock())
                 if left <= 0 { break }
-                try? await Task.sleep(for: .seconds(left))
+                await networkReturnSleep(left)
             }
             guard !Task.isCancelled, let self else { return }
             deferredNetworkReturn = nil
@@ -4106,8 +4110,9 @@ public final class CaptionPipeline {
         retryToken = token
         scheduledRetry = ScheduledRetry(at: now() + delay, attempt: recovery.attempts)
         logEvent(.retryScheduled(attempt: recovery.attempts, afterSeconds: delay))
+        let sleep = retrySleep
         retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            await sleep(delay)
             guard let self, !Task.isCancelled, self.retryToken == token, case .failed = self.phase else { return }
             // Detach from this task before retrying: `retry` cancels any
             // scheduled retry, and cancelling the task it's running on
