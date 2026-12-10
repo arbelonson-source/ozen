@@ -60,8 +60,7 @@ class OnDeviceEngineDeviceTest {
             loader = ModelFileLoader(file, context.applicationInfo.nativeLibraryDir, threads),
             voiceScorerFactory = {
                 scorer.reset()
-                val score: (FloatArray) -> Float? = { input -> scorer.score(input) }
-                score
+                scorer.framed()
             },
         )
         try {

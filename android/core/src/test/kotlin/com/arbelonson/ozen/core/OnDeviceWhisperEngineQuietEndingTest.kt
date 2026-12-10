@@ -34,8 +34,12 @@ private class TailLoader(private val passes: WhisperPasses) : WhisperModelLoader
         WhisperLoadedModel(passes)
 }
 
-private fun hearsSoftSpeech(input: FloatArray): Float =
-    if (sqrt(input.map { it * it }.average()) > 0.0006) 0.9f else 0f
+private fun hears(voiced: (List<Float>) -> Boolean) = FramedVoiceScorer { input ->
+    val frames = input.drop(VoiceEvidence.CONTEXT_SAMPLES).chunked(VoiceEvidence.FRAME_SAMPLES)
+    FloatArray(frames.size) { if (voiced(frames[it])) 0.9f else 0f }
+}
+
+private fun hearsSoftSpeech() = hears { frame -> sqrt(frame.map { it * it }.average()) > 0.0006 }
 
 private fun sound(vararg parts: Pair<Float, Double>): Flow<FloatArray> = flow {
     for ((amplitude, seconds) in parts) {
@@ -54,7 +58,7 @@ private class Line(val endSeconds: Double, val atSeconds: Double)
 
 private suspend fun TestScope.lines(
     vararg parts: Pair<Float, Double>,
-    scorer: ((FloatArray) -> Float?)? = ::hearsSoftSpeech,
+    scorer: ((FloatArray) -> Float?)? = hearsSoftSpeech(),
     passMillis: Long = 0L,
 ): List<Line> {
     val engine = OnDeviceWhisperEngine(
@@ -125,9 +129,16 @@ class OnDeviceWhisperEngineQuietEndingTest {
 
     @Test
     fun a_noise_with_no_voice_in_it_does_not_stretch_the_line() = runTest {
-        val lines = lines(silence(0.6), loud(1.5), soft(3.0), silence(1.6), scorer = { if (it.last() > 0.1f) 0.9f else 0f })
+        val lines = lines(silence(0.6), loud(1.5), soft(3.0), silence(1.6), scorer = hears { it.last() > 0.1f })
         assertEquals(1, lines.size, "lines ending at ${ends(lines)} s")
         assertTrue(lines[0].endSeconds <= 2.5, "the line ended at ${lines[0].endSeconds} s")
+    }
+
+    @Test
+    fun two_sentences_a_real_pause_apart_stay_two_lines_when_a_slow_pass_holds_both() = runTest {
+        val lines = lines(silence(0.6), loud(1.5), silence(0.8), loud(1.5), silence(2.0), passMillis = 3_000L)
+        assertEquals(2, lines.size, "lines ending at ${ends(lines)} s")
+        assertTrue(lines[0].endSeconds <= 2.5, "the first line ended at ${lines[0].endSeconds} s; it stops at 2.1 s")
     }
 
     @Test
