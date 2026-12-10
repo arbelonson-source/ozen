@@ -172,7 +172,8 @@ jobs:
       # Android commit must not hide an earlier Swift one. Master and every
       # run that isn't a push always test. A script the iPhone job starts
       # calling goes in this list. The shared tests also read files outside
-      # it (docs, server/, android/); the OzenKit job runs those on every push.
+      # it (docs, server/, android/); the OzenKit job runs them whenever this
+      # workflow runs (a docs-only push never starts it).
       - name: Does this touch what the iPhone job builds or tests?
         id: diff
         run: |
