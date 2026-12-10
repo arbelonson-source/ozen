@@ -55,8 +55,11 @@ import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.AudioLevelHistogram
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.HomeServer
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.NumberText
+import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.TranscriptHistoryStore
+import com.arbelonson.ozen.core.WhisperModelCatalog
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.PrimaryButton
@@ -161,8 +164,8 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
         SettingsGroup {
             value(tr("שלב", "Stage"), DiagnosticsReport.stage(now.phase))
             value(tr("מנוע פעיל", "Active engine"), now.activeEngine?.displayName ?: "—")
-            value(tr("מודל Whisper", "Whisper model"), now.settings.whisperModelVariant)
-            value(tr("שפה", "Language"), now.settings.languageCode)
+            value(tr("מודל Whisper", "Whisper model"), modelName(now.settings.whisperModelVariant))
+            value(tr("שפה", "Language"), languageName(now.settings.languageCode))
             now.phase.failure?.let { value(tr("פרטי תקלה", "Failure details"), it.detail) }
         }
 
@@ -321,6 +324,12 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
         }
     }
 }
+
+private fun modelName(variant: String): String =
+    PhoneModelCatalog.all.firstOrNull { it.variant == variant }?.displayName ?: WhisperModelCatalog.option(variant)?.displayName ?: variant
+
+private fun languageName(code: String): String =
+    Locale.forLanguageTag(code).getDisplayLanguage(Localization.language.formattingLocale).ifBlank { code }
 
 private fun SettingsGroupScope.value(label: String, value: String) {
     item { ValueRow(label, value) }

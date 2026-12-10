@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -154,9 +155,10 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                             )
                         }
                     }
-                    // Whose: a screen reader otherwise hears "Delete" once per person.
+                    // Whose: a screen reader otherwise hears "Delete" once per person. The word
+                    // on the button is hidden from it, or it was said again after the name.
                     val deleteWho = tr("מחיקת %1", "Delete %1", listOf(speaker.name))
-                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete")) }
+                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete"), Modifier.semantics { hideFromAccessibility() }) }
                 }
             }
         }

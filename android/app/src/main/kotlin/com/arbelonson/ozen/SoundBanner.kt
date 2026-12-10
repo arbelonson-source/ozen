@@ -16,6 +16,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.ui.OzenColors
@@ -170,7 +171,7 @@ internal fun NoticeBanner(
         val badge = @Composable { IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content) }
         val words = @Composable { modifier: Modifier ->
             Column(modifier) {
-                WholeWordsText(title, MaterialTheme.typography.titleMedium, content)
+                WholeWordsText(title, MaterialTheme.typography.titleMedium, content, Modifier.semantics { heading() })
                 WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
         }
