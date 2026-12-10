@@ -163,6 +163,7 @@ internal fun NoticeBanner(
             .background(container)
             .then(if (phoneAsksForMoreContrast()) Modifier.border(2.dp, content, shape) else Modifier)
             .then(modifier)
+            .semantics { heading() }
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -171,7 +172,7 @@ internal fun NoticeBanner(
         val badge = @Composable { IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content) }
         val words = @Composable { modifier: Modifier ->
             Column(modifier) {
-                WholeWordsText(title, MaterialTheme.typography.titleMedium, content, Modifier.semantics { heading() })
+                WholeWordsText(title, MaterialTheme.typography.titleMedium, content)
                 WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
         }
