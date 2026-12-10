@@ -1,0 +1,494 @@
+import XCTest
+
+/// Walks each screen changed since 0.4.0 the way VoiceOver meets it: the
+/// elements of the accessibility tree in order, with their labels, values
+/// and traits. Every walk is written beside the screenshots, so the order
+/// can be read as well as asserted.
+@MainActor
+final class VoiceOverWalkUITests: XCTestCase {
+    private nonisolated static let outputDirectory = URL(fileURLWithPath: "/tmp/ozen-screenshots", isDirectory: true)
+
+    nonisolated override class func setUp() {
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+    }
+
+    private struct Spoken {
+        let type: XCUIElement.ElementType
+        let label: String
+        let value: String
+        let identifier: String
+        let selected: Bool
+        let traits: UInt64?
+        let frame: CGRect
+
+        var isHeader: Bool { (traits ?? 0) & (1 << 16) != 0 }
+        var isButton: Bool { type == .button || (traits ?? 0) & 1 != 0 }
+
+        var line: String {
+            "\(type.rawValue)\t'\(label)'\tvalue='\(value)'\tid=\(identifier)\tselected=\(selected)\ttraits=\(traits.map { String($0, radix: 16) } ?? "?")\t\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))"
+        }
+    }
+
+    private static let controls: Set<XCUIElement.ElementType> = [.button, .switch, .toggle, .link, .textField, .secureTextField, .searchField, .slider, .stepper]
+
+    private var announcementLog = URL(fileURLWithPath: "/tmp/ozen-screenshots/announcements.txt")
+
+    private func launch(_ variant: String, walk: String = "", name: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant] + (walk.isEmpty ? [] : ["-uiTestWalk", walk]) + extra
+        announcementLog = Self.outputDirectory.appendingPathComponent("announcements-\(name).txt")
+        try? FileManager.default.removeItem(at: announcementLog)
+        app.launchEnvironment["OZEN_ANNOUNCEMENT_LOG"] = announcementLog.path
+        app.launch()
+        return app
+    }
+
+    private func announced() -> String {
+        (try? String(contentsOf: announcementLog, encoding: .utf8)) ?? ""
+    }
+
+    private func expectAnnouncement(_ text: String, _ name: String) {
+        var heard = announced()
+        for _ in 0..<20 where !heard.contains(text) {
+            Thread.sleep(forTimeInterval: 0.25)
+            heard = announced()
+        }
+        XCTAssertTrue(heard.contains(text), "\(name): '\(text)' was never announced; announced: \(heard)")
+    }
+
+    private func spoken(_ node: XCUIElementSnapshot) -> Spoken {
+        var traits: UInt64?
+        if let object = node as? NSObject, object.responds(to: NSSelectorFromString("traits")) {
+            traits = (object.value(forKey: "traits") as? NSNumber)?.uint64Value
+        }
+        return Spoken(
+            type: node.elementType, label: node.label, value: node.value.map { "\($0)" } ?? "",
+            identifier: node.identifier, selected: node.isSelected, traits: traits, frame: node.frame
+        )
+    }
+
+    private func collect(_ node: XCUIElementSnapshot, into found: inout [Spoken]) {
+        if node.elementType == .keyboard || node.elementType == .statusBar { return }
+        if Self.controls.contains(node.elementType) {
+            found.append(spoken(node))
+            return
+        }
+        if node.children.isEmpty {
+            if !node.label.isEmpty || node.elementType == .image { found.append(spoken(node)) }
+            return
+        }
+        if !node.label.isEmpty, node.elementType != .application, node.elementType != .window, node.elementType != .navigationBar {
+            found.append(spoken(node))
+        }
+        for child in node.children { collect(child, into: &found) }
+    }
+
+    @discardableResult
+    private func walk(_ app: XCUIApplication, _ name: String) -> [Spoken] {
+        var found: [Spoken] = []
+        do {
+            collect(try app.snapshot(), into: &found)
+        } catch {
+            XCTFail("\(name): no accessibility snapshot: \(error)")
+        }
+        let window = app.windows.firstMatch.frame
+        found = found.filter { $0.frame.intersects(window) }
+        let text = found.map(\.line).joined(separator: "\n")
+        try? Data(text.utf8).write(to: Self.outputDirectory.appendingPathComponent("voiceover-\(name).txt"))
+        print("VOICEOVER-WALK \(name)\n\(text)")
+        try? app.screenshot().pngRepresentation.write(to: Self.outputDirectory.appendingPathComponent("walk-\(name).png"))
+        audit(found, name)
+        return found
+    }
+
+    private func audit(_ found: [Spoken], _ name: String) {
+        for element in found {
+            let label = element.label
+            if Self.controls.contains(element.type), element.type != .textField, element.type != .searchField {
+                XCTAssertFalse(label.isEmpty, "\(name): a control with no label: \(element.line)")
+            }
+            XCTAssertNil(label.range(of: "^[a-z0-9]+(\\.[a-z0-9]+)+$", options: .regularExpression), "\(name): a symbol name is read: \(element.line)")
+            XCTAssertNil(label.range(of: "\\.(wav|m4a|json|png|mp4|caf)\\b", options: .regularExpression), "\(name): a file name is read: \(element.line)")
+            if element.type == .image {
+                XCTAssertTrue(label.isEmpty, "\(name): a picture is read: \(element.line)")
+            }
+        }
+    }
+
+    private func index(_ found: [Spoken], _ name: String, _ what: String, _ match: (Spoken) -> Bool) -> Int {
+        guard let index = found.firstIndex(where: match) else {
+            XCTFail("\(name): nothing reads as \(what)")
+            return -1
+        }
+        return index
+    }
+
+    private func element(_ found: [Spoken], id: String, _ name: String) -> Spoken? {
+        let element = found.first { $0.identifier == id && !$0.label.isEmpty }
+        XCTAssertNotNil(element, "\(name): no element \(id)")
+        return element
+    }
+
+    private func expectInOrder(_ found: [Spoken], _ labels: [String], _ name: String) {
+        var last = -1
+        for label in labels {
+            let at = index(found, name, "'\(label)'") { $0.label == label }
+            XCTAssertGreaterThan(at, last, "\(name): '\(label)' is read out of order")
+            last = max(last, at)
+        }
+    }
+
+    private func expectBanner(_ app: XCUIApplication, content: String, label: String, close: String, closeLabel: String, rightToLeft: Bool, _ name: String) {
+        XCTAssertTrue(app.descendants(matching: .any)[content].waitForExistence(timeout: 20), "\(name): no \(content)")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        guard let words = element(found, id: content, name), let button = element(found, id: close, name) else { return }
+        XCTAssertEqual(words.label, label, "\(name): the banner reads wrongly")
+        XCTAssertEqual(button.label, closeLabel, "\(name): the close button reads wrongly")
+        XCTAssertTrue(button.isButton, "\(name): close is not a button")
+        let first = index(found, name, content) { $0.identifier == content }
+        let second = index(found, name, close) { $0.identifier == close }
+        XCTAssertLessThan(first, second, "\(name): close is read before the banner")
+        if rightToLeft {
+            XCTAssertLessThan(button.frame.midX, words.frame.midX, "\(name): close is not on the left in a right-to-left layout")
+        } else {
+            XCTAssertGreaterThan(button.frame.midX, words.frame.midX, "\(name): close is not on the right")
+        }
+        XCTAssertEqual(found.filter { $0.label == label }.count, 1, "\(name): the banner is read twice")
+    }
+
+    private struct Words {
+        let variant: String
+        let rightToLeft: Bool
+        let close: String
+        let ok: String
+        let updateSpoken: String
+        let updateTitle: String
+        let updateHelp: String
+        let micTitle: String
+        let alarm: String
+        let alarmAnnounced: String
+        let twoPills: String
+        let settingsRowHistory: String
+        let search: String
+        let dana: String
+        let noam: String
+        let summary: String
+        let numbers: String
+    }
+
+    private static let english = Words(
+        variant: "english", rightToLeft: false, close: "Close", ok: "OK",
+        updateSpoken: "Your home computer’s Ozen is out of date. Download the setup again and run it. If someone else set it up, ask them. On Linux, get the newer files first.",
+        updateTitle: "Your home computer’s Ozen is out of date. Download the setup again and run it.",
+        updateHelp: "How to update the computer", micTitle: "disconnected",
+        alarm: "Alert: Smoke detector", alarmAnnounced: "Attention! Smoke detector", twoPills: "two pills",
+        settingsRowHistory: "historyRow", search: "10:30", dana: "Dana", noam: "Dana Abrahami", summary: "Summary", numbers: "Numbers mentioned"
+    )
+
+    private static let hebrew = Words(
+        variant: "hebrewDefault", rightToLeft: true, close: "סגירה", ok: "אישור",
+        updateSpoken: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו. אם מישהו עזר בהתקנה, כדאי לבקש עזרה שוב. ב־Linux מורידים קודם את הקבצים החדשים.",
+        updateTitle: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.",
+        updateHelp: "איך מעדכנים את המחשב", micTitle: "התנתק",
+        alarm: "התראה: גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", twoPills: "שני כדורים",
+        settingsRowHistory: "historyRow", search: "10:30", dana: "דנה", noam: "דנה אברהמי", summary: "סיכום", numbers: "מספרים שנאמרו"
+    )
+
+    private func homeBanner(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "homeOutOfDate", name: name)
+        expectBanner(app, content: "homeServerUpdateBanner", label: words.updateSpoken, close: "homeServerUpdateBannerClose", closeLabel: words.close, rightToLeft: words.rightToLeft, name)
+        expectAnnouncement(words.updateSpoken, name)
+    }
+
+    func testWalkHomeComputerBannerEnglish() { homeBanner(Self.english, name: "home-banner-en") }
+    func testWalkHomeComputerBannerHebrew() { homeBanner(Self.hebrew, name: "home-banner-he") }
+
+    private func microphoneBanner(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "microphoneDrop", name: name)
+        let banner = app.descendants(matching: .any)["microphoneDropBanner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(name): no microphone banner")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        guard let message = element(found, id: "microphoneDropBanner", name), let close = element(found, id: "microphoneDropBannerClose", name) else { return }
+        XCTAssertTrue(message.isButton, "\(name): the banner is not a button")
+        XCTAssertTrue(message.label.hasPrefix(words.rightToLeft ? "המיקרופון" : "USB mic"), "\(name): something is read before the banner's words: \(message.label)")
+        XCTAssertEqual(close.label, words.close)
+        expectAnnouncement(words.micTitle, name)
+    }
+
+    func testWalkMicrophoneBannerEnglish() { microphoneBanner(Self.english, name: "mic-banner-en") }
+    func testWalkMicrophoneBannerHebrew() { microphoneBanner(Self.hebrew, name: "mic-banner-he") }
+
+    private func noticeCard(_ words: Words, walk step: String, extra: [String] = [], text: String, dismiss: String, name: String) {
+        let app = launch(words.variant, walk: step, name: name, extra: extra)
+        XCTAssertTrue(app.descendants(matching: .any)[dismiss].waitForExistence(timeout: 20), "\(name): no card")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        guard let message = element(found, id: text, name), let button = element(found, id: dismiss, name) else { return }
+        XCTAssertEqual(button.label, words.ok)
+        XCTAssertTrue(button.isButton)
+        XCTAssertLessThan(index(found, name, text) { $0.identifier == text }, index(found, name, dismiss) { $0.identifier == dismiss }, "\(name): OK is read before the words")
+        expectAnnouncement(message.label, name)
+    }
+
+    func testWalkRepeatNotHeardEnglish() { noticeCard(Self.english, walk: "repeatNotHeard", text: "repeatNotHeardText", dismiss: "repeatNotHeardDismiss", name: "repeat-en") }
+    func testWalkRepeatNotHeardHebrew() { noticeCard(Self.hebrew, walk: "repeatNotHeard", text: "repeatNotHeardText", dismiss: "repeatNotHeardDismiss", name: "repeat-he") }
+    func testWalkListeningCutEnglish() { noticeCard(Self.english, walk: "", extra: ["-uiTestListeningCut"], text: "listeningCutText", dismiss: "listeningCutDismiss", name: "cut-en") }
+    func testWalkListeningCutHebrew() { noticeCard(Self.hebrew, walk: "", extra: ["-uiTestListeningCut"], text: "listeningCutText", dismiss: "listeningCutDismiss", name: "cut-he") }
+
+    private func installBanner(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "installExpiry", name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["installExpiryClose"].waitForExistence(timeout: 20), "\(name): no expiry banner")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        guard let message = element(found, id: "installExpiryCloseText", name), let close = element(found, id: "installExpiryClose", name) else { return }
+        XCTAssertEqual(close.label, words.close)
+        XCTAssertLessThan(index(found, name, "banner") { $0.identifier == "installExpiryCloseText" }, index(found, name, "close") { $0.identifier == "installExpiryClose" })
+        expectAnnouncement(message.label, name)
+    }
+
+    func testWalkInstallExpiryEnglish() { installBanner(Self.english, name: "expiry-en") }
+    func testWalkInstallExpiryHebrew() { installBanner(Self.hebrew, name: "expiry-he") }
+
+    private func alarm(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "alarm", name: name)
+        let banner = app.buttons[words.alarm]
+        XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(name): no alarm banner reads '\(words.alarm)'")
+        let found = walk(app, name)
+        XCTAssertEqual(found.filter { $0.label == words.alarm }.count, 1, "\(name): the alarm is read twice")
+        expectAnnouncement(words.alarmAnnounced, name)
+    }
+
+    func testWalkAlarmEnglish() { alarm(Self.english, name: "alarm-en") }
+    func testWalkAlarmHebrew() { alarm(Self.hebrew, name: "alarm-he") }
+
+    private func keywordPill(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "keyword", name: name)
+        let pill = app.buttons["keywordHitPill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 20), "\(name): no keyword pill")
+        let found = walk(app, name)
+        guard let heard = element(found, id: "keywordHitPill", name) else { return }
+        XCTAssertTrue(heard.label.hasSuffix(words.twoPills), "\(name): the pill reads \(heard.label)")
+        XCTAssertTrue(heard.isButton)
+        let rows = found.filter { $0.identifier == "captionRow" }
+        XCTAssertFalse(rows.isEmpty, "\(name): no caption lines are read")
+        XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "\(name): the lines are read out of order")
+        XCTAssertLessThan(index(found, name, "pill") { $0.identifier == "keywordHitPill" }, index(found, name, "a line") { $0.identifier == "captionRow" }, "\(name): the pill above the lines is read after them")
+        expectAnnouncement(words.twoPills, name)
+    }
+
+    func testWalkKeywordPillEnglish() { keywordPill(Self.english, name: "keyword-en") }
+    func testWalkKeywordPillHebrew() { keywordPill(Self.hebrew, name: "keyword-he") }
+
+    private func numberBoxes(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "yellowTheme", name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        let found = walk(app, name)
+        let numbered = found.filter { $0.identifier == "captionRow" && $0.label.contains("10:30") }
+        XCTAssertEqual(numbered.count, 1, "\(name): the line with the boxed number is not read as one line")
+    }
+
+    func testWalkNumberBoxesEnglish() { numberBoxes(Self.english, name: "numbers-en") }
+    func testWalkNumberBoxesHebrew() { numberBoxes(Self.hebrew, name: "numbers-he") }
+
+    private func swipeUpAlongTheEdge(_ app: XCUIApplication) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
+        from.press(forDuration: 0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.25)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    private func scrollTo(_ app: XCUIApplication, _ element: XCUIElement) {
+        for _ in 0..<20 where !(element.exists && element.isHittable && element.frame.maxY < app.windows.firstMatch.frame.maxY - 60) {
+            swipeUpAlongTheEdge(app)
+        }
+        XCTAssertTrue(element.exists, "\(element) never appeared")
+    }
+
+    private func openSettings(_ app: XCUIApplication) {
+        let button = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20), "no settings button")
+        let screen = app.descendants(matching: .any)["settingsScreen"]
+        for _ in 0..<4 where !screen.exists {
+            let reveal = app.descendants(matching: .any)["showControlsButton"]
+            if reveal.exists, reveal.isHittable { reveal.tap() }
+            Thread.sleep(forTimeInterval: 1)
+            if button.exists { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            _ = screen.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(screen.exists, "settings never opened")
+    }
+
+    private func open(_ app: XCUIApplication, row: String, screen: String) {
+        let element = app.descendants(matching: .any)[row].firstMatch
+        scrollTo(app, element)
+        let opened = app.descendants(matching: .any)[screen].firstMatch
+        element.tap()
+        if !opened.waitForExistence(timeout: 5), element.exists { element.tap() }
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "\(screen) never opened")
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    private func homeSettings(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "homeOutOfDate", name: name)
+        openSettings(app)
+        let link = app.descendants(matching: .any)[words.updateHelp].firstMatch
+        scrollTo(app, link)
+        let found = walk(app, name)
+        guard let note = element(found, id: "homeServerUpdateNote", name) else { return }
+        XCTAssertTrue(note.label.hasPrefix(words.updateTitle), "\(name): something is read before the note's words: \(note.label)")
+        XCTAssertEqual(note.label.components(separatedBy: words.updateTitle).count, 2, "\(name): \(note.label)")
+        XCTAssertLessThan(index(found, name, "note") { $0.identifier == "homeServerUpdateNote" }, index(found, name, "link") { $0.label == words.updateHelp })
+    }
+
+    func testWalkHomeComputerSettingsEnglish() { homeSettings(Self.english, name: "home-settings-en") }
+    func testWalkHomeComputerSettingsHebrew() { homeSettings(Self.hebrew, name: "home-settings-he") }
+
+    private func history(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "longHistory", name: name)
+        openSettings(app)
+        open(app, row: words.settingsRowHistory, screen: "historyScreen")
+        let first = walk(app, "\(name)-list")
+        for chip in [words.dana, words.noam] {
+            let found = first.first { $0.label == chip && $0.isButton }
+            XCTAssertNotNil(found, "\(name): no speaker chip \(chip)")
+            XCTAssertEqual(found?.selected, false)
+        }
+        app.buttons[words.noam].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        let filtered = walk(app, "\(name)-filtered")
+        XCTAssertEqual(filtered.first { $0.label == words.noam && $0.isButton }?.selected, true, "\(name): the chosen chip is not selected")
+        app.buttons[words.noam].firstMatch.tap()
+
+        let field = app.searchFields.firstMatch
+        if !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "\(name): no search field")
+        field.tap()
+        field.typeText(words.search)
+        Thread.sleep(forTimeInterval: 2)
+        let results = walk(app, "\(name)-search")
+        XCTAssertTrue(results.contains { $0.isButton && $0.label.contains(words.search) && $0.label.contains("10:30") }, "\(name): no search result is a button")
+        let row = app.descendants(matching: .any).matching(identifier: "conversationRow").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name): no result row")
+        row.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let opened = walk(app, "\(name)-opened-search")
+        XCTAssertTrue(opened.contains { $0.label.contains(words.search) }, "\(name): the match is not read")
+    }
+
+    func testWalkHistorySearchEnglish() { history(Self.english, name: "history-en") }
+    func testWalkHistorySearchHebrew() { history(Self.hebrew, name: "history-he") }
+
+    private func longConversation(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "longHistory", name: name)
+        openSettings(app)
+        open(app, row: words.settingsRowHistory, screen: "historyScreen")
+        let row = app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS %@", words.noam)).firstMatch
+        scrollTo(app, row)
+        row.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let found = walk(app, name)
+        let summary = found.first { $0.label.caseInsensitiveCompare(words.summary) == .orderedSame }
+        XCTAssertNotNil(summary, "\(name): no summary heading")
+        XCTAssertEqual(summary?.isHeader, true, "\(name): the summary heading is not a header")
+        let numbers = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", words.numbers)).firstMatch
+        scrollTo(app, numbers)
+        let lower = walk(app, "\(name)-numbers")
+        XCTAssertEqual(lower.first { $0.label.caseInsensitiveCompare(words.numbers) == .orderedSame }?.isHeader, true, "\(name): the numbers heading is not a header")
+        XCTAssertTrue(lower.contains { $0.isButton && $0.label.contains("10:30") }, "\(name): no number line is a button")
+    }
+
+    func testWalkLongConversationEnglish() { longConversation(Self.english, name: "long-en") }
+    func testWalkLongConversationHebrew() { longConversation(Self.hebrew, name: "long-he") }
+
+    private func recording(_ words: Words, partway: Bool, name: String) {
+        let app = launch(words.variant, walk: partway ? "recordingPartway" : "recording", name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcribeDone"].firstMatch.waitForExistence(timeout: 20), "\(name): no result screen")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        let title = words.rightToLeft
+            ? (partway ? "רק חלק מההקלטה" : "ההקלטה הומרה לטקסט")
+            : (partway ? "Only part of the recording" : "Recording turned into text")
+        let heading = found.first { $0.label.hasPrefix(title) }
+        XCTAssertNotNil(heading, "\(name): no result heading beginning '\(title)'")
+        XCTAssertEqual(heading?.isHeader, true, "\(name): the result heading is not a header")
+        let lines = found.filter { $0.label.contains("10:30") }
+        XCTAssertEqual(lines.count, 1, "\(name): a line of the text is not read once with its time")
+        XCTAssertGreaterThan(lines.first?.label.count ?? 0, words.rightToLeft ? 20 : 35, "\(name): the line is read without its time")
+    }
+
+    func testWalkRecordingResultEnglish() { recording(Self.english, partway: false, name: "recording-en") }
+    func testWalkRecordingResultHebrew() { recording(Self.hebrew, partway: false, name: "recording-he") }
+    func testWalkRecordingPartwayEnglish() { recording(Self.english, partway: true, name: "recording-partway-en") }
+
+    private func modelPage(language: String, noteStart: String, name: String, variant: String = "onboardingEnglish", expectsRecommendation: Bool) {
+        let app = launch(variant, name: name)
+        let next = app.descendants(matching: .any)["onboardingNextButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 20), "\(name): no walkthrough")
+        next.tap()
+        Thread.sleep(forTimeInterval: 0.7)
+        next.tap()
+        Thread.sleep(forTimeInterval: 0.7)
+        let choice = app.buttons[language].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10), "\(name): no \(language)")
+        if !choice.isHittable { app.swipeUp() }
+        choice.tap()
+        Thread.sleep(forTimeInterval: 0.7)
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'modelChoiceRow-'"))
+        for _ in 0..<3 where !(rows.firstMatch.exists && rows.firstMatch.isHittable) {
+            next.tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "\(name): the model page never came")
+        Thread.sleep(forTimeInterval: 2)
+        let found = walk(app, name)
+        let models = found.filter { $0.identifier.hasPrefix("modelChoiceRow-") }
+        XCTAssertFalse(models.isEmpty)
+        for model in models {
+            XCTAssertTrue(model.isButton, "\(name): \(model.identifier) is not a button")
+        }
+        XCTAssertLessThanOrEqual(models.filter(\.selected).count, 1, "\(name): two models are selected")
+        if !noteStart.isEmpty {
+            let note = found.first { $0.label.hasPrefix(noteStart) }
+            XCTAssertNotNil(note, "\(name): the note about the language is not read")
+            XCTAssertLessThan(index(found, name, "note") { $0.label.hasPrefix(noteStart) }, index(found, name, "a model") { $0.identifier.hasPrefix("modelChoiceRow-") }, "\(name): the note is read after the models")
+        }
+        XCTAssertTrue(found.first?.isHeader == true || found.contains { $0.isHeader }, "\(name): the page has no header")
+        if !expectsRecommendation {
+            XCTAssertFalse(models.contains { $0.label.contains("Recommended") }, "\(name): a model that can't write the language is recommended")
+        }
+    }
+
+    func testWalkModelPageAmharic() { modelPage(language: "አማርኛ", noteStart: "Phone models can’t write Amharic", name: "model-am", expectsRecommendation: false) }
+    func testWalkModelPageHindi() { modelPage(language: "हिन्दी", noteStart: "", name: "model-hi", expectsRecommendation: true) }
+    func testWalkModelPageArabic() { modelPage(language: "العربية", noteStart: "", name: "model-ar", expectsRecommendation: true) }
+
+    private func modelManager(_ words: Words, name: String) {
+        let app = launch(words.variant, name: name)
+        openSettings(app)
+        open(app, row: "modelManagerRow", screen: "modelManagerScreen")
+        let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Turbo'")).firstMatch
+        scrollTo(app, selected)
+        let found = walk(app, name)
+        XCTAssertTrue(found.contains { $0.selected && $0.isButton }, "\(name): no model row is selected")
+    }
+
+    func testWalkModelManagerEnglish() { modelManager(Self.english, name: "manager-en") }
+    func testWalkModelManagerHebrew() { modelManager(Self.hebrew, name: "manager-he") }
+
+    private func diagnostics(_ words: Words, name: String) {
+        let app = launch(words.variant, name: name)
+        openSettings(app)
+        open(app, row: "diagnosticsRow", screen: "diagnosticsScreen")
+        let found = walk(app, name)
+        XCTAssertTrue(found.contains { $0.isHeader }, "\(name): no headers")
+        XCTAssertTrue(found.contains { $0.isButton })
+        for page in 2...5 {
+            swipeUpAlongTheEdge(app)
+            walk(app, "\(name)-\(page)")
+        }
+    }
+
+    func testWalkDiagnosticsEnglish() { diagnostics(Self.english, name: "diagnostics-en") }
+    func testWalkDiagnosticsHebrew() { diagnostics(Self.hebrew, name: "diagnostics-he") }
+}

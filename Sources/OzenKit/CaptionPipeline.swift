@@ -2240,6 +2240,33 @@ public final class CaptionPipeline {
         ))
         committedLineCount = segments.count
     }
+
+    public func hearSoundForScreenshots(_ identifier: String) {
+        guard let event = SoundEventCatalog.event(for: identifier) else { return }
+        let alert = SoundAlert(event: event, confidence: 0.99, timestamp: now())
+        soundAlerts.append(alert)
+        bannerSoundAlert = alert
+        bannerSoundAlertRaisedAt = now()
+        screenSoundAlert = alert
+        screenSoundAlertRaisedAt = now()
+    }
+
+    public func hearKeywordForScreenshots() {
+        guard segments.count > 1 else { return }
+        keywordHits.append(KeywordHit(
+            segmentID: segments[1].id,
+            match: KeywordMatch(alertID: UUID(), phrase: tr("תרופות", "medications"), matchedText: tr("שני כדורים", "two pills"), wordIndex: 0),
+            timestamp: now()
+        ))
+    }
+
+    public func loseMicrophoneForScreenshots() {
+        microphoneDrop.inputChanged(
+            from: AudioInputDescriptor(uid: "walk-usb", portName: "USB mic", portType: .usb),
+            to: AudioInputDescriptor(uid: "walk-built-in", portName: "iPhone", portType: .builtInMic),
+            isListening: true
+        )
+    }
     #endif
 
     /// A saved speaker was renamed; lines already on screen follow.

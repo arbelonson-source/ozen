@@ -1574,6 +1574,9 @@ struct LiveCaptionView: View {
     /// or "Captions stopped" a moment later left "Attention! Smoke alarm"
     /// unheard.
     private func announceAlert(_ text: String, critical: Bool = false, queued: Bool = false) {
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(text)
+        #endif
         guard UIAccessibility.isVoiceOverRunning else { return }
         guard critical || queued else {
             UIAccessibility.post(notification: .announcement, argument: text)
