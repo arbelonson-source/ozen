@@ -8,11 +8,14 @@ function ended(s, quoted) {
   if (quoted) return match(s, /" (passed after|failed after|skipped|with [0-9]+ test cases?)/)
   return match(s, / (passed after|failed after|skipped|with [0-9]+ test cases?)/)
 }
+held != "" {
+  if ($0 ~ /(◇|✔|✘|↩) Test |Test Case /) held = ""
+  else { $0 = held " " $0; held = "" }
+}
 /(✔|✘|↩) Test "/ && !/" (passed after|failed after|skipped|with [0-9]+ test cases?)/ && !/ started\.$/ {
-  if ((getline rest) > 0) {
-    sub(/ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9:.]+[+-][0-9][0-9][0-9][0-9] .*$/, "")
-    $0 = $0 " " rest
-  }
+  held = $0
+  sub(/ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9:.]+[+-][0-9][0-9][0-9][0-9] .*$/, "", held)
+  next
 }
 match($0, /(◇|✔|✘|↩) Test /) {
   s = substr($0, RSTART + RLENGTH)
