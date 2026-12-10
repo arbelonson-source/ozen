@@ -174,17 +174,22 @@ class StrictModeSessionDeviceTest {
     }
 
     private fun watched(restore: () -> Unit, use: () -> Unit) {
+        var finished = false
         try {
             onMain { StrictModeWatch.install() }
             checkTheWatchSees()
             use()
             collectLeaks()
             checkTheWatchSees()
+            finished = true
         } finally {
             StrictModeWatch.paused = true
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
             restore()
             app.settings.waitForWrites()
+            // Off between tests: whatever runs next is not this test's to answer for.
+            onMain { StrictModeWatch.stop() }
+            if (!finished) StrictModeWatch.seen.clear()
             StrictModeWatch.paused = false
         }
         report()

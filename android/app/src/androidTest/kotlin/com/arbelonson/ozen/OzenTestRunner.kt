@@ -13,7 +13,7 @@ class OzenTestRunner : AndroidJUnitRunner() {
     private var watchStartup = false
 
     override fun onCreate(arguments: Bundle?) {
-        watchStartup = arguments?.getString("class").orEmpty().contains("StrictModeSessionDeviceTest")
+        watchStartup = arguments?.getString("class").orEmpty().split(',').all { it.substringBefore('#').endsWith("StrictModeSessionDeviceTest") }
         super.onCreate(arguments)
     }
 

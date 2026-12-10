@@ -16,12 +16,15 @@ object StrictModeWatch {
     @Volatile
     var paused = false
 
+    private var before: Pair<StrictMode.ThreadPolicy, StrictMode.VmPolicy>? = null
+
     private val testCode = Regex("""com\.arbelonson\.ozen\.(\w*DeviceTest(Kt)?|StrictModeWatch|LoopedAudio|ClipAudio|DeviceClips|OzenTestRunner)(\$.*)?""")
     private val plumbing = setOf("invoke", "invokeSuspend", "run", "Companion", "lambda")
 
     fun install() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val here = Executor { it.run() }
+        if (before == null) before = StrictMode.getThreadPolicy() to StrictMode.getVmPolicy()
         StrictMode.setThreadPolicy(
             StrictMode.ThreadPolicy.Builder()
                 .detectDiskReads()
@@ -43,6 +46,13 @@ object StrictModeWatch {
                 .penaltyListener(here) { record(it) }
                 .build(),
         )
+    }
+
+    fun stop() {
+        val (thread, vm) = before ?: return
+        StrictMode.setThreadPolicy(thread)
+        StrictMode.setVmPolicy(vm)
+        before = null
     }
 
     private fun record(violation: Violation) {
