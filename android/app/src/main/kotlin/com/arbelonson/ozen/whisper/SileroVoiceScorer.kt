@@ -16,7 +16,7 @@ class SileroVoiceScorer private constructor(private var handle: Long) : AutoClos
         return SileroScores.noisyOr(frames)
     }
 
-    fun framed(): FramedVoiceScorer = FramedVoiceScorer { input ->
+    fun framed(): FramedVoiceScorer = FramedVoiceScorer(::reset) { input ->
         if (input.size != VoiceEvidence.CONTEXT_SAMPLES + VoiceEvidence.CHUNK_SAMPLES) {
             null
         } else {

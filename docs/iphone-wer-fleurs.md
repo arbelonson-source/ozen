@@ -38,6 +38,19 @@ All five clips that came out as two lines are in this table. Why the endings are
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
 
+## The voice model's memory over a quiet stretch (2026-12-11)
+
+The same change and the same two tests as [on Android](android-wer-fleurs.md#the-voice-models-memory-over-a-quiet-stretch-2026-12-11), on all 36 clips, iOS Simulator, GitHub Mac, master `4518fde62` (runs 48749133544 and 48773345809).
+
+| voice memory | master | cleared at the first silent chunk | cleared after three (now) |
+|---|---|---|---|
+| new for each clip, fair wrong (519) | 26.8% (139) | 27.2% (141) | 26.8% (139) |
+| carried between clips, fair wrong (519) | 32.4% (168), 3 clips with no line | not run | 26.8% (139) |
+| carried, clips better / worse than master | | | 4 / 0 |
+| carried, median wait, end of clip to finished line | 27.7 s (33 clips with a line) | | 35.0 s |
+
+The waits are simulator seconds from different runners and do not compare: with the memory new for each clip they were 30.6 s on master, 34.2 s and 33.3 s with the two rules.
+
 ## Running it
 
 The "iPhone words wrong" workflow runs by hand only and holds a macOS runner for most of an hour, so start it when no CI run is waiting:
