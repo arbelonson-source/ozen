@@ -1216,4 +1216,17 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
         assertEquals("base", saved().phoneModel.variant)
     }
+
+    @Test
+    fun `a refused pick leaves the model picked by hand still counted as picked by hand`() {
+        memory = 1_000_000_000
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-large-v3-turbo-q5_0.bin", byHand = true)
+        assertEquals(PhoneModelSwitch.TooLittleMemory("ggml-large-v3-turbo-q5_0.bin"), chooser.switching.value)
+        speak(UILanguage.Arabic)
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
 }

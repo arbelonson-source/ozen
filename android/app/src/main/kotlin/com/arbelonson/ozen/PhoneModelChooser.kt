@@ -155,7 +155,6 @@ class PhoneModelChooser(
         if (byHand) rememberChoiceAgainstWarning(file)
         queuedForLanguage = null
         pickedByHand = byHand
-        handPickedFile = file.takeIf { byHand }
         picks += 1
         following = false
         failures = 0
@@ -198,7 +197,6 @@ class PhoneModelChooser(
     override fun replaceWith(file: String) {
         queuedForLanguage = null
         pickedByHand = true
-        handPickedFile = file
         picks += 1
         following = false
         failures = 0
@@ -276,6 +274,7 @@ class PhoneModelChooser(
     private fun use(model: PhoneModel) {
         val before = settings.current.value.phoneModel
         if (queuedForLanguage == model.file) queuedForLanguage = null
+        handPickedFile = model.file.takeIf { pickedByHand }
         synchronized(lock) {
             settings.change {
                 it.phoneModelFile = PhoneModelChoice.storedFile(it.spokenLanguage, model)
