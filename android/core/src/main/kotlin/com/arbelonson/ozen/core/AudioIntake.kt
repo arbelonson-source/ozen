@@ -56,7 +56,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         val last = lastSpeechEnd
         if (last == null) {
             firstSpeechStart = start
-        } else if (pauseSamples != null && start - last >= pauseSamples) {
+        } else if (pauseSamples != null && start - last > pauseSamples - 2 * block.size) {
             pauses.add(Pause(last, start))
         }
         lastSpeechEnd = end
@@ -75,7 +75,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         if (end - lineEnd <= if (again) 0 else pad) return false
         val resume = pauses.lastOrNull { it.end <= end }?.resume
         pauses = pauses.filterTo(ArrayList()) { it.end > end }
-        if (resume != null && resume - end >= VoiceEvidence.longestGap(pause)) pauses.add(0, Pause(end, resume))
+        if (resume != null && resume - end > pause - VoiceEvidence.FRAME_SAMPLES - block.size) pauses.add(0, Pause(end, resume))
         lastSpeechEnd = max(lastSpeechEnd ?: end, end)
         heldFrom = loudEnd
         heldTo = end
