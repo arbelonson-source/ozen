@@ -2245,6 +2245,12 @@ public final class CaptionPipeline {
         phase = .paused
     }
 
+    public func failSecureLinkForScreenshots() {
+        let detail = CloudSpeechError.secureLinkFailedDetail
+        activeEngineKind = .cloud
+        phase = .failed(PipelineFailure(kind: .engineUnavailable, detail: detail, engineUnavailability: EngineUnavailability(kind: .noInternet, detail: detail)))
+    }
+
     /// One more finished line on a seeded conversation, as if just said:
     /// for the UI test that reads back while lines keep coming.
     public func addLineForScreenshots(_ text: String) {

@@ -1766,19 +1766,16 @@ struct LiveCaptionView: View {
                 statusControl
                     .accessibilitySortPriority(1)
             }
-            HStack(alignment: .center, spacing: 8) {
-                micButton
-                if statusOwnRow {
-                    Spacer(minLength: 0)
-                } else {
-                    statusControl
-                        .frame(maxWidth: .infinity)
-                        .layoutPriority(-1)
-                        .accessibilitySortPriority(1)
+            // At large text "Einstellungen", or "Microphone", is wider
+            // than a button's usual room. Where the four don't fit side by
+            // side with their words whole, they take two rows.
+            if statusOwnRow && showsWholeBarWords {
+                ViewThatFits(in: .horizontal) {
+                    barButtonRow
+                    barButtonGrid
                 }
-                typeToSpeakButton
-                clearButton
-                settingsButton
+            } else {
+                barButtonRow
             }
         }
         // VoiceOver reaches the pause button first, then the others in
@@ -1808,7 +1805,42 @@ struct LiveCaptionView: View {
         .foregroundStyle(theme.chrome)
     }
 
-    private var micButton: some View {
+    private var showsWholeBarWords: Bool {
+        dynamicTypeSize >= .xLarge
+    }
+
+    private var barButtonRow: some View {
+        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        return HStack(alignment: .center, spacing: 8) {
+            micButton(maxWidth: width)
+            if statusOwnRow {
+                Spacer(minLength: 0)
+            } else {
+                statusControl
+                    .frame(maxWidth: .infinity)
+                    .layoutPriority(-1)
+                    .accessibilitySortPriority(1)
+            }
+            typeToSpeakButton(maxWidth: width)
+            clearButton(maxWidth: width)
+            settingsButton(maxWidth: width)
+        }
+    }
+
+    private var barButtonGrid: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                micButton(maxWidth: .infinity)
+                typeToSpeakButton(maxWidth: .infinity)
+            }
+            HStack(spacing: 8) {
+                clearButton(maxWidth: .infinity)
+                settingsButton(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
@@ -1820,7 +1852,7 @@ struct LiveCaptionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
@@ -1834,7 +1866,7 @@ struct LiveCaptionView: View {
     /// long as it talks (see `TypeToSpeakView`), so cutting it off here,
     /// without first reopening the sheet and finding its own Stop button,
     /// gets real conversation moving again as soon as possible.
-    private var typeToSpeakButton: some View {
+    private func typeToSpeakButton(maxWidth: CGFloat?) -> some View {
         Button {
             if viewModel.isSpeaking {
                 viewModel.stopSpeaking()
@@ -1850,7 +1882,7 @@ struct LiveCaptionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(viewModel.isSpeaking ? tr("עצירת הדיבור", "Stop speaking") : tr("להגיד משהו בקול", "Say something out loud"))
@@ -1865,7 +1897,7 @@ struct LiveCaptionView: View {
     /// put the trash exactly where Say had been, and with History on one
     /// tap there wiped the screen without a word. Now it stays put, greyed
     /// while there is nothing to clear, and always asks, as on Android.
-    private var clearButton: some View {
+    private func clearButton(maxWidth: CGFloat?) -> some View {
         Button {
             clearQuestion = viewModel.clearQuestion
         } label: {
@@ -1877,7 +1909,7 @@ struct LiveCaptionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen"))
@@ -1886,7 +1918,7 @@ struct LiveCaptionView: View {
         .accessibilityIdentifier("clearButton")
     }
 
-    private var settingsButton: some View {
+    private func settingsButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingSettings = true
         } label: {
@@ -1898,7 +1930,7 @@ struct LiveCaptionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("הגדרות", "Settings"))
@@ -2038,6 +2070,7 @@ struct LiveCaptionView: View {
     /// default text size. Four of them and the gaps then fit a 375-point
     /// phone with room to spare.
     private static let buttonMinimumWidth: CGFloat = 32
+    private static let barButtonMaximumWidth: CGFloat = 56
     /// With the glass style's own padding, a target of at least 52 points.
     private static let buttonMinimumHeight: CGFloat = 44
 
