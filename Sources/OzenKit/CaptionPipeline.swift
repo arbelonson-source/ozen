@@ -242,6 +242,7 @@ public final class CaptionPipeline {
     /// that keeps dropping, which keeps its longer wait.
     public var cloudReturnCheckSeconds: Double = 5
     private var connectionReports = 0
+    private var lastCloudNetworkReturn: TimeInterval?
     private var homeComputerTriedAfterPhoneModel = false
     public var currentCloudRecheckSeconds: Double {
         cloudRecheckSeconds * Double(1 << cloudFlaps)
@@ -988,6 +989,7 @@ public final class CaptionPipeline {
             await engine.setConnectionReport(nil)
             guard runID == run else { return }
         }
+        lastCloudNetworkReturn = nil
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -3325,6 +3327,9 @@ public final class CaptionPipeline {
     }
 
     private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
+        let networkAlreadyReturned = activeSettings?.engine == .cloud &&
+            lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
+        lastCloudNetworkReturn = nil
         tearDownSession()
         let failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
@@ -3344,7 +3349,11 @@ public final class CaptionPipeline {
             break
         }
         if let onPhone {
-            Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure, reportsAtFailure: reportsAtFailure) }
+            Task { [weak self] in
+                await self?.coverForCloud(
+                    with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, networkAlreadyReturned: networkAlreadyReturned
+                )
+            }
             return
         }
         scheduleAutoRecovery(for: failure)
@@ -3365,6 +3374,7 @@ public final class CaptionPipeline {
         with settings: AppSettings,
         after failure: PipelineFailure,
         reportsAtFailure: Int,
+        networkAlreadyReturned: Bool = false,
         retryIfNotCovered: Bool = true
     ) async {
         defer { coverSettled(after: failure) }
@@ -3436,7 +3446,8 @@ public final class CaptionPipeline {
                 cloudFlaps = 0
             }
             cloudSwitchedBackAt = nil
-            recheckCloud(connectionBack: cloudFlaps == 0 && connectionReports != reportsAtFailure && lastNetwork?.isConnected == true)
+            let networkReturned = networkAlreadyReturned || connectionReports != reportsAtFailure
+            recheckCloud(connectionBack: cloudFlaps == 0 && networkReturned && lastNetwork?.isConnected == true)
         }
     }
 
@@ -4024,6 +4035,9 @@ public final class CaptionPipeline {
         lastNetwork = conditions
         getWaitingModelReadyIfAllowed(on: conditions)
         if conditions.isConnected {
+            if let previous, previous != conditions, activeEngineKind == .cloud, phase.isListening {
+                lastCloudNetworkReturn = now()
+            }
             connectionReports += 1
             if cloudRecheck != nil, cloudFlaps == 0 { recheckCloud(connectionBack: true) }
         }

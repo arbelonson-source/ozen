@@ -255,6 +255,23 @@ struct CloudNetworkDropTests {
         await dropAndReturn(silent: false, talkingAtReturn: true)
     }
 
+    @Test("a network return before the old cloud stream reports failure still triggers a quick retry", .timeLimit(.minutes(2)))
+    func backBeforeStreamFails() async {
+        let rig = DropRig()
+        defer { rig.captions.stop() }
+        await rig.start()
+        await rig.speakLineAThenHalfOfLineB()
+        rig.loseNetwork()
+        await rig.run(1)
+        rig.level = 0
+        await rig.regainNetwork()
+        #expect(rig.onCloud)
+
+        await rig.first.drop(with: URLError(.networkConnectionLost))
+        #expect(await eventually { rig.onPhone })
+        #expect(await rig.run(upTo: 15) { rig.onCloud && rig.dialer.dialed == 2 })
+    }
+
     @Test("a network back while the phone's model is still getting ready is not forgotten", .timeLimit(.minutes(2)))
     func backWhileLoading() async {
         let rig = DropRig()
