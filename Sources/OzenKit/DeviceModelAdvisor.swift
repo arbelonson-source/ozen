@@ -47,12 +47,14 @@ public struct DeviceModelCheck: Codable, Equatable, Sendable {
     public var supported: [String]
     public var measurement: LivePassMeasurement?
     public var checkedAt: Double
+    public var memoryBytes: Int64?
 
-    public init(deviceName: String, supported: [String], measurement: LivePassMeasurement? = nil, checkedAt: Double = 0) {
+    public init(deviceName: String, supported: [String], measurement: LivePassMeasurement? = nil, checkedAt: Double = 0, memoryBytes: Int64? = nil) {
         self.deviceName = deviceName
         self.supported = supported
         self.measurement = measurement
         self.checkedAt = checkedAt
+        self.memoryBytes = memoryBytes
     }
 }
 
@@ -64,6 +66,12 @@ public enum DeviceModelAdvisor {
         return saved.measurement
     }
 
+    public static func withMemory(_ saved: DeviceModelCheck?, onDevice deviceName: String, memoryBytes: Int64) -> DeviceModelCheck? {
+        guard var check = saved, check.deviceName == deviceName, check.memoryBytes == nil else { return nil }
+        check.memoryBytes = memoryBytes
+        return check
+    }
+
     static func listName(for option: WhisperModelOption) -> String? {
         switch option.variant {
         case "medium": return nil
@@ -73,6 +81,23 @@ public enum DeviceModelAdvisor {
         }
     }
 
+    /// Below this much memory a device gets nothing above Base. WhisperKit's
+    /// own table gives every 3 GB device it names (iPhone XR, iPhone SE 2nd
+    /// generation, iPad 9th generation) only Tiny and Base, but it doesn't
+    /// name the A12 and A10 iPads with 3 GB (iPad Air 3rd generation, iPad
+    /// mini 5th generation, iPad 7th and 8th generation), and for a device it
+    /// doesn't name it lists every model. Those were recommended the 819 MB
+    /// Hebrew model, where iOS ends an app at about 1.5 GB (Apple developer
+    /// forums, thread 826949). A 3 GB device reports at most 3 GiB
+    /// (3.22 GB); a 4 GB one keeps well over 3.5 GB after what iOS holds back.
+    public static let smallMemoryBytes: Int64 = 3_500_000_000
+    static let smallMemoryList: Set<String> = ["openai_whisper-tiny", "openai_whisper-base"]
+
+    public static func fitsMemory(_ option: WhisperModelOption, memoryBytes: Int64?) -> Bool {
+        guard let memoryBytes, memoryBytes < smallMemoryBytes else { return true }
+        return listName(for: option).map(smallMemoryList.contains) ?? false
+    }
+
     public static func measuredFit(averageSeconds: Double) -> ModelFit {
         if averageSeconds <= InferenceCadence.baseSeconds { return .keepsUp }
         if averageSeconds <= InferenceCadence.baseSeconds * 2 { return .aLittleBehind }
@@ -80,7 +105,9 @@ public enum DeviceModelAdvisor {
     }
 
     public static func fit(of option: WhisperModelOption, on check: DeviceModelCheck) -> ModelFit {
-        guard option.speed > 1, let name = listName(for: option), check.supported.contains(name) else { return .tooSlow }
+        guard option.speed > 1, let name = listName(for: option), check.supported.contains(name),
+              fitsMemory(option, memoryBytes: check.memoryBytes)
+        else { return .tooSlow }
         guard let measurement = check.measurement, measurement.passes >= minimumMeasuredPasses,
               let measured = WhisperModelCatalog.option(for: measurement.variant)
         else { return .keepsUp }

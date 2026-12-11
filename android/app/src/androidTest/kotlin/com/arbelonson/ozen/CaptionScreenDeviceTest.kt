@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -112,6 +114,7 @@ import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -131,9 +134,16 @@ class CaptionScreenDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    // Device runs copy real models into the app, and loading the biggest and
+    // warming it up took 46 s on an emulator, past the 30 s the listening
+    // notification tests give captions to start. They write their own lines,
+    // so they set the models aside.
+    private val modelFiles = ModelFilesAside(InstrumentationRegistry.getInstrumentation().targetContext.filesDir)
+
     @After
     fun clear() {
         compose.runOnUiThread { CaptionState.clear() }
+        modelFiles.putBack()
     }
 
     private val finishedLines = (1..8).map {
@@ -187,6 +197,45 @@ class CaptionScreenDeviceTest {
         assertEquals("lines composed again in a quiet room", emptyList<UUID>(), composedLines)
     }
 
+    // How many times each part of the screen around the lines is composed while [during] runs, by part.
+    private fun partsComposed(during: () -> Unit): Map<String, Int> {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val before = app.settings.current.value.display
+        val composed = CopyOnWriteArrayList<String>()
+        try {
+            app.settings.change { it.display = it.display.copy(autoHideControls = false) }
+            showListening(finishedLines + growingLine, "And then")
+            onScreenPartComposed = { composed += it }
+            during()
+            return composed.groupingBy { it }.eachCount()
+        } finally {
+            onScreenPartComposed = null
+            app.settings.change { it.display = before }
+        }
+    }
+
+    @Test
+    fun aNewWordComposesNothingAroundTheLines() {
+        val parts = partsComposed { showListening(finishedLines + growingLine.copy(text = "And then we", lastUpdateTimestamp = 9.5), "And then we") }
+        assertEquals("parts of the screen composed again for one new word", emptyMap<String, Int>(), parts)
+    }
+
+    @Test
+    fun aNewLineComposesNothingAroundTheLines() {
+        val next = TranscriptSegment(id = UUID.randomUUID(), text = "We left", isCommitted = false, startTimestamp = 9.6, lastUpdateTimestamp = 9.6)
+        val parts = partsComposed { showListening(finishedLines + growingLine.copy(isCommitted = true) + next, "We left") }
+        assertEquals("parts of the screen composed again for the first word of a new line", emptyMap<String, Int>(), parts)
+    }
+
+    @Test
+    fun aQuietRoomComposesNothingAroundTheLinesAsTheSecondsPass() {
+        val parts = partsComposed {
+            compose.mainClock.advanceTimeBy(2_500)
+            compose.waitForIdle()
+        }
+        assertEquals("parts of the screen composed again in a quiet room", emptyMap<String, Int>(), parts)
+    }
+
     @Test
     fun aLineThatOpensInEnglishButIsHebrewIsDrawnRightToLeft() {
         val line = TranscriptSegment(
@@ -220,6 +269,34 @@ class CaptionScreenDeviceTest {
             app.settings.change { it.display = it.display.copy(emphasizeNumbers = false) }
             compose.waitForIdle()
             assertTrue(layoutOf("Meet at").layoutInput.text.spanStyles.isEmpty())
+        } finally {
+            app.settings.change { it.display = before }
+        }
+    }
+
+    @Test
+    fun yellowOnBlackBoxesATimeInAFinishedLineInWhite() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val before = app.settings.current.value.display
+        try {
+            app.settings.change { it.display = it.display.copy(theme = DisplayPreferences.Theme.HighContrast, emphasizeNumbers = true, fontSize = 48.0) }
+            showLine("Meet at 10:30 by the door")
+            compose.waitForIdle()
+            val layout = layoutOf("Meet at")
+            val text = layout.layoutInput.text
+            assertEquals(Color.White, text.spanStyles.single().item.color)
+            val start = text.indexOf("10:30")
+            val line = layout.getLineForOffset(start)
+            val left = layout.getBoundingBox(start).left.toInt()
+            val right = layout.getBoundingBox(start + "10:30".length - 1).right.toInt()
+            val baseline = layout.getLineBaseline(line)
+            val em = with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() }
+            val pixels = compose.onNodeWithText("Meet at", substring = true).captureToImage().toPixelMap()
+            fun ruled(from: Float, to: Float) = (from.toInt().coerceAtLeast(0)..to.toInt().coerceAtMost(pixels.height - 1)).any { y ->
+                (left + (em / 4).toInt() until right - (em / 4).toInt()).all { x -> pixels[x, y].let { it.red > 0.8f && it.green > 0.8f && it.blue > 0.8f } }
+            }
+            assertTrue("no box edge above the time", ruled(baseline - em * 1.1f, baseline - em * 0.8f))
+            assertTrue("no box edge below the time", ruled(baseline + em * 0.15f, baseline + em * 0.35f))
         } finally {
             app.settings.change { it.display = before }
         }
@@ -331,7 +408,7 @@ class CaptionScreenDeviceTest {
             assertTrue("mark $mark, line $line", mark.left >= line.right - 1f)
             assertEquals(1, layoutOf(doubted).layoutInput.text.let { it.getStringAnnotations(DOUBTFUL_WORD, 0, it.length) }.size)
             words.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Words that may be wrong: $doubted"))
-            words.assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("May not have been heard correctly. $hebrew")))
+            words.assert(SemanticsMatcher("speaks the Hebrew line after the question mark's words") { node -> node.config.getOrNull(SemanticsProperties.Text)?.single()?.text == "May not have been heard correctly. $hebrew" })
             compose.onNodeWithContentDescription("May not have been heard correctly.").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
             val dotted = words.captureToImage()
             showUnsure(hebrew, doubtful = emptyList())
@@ -1014,6 +1091,43 @@ class CaptionScreenDeviceTest {
         }
     }
 
+    // The phone's speech engine runs as an app of its own, tens of megabytes
+    // held for as long as Ozen is connected to it: the screens that speak
+    // connect it as they open, and it is let go of a while after they close.
+    @Test
+    fun theSayScreenAndSettingsHoldThePhonesVoiceOnlyWhileTheyAreOpen() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val voice = app.captions.voice
+        val before = app.settings.current.value.display
+        assertTrue("no voice on the phone", within(15_000) { app.captions.canAskToRepeat() })
+        try {
+            app.settings.change { it.display = it.display.copy(autoHideControls = false) }
+            assertWithin(15_000, { "the phone's voice was never let go of" }) {
+                compose.runOnUiThread { voice.rest() }
+                voice.isResting
+            }
+            compose.onNodeWithContentDescription("Say something out loud").performClick()
+            compose.onNodeWithText("Say something").assertExists()
+            assertWithin(10_000, { "the Say screen opened with the phone's voice let go of" }) { !voice.isResting }
+            keyboardAway()
+            compose.onNodeWithText("Slower, please").performScrollTo().performClick()
+            assertTrue("the quick phrase was never said", within(10_000) { app.captions.isSpeaking })
+            assertTrue("never finished", within(15_000) { !app.captions.isSpeaking })
+            compose.onNodeWithText("Close").performScrollTo().performClick()
+            compose.onNodeWithText("Say something").assertDoesNotExist()
+            assertWithin(40_000, { "the phone's voice was still held after the Say screen closed" }) { voice.isResting }
+
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Say something (type to speak)").assertExists()
+            assertWithin(10_000, { "Settings opened with the phone's voice let go of" }) { !voice.isResting }
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("Say something (type to speak)").assertDoesNotExist()
+            assertWithin(40_000, { "the phone's voice was still held after Settings closed" }) { voice.isResting }
+        } finally {
+            app.settings.change { it.display = before }
+        }
+    }
+
     @Test
     fun theSayFieldStaysInsideTheSideBarsWithThePhoneSidewaysInBothDirectionsAndLanguages() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
@@ -1196,17 +1310,163 @@ class CaptionScreenDeviceTest {
                 text() == expected
             }
         }
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
         try {
             app.settings.change { it.display = it.display.copy(showSpeakerNames = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
-            // With a model on the phone, its seconds of loading publish the
-            // captions' own empty lines over and over; looked at once they
-            // have started, what the notification shows holds still.
+            // The model files are set aside, so no model loads and captions
+            // settle within a second; looked at once they have started, what
+            // the notification shows holds still.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
+            // Under the caption screen in front nobody sees the notification,
+            // and its lines wait; pulled down, the shade shows them.
+            shell("cmd statusbar expand-notifications")
             assertTrue("not named with names on: ${text()}", shows("Dana: Names test good morning"))
             app.settings.change { it.display = it.display.copy(showSpeakerNames = false) }
             assertTrue("named with names off: ${text()}", shows("Names test good morning"))
         } finally {
+            shell("cmd statusbar collapse")
+            compose.runOnUiThread {
+                app.captions.pipeline.stop()
+                CaptionState.clear()
+            }
+            app.settings.change { it.display = before }
+        }
+    }
+
+    // With the caption screen in front nobody can see the listening
+    // notification, and drawing it again once a second while people talk
+    // was a call into the system and a redraw of the shade for nothing,
+    // for hours. Pulled down, the shade takes the screen's focus and has
+    // the newest line; leaving the app, for the lock screen too.
+    @Test
+    fun withTheCaptionScreenInFrontTheListeningNotificationIsNotDrawnAgainForWordsAndTheShadeOrLockScreenGetsTheNewest() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val listening = { manager.activeNotifications.firstOrNull { it.notification.channelId == ListeningService.CHANNEL_ID } }
+        val text = { listening()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty() }
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
+        val before = app.settings.current.value.display
+        val line = UUID.randomUUID()
+        var words = 0
+        // In letters, since digits get marks around them in a Hebrew line.
+        val word = { count: Int -> "x" + count.toString().padStart(4, '0').map { 'a' + (it - '0') }.joinToString("") }
+        val say = {
+            words += 1
+            val now = System.currentTimeMillis() / 1_000.0
+            val said = TranscriptSegment(id = line, text = "Pacing test ${word(words)}", isCommitted = false, startTimestamp = now, lastUpdateTimestamp = now)
+            compose.runOnUiThread { CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(said), languageCode = "en") }
+        }
+        // Each post of the notification, by its time, with its title: one
+        // with the same title as the post before it was drawn for words.
+        val posts = mutableListOf<Pair<Long, String?>>()
+        val note = {
+            listening()?.let { posted ->
+                if (posts.lastOrNull()?.first != posted.postTime) posts += posted.postTime to posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            }
+        }
+        val talk = { millis: Long ->
+            val end = SystemClock.elapsedRealtime() + millis
+            var nextWord = 0L
+            while (SystemClock.elapsedRealtime() < end) {
+                if (SystemClock.elapsedRealtime() >= nextWord) {
+                    say()
+                    nextWord = SystemClock.elapsedRealtime() + 100
+                }
+                note()
+                Thread.sleep(20)
+            }
+        }
+        val redrawnForWords = { posts.zipWithNext().count { (earlier, later) -> earlier.second == later.second } }
+        try {
+            app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
+            compose.runOnUiThread { ListeningService.start(app) }
+            // Started, the captions go quiet: they listen, or wait a while to try again.
+            compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
+            assertWithin(10_000, { "never shown" }) { listening() != null }
+            compose.waitUntil(5_000) { compose.runOnUiThread { compose.activity.hasWindowFocus() } }
+            talk(6_000)
+            assertEquals("drawn again for words alone, ten words a second for 6 s with the app in front: $posts", 0, redrawnForWords())
+
+            shell("cmd statusbar expand-notifications")
+            try {
+                say()
+                assertWithin(3_000, { "the pulled-down shade never got the newest words: ${text()}" }) { word(words) in text() }
+            } finally {
+                shell("cmd statusbar collapse")
+            }
+            compose.waitUntil(5_000) { compose.runOnUiThread { compose.activity.hasWindowFocus() } }
+
+            shell("input keyevent KEYCODE_HOME")
+            waitForScenarioState(Lifecycle.State.CREATED)
+            posts.clear()
+            talk(4_000)
+            assertTrue("the lock screen's lines were not kept up once a second while away: $posts", redrawnForWords() in 2..5)
+            assertWithin(3_000, { "away, the newest words never came: ${text()}" }) { word(words) in text() }
+        } finally {
+            compose.runOnUiThread {
+                app.captions.pipeline.stop()
+                CaptionState.clear()
+            }
+            app.settings.change { it.display = before }
+        }
+    }
+
+    // With the phone locked and the captions on its lock screen, at most one
+    // post a second goes out, but the lines were worked out at every word
+    // only to be told to wait. Now a word that has to wait leaves the lines
+    // to the post the wait ends with, which still has the newest words.
+    @Test
+    fun awayWithLockScreenCaptionsTheLinesAreWorkedOutOnlyForWhatIsPostedAndTheNewestWordsStillCome() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val listening = { manager.activeNotifications.firstOrNull { it.notification.channelId == ListeningService.CHANNEL_ID } }
+        val text = { listening()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty() }
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
+        val before = app.settings.current.value.display
+        val line = UUID.randomUUID()
+        var words = 0
+        val word = { count: Int -> "x" + count.toString().padStart(4, '0').map { 'a' + (it - '0') }.joinToString("") }
+        val say = {
+            words += 1
+            val now = System.currentTimeMillis() / 1_000.0
+            val said = TranscriptSegment(id = line, text = "Pacing test ${word(words)}", isCommitted = false, startTimestamp = now, lastUpdateTimestamp = now)
+            compose.runOnUiThread { CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(said), languageCode = "en") }
+        }
+        val posts = mutableSetOf<Long>()
+        val workedOut = AtomicInteger()
+        val lines = ListeningService.lockScreenLines
+        try {
+            app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
+            compose.runOnUiThread { ListeningService.start(app) }
+            compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
+            assertWithin(10_000, { "never shown" }) { listening() != null }
+            shell("input keyevent KEYCODE_HOME")
+            waitForScenarioState(Lifecycle.State.CREATED)
+            say()
+            assertWithin(3_000, { "away, the first words never came: ${text()}" }) { word(words) in text() }
+            ListeningService.lockScreenLines = { count, size, names, language ->
+                workedOut.incrementAndGet()
+                lines(count, size, names, language)
+            }
+            val end = SystemClock.elapsedRealtime() + 4_000
+            var nextWord = 0L
+            while (SystemClock.elapsedRealtime() < end) {
+                if (SystemClock.elapsedRealtime() >= nextWord) {
+                    say()
+                    nextWord = SystemClock.elapsedRealtime() + 100
+                }
+                listening()?.let { posts += it.postTime }
+                Thread.sleep(20)
+            }
+            assertWithin(3_000, { "away, the newest words never came: ${text()}" }) { word(words) in text() }
+            assertTrue("the lock screen's lines were not kept up once a second while away: ${posts.size} posts", posts.size in 3..7)
+            assertTrue("the lines were worked out ${workedOut.get()} times for $words words and ${posts.size} posts", workedOut.get() <= posts.size + 3)
+        } finally {
+            ListeningService.lockScreenLines = lines
             compose.runOnUiThread {
                 app.captions.pipeline.stop()
                 CaptionState.clear()
@@ -1268,13 +1528,16 @@ class CaptionScreenDeviceTest {
         }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val phrasesBefore = app.settings.current.value.quickPhrases
-        assertTrue("the phone's speech engine never answered", within(15_000) { app.captions.voice.installed.value != null })
         app.settings.change { it.quickPhrases = AppSettings.defaultQuickPhrases(UILanguage.Hebrew) }
         instrumentation.addMonitor(settings)
         try {
-            compose.runOnUiThread { app.captions.voice.installed.value = emptySet() }
+            // Opening connects the phone's speech engine, whose answer lists
+            // its voices: the missing ones are set only after that.
             compose.onNodeWithContentDescription("Say something out loud").performClick()
             keyboardAway()
+            assertTrue("the phone's speech engine never answered", within(15_000) { app.captions.voice.installed.value != null && !app.captions.voice.isLooking })
+            compose.runOnUiThread { app.captions.voice.installed.value = emptySet() }
+            compose.waitForIdle()
             compose.onNodeWithText("Slower, please").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("No speech engine or voice is installed on this phone, so phrases can’t be read aloud.").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("No Hebrew voice is installed.").assertDoesNotExist()
@@ -1300,7 +1563,7 @@ class CaptionScreenDeviceTest {
     @Test
     fun comingBackToTheAppLooksAgainForTheVoicesThePhoneHas() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
-        assertTrue("the phone's speech engine never answered", within(15_000) { app.captions.voice.installed.value != null })
+        assertTrue("the phone's speech engine never answered", within(15_000) { app.captions.voice.installed.value != null && !app.captions.voice.isLooking })
         val real = app.captions.voice.installed.value
         val stale = setOf(UILanguage.Amharic)
         compose.runOnUiThread { app.captions.voice.installed.value = stale }
@@ -1381,6 +1644,40 @@ class CaptionScreenDeviceTest {
             compose.onNodeWithText("Done").performScrollTo().performClick()
             compose.onNodeWithText("New phrase").assertDoesNotExist()
             compose.onNodeWithText("Slower, please").performScrollTo()
+        } finally {
+            app.settings.change { it.quickPhrases = phrasesBefore }
+        }
+    }
+
+    // At the end of the page, Restore defaults sat right under the Undo bar a delete leaves,
+    // and the page could not scroll any further to bring it out.
+    @Test
+    fun restoreDefaultsAtTheEndOfTheSayScreenIsNotHiddenUnderTheUndoBar() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val phrasesBefore = app.settings.current.value.quickPhrases
+        val english = AppSettings.defaultQuickPhrases(UILanguage.English)
+        val stored = { app.settings.current.value.quickPhrases }
+        app.settings.change { it.quickPhrases = english }
+        try {
+            compose.onNodeWithContentDescription("Say something out loud").performClick()
+            compose.onNodeWithText("Edit").performScrollTo().performClick()
+            keyboardAway()
+            val thanks = compose.onNodeWithText("Thank you").fetchSemanticsNode()
+            val delete = thanks.config[SemanticsActions.CustomActions].single { it.label == "Delete" }
+            compose.runOnUiThread { delete.action() }
+            compose.waitUntil(5_000) { stored() == english - "Thank you" }
+
+            val page = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("Restore defaults")))
+            val range = page.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue() - range.value()) }
+            compose.waitForIdle()
+            assertTrue("the page did not reach its end", range.value() >= range.maxValue())
+            compose.onNodeWithText("Deleted: Thank you").assertExists()
+            compose.onNodeWithText("Restore defaults").performScrollTo().performClick()
+            compose.onNodeWithText("Phrases that were added or changed will be deleted.").assertExists()
+            compose.onNode(hasText("Restore") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { stored() == english }
+            compose.onNodeWithText("Undo").assertDoesNotExist()
         } finally {
             app.settings.change { it.quickPhrases = phrasesBefore }
         }
@@ -1637,6 +1934,47 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun aSaveThatWorkedThenOneThatFailedBeforeTheScreenLookedBringTheTappedAwaySavingTroubleBannerBack() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val settingsFile = File(app.filesDir, "ozen-settings.json")
+        app.settings.change { it.display = it.display.copy() }
+        app.settings.waitForWrites()
+        val settingsBefore = settingsFile.readBytes()
+        val title = "Saving on the phone failed"
+        val banner = { compose.onAllNodesWithText(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val breakSettings = {
+            settingsFile.delete()
+            settingsFile.mkdir()
+            File(settingsFile, "in the way").writeText("")
+        }
+        val fixSettings = {
+            settingsFile.deleteRecursively()
+            settingsFile.writeBytes(settingsBefore)
+        }
+        val save = {
+            app.settings.change { it.display = it.display.copy() }
+            app.settings.waitForWrites()
+        }
+        try {
+            breakSettings()
+            save()
+            compose.waitUntil(5_000) { banner() }
+            compose.onNode(hasContentDescription("Close") and hasClickAction() and hasAnyAncestor(hasText(title, substring = true))).performClick()
+            compose.waitUntil(5_000) { !banner() }
+            compose.runOnUiThread {
+                fixSettings()
+                assertTrue("the save meant to work failed", save())
+                breakSettings()
+                assertFalse("the save meant to fail worked", save())
+            }
+            compose.waitUntil(5_000) { banner() }
+        } finally {
+            if (settingsFile.isDirectory) fixSettings()
+            save()
+        }
+    }
+
+    @Test
     fun aSaveThatFailsShowsTheSavingTroubleBannerUntilTappedAwayAndAgainOnlyAfterSavingWorked() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val settingsFile = File(app.filesDir, "ozen-settings.json")
@@ -1665,7 +2003,10 @@ class CaptionScreenDeviceTest {
             settingsFile.deleteRecursively()
             settingsFile.writeBytes(settingsBefore)
         }
-        val save = { app.settings.change { it.display = it.display.copy() } }
+        val save = {
+            app.settings.change { it.display = it.display.copy() }
+            app.settings.waitForWrites()
+        }
         store.save(record)
         try {
             app.settings.change { it.saveHistory = true }
@@ -1849,7 +2190,7 @@ class CaptionScreenDeviceTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val vocabularyBefore = app.settings.current.value.vocabulary
         val fixesBefore = app.settings.current.value.wordFixes
-        val notSaved = "The line is no longer on the screen, so the fix was not saved."
+        val notSaved = "The line changed or is gone, so the fix was not saved."
         try {
             app.settings.change {
                 it.vocabulary = emptyList()
@@ -2075,7 +2416,12 @@ class CaptionScreenDeviceTest {
         compose.mainClock.autoAdvance = false
         try {
             compose.onNodeWithText("Close").performSemanticsAction(SemanticsActions.OnClick)
-            compose.mainClock.advanceTimeBy(100)
+            // Settings saves what was typed on a background thread in real time before it closes, which the paused test clock does not wait for.
+            var waits = 0
+            do {
+                compose.mainClock.advanceTimeBy(100)
+                if (compose.onAllNodesWithText("History").fetchSemanticsNodes().isEmpty()) Thread.sleep(50)
+            } while (compose.onAllNodesWithText("History").fetchSemanticsNodes().isEmpty() && ++waits < 200)
             compose.onNodeWithText("History").assertExists()
             repeat(12) {
                 compose.mainClock.advanceTimeBy(100)
@@ -3430,7 +3776,7 @@ class CaptionScreenDeviceTest {
         showLines(lines)
     }
 
-    private fun showLines(lines: List<TranscriptSegment>, conversation: (Int) -> UUID? = { null }) {
+    private fun showLines(lines: List<TranscriptSegment>, conversation: LineConversation = LineConversation { null }) {
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = lines, conversation = conversation)
         }

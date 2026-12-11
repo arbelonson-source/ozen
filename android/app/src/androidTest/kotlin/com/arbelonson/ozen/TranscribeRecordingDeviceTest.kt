@@ -23,6 +23,8 @@ import com.arbelonson.ozen.core.FileTranscriptionProblem
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.TranscriptFormats
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixes
 import java.io.File
 import java.util.UUID
 import org.junit.After
@@ -137,6 +139,31 @@ class TranscribeRecordingDeviceTest {
             assertEquals(done.lines.size, cues.size)
             assertTrue(cues.all { it.lines().size >= 3 && "-->" in it.lines()[1] })
             assertTrue(app.captions.savedConversations.search(done.lines.first().text.split(" ").first { it.length > 2 }).any { it.id == done.recordId })
+        }
+    }
+
+    // Ozen already open on the first-run guide, so the recording arrives in
+    // onNewIntent: it left the caption screen's first appearance unused, and
+    // the captions started by themselves once the recording screen closed.
+    @Test
+    fun aRecordingSharedWhileTheFirstRunGuideIsOpenUsesUpTheCaptionScreensFirstAppearance() {
+        val uri = lecture(2, "Shared while running.wav")
+        val intent = Intent(Intent.ACTION_SEND).setClassName(context, MainActivity::class.java.name).setType("audio/wav")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        app.settings.change { it.hasCompletedOnboarding = false }
+        compose.runOnUiThread { app.captions.launchHandled = false }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                compose.waitForIdle()
+                assertTrue("the guide used up the first appearance", app.captions.firstAppearancePending())
+                scenario.onActivity { it.startActivity(intent) }
+                compose.waitUntil(10_000) { transcriber.state.value !is FileTranscription.Idle }
+                compose.waitUntil(5_000) { !app.captions.firstAppearancePending() }
+            }
+        } finally {
+            compose.runOnUiThread { app.captions.launchHandled = true }
+            transcriber.close()
+            app.settings.change { it.hasCompletedOnboarding = true }
         }
     }
 
@@ -326,6 +353,35 @@ class TranscribeRecordingDeviceTest {
                 val heard = done.lines.filter { it.startSeconds < 52 }.joinToString(" ") { it.text }
                 Log.i("OzenTranscribe", "WER over the first 52 s: %.1f%%".format(DeviceClips.wordErrorRate(reference.readText(), heard) * 100))
             }
+        }
+    }
+
+    @Test
+    fun aWordFixAddedWhileARecordingIsBeingTranscribedIsInTheSavedText() {
+        val fixesBefore = app.settings.current.value.wordFixes
+        val uri = lecture(90, "Fix added midway.wav")
+        try {
+            app.captions.setWordFixes(emptyList())
+            share(uri, "audio/wav").use {
+                compose.waitUntil(30_000) { compose.onAllNodesWithTag(TRANSCRIBE_START).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag(TRANSCRIBE_START).performClick()
+                var firstLine: String? = null
+                waitFor(600_000, "the first line") {
+                    firstLine = (transcriber.state.value as? FileTranscription.Working)?.lines?.firstOrNull()?.text
+                    firstLine != null
+                }
+                val heard = WordFixes.wordsOf(firstLine!!).maxBy { it.length }
+                app.captions.setWordFixes(listOf(WordFix(heard, "MIDWAYFIX")))
+                assertTrue("the run ended before the fix was added", transcriber.state.value is FileTranscription.Working)
+                waitFor(900_000, "the transcript") { transcriber.state.value is FileTranscription.Done }
+                val done = transcriber.state.value as FileTranscription.Done
+                saved += done.recordId!!
+                assertTrue("shown text lacks the fix for $heard: ${done.lines.first().text}", "MIDWAYFIX" in done.lines.first().text)
+                val record = app.captions.savedConversations.load(done.recordId!!)!!
+                assertEquals(done.lines.map { it.text }, record.segments.map { it.text })
+            }
+        } finally {
+            app.captions.setWordFixes(fixesBefore)
         }
     }
 }

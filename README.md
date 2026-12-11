@@ -190,7 +190,8 @@ Open a section for the details.
     "twice" (pa'amayim), "once a day" (pa'am be-yom), "in two weeks"
     (be'od shvu'ayim)). Number words are marked when the captions are in
     Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
-    Arabic ("three pills at ten thirty").
+    Arabic ("three pills at ten thirty"). On yellow-on-black they stay
+    white; once a line is finished, each gets a thin white box.
   - Long stretches of speech broken into short paragraphs at sentence
     ends.
   - The screen stays awake while listening (and locks as usual after a
@@ -410,6 +411,9 @@ Open a section for the details.
   a date, an hour or a digit said next to it is never dialed with it.
   Holding a line copies just that line, to paste a phone number or
   an address somewhere else.
+  Each conversation keeps the time zone it happened in, so times and days
+  stay right in History and in shared text after travelling. (Recordings
+  turned into text show positions in the file instead.)
   The list is grouped under "Today" (hayom), "Yesterday" (etmol), the
   weekday for the past week, and the date before that.
   The list reads a small summary per conversation, so it opens quickly
@@ -429,9 +433,16 @@ Open a section for the details.
   got, and it can be stopped. The text comes out as timed lines, saved to
   History under the file's name, and can be shared as text or as
   subtitles (.srt). Live captions and a recording can't use the model at
-  the same time: Ozen asks to stop the captions first, and they don't
-  start again by themselves until the recording is done. The recording
-  never leaves the phone.
+  the same time: Ozen asks to stop the captions first, and they come back
+  by themselves when the recording is done, unless you stopped, started or
+  paused them meanwhile. With sound alerts on, the phone
+  keeps listening for sounds meanwhile (the screen says "Captions are paused
+  while a recording is turned into text", and "Captions and sound alerts are
+  paused while a recording is turned into text" when it cannot listen). If
+  the end of a recording could not be read (or, on iPhone, the text stopped
+  on a problem), History and text shared from it say
+  "This transcript stops before the end of the recording, so some text is
+  missing." The recording never leaves the phone.
 - **Star what matters.** Hold a caption line to mark it as important
   (what the doctor said about the pills), copy it, or say who is talking.
   Stars are saved with the conversation, counted in the history list,
@@ -470,7 +481,12 @@ Open a section for the details.
   once it has been downloaded as a backup (Settings → Home computer →
   "Download a backup to the phone"; without it captions wait for the PC,
   start again within about 15 seconds of it answering, and the status line
-  offers the backup; sound alerts keep listening meanwhile).
+  offers the backup; sound alerts keep listening meanwhile; with Ozen out
+  of sight or the screen off, the phone asks less often after two
+  minutes, up to every five minutes, and asks at once when it joins a
+  network or Ozen is back on screen; on an iPhone with sound alerts off,
+  iOS may pause Ozen once it is out of sight, and then it asks again
+  only when Ozen is opened).
   See [Home computer requirements](#home-computer-requirements) and
   `server/README.md`.
 - **Optional cloud captions** for when the phone's models are too slow or
@@ -581,7 +597,8 @@ Open a section for the details.
   home computer loads the general model while such a phone is connected.
   The suggested alert names are offered as said in the spoken language, and
   a lone English "you" is kept when the model is sure of it. Amharic
-  captions are weak, as the general model handles it poorly.
+  captions are weak, as the general model handles it poorly, on the phone and
+  on a home computer alike; a cloud service that takes Amharic may do better.
 - **Diagnostics screen** with every pipeline counter (audio chunks, tokens,
   caption lag, restarts, speaker clusters), free space, memory use, a
   timeline of the last failures, retries, microphone stalls, phone calls
@@ -627,8 +644,9 @@ models: 1.6 GB for Turbo and 3.1 GB for large-v3 at 16 bits, the rest the
 work space of five-way beam search over 30-second windows and NVIDIA's
 libraries. The Windows setup checks the card and the free space before
 it downloads anything, and adds the full model on a card with 8 GB or
-more. On Linux `server/setup.sh` checks neither, and the full model is
-added by hand (see `server/README.md`).
+more. On Linux `server/setup.sh` makes the same two checks (and
+`--service` starts it at boot), but the full model is added by hand (see
+`server/README.md`).
 
 Measured on rented cards (2026-09-27, the server's exact work on the same
 100 Hebrew sentences: the full model with beam 5 for each finished
@@ -709,12 +727,16 @@ The full app (anything touching WhisperKit/Speech/AVFoundation/SwiftUI)
 only builds on iOS — `AVAudioSession` in particular doesn't exist on macOS
 at all, so this half is built and tested by CI
 (`.github/workflows/ci.yml`) against the iOS Simulator on GitHub's free
-macOS runners, not a plain macOS build. To build it yourself on a Mac:
+macOS runners, not a plain macOS build. CI and every release build use
+Xcode 27.1. An older Xcode can still build the app, but without the iPhone
+Duo layout: an opened iPhone Duo then shows Ozen as a window in the middle
+of the screen. To build it yourself on a Mac with Xcode 27.1:
 
 ```bash
 brew install xcodegen
 xcodegen generate
-xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=iPhone 16" test
+xcrun simctl list devices available   # pick an iPhone simulator's name
+xcodebuild -project Ozen.xcodeproj -scheme Ozen -destination "platform=iOS Simulator,name=<that name>" test
 ```
 
 The Android app needs Java 21 and the Android SDK, plus the NDK for

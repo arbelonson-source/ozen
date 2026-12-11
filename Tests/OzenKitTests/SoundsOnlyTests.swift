@@ -9,7 +9,7 @@ private func makeSoundsPipeline(
     built: BuiltEngines = BuiltEngines(),
     detector: FakeSoundDetector = FakeSoundDetector(),
     audio: FakeAudioCapturer = FakeAudioCapturer(),
-    audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
+    audioWatchdog: AudioStallWatchdog = .disabled,
     now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
 ) -> CaptionPipeline {
     CaptionPipeline(
@@ -25,6 +25,13 @@ private func makeSoundsPipeline(
         audioWatchdog: audioWatchdog,
         now: now
     )
+}
+
+private final class WatchSteps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [(seconds: TimeInterval, stallsSoFar: Int)] = []
+    var values: [(seconds: TimeInterval, stallsSoFar: Int)] { lock.withLock { list } }
+    func add(_ seconds: TimeInterval, _ stalls: Int) { lock.withLock { list.append((seconds, stalls)) } }
 }
 
 private final class WaitLog: @unchecked Sendable {
@@ -43,6 +50,7 @@ struct SoundsOnlyTests {
         let detector = FakeSoundDetector()
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(built: built, detector: detector, audio: audio)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(built.aliveCount == 1)
 
@@ -59,12 +67,41 @@ struct SoundsOnlyTests {
         #expect(pipeline.soundAlerts.first?.event.identifier == "smoke_detector")
     }
 
+    @Test("sound alerts alone say when the picked microphone drops, and clear when it returns")
+    func pickedMicrophoneDropIsShown() async {
+        let builtIn = AudioInputDescriptor(uid: "builtin", portName: "iPhone Microphone", portType: .builtInMic)
+        let lapel = AudioInputDescriptor(uid: "usb-lav", portName: "USB Lavalier", portType: .usb)
+        let audio = FakeAudioCapturer()
+        audio.availableInputs = [builtIn, lapel]
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.preferredInputUID = "usb-lav"
+        await pipeline.start(settings: settings)
+        pipeline.stop()
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.phase == .idle)
+        #expect(pipeline.selectedInputUID == "usb-lav")
+        #expect(pipeline.microphoneDrop.lost == nil)
+
+        audio.selectedInputUID = "builtin"
+        audio.simulateRouteChange(inputs: [builtIn])
+        #expect(pipeline.microphoneDrop.lost == lapel)
+        #expect(pipeline.microphoneDrop.title?.contains("USB Lavalier") == true)
+
+        audio.selectedInputUID = "usb-lav"
+        audio.simulateRouteChange(inputs: [builtIn, lapel])
+        #expect(pipeline.microphoneDrop.lost == nil)
+    }
+
     @Test("from paused and from idle likewise")
     func fromPausedAndIdle() async {
         for pauseFirst in [true, false] {
             let built = BuiltEngines()
             let detector = FakeSoundDetector()
             let pipeline = makeSoundsPipeline(built: built, detector: detector)
+            defer { pipeline.stop() }
             await pipeline.start(settings: .default)
             if pauseFirst { pipeline.pause(releasingAudio: true) } else { pipeline.stop() }
 
@@ -79,6 +116,7 @@ struct SoundsOnlyTests {
     @Test("during a call nothing starts, and the sounds come back when the call ends")
     func duringACall() async {
         let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
         await pipeline.listenForSoundsOnly()
@@ -95,10 +133,72 @@ struct SoundsOnlyTests {
         #expect(await eventually { pipeline.isListeningForSoundsOnly })
     }
 
+    @Test("sounds-only asked for during a call starts when the call ends")
+    func askedDuringACall() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.systemInterruptionChanged(active: true)
+        await pipeline.listenForSoundsOnly()
+        #expect(!pipeline.isListeningForSoundsOnly)
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(await eventually { pipeline.isListeningForSoundsOnly })
+    }
+
+    @Test("sound alerts turned off during the call: nothing starts when it ends")
+    func askedDuringACallThenAlertsOff() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.systemInterruptionChanged(active: true)
+        await pipeline.listenForSoundsOnly()
+        pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(!(await eventually(within: .milliseconds(500)) { pipeline.isListeningForSoundsOnly }))
+        #expect(pipeline.phase.isListening)
+    }
+
+    @Test("captions stopped during the call: nothing starts when it ends")
+    func askedDuringACallThenStopped() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.systemInterruptionChanged(active: true)
+        await pipeline.listenForSoundsOnly()
+        pipeline.stop()
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(!(await eventually(within: .milliseconds(500)) { pipeline.isListeningForSoundsOnly }))
+    }
+
+    @Test("a Stop pressed just as the call ends keeps sound alerts off, when they were asked for during the call")
+    func stopAsTheCallEndsAfterAsking() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.systemInterruptionChanged(active: true)
+        await pipeline.listenForSoundsOnly()
+        pipeline.systemInterruptionChanged(active: false)
+        pipeline.stop()
+        #expect(!(await eventually(within: .milliseconds(500)) { pipeline.isListeningForSoundsOnly }))
+    }
+
+    @Test("a Stop pressed just as the call ends keeps sound alerts off, when the call had paused them")
+    func stopAsTheCallEndsAfterPause() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly()
+        pipeline.systemInterruptionChanged(active: true)
+        pipeline.systemInterruptionChanged(active: false)
+        pipeline.stop()
+        #expect(!(await eventually(within: .milliseconds(500)) { pipeline.isListeningForSoundsOnly }))
+    }
+
     @Test("starting or resuming afterwards brings captions back with the sounds stopped first")
     func captionsComeBack() async {
         let built = BuiltEngines()
         let pipeline = makeSoundsPipeline(built: built)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         await pipeline.resume(settings: .default)
@@ -116,6 +216,7 @@ struct SoundsOnlyTests {
     @Test("stopping ends the sounds too")
     func stopEndsSounds() async {
         let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         pipeline.stop()
@@ -126,6 +227,7 @@ struct SoundsOnlyTests {
     @Test("a memory warning leaves the sounds running")
     func memoryWarning() async {
         let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         pipeline.handleMemoryWarning(footprintBytes: 300_000_000)
@@ -136,6 +238,7 @@ struct SoundsOnlyTests {
     @Test("with sound alerts off, nothing changes")
     func alertsOff() async {
         let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
         await pipeline.listenForSoundsOnly()
@@ -154,6 +257,7 @@ struct SoundsOnlyTests {
             default: audio.startError = NSError(domain: "FakeAudio", code: 3)
             }
             let pipeline = makeSoundsPipeline(audio: audio)
+            defer { pipeline.stop() }
             await pipeline.listenForSoundsOnly()
             #expect(!pipeline.isListeningForSoundsOnly, Comment(rawValue: failure))
             #expect(!pipeline.soundsOnlyChosen, Comment(rawValue: failure))
@@ -167,6 +271,7 @@ struct SoundsOnlyTests {
         audio.requiresPreparedSession = true
         audio.holdPrepare = true
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         let starting = Task { await pipeline.listenForSoundsOnly() }
         #expect(await eventually { audio.isHoldingPrepare })
         pipeline.stop()
@@ -183,6 +288,7 @@ struct SoundsOnlyTests {
             let clock = TestClock()
             let audio = FakeAudioCapturer()
             let pipeline = makeSoundsPipeline(audio: audio, now: { clock.now })
+            defer { pipeline.stop() }
             pipeline.soundsOnlyRetryWait = { _ in }
             if fromCaptions { await pipeline.start(settings: .default) }
             await pipeline.listenForSoundsOnly()
@@ -215,6 +321,8 @@ struct SoundsOnlyTests {
     func silentMicrophoneIsRestarted() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
+        pipeline.soundsOnlyWatchSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
         #expect(pipeline.isListeningForSoundsOnly)
@@ -225,11 +333,35 @@ struct SoundsOnlyTests {
         #expect(await eventually { pipeline.isListeningForSoundsOnly })
     }
 
+    @Test("sounds-only checks the microphone every 2 seconds, and a dead one is still noticed at the same 6 second limit", .timeLimit(.minutes(1)))
+    func watchChecksSlowlyButNoticesInTime() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 6), now: { 1_000 })
+        defer { pipeline.stop() }
+        let steps = WatchSteps()
+        pipeline.soundsOnlyWatchSleep = { [weak pipeline] seconds in
+            let stalls = await MainActor.run { pipeline?.stats.audioStalls ?? 0 }
+            steps.add(seconds, stalls)
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly()
+
+        #expect(await eventually { pipeline.stats.audioStalls == 1 })
+        let beforeStall = steps.values.filter { $0.stallsSoFar == 0 }
+        #expect(beforeStall.allSatisfy { $0.seconds == 2 })
+        let noticedAfter = beforeStall.reduce(0) { $0 + $1.seconds }
+        #expect(noticedAfter >= 6)
+        #expect(noticedAfter <= 6 + 2)
+    }
+
     @Test("silences that keep coming end sounds-only after the backed-off retries, so the screen stops saying it is on", .timeLimit(.minutes(1)))
     func keptSilenceEndsIt() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in }
+        pipeline.soundsOnlyWatchSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
 
@@ -242,6 +374,7 @@ struct SoundsOnlyTests {
     func reenabledAlertsListenAgain() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in }
         await pipeline.listenForSoundsOnly()
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
@@ -259,6 +392,7 @@ struct SoundsOnlyTests {
         audio.requiresPreparedSession = true
         audio.holdPrepare = true
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         let opening = Task { await pipeline.listenForSoundsOnly() }
         #expect(await eventually { audio.isHoldingPrepare })
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
@@ -275,6 +409,7 @@ struct SoundsOnlyTests {
         audio.requiresPreparedSession = true
         audio.holdPrepare = true
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         let opening = Task { await pipeline.listenForSoundsOnly() }
         #expect(await eventually { audio.isHoldingPrepare })
         audio.holdPrepare = false
@@ -291,6 +426,7 @@ struct SoundsOnlyTests {
     func shownFollowsTheAlerts() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in try? await Task.sleep(for: .seconds(3_600)) }
         await pipeline.listenForSoundsOnly()
         #expect(pipeline.soundsOnlyShown)
@@ -309,6 +445,7 @@ struct SoundsOnlyTests {
     func backOnDuringTheWaitResumesAtOnce() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in try? await Task.sleep(for: .seconds(3_600)) }
         await pipeline.listenForSoundsOnly()
         audio.onCaptureLost?()
@@ -322,6 +459,7 @@ struct SoundsOnlyTests {
     func offClosesTheMicrophone() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         await pipeline.listenForSoundsOnly()
         #expect(pipeline.isListeningForSoundsOnly)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
@@ -337,6 +475,7 @@ struct SoundsOnlyTests {
         audio.requiresPreparedSession = true
         audio.holdPrepare = true
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in try? await Task.sleep(for: .seconds(3_600)) }
         let stale = Task { await pipeline.listenForSoundsOnly() }
         #expect(await eventually { audio.isHoldingPrepare })
@@ -359,6 +498,7 @@ struct SoundsOnlyTests {
         audio.requiresPreparedSession = true
         audio.holdPrepare = true
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         let first = Task { await pipeline.listenForSoundsOnly() }
         #expect(await eventually { audio.isHoldingPrepare })
         audio.holdPrepare = false
@@ -375,6 +515,7 @@ struct SoundsOnlyTests {
     func startingClearsStoppedFlag() async {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
         pipeline.soundsOnlyRetryWait = { _ in }
         await pipeline.listenForSoundsOnly()
         for _ in 0...CaptionPipeline.soundsOnlyRetrySeconds.count {
@@ -395,6 +536,7 @@ struct SoundsOnlyTests {
 
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, now: { 1_000 })
+        defer { pipeline.stop() }
         let waits = WaitLog()
         pipeline.soundsOnlyRetryWait = { waits.add($0) }
         await pipeline.listenForSoundsOnly()
@@ -419,11 +561,16 @@ struct SoundsOnlyTests {
     func audioArrivingIsFine() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
-        for _ in 0..<30 {
+        for sent in 1...30 {
             audio.push([Float](repeating: 0, count: 1_024))
-            try await Task.sleep(for: .milliseconds(100))
+            #expect(await eventually { pipeline.soundsOnlyChunksArrived == sent })
+            #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.isListeningForSoundsOnly)
@@ -433,10 +580,14 @@ struct SoundsOnlyTests {
     func callIsNotAStall() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.listenForSoundsOnly()
+        #expect(await ticks.tick() == 1)
         pipeline.systemInterruptionChanged(active: true)
-        try await Task.sleep(for: .seconds(1.5))
+        #expect(ticks.sleepers == 0)
         #expect(pipeline.stats.audioStalls == 0)
     }
 
@@ -444,16 +595,22 @@ struct SoundsOnlyTests {
     func slowRecoveryIsNotAStall() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.listenForSoundsOnly()
         let before = audio.calls.filter { $0 == "startCapture" }.count
         audio.isRecoveringSession = true
-        try await Task.sleep(for: .seconds(2))
+        #expect(await ticks.tick(5) == 5)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.soundsOnlyChosen)
         #expect(audio.calls.filter { $0 == "startCapture" }.count == before)
 
         audio.isRecoveringSession = false
+        for _ in 0..<5 where pipeline.stats.audioStalls == 0 {
+            await ticks.tick()
+        }
         #expect(await eventually { pipeline.stats.audioStalls == 1 })
     }
 
@@ -461,9 +618,12 @@ struct SoundsOnlyTests {
     func slowRecoveryIsNotACaptionsStall() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 })
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         audio.isRecoveringSession = true
         await pipeline.start(settings: .default)
-        try await Task.sleep(for: .seconds(2))
+        #expect(await ticks.tick(12) == 12)
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.phase.isListening)
     }

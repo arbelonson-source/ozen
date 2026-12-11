@@ -8,11 +8,18 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 object StartCaptionsRequest {
     const val ACTION = "com.arbelonson.ozen.action.START_CAPTIONS"
     const val SHORTCUT_ID = "start-captions"
+
+    internal var shortcutWork: Executor = Executors.newSingleThreadExecutor { Thread(it, "ozen-shortcut").apply { isDaemon = true } }
+
+    private val shortcutChange = ShortcutChange()
 
     fun launchIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -20,9 +27,13 @@ object StartCaptionsRequest {
     fun launchPendingIntent(context: Context): PendingIntent =
         PendingIntent.getActivity(context, 0, launchIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun applyAppLanguage(settings: SettingsHolder) {
+    fun appLanguage(settings: SettingsHolder): UILanguage {
         val phoneLanguages = LocaleList.getDefault().let { list -> (0 until list.size()).map { list[it].toLanguageTag() } }
-        Localization.language = settings.current.value.appLanguage.resolved(phoneLanguages)
+        return settings.current.value.appLanguage.resolved(phoneLanguages)
+    }
+
+    fun applyAppLanguage(settings: SettingsHolder) {
+        Localization.language = appLanguage(settings)
     }
 
     fun publishShortcut(context: Context) {
@@ -33,7 +44,14 @@ object StartCaptionsRequest {
             .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
             .setIntent(Intent(context, MainActivity::class.java).setAction(ACTION))
             .build()
-        ShortcutManagerCompat.setDynamicShortcuts(context, listOf(shortcut))
+        val app = context.applicationContext
+        shortcutWork.execute {
+            shortcutChange.publishIfNeeded(
+                label,
+                present = { runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false) },
+                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false) },
+            )
+        }
     }
 
     fun shouldStart(

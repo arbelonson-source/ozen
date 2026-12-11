@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -163,5 +164,42 @@ class SpokenRepliesTest {
         val replies = SpokenReplies(voice, this, captions)
         Localization.withLanguage(UILanguage.English) { replies.askToRepeat(rate = 0.5f) }
         assertEquals(listOf("Sorry, could you say that again?"), voice.said)
+    }
+
+    @Test
+    fun `over Bluetooth captions wait for the audio to drain before coming back`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, route = { SpeakingOutput.Kind.Bluetooth })
+        replies.speak("Hello", rate = 0.45f)
+        voice.finish()
+        settle()
+        assertEquals(0, captions.resumes)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
+    fun `a reply the voice refuses brings captions back at once, without the Bluetooth wait`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, route = { SpeakingOutput.Kind.Bluetooth })
+        voice.refuses = true
+        replies.speak("Hello", rate = 0.45f)
+        assertEquals(1, captions.pauses)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
+    fun `a reply refused while the last one is still settling leaves captions waiting for that settle`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, now = { testScheduler.currentTime })
+        replies.speak("Hello", rate = 0.45f)
+        voice.finish()
+        advanceTimeBy(100)
+        voice.refuses = true
+        replies.speak("Thank you", rate = 0.45f)
+        runCurrent()
+        assertEquals(0, captions.resumes)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(1, captions.resumes)
     }
 }

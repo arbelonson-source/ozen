@@ -128,6 +128,11 @@ struct DocNumbersTests {
         #expect(readme.contains("within about \(wait) seconds of it answering"))
         #expect(guide.contains("within about \(wait) seconds of it answering"))
         #expect(try doc("server/README.md").contains("within about \(wait) seconds of the server answering"))
+        let slower = "asks less often after \(word(Int(WaitingPace.steadySeconds / 60))) minutes, " +
+            "up to every \(word(Int(WaitingPace.longestSeconds / 60))) minutes, and asks at once when it joins a network or Ozen is back on screen"
+        for name in ["README.md", "docs/troubleshooting.md", "server/README.md", "docs/home-computer.md"] {
+            #expect(try doc(name).contains("Ozen out of sight or the screen off, the phone \(slower)"), "\(name)")
+        }
         let snooze = AppSettings.betterModelOfferSnoozeDays
         #expect(zip(snooze, snooze.dropFirst()).allSatisfy { $0 < $1 })
         #expect(guide.contains("for \(word(try #require(snooze.first))) days, then for longer each time"))

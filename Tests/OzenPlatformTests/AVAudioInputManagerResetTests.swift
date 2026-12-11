@@ -66,12 +66,7 @@ struct AVAudioInputManagerResetTests {
     func neverBackLosesCapture() async throws {
         let activations = Activations(failingFrom: 2)
         let manager = try await preparedManager(activations)
-        guard (try? manager.startCapture()) != nil else {
-            // No microphone on this machine (a runner without audio
-            // hardware): only a real iPhone or a simulator with one can
-            // hold a capture open.
-            return
-        }
+        try manager.openCaptureWithoutEngine()
         var lost = 0
         manager.onCaptureLost = { lost += 1 }
 
@@ -80,6 +75,21 @@ struct AVAudioInputManagerResetTests {
         #expect(await waitFor { lost == 1 })
         #expect(manager.rebuildsAfterReset == 0)
         #expect(activations.total == 5)
+    }
+
+    @Test("a capture that really started keeps its tap, so a session that never comes back still loses it", .timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["OZEN_AUDIO_HARDWARE_TESTS"] != nil))
+    func neverBackLosesRealCapture() async throws {
+        let activations = Activations(failingFrom: 2)
+        let manager = try await preparedManager(activations)
+        _ = try manager.startCapture()
+        var lost = 0
+        manager.onCaptureLost = { lost += 1 }
+
+        NotificationCenter.default.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+
+        #expect(await waitFor { lost == 1 })
+        #expect(manager.rebuildsAfterReset == 0)
+        manager.stopCapture()
     }
 
     @Test("while a reset is being recovered the manager says so, and says so no longer afterwards", .timeLimit(.minutes(1)))

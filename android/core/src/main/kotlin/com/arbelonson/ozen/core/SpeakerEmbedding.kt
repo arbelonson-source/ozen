@@ -6,4 +6,6 @@ interface SpeakerEmbedding {
     val recommendedSimilarityThreshold: Float get() = AppSettings.default.speakerSimilarityThreshold
 
     val embeddingLength: Int? get() = null
+
+    fun releaseModel() {}
 }

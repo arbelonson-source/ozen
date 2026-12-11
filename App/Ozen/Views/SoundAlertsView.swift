@@ -102,9 +102,9 @@ struct SoundAlertsView: View {
     /// with her, feel each one.
     private var vibrationSamples: some View {
         Section {
-            sampleButton(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), vibration: .pattern(for: .critical))
-            sampleButton(tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying"), vibration: .pattern(for: .high))
-            sampleButton(tr("צליל אחר בבית", "Other sound at home"), vibration: .pattern(for: .medium))
+            sampleButton(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), vibration: .pattern(for: .critical), importance: .critical)
+            sampleButton(tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying"), vibration: .pattern(for: .high), importance: .high)
+            sampleButton(tr("צליל אחר בבית", "Other sound at home"), vibration: .pattern(for: .medium), importance: .medium)
             sampleButton(tr("מילה מהרשימה, כמו השם שלכם", "A word from the list, like your name"), vibration: .keyword)
             sampleButton(tr("מישהו מתחיל לדבר אחרי שקט", "Someone starts speaking after silence"), vibration: .speechResumed)
         } header: {
@@ -114,10 +114,10 @@ struct SoundAlertsView: View {
         }
     }
 
-    private func sampleButton(_ title: String, vibration: AlertVibration) -> some View {
+    private func sampleButton(_ title: String, vibration: AlertVibration, importance: SoundEvent.Importance = .low) -> some View {
         Button {
             // Captions may be listening behind this screen.
-            viewModel.pipeline.ignoreSounds(whileVibrating: vibration)
+            guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
             AlertHapticPlayer.shared.play(vibration)
         } label: {
             Label(title, systemImage: "iphone.radiowaves.left.and.right")

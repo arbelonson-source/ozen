@@ -22,17 +22,35 @@ public enum FixWordForm {
         return WordFixes.apply([WordFix(heard: cleaned(heard), written: wanted)], to: line) != line
     }
 
-    public static func tapped(_ picked: ClosedRange<Int>?, index: Int, words: [String]) -> ClosedRange<Int>? {
+    public static func hasHeardWord(_ heard: String) -> Bool {
+        heard.unicodeScalars.contains(where: WordFixes.Token.isCore)
+    }
+
+    public static func refusal(_ fix: WordFix, to list: [WordFix]) -> WordFixes.Refusal? {
+        let refusal = WordFixes.refusal(fix, to: list)
+        guard refusal == nil || refusal == .full, !hasHeardWord(fix.heard) else { return refusal }
+        return .heardWords
+    }
+
+    public static func keepRefusal(line: String, heard: String, written: String, to list: [WordFix]) -> WordFixes.Refusal? {
+        changes(line: line, heard: heard, written: written) ? refusal(WordFix(heard: heard, written: written), to: list) : nil
+    }
+
+    public static func tapped(_ picked: ClosedRange<Int>?, index: Int, line: String) -> ClosedRange<Int>? {
         guard let range = picked else { return index...index }
         if range.contains(index) {
             if range.count == 1 { return nil }
             return index == range.lowerBound ? (index + 1)...range.upperBound : range.lowerBound...(index - 1)
         }
         if range.count < WordFixes.maximumPhraseWords {
-            if index == range.upperBound + 1, WordFixes.canJoin(words[range.upperBound], words[index]) { return range.lowerBound...index }
-            if index == range.lowerBound - 1, WordFixes.canJoin(words[index], words[range.lowerBound]) { return index...range.upperBound }
+            if index == range.upperBound + 1, WordFixes.joinedBySpace(line, range.upperBound) { return range.lowerBound...index }
+            if index == range.lowerBound - 1, WordFixes.joinedBySpace(line, index) { return index...range.upperBound }
         }
         return index...index
+    }
+
+    public static func pickedText(_ picked: ClosedRange<Int>, words: [String]) -> String {
+        cleaned(words[picked].joined(separator: " "))
     }
 
     public static func note(line: String, heard: String, written: String) -> Note? {

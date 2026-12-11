@@ -65,6 +65,15 @@ class FakeAudioCapturer : AudioCapturing {
     override var onInputsChanged: (() -> Unit)? = null
     override var onCaptureLost: (() -> Unit)? = null
 
+    /** What [silenceIsCall] answers, and how often it was asked. */
+    var callSilences: () -> Boolean = { false }
+    var silenceQuestions = 0
+
+    override fun silenceIsCall(): Boolean {
+        silenceQuestions += 1
+        return callSilences()
+    }
+
     var permissionAnswer: AudioPermission = AudioPermission.Granted
     var prepareError: Throwable? = null
     var startError: Throwable? = null
@@ -277,6 +286,8 @@ class FakeEngine(
     override var holdsModel = false
         private set
 
+    override val isLoadingModel: Boolean get() = held > 0
+
     var downloadCancels = 0
         private set
     private var cancelPending = false
@@ -313,7 +324,22 @@ class FakeEngine(
         return pendingDownload
     }
 
+    var streamsStarted = 0
+
+    var connects = false
+    override val reportsConnection: Boolean get() = connects
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
+    }
+
+    fun connect() {
+        connectionReport?.invoke()
+    }
+
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        streamsStarted += 1
         val created = Channel<TranscriptToken>(Channel.UNLIMITED)
         tokenChannel = created
         return channelFlow {
@@ -447,6 +473,10 @@ class FakeSoundDetector : SoundEventDetecting {
     fun finish() {
         channel?.close()
     }
+
+    fun fail(error: Throwable) {
+        channel?.close(error)
+    }
 }
 
 /** Every engine a factory built, held weakly, to see which are still alive. */
@@ -550,6 +580,7 @@ fun TestScope.captionPipeline(
     embedderContext: CoroutineContext = StandardTestDispatcher(testScheduler),
     scope: kotlinx.coroutines.CoroutineScope = backgroundScope,
     retryWait: RetryWait = RetryWait(),
+    timeSource: kotlin.time.TimeSource? = null,
 ): CaptionPipeline = CaptionPipeline(
     scope = scope,
     audio = audio,
@@ -564,7 +595,7 @@ fun TestScope.captionPipeline(
     network = network,
     availableStorageBytes = availableStorageBytes,
     now = now,
-    timeSource = testScheduler.timeSource,
+    timeSource = timeSource ?: testScheduler.timeSource,
     embedderContext = embedderContext,
     retryWait = retryWait,
 )

@@ -26,6 +26,18 @@ final class DeviceScreenAwake: ScreenAwakeHolding {
     }
 }
 
+/// Every line the run has reported so far, set the moment it is reported;
+/// the screen applies a report a moment later, and an expiring background
+/// task must not miss the lines in between.
+nonisolated final class ReportedLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: [TranscribedLine] = []
+
+    var lines: [TranscribedLine] { lock.withLock { value } }
+
+    func set(_ lines: [TranscribedLine]) { lock.withLock { value = lines } }
+}
+
 /// What the screen that turns one recording into text shows and does. The
 /// recording is read in place of the person's file, never changed, and the
 /// text is only kept if saving History is on.
@@ -41,12 +53,18 @@ final class TranscribeRecordingModel {
     private let host: any RecordingTranscribeHost
     private let transcriber: any RecordingTranscribing
     private let awake: any ScreenAwakeHolding
+    private let background: any BackgroundWorkHolding
     private let now: @MainActor () -> Date
     private let onSaved: @MainActor () -> Void
+    private let keeper: FileTranscriptKeeper
     @ObservationIgnored private var handover = CaptionsHandover()
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var holdsCaptions = false
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var expired = false
+    @ObservationIgnored private let reported = ReportedLines()
+    @ObservationIgnored private var activeRun: (ready: FileTranscription.Ready, model: WhisperModelOption)?
+    @ObservationIgnored private var stopInFlight = false
     @ObservationIgnored private var language: UILanguage
     @ObservationIgnored private var chosenVariant: String?
     @ObservationIgnored private var duration: Double?
@@ -56,6 +74,7 @@ final class TranscribeRecordingModel {
         host: any RecordingTranscribeHost,
         transcriber: any RecordingTranscribing = DeviceRecordingTranscriber(),
         awake: any ScreenAwakeHolding = DeviceScreenAwake(),
+        background: any BackgroundWorkHolding = DeviceBackgroundWork(),
         now: @escaping @MainActor () -> Date = { Date() },
         onSaved: @escaping @MainActor () -> Void = {}
     ) {
@@ -63,8 +82,15 @@ final class TranscribeRecordingModel {
         self.host = host
         self.transcriber = transcriber
         self.awake = awake
+        self.background = background
         self.now = now
         self.onSaved = onSaved
+        keeper = FileTranscriptKeeper(
+            historyOn: { [unowned host] in MainActor.assumeIsolated { host.savesHistory } },
+            save: { [unowned host] record in try MainActor.assumeIsolated { try host.saveUnfinished(record) } },
+            delete: { [unowned host] id in try MainActor.assumeIsolated { try host.deleteRecord(id: id) } },
+            now: { MainActor.assumeIsolated { now().timeIntervalSince1970 } }
+        )
         displayName = file.displayName
         language = host.spokenLanguage
     }
@@ -72,6 +98,13 @@ final class TranscribeRecordingModel {
     var isWorking: Bool {
         if case .working = state { return true }
         return false
+    }
+
+    /// A line of the recording's text is sized as a saved line in History:
+    /// seven tenths of the captions the person chose, never below the
+    /// phone's body text.
+    func lineSize(bodySize: Double) -> Double {
+        DisplayPreferences.savedLineSize(captionSize: host.captionSize, bodySize: bodySize)
     }
 
     func load() async {
@@ -104,13 +137,51 @@ final class TranscribeRecordingModel {
     }
 
     func stopCaptions() async {
-        guard case .ready = state else { return }
-        if handover.begin(phase: host.captionsPhase) {
+        guard case .ready = state, !stopInFlight else { return }
+        // The person took captions back (the hold is cleared): this tap
+        // hands them over afresh, like the first one.
+        if handover.pausedHere, !host.captionsHeldForRecording { handover.cancel() }
+        let step = handover.begin(
+            phase: host.captionsPhase,
+            soundAlertsOn: host.soundAlertsOn,
+            waitingForRetry: host.captionsMayLoadModels
+        )
+        stopInFlight = true
+        // The hold is set before the waits that the person can interrupt, so
+        // their own start, stop or pause during the wait clears it and is
+        // not undone afterwards. A stop clears it itself, so it is set after.
+        let hold = { if step != .leaveAlone { self.host.setCaptionsHeldForRecording(true) } }
+        if step == .keepSounds {
+            // The speech model is let go, the microphone and sound alerts
+            // go on, so a doorbell is still heard meanwhile.
+            hold()
+            await host.keepSoundsListening()
+            if CaptionsHandover.needsPlainPause(after: step, phase: host.captionsPhase) {
+                await host.toggleCaptionsPause()
+            }
+        } else if step == .pause {
+            hold()
             await host.toggleCaptionsPause()
-        } else if host.captionsMayLoadModels {
-            // Starting, or failed with a retry lined up: nothing to pause,
-            // and either would load a model beside the recording's.
+        } else if step == .stop || step == .stopKeepSounds {
+            // Still loading, or failed with a retry lined up: stopped so no
+            // second model loads beside the recording's, and started again
+            // when it ends.
             await host.stopCaptions()
+            hold()
+            if step == .stopKeepSounds { await host.keepSoundsListening() }
+        } else if !handover.pausedHere, host.captionsMayLoadModels {
+            // A retry lined up while the phase is idle: nothing to bring back.
+            // Not after a hand-over began: then the person's own captions
+            // are running and are left alone.
+            await host.stopCaptions()
+        }
+        stopInFlight = false
+        // The screen may have closed while the above was running: close()
+        // left the comeback to this point, so captions only stopped for the
+        // recording come back and no hold is left behind.
+        if closed {
+            await comeBack()
+            host.setCaptionsHeldForRecording(false)
         }
         state = .ready(makeReady())
     }
@@ -128,11 +199,33 @@ final class TranscribeRecordingModel {
         let model = ready.model ?? ready.toDownload
         state = .working(.init(name: ready.name, language: ready.language, model: model, stage: ready.model == nil ? .downloading : .loading))
         awake.hold()
+        expired = false
+        reported.set([])
+        activeRun = (ready, model)
+        background.begin { [weak self] in self?.backgroundTimeRanOut() }
         running = Task { [weak self] in await self?.run(ready, model: model) }
     }
 
     func stop() {
         running?.cancel()
+    }
+
+    /// iOS lets a locked or left app finish its work only for a short while.
+    /// When that ends, the lines made so far are saved as a cut-short
+    /// recording right here, because the assertion must be let go before this
+    /// returns; the run's own ending then leaves the settled screen alone.
+    private func backgroundTimeRanOut() {
+        defer { background.end() }
+        guard case .working(let working) = state, let active = activeRun, !expired else { return }
+        expired = true
+        running?.cancel()
+        let lines = max(working.lines.count, reported.lines.count) == working.lines.count ? working.lines : reported.lines
+        if lines.isEmpty {
+            keeper.discard()
+            state = .ready(makeReady())
+        } else {
+            finish(active.ready, model: active.model, lines: lines, endMissing: true)
+        }
     }
 
     func runFinished() async {
@@ -149,22 +242,33 @@ final class TranscribeRecordingModel {
         await run?.value
         running = nil
         awake.release()
+        background.end()
         letCaptionsGo()
-        if handover.end(phase: host.captionsPhase) {
-            await host.toggleCaptionsPause()
+        if !stopInFlight {
+            await comeBack()
+            host.setCaptionsHeldForRecording(false)
         }
         discardShares()
         file.finish()
     }
 
+    private func comeBack() async {
+        if handover.startsAgain, !host.captionsHeldForRecording { handover.cancel() }
+        if handover.comeback(phase: host.captionsPhase) != .none {
+            await host.toggleCaptionsPause()
+        }
+    }
+
     private func makeReady() -> FileTranscription.Ready {
-        let installed = FileModelChoice.installed(for: language, variants: host.installedModelVariants())
+        let variants = host.installedModelVariants()
+        let memory = host.deviceMemoryBytes
+        let installed = FileModelChoice.installed(for: language, variants: variants, memoryBytes: memory)
         return .init(
             name: displayName,
             language: language,
-            model: installed.first { $0.variant == chosenVariant } ?? installed.first,
+            model: installed.first { $0.variant == chosenVariant } ?? FileModelChoice.pick(for: language, installedVariants: variants, memoryBytes: memory),
             installed: installed,
-            toDownload: FileModelChoice.toDownload(for: language),
+            toDownload: FileModelChoice.toDownload(for: language, on: host.deviceModelCheck, memoryBytes: memory),
             durationSeconds: duration,
             captionsRunning: host.captionsMayLoadModels
         )
@@ -180,44 +284,67 @@ final class TranscribeRecordingModel {
         defer { letCaptionsGo() }
         await host.waitOutCaptionsLoad()
         let network = await settledNetwork()
+        let fixes = host.wordFixes
+        // Read as each line is made and once more at the end, so a fix the
+        // person adds meanwhile is in the text that is shown and saved.
         let request = FileTranscriber.Request(
             variant: model.variant,
             languageCode: ready.language.engineLanguageCode,
             names: VocabularyHints.normalized(host.vocabularyNames),
-            wordFixes: host.wordFixes,
+            wordFixes: fixes,
+            currentWordFixes: { @MainActor [weak self] in self?.host.wordFixes ?? fixes },
             allowCellularDownload: host.allowsCellularDownload,
             network: { network }
         )
+        keeper.begin(.init(fileName: ready.name, recordingSeconds: ready.durationSeconds, modelVariant: model.variant, languageCode: ready.language.engineLanguageCode))
+        let runID = keeper.id
         let result: FileTranscriptionDriver.Outcome.Result
         if Task.isCancelled {
             // Stopped while captions' model was still loading: its own is
             // not loaded at all.
             result = .cancelled
         } else {
+            let reported = reported
             result = await transcriber.transcribe(request, url: file.url) { [weak self] progress in
-                Task { @MainActor in self?.apply(progress) }
+                reported.set(progress.lines)
+                Task { @MainActor in self?.apply(progress, run: runID) }
             }
         }
-        running = nil
         awake.release()
-        switch result {
-        case .finished(let lines, let endMissing):
-            finish(ready, model: model, lines: lines, endMissing: endMissing)
-        case .stoppedPartway(let lines, let problem):
-            finish(ready, model: model, lines: lines, endMissing: false, stoppedBy: problem)
-        case .failed(let problem):
-            state = .failed(name: ready.name, problem: problem)
-        case .cancelled:
-            state = .ready(makeReady())
+        background.end()
+        if !expired {
+            switch result {
+            case .finished(let lines, let endMissing):
+                finish(ready, model: model, lines: lines, endMissing: endMissing)
+            case .stoppedPartway(let lines, let problem):
+                finish(ready, model: model, lines: lines, endMissing: false, stoppedBy: problem)
+            case .failed(let problem):
+                keeper.discard()
+                state = .failed(name: ready.name, problem: problem)
+            case .cancelled:
+                keeper.discard()
+                state = .ready(makeReady())
+            }
         }
+        // Captions come back when the text is done, fails or is stopped, not
+        // only when the screen closes. The speech model of the run is let go
+        // first, so captions never load theirs beside it. The run stays
+        // counted until captions are back, so Start cannot begin another
+        // one while they are still resuming.
+        letCaptionsGo()
+        await comeBack()
+        host.setCaptionsHeldForRecording(false)
+        if case .ready = state { state = .ready(makeReady()) }
+        running = nil
     }
 
-    private func apply(_ progress: FileTranscriptionDriver.Progress) {
+    private func apply(_ progress: FileTranscriptionDriver.Progress, run runID: UUID) {
         guard case .working(var working) = state else { return }
         working.stage = progress.stage
         working.fraction = progress.fraction
         working.timeLeftSeconds = progress.timeLeftSeconds
         working.lines = progress.lines
+        keeper.linesSoFar(progress.lines, run: runID)
         state = .working(working)
     }
 
@@ -230,14 +357,18 @@ final class TranscribeRecordingModel {
                 finishedAt: now().timeIntervalSince1970,
                 recordingSeconds: ready.durationSeconds,
                 modelVariant: model.variant,
-                languageCode: ready.language.engineLanguageCode
+                id: keeper.id,
+                languageCode: ready.language.engineLanguageCode,
+                cutShort: endMissing || stoppedBy != nil
             )
             do {
                 history = try host.saveRecord(record) ? .saved(record.id) : .failed
             } catch {
                 history = .failed
             }
+            if case .saved = history { keeper.finished() }
         } else {
+            keeper.discard()
             history = .off
         }
         if case .saved = history { onSaved() }
@@ -246,7 +377,8 @@ final class TranscribeRecordingModel {
         guard !closed else { return }
         let code = ready.language.engineLanguageCode
         let baseName = (ready.name as NSString).deletingPathExtension
-        shareText = TranscriptFormats.text(lines, languageCode: code)
+        let text = TranscriptFormats.text(lines, languageCode: code)
+        shareText = endMissing || stoppedBy != nil ? "\(TranscriptSessionRecord.cutShortNote)\n\n\(text)" : text
         subtitlesURL = RecordingFiles.writeShare(TranscriptFormats.srt(lines, languageCode: code), name: baseName, fileExtension: "srt")
         state = .done(.init(name: ready.name, language: ready.language, model: model, lines: lines, history: history, endMissing: endMissing, stoppedBy: stoppedBy))
     }

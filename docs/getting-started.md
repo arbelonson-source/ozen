@@ -44,7 +44,16 @@ there have been answered. On the last page the button changes to **Start**
    list of twelve with Hebrew first. The captions are written in it, and
    Settings can change it at any time. Captions in Amharic are often wrong
    for now: when Amharic is picked, this page and Settings say so, and it is
-   worth checking anything important with the person speaking.
+   worth checking anything important with the person speaking. The speech
+   models that run on the phone can't write Amharic well yet, and the home
+   computer can't be trusted with it either. A cloud service that takes Amharic
+   may do better. The page says this instead of suggesting a model, and the
+   button then reads **Let Ozen choose the model**. Hindi is weak on the
+   phone too: Tiny and Base can't write it, Small writes it badly, with most
+   words wrong, and even Turbo, the best of them, gets many words wrong. The
+   app says so where a model is chosen. On the phone, Turbo is the only model
+   worth trying for Hindi, and the app suggests the home computer or a cloud
+   service instead.
 4. **One-time setup.** You choose how the captions are written. See the
    next section.
 5. **Choose the speech model.** Only when the captions use a downloaded
@@ -177,6 +186,11 @@ to make it smaller. A small label shows the size while you do it. Settings
 also has **Text size** (godel text), with a preview sentence and a button to
 go back to the usual size.
 
+Until you change it, the text grows with the iPhone's own text size (Settings →
+Accessibility → Display & Text Size → Larger Text), so at the largest sizes the
+captions stay bigger than the rest of Ozen's words. Once you pick a size with
+a pinch or the slider, Ozen keeps exactly that size.
+
 ### Numbers stand out
 
 Numbers (a time, how many pills, a phone number) are shown in a heavier
@@ -184,8 +198,29 @@ weight and a second color, so they are not missed. This works for digits,
 and also for numbers said as words ("three pills at ten thirty") when the
 captions are in Hebrew, English, Spanish, Russian, French, German,
 Portuguese, Ukrainian or Arabic. In the other languages only digits stand out.
-"Bold numbers" (hadgashat misparim) in Settings, under Display, turns it
-off.
+On the yellow-on-black colors the numbers stay white and each one on a finished line gets a thin
+white box around it, which is easier to see than a second yellow. "Bold
+numbers" (hadgashat misparim) in Settings, under Display, turns it off.
+
+### With a screen reader
+
+With VoiceOver or TalkBack on, each new caption line is read out by itself
+as long as **VoiceOver reads new lines aloud** (on Android, **TalkBack reads
+new lines aloud**) is on. It is in Settings, under Display, and is on until
+you turn it off. When it is off, the lines are not read out, though the alerts
+still are. A line is read in the language it was written in, so a Hebrew line is not
+read by an English voice, and the other way round. Ozen's own words, such as
+a speaker's name, stay in the phone's voice. A message about something that
+needs attention (a note in Settings, a banner on the caption screen) waits
+until a doorbell, alarm or name alert has been read out, and several
+messages take turns instead of speaking together.
+
+If the captions are written by a cloud service and the internet drops, or the
+service doesn't answer, the phone keeps trying and the captions come back by
+themselves when it answers again. If sound alerts are on, they keep working
+meanwhile. With sound alerts off and the screen off, the captions may only come
+back when you next wake the phone (Android) or open Ozen (iPhone). A
+problem with the cloud key or credit still needs to be fixed in Settings.
 
 ### Typing a reply
 
@@ -234,6 +269,11 @@ Press and hold a line to open its menu:
   report; nothing is sent until you pick a contact or an app there. See
   [Troubleshooting](troubleshooting.md).
 
+When one person answers or interrupts straight away, with no pause, Ozen
+usually starts a new line for them under their own name. It does not always
+manage it: a short answer, above all from someone it has not heard yet, can
+stay on the other person's line under their name.
+
 Speaker names can be turned on or off with **Show speaker names** (hatzagat
 shemot ha-dovrim) in Settings, under Display.
 
@@ -250,6 +290,21 @@ is different: it deletes every conversation, those ones too, and the current
 one, and it can't be undone. Conversations stay on the phone, and in its own
 backup when the backup is on (the iPhone's iCloud or computer backup; Android's
 cloud backup is switched off for Ozen).
+
+A long conversation opens quickly: its lines show first, and the summary,
+the numbers and the rest of the search matches fill in a moment later. When
+you open it from a search, it jumps to the first line that matches, and
+the next-match button goes on to the others once they are found.
+
+Each conversation keeps the time zone it happened in, so after travelling,
+its times and its day in the list, and in anything shared or exported from
+it, stay as they were when it was spoken. Conversations saved before this
+use the phone's current time zone. Recordings turned into text show
+positions in the file, not clock times. When a recording turned into text stops
+before its end (the end could not be read, or on iPhone it stopped on a
+problem), History says "This transcript
+stops before the end of the recording, so some text is missing." and shared
+text starts with the same sentence.
 
 Near the bottom of Settings, **Show the initial walkthrough again**
 (lehatzig shuv et ha-hesber ha-rishoni) brings back the pages from the

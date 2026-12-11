@@ -9,34 +9,34 @@ on:
         default: iPhone
         options:
           - iPhone
+          - iPhone Duo
           - iPad
           - iPhone 13 mini
           - iPhone SE (3rd generation)
           - App Store iPhone 6.9-inch
           - App Store iPad 13-inch
       test:
-        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText); empty runs them all
+        description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingFooterAndSwipeMirror); empty runs them all
         type: string
         default: ""
 
 jobs:
   screenshots:
-    runs-on: macos-15
+    runs-on: xcode-27
     # Every test at once, on an iPad, runs well past half an hour.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
-      - name: Use the newest Xcode 26, as the release build does
-        # The runner's default Xcode is 16.x: its screenshots showed the
-        # iOS 18 look, without the glass buttons every iOS 26 phone has,
-        # and a bar too wide for a 375-point phone on iOS 26 (#251) never
-        # appeared in them.
+      - name: Use Xcode 27.1, as the release build does
+        # The same Xcode as the release build, so the screenshots show the
+        # look a phone gets (glass buttons, and a bar too wide for a
+        # 375-point phone, #251) and an iPhone Duo gets its whole screen.
         run: |
           set -euo pipefail
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          XCODE=$(ls -d /Applications/Xcode_27.1.app 2>/dev/null || true)
           if [ -z "$XCODE" ]; then
-            echo "No Xcode 26 on this runner" >&2
+            echo "No Xcode 27.1 on this runner" >&2
             ls -d /Applications/Xcode*.app >&2 || true
             exit 1
           fi
@@ -63,8 +63,21 @@ jobs:
             *) TYPE="" ;;
           esac
           if [ -n "$TYPE" ]; then
+            SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+            # The newest iOS that still runs on this phone: iOS 27 left the
+            # SE out, and creating one on it failed "Incompatible device".
             RUNTIME=$(xcrun simctl list runtimes available -j \
-              | jq -r '[.runtimes[] | select(.name | startswith("iOS"))] | last | .identifier')
+              | jq -r --arg sdk "$SDK" --arg type "$TYPE" '
+                  ($sdk | split(".") | map(tonumber) | .[0] * 1000 + .[1]) as $max
+                  | [.runtimes[] | select(.name | startswith("iOS"))
+                      | select((.version | split(".") | map(tonumber) | .[0] * 1000 + (.[1] // 0)) <= $max)
+                      | select(any(.supportedDeviceTypes[]?; .identifier == $type))]
+                  | sort_by(.version | split(".") | map(tonumber)) | last | .identifier // empty')
+            if [ -z "$RUNTIME" ]; then
+              echo "No installed iOS runtime runs the $FAMILY" >&2
+              xcrun simctl list runtimes available >&2
+              exit 1
+            fi
             UDID=$(xcrun simctl create "$FAMILY" "$TYPE" "$RUNTIME")
             echo "Using simulator: $FAMILY on $RUNTIME ($UDID)"
             echo "udid=$UDID" >> "$GITHUB_OUTPUT"
@@ -75,14 +88,23 @@ jobs:
             "App Store iPhone 6.9-inch") FAMILY="iPhone.*Pro Max" ;;
             "App Store iPad 13-inch") FAMILY="iPad Pro 13" ;;
           esac
-          # The newest iOS first: in the list's own order the runner's
-          # iPhone 16 Pro on iOS 18.5 came first, and every screenshot showed
-          # iOS 18's bars and buttons, not the glass of iOS 26.
+          # Not the list's own order: the runner's iPhone 16 Pro on iOS 18.5
+          # once came first, and every screenshot showed iOS 18's bars and
+          # buttons, not the glass of iOS 26.
+          # An ordinary iPhone is not an iPhone Duo, and a name matching
+          # "iPhone" must not pick one by accident.
+          if [ "$FAMILY" = "iPhone" ]; then FAMILY="^iPhone (?!Duo)"; fi
+          # The newest runtime the SDK being built with supports: the image
+          # also carries a newer one (27.2) than Xcode 27.1's own.
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
           DEVICE=$(xcrun simctl list devices available -j \
-            | jq -r --arg family "$FAMILY" '.devices | to_entries
-                | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+")))
-                | sort_by(.key | capture("iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)") | [(.major | tonumber), (.minor | tonumber)])
-                | reverse | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
+            | jq -r --arg family "$FAMILY" --arg sdk "$SDK" '
+                ($sdk | split(".") | map(tonumber) | .[0] * 1000 + .[1]) as $max
+                | .devices | to_entries
+                | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
+                    | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
+                | map(select(.v <= $max)) | sort_by(.v) | reverse
+                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available $FAMILY simulator found" >&2
@@ -109,11 +131,17 @@ jobs:
           mkdir -p /tmp/ozen-screenshots
           ONLY=""
           if [ -n "$ONLY_TEST" ]; then
-            if ! printf '%s' "$ONLY_TEST" | grep -qE '^test[A-Za-z0-9_]+$'; then
+            if ! printf '%s' "$ONLY_TEST" | grep -qE '^([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*( ([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*)*$'; then
               echo "Not a test name: $ONLY_TEST" >&2
               exit 1
             fi
-            ONLY="-only-testing:OzenUITests/OzenScreenshotUITests/$ONLY_TEST"
+            ONLY=""
+            for T in $ONLY_TEST; do
+              case "$T" in
+                */*) ONLY="$ONLY -only-testing:OzenUITests/$T" ;;
+                *) ONLY="$ONLY -only-testing:OzenUITests/OzenScreenshotUITests/$T" ;;
+              esac
+            done
           fi
           xcodebuild test \
             -project Ozen.xcodeproj \

@@ -34,6 +34,15 @@ public struct TranscriptSegment: Identifiable, Sendable, Equatable {
     /// switch to another model, or the phone's own covering for the home
     /// computer, doesn't re-judge the lines written before it.
     public var scoredBy: CaptionConfidence.Scorer? = nil
+    /// The spoken language the line was heard in. The setting can change
+    /// while the line is still on screen and in the same conversation.
+    public var languageCode: String? = nil
+
+    /// The language to show and read this line in: the one it was heard
+    /// in, or the setting's when it carries none.
+    public func languageCode(orCurrent current: String) -> String {
+        languageCode ?? current
+    }
 }
 
 /// When a caption line should say "this may not be what was said".
@@ -211,11 +220,20 @@ public struct CaptionStabilizer: Sendable {
         return liveAgreements[token.utteranceID, default: LiveAgreement()].settle(token.text)
     }
 
+    /// Where each line is in `segments`, which lines are only ever added
+    /// to: a new line's id was otherwise looked for through every line
+    /// said before it, and a phone left listening for days holds
+    /// thousands.
+    private var indexByID: [UUID: Int] = [:]
+
+    /// The line with `id`, as `segments` holds it.
+    public func segment(id: UUID) -> TranscriptSegment? {
+        indexByID[id].map { segments[$0] }
+    }
+
     @discardableResult
     public mutating func ingest(_ token: TranscriptToken) -> TranscriptSegment {
-        // From the end: the line being written is almost always the last
-        // one, and a phone left listening for days holds thousands.
-        if let index = segments.lastIndex(where: { $0.id == token.utteranceID }) {
+        if let index = indexByID[token.utteranceID] {
             if segments[index].isCommitted {
                 if provisionalCommits.remove(token.utteranceID) != nil {
                     // Committed only because the engine went quiet, and it
@@ -240,7 +258,7 @@ public struct CaptionStabilizer: Sendable {
             // An engine can send an empty update (Apple's recognizer does
             // when a request ends on silence). Text the reader has already
             // seen must never vanish because of it.
-            if !token.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !Self.isBlank(token.text) {
                 segments[index].text = settled(token)
             }
             segments[index].lastUpdateTimestamp = token.timestamp
@@ -271,13 +289,23 @@ public struct CaptionStabilizer: Sendable {
             lastUpdateTimestamp: token.timestamp,
             confidence: token.confidence,
             uncertainWords: token.uncertainWords,
-            scoredBy: token.confidence == nil ? nil : token.scoredBy
+            scoredBy: token.confidence == nil ? nil : token.scoredBy,
+            languageCode: token.languageCode
         )
+        indexByID[segment.id] = segments.count
         segments.append(segment)
         if !segment.isCommitted {
             openIndices.insert(segments.count - 1)
         }
         return segment
+    }
+
+    /// Whether `text` is only spaces and line breaks, as trimming them
+    /// would find, without making the trimmed copy: the line being written
+    /// comes again at every word.
+    static func isBlank(_ text: String) -> Bool {
+        let blanks = CharacterSet.whitespacesAndNewlines
+        return text.unicodeScalars.allSatisfy { blanks.contains($0) }
     }
 
     /// Marks an already-known segment as finished without changing its
@@ -288,12 +316,63 @@ public struct CaptionStabilizer: Sendable {
     /// react to) if there's no such segment, or it's already settled.
     @discardableResult
     public mutating func commit(id: UUID) -> TranscriptSegment? {
-        guard let index = segments.lastIndex(where: { $0.id == id }), !segments[index].isSettled else { return nil }
+        guard let index = indexByID[id], !segments[index].isSettled else { return nil }
         segments[index].isCommitted = true
         segments[index].isProvisionalCommit = false
         provisionalCommits.remove(id)
         openIndices.remove(index)
         return segments[index]
+    }
+
+    /// Ends the line `id` after its first `wordCount` words and starts a
+    /// new open line `newID` with the rest, for a line in which a second
+    /// person began talking. Only the newest line can be split (new lines go
+    /// at the end), and only while it is still being written. Nil when the
+    /// line can't be cut there: not the newest, finished, or no words on
+    /// one side.
+    @discardableResult
+    public mutating func split(id: UUID, afterWords wordCount: Int, newID: UUID) -> (kept: TranscriptSegment, rest: TranscriptSegment)? {
+        guard wordCount > 0, let index = indexByID[id], index == segments.count - 1,
+              !segments[index].isSettled else { return nil }
+        let text = segments[index].text
+        var seen = 0
+        var inWord = false
+        var cut: String.Index?
+        for position in text.indices {
+            let isSpace = text[position].isWhitespace
+            if isSpace, inWord {
+                seen += 1
+                inWord = false
+                if seen == wordCount { cut = position; break }
+            } else if !isSpace {
+                inWord = true
+            }
+        }
+        guard let cut else { return nil }
+        let kept = String(text[..<cut])
+        let rest = String(text[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Self.isBlank(kept), !rest.isEmpty else { return nil }
+        segments[index].text = kept
+        segments[index].isCommitted = true
+        segments[index].isProvisionalCommit = false
+        openIndices.remove(index)
+        liveAgreements[id] = nil
+        provisionalCommits.remove(id)
+        let tail = TranscriptSegment(
+            id: newID,
+            text: rest,
+            isCommitted: false,
+            speakerClusterID: nil,
+            startTimestamp: segments[index].lastUpdateTimestamp,
+            lastUpdateTimestamp: segments[index].lastUpdateTimestamp,
+            confidence: segments[index].confidence,
+            scoredBy: segments[index].scoredBy,
+            languageCode: segments[index].languageCode
+        )
+        indexByID[newID] = segments.count
+        segments.append(tail)
+        openIndices.insert(segments.count - 1)
+        return (segments[index], tail)
     }
 
     /// Call periodically (e.g. once per incoming audio chunk) with the
@@ -335,7 +414,7 @@ public struct CaptionStabilizer: Sendable {
     @discardableResult
     public mutating func commitAll() -> [TranscriptSegment] {
         var justCommitted: [TranscriptSegment] = []
-        let provisionalIndices = provisionalCommits.compactMap { id in segments.lastIndex { $0.id == id } }
+        let provisionalIndices = provisionalCommits.compactMap { indexByID[$0] }
         for index in provisionalIndices.sorted() {
             segments[index].isProvisionalCommit = false
             justCommitted.append(segments[index])

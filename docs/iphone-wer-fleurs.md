@@ -1,0 +1,47 @@
+# iPhone caption pipeline on the FLEURS Hebrew clips
+
+The same clips as [the Android page](android-wer-fleurs.md), fed through the iPhone app's own `CaptionPipeline` and `WhisperKitEngine` by `WerBaselineTests`. Run on 2026-12-10 in the iOS Simulator on a GitHub macOS runner (run 48482039843), model Ozen Turbo Hebrew (`ozen-turbo-hebrew-a3-8bit`, the iPhone's default for Hebrew), language he, no names list.
+
+**32 of the 36 clips (he-00 to he-31).** The run stopped at its time budget and the last four have not been run. Every row below that says "same 32" scores exactly those clips.
+
+## Result
+
+| pipeline | clips | fair WER | literal WER | numbers-normalised WER | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|---|---|
+| iPhone app, Simulator | same 32 | 25.5% | 27.9% | 25.5% | 0 | 59.8 s (min 35.2, max 92.1) |
+| Android app, emulator | same 32 | 22.9% | 25.1% | 22.9% | 0 | |
+| plain whisper.cpp | same 32 | 20.4% | 22.9% | 20.4% | 0 | |
+| Android app, emulator | all 36 | 22.5% | 24.5% | 22.5% | 0 | 26.3 s (min 20.7, max 54.7) |
+| plain whisper.cpp | all 36 | 19.3% | 21.4% | 19.3% | 0 | |
+
+The Android rows are the shipped settings (`run10-minimum-after-patch`, no minimum window), and plain whisper.cpp is beam search over the whole clip (`run11-gap-analysis`), both rescored here with the same `wer.py`. Both use the `q5_0` file of the Ozen model; the iPhone uses the 8-bit Core ML file, so part of any difference may be the file and not the app.
+
+The delays are simulator seconds, not phone seconds. The Simulator has no Neural Engine and one pass of the model took about 20 to 40 s there. They cannot be compared with Android's emulator seconds either. Base and Small were not run.
+
+## How the clips were fed
+
+Each clip is handed to the pipeline in real time, 100 ms at a time, by a stand-in microphone that goes on sending silence afterwards. The delay runs from the first silent chunk after the clip to the last finished text from the engine. Speaker labels run as in the app; sound alerts are off.
+
+## Worst clips against plain whisper.cpp
+
+Words wrong, fair count.
+
+| clip | words | iPhone | Android | plain | what the iPhone showed |
+|---|---|---|---|---|---|
+| he-12 | 21 | 10 | 7 | 0 | two lines; the last seven words are missing |
+| he-15 | 11 | 6 | 1 | 1 | two lines; the second is mostly wrong words |
+| he-23 | 11 | 4 | 1 | 1 | two lines; the last two words are missing |
+| he-26 | 11 | 3 | 2 | 0 | two lines; the last three words are missing |
+| he-01 | 16 | 5 | 6 | 4 | two lines; the second breaks off inside a word |
+
+All five clips that came out as two lines are in this table. Why the endings are lost has not been looked into: the audio may have been cut before the engine saw it, or the model may have stopped early. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
+
+## Running it
+
+The "iPhone words wrong" workflow runs by hand only and holds a macOS runner for most of an hour, so start it when no CI run is waiting:
+
+    gh workflow run iphone-wer.yml -f variants=ozen-turbo-hebrew-a3-8bit -f first=0 -f count=36
+
+`first` and `count` split the clips over several runs; this run finished 32 within the default budget of 38 minutes of testing. `variants` takes several models separated by commas (`base`, `small`). The run's `iphone-wer-results` artifact holds one JSON report per clip and the `wer.py` output, which scores the clips that have a report and names the ones left out. To combine runs, copy their reports into one folder and score it with `wer.py --present`.

@@ -4,6 +4,11 @@ import Testing
 
 @Suite("CaptionLayout")
 struct CaptionLayoutTests {
+    @Test("a tablet column is 800 points wide, the same as on Android")
+    func tabletWidth() {
+        #expect(CaptionLayout.tabletMaxWidth == 800)
+    }
+
     @Test("a short line is left exactly as it is")
     func shortLine() {
         #expect(CaptionLayout.readableText("מה שלומך? טוב.") == "מה שלומך? טוב.")
@@ -293,7 +298,11 @@ struct CaptionPipelineLongRunTests {
     @Test("an update to the newest line lands on it, however many lines came before")
     func manyLines() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled)
+        // The microphone here never sends a sound, which the stall check
+        // rightly calls a failure after 6 s. On two busy threads the lines
+        // had not all been read by then (200 of the 2,001), and captions
+        // failed with the rest unread.
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         await pipeline.start(settings: .default)
         for index in 0..<2_000 {
             engine.emit(TranscriptToken(utteranceID: UUID(), text: "שורה \(index)", isFinal: true, timestamp: 1_000 + Double(index)))
@@ -326,5 +335,14 @@ struct CaptionPipelineLongRunTests {
         #expect(CaptionLayout.displayText("קחי 5 מיליליטר בבוקר", languageCode: "he").contains("5" + nb + "מיליליטר"))
         #expect(CaptionLayout.displayText("קחי 2 ליטר מים", languageCode: "he").contains("2" + nb + "ליטר"))
         #expect(CaptionLayout.displayText("קחי 5 מיליליטרים", languageCode: "he").contains("5 מיליליטרים"))
+    }
+
+    @Test("a short transcript is drawn whole, a long one lazily")
+    func shortTranscriptsAreDrawnWhole() {
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 0))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: 4))
+        #expect(CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit))
+        #expect(!CaptionLayout.drawsEveryLineAtOnce(lineCount: CaptionLayout.wholeTranscriptLineLimit + 1))
+        #expect(CaptionLayout.wholeTranscriptLineLimit < CaptionLayout.onScreenLineLimit)
     }
 }

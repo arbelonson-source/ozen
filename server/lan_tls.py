@@ -2,6 +2,7 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import logging
 import os
 import ssl
 import tempfile
@@ -14,6 +15,31 @@ from cryptography.x509.oid import NameOID
 CERTIFICATE_FILE = "lan-cert.pem"
 KEY_FILE = "lan-key.pem"
 VALID_DAYS = 20 * 365
+log = logging.getLogger("ozen")
+
+try:
+    import fcntl
+
+    def hold(handle):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+    def let_go(handle):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+except ImportError:
+    import msvcrt
+
+    def hold(handle):
+        handle.seek(0)
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError:
+                continue
+
+    def let_go(handle):
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def write_private(path, text):
@@ -41,6 +67,10 @@ def publish_once(path, text):
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as f:
             f.write(text)
+            f.flush()
+            # A power cut soon after the start could otherwise leave the name
+            # on an empty file, which no later start could read.
+            os.fsync(f.fileno())
         with contextlib.suppress(FileExistsError):
             os.link(temporary, path)
     finally:
@@ -49,20 +79,69 @@ def publish_once(path, text):
 
 def belongs_to(cert_path, key):
     with open(cert_path, "rb") as f:
-        certificate = x509.load_pem_x509_certificate(f.read())
+        try:
+            certificate = x509.load_pem_x509_certificate(f.read())
+        except ValueError:
+            log.warning("%s can't be read; making a new certificate, so phones paired to this computer need to "
+                        "scan its QR code again", cert_path)
+            return False
     spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     return certificate.public_key().public_bytes(*spki) == key.public_key().public_bytes(*spki)
 
 
+def read_key(path):
+    with open(path, "rb") as f:
+        return serialization.load_pem_private_key(f.read(), password=None)
+
+
+@contextlib.contextmanager
+def one_at_a_time(folder):
+    """The server and the pairing page mend a damaged pair one after the
+    other: both read the damaged key, one published a new pair, and the
+    other then deleted that key and made its own, so the QR code carried a
+    pin the running server didn't serve. The lock is kept outside the
+    folder, which holds only the pair, and released with the process; a
+    lock that can't be made (no temporary folder) is done without, as
+    before."""
+    place = hashlib.sha256(os.path.normcase(os.path.realpath(folder)).encode("utf-8")).hexdigest()[:16]
+    try:
+        handle = open(os.path.join(tempfile.gettempdir(), f"ozen-lan-{place}.lock"), "a+b")
+    except OSError:
+        handle = None
+    try:
+        if handle:
+            hold(handle)
+        yield
+    finally:
+        if handle:
+            with contextlib.suppress(OSError):
+                let_go(handle)
+            handle.close()
+
+
 def ensure_certificate(folder):
+    with one_at_a_time(folder):
+        return make_or_mend(folder)
+
+
+def make_or_mend(folder):
     cert_path = os.path.join(folder, CERTIFICATE_FILE)
     key_path = os.path.join(folder, KEY_FILE)
+    if os.path.exists(key_path):
+        try:
+            read_key(key_path)
+        except ValueError:
+            # Its key is lost, so the old pin can't be served again: without a
+            # new pair the server stopped at every start, plain port and all.
+            log.warning("%s can't be read; making a new key and certificate, so phones paired to this computer "
+                        "need to scan its QR code again", key_path)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(key_path)
     if not os.path.exists(key_path):
         publish_once(key_path, ec.generate_private_key(ec.SECP256R1()).private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii"))
     # The key that won, whoever wrote it, is the one the certificate is for.
-    with open(key_path, "rb") as f:
-        key = serialization.load_pem_private_key(f.read(), password=None)
+    key = read_key(key_path)
     if os.path.exists(cert_path) and not belongs_to(cert_path, key):
         with contextlib.suppress(FileNotFoundError):
             os.remove(cert_path)

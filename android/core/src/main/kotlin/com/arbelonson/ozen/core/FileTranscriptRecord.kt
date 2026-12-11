@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.util.TimeZone
 import java.util.UUID
 
 object FileTranscriptRecord {
@@ -11,6 +12,7 @@ object FileTranscriptRecord {
         modelVariant: String?,
         id: UUID = UUID.randomUUID(),
         languageCode: String? = null,
+        cutShort: Boolean = false,
     ): TranscriptSessionRecord {
         val startedAt = finishedAt - maxOf(recordingSeconds ?: 0.0, lines.maxOfOrNull { it.endSeconds } ?: 0.0)
         return TranscriptSessionRecord(
@@ -24,8 +26,11 @@ object FileTranscriptRecord {
                 SavedSegment(UUID.randomUUID(), it.text.trim(), null, null, startedAt + it.startSeconds, isCommitted = true)
             },
             title = title(fileName),
+            titleIsAutomatic = title(fileName) != null,
             languageCode = languageCode,
             fromRecording = true,
+            cutShort = cutShort,
+            utcOffsetSeconds = TimeZone.getDefault().getOffset((startedAt * 1_000).toLong()) / 1_000,
         )
     }
 

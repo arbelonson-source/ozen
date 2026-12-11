@@ -8,22 +8,29 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.media.projection.MediaProjection
 import android.os.BatteryManager
 import android.os.Build
-import android.os.Debug
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.HomeServerRelease
+import com.arbelonson.ozen.core.MemorySeverity
+import com.arbelonson.ozen.core.AlertBuzzGuard
+import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AwaySoundRecord
 import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionPipeline
+import com.arbelonson.ozen.core.CaptionsHandover
 import com.arbelonson.ozen.core.DamagedModelCleanup
 import com.arbelonson.ozen.core.DeviceHeat
 import com.arbelonson.ozen.core.BuiltInWhileWaiting
@@ -45,6 +52,7 @@ import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.TorchFlash
 import com.arbelonson.ozen.core.TorchRunner
+import com.arbelonson.ozen.core.errorGuardedScope
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundAlertPreferences
@@ -56,14 +64,18 @@ import com.arbelonson.ozen.core.OnDeviceWhisperEngine
 import com.arbelonson.ozen.core.ModelDownloadGate
 import com.arbelonson.ozen.core.ModelFitWatch
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.ProcessExit
+import com.arbelonson.ozen.core.ProcessExitReport
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.PreviewDemand
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.RecentConversation
+import com.arbelonson.ozen.core.ReplySettle
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.RetryWait
@@ -71,17 +83,19 @@ import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.core.SpeakingOutput
+import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
+import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngine
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
-import com.arbelonson.ozen.core.VocabularyHints
 import com.arbelonson.ozen.core.WordFix
-import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WebSocketConnector
 import com.arbelonson.ozen.core.PrivatePath
 import com.arbelonson.ozen.core.PrivateRoute
@@ -101,10 +115,11 @@ import java.util.TimeZone
 import java.util.UUID
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -134,7 +149,18 @@ class CaptionSession(
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
-    private val scope = MainScope()
+    private val memoryReading = MemoryReading().also { it.refresh() }
+    private val scope: CoroutineScope = errorGuardedScope { pipeline.unexpectedError(it) }
+
+    /** Asked again before it ran (settings that came back with a new engine chosen), captions start again once. */
+    private val settingsRestart = QueuedOnce(scope) {
+        when (pipeline.phase) {
+            PipelinePhase.Idle -> Unit
+            PipelinePhase.Paused -> pipeline.settingsChangedWhilePaused()
+            else -> pipeline.restart(chosenSettings())
+        }
+    }
+
     private val lightScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val light = TorchRunner(CameraLight(context.applicationContext), lightScope)
     private val connector = WebSocketConnector(privateRoute = { host -> homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } } })
@@ -158,6 +184,8 @@ class CaptionSession(
         }
     }
 
+    private val lists = SettingsLists(settings)
+    private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) }, { pipeline.setKeywordAlerts(it, reprime = false) })
     private val voiceScorer by lazy { SileroVoiceScorer.fromAssets(context) }
     private var interruptedBySystem = false
 
@@ -229,6 +257,27 @@ class CaptionSession(
     // Heat and battery saver both slow the captions with nothing on screen
     // saying so: the journal notes each change, as on the iPhone.
     private val power = context.getSystemService(PowerManager::class.java)
+    @Volatile private var screenOn = power.isInteractive
+
+    // The lock-screen line cannot be read with the screen dark, so the phone
+    // model skips its live previews then (see `LivePreviews`); alert words
+    // still keep them.
+    private val screenWatch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenOn = intent.action != Intent.ACTION_SCREEN_OFF
+            tellWatched()
+        }
+    }
+
+    /**
+     * Captions waiting for the computer or the cloud keep their quick pace
+     * only while someone can see them: the caption screen in front with
+     * the screen on. Out of sight the checks slow down and the phone may
+     * sleep between them (see `CaptionPipeline.watched`).
+     */
+    private fun tellWatched() {
+        pipeline.watched = appIsActive && screenOn
+    }
     private val batterySaving = object : BroadcastReceiver() {
         // Only a change is noted, as the iPhone's notice: a session just
         // started on the emulator heard "battery saver off" while it was
@@ -261,7 +310,9 @@ class CaptionSession(
     private val replies = SpokenReplies(
         voice,
         scope,
-        object : SpokenReplies.Captions {
+        route = { replyRoute() },
+        latencyMillis = { bufferLatencyMillis() },
+        captions = object : SpokenReplies.Captions {
             override val isListening get() = pipeline.phase.isListening
             override val isPaused get() = pipeline.phase == PipelinePhase.Paused
             override val duringCall get() = interruptedBySystem
@@ -357,6 +408,16 @@ class CaptionSession(
         }.getOrDefault("exit reason could not be read")
     }
 
+    private fun recentExits(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return runCatching {
+            val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, ProcessExitReport.limit).map {
+                ProcessExit(exitReasonName(it.reason), ProcessExitReport.importance(it.importance), it.timestamp, it.pss, it.rss, it.description.orEmpty())
+            }
+            ProcessExitReport.lines(exits) { TimeZone.getDefault().getOffset(it) / 1_000 }
+        }.getOrDefault(emptyList())
+    }
+
     internal fun checkLoadMarker() {
         val current = settings.current.value
         loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory())
@@ -394,6 +455,22 @@ class CaptionSession(
     }
 
     private var screensInFront = 0
+    private var screenHasFocus = false
+    private val listeningNoticeCoveredNow = MutableStateFlow(false)
+
+    /**
+     * The caption screen is in front with nothing over it, so the listening
+     * notification can't be seen: not on the lock screen, and not in the
+     * shade, which takes the screen's focus as it comes down. Its lines are
+     * drawn again once it can be seen, not at every word for nobody.
+     */
+    val listeningNoticeCovered: StateFlow<Boolean> get() = listeningNoticeCoveredNow
+
+    /** The caption screen's window gained or lost the focus: the shade pulled down, a dialog, or another app beside it takes it. */
+    fun screenFocused(focused: Boolean) {
+        screenHasFocus = focused
+        listeningNoticeCoveredNow.value = appIsActive && focused
+    }
 
     /** A caption screen came to the front; true if the app was away until now. */
     fun screenStarted(): Boolean {
@@ -440,7 +517,7 @@ class CaptionSession(
 
     /** The clock that delay is measured on; a seam for tests. */
     internal var backgroundClock: () -> Long = SystemClock::elapsedRealtime
-    private var backgroundRelease: Job? = null
+    private var backgroundRelease: BackgroundCleanup? = null
 
     private fun cancelBackgroundRelease() {
         backgroundRelease?.cancel()
@@ -458,31 +535,41 @@ class CaptionSession(
      * asleep for an hour still held the model for the full wait once woken,
      * just as the person's other apps started again. The phone's speech
      * engine is let go of at each look once nothing is being said, captions
-     * running or not; coming back connects it again.
+     * running or not; coming back connects it again. Once no model is held
+     * and the speech engine is let go of, the looking stops, so a phone left
+     * out of sight all night is not woken every half minute for nothing. It
+     * starts again, counting from when the app left, when the captions'
+     * step changes (a model loads only as part of one) or the speech engine
+     * is connected again.
      */
     private fun startBackgroundRelease() {
         cancelBackgroundRelease()
-        val seconds = backgroundReleaseDelaySeconds()
-        val leftAt = backgroundClock()
-        backgroundRelease = scope.launch {
-            while (true) {
-                delay(minOf(seconds, BACKGROUND_CHECK_SECONDS) * 1_000)
-                voice.rest()
-                val away = (backgroundClock() - leftAt) / 1_000
-                if (away < seconds) continue
+        backgroundRelease = BackgroundCleanup(
+            scope = scope,
+            seconds = backgroundReleaseDelaySeconds(),
+            clock = backgroundClock,
+            restVoice = voice::rest,
+            voiceResting = { voice.isResting },
+            loadedModels = { pipeline.loadedModelCount },
+            loadingModels = { pipeline.loadingModelCount },
+            mayRelease = {
                 val phase = pipeline.phase
-                val release = BackgroundModelRelease.shouldRelease(
+                BackgroundModelRelease.shouldRelease(
                     listening = phase.isListening,
                     transitioning = phase.isTransitioning,
                     mayLoadModels = pipeline.mayLoadModels,
                     serviceRunning = ListeningService.running,
                 )
-                if (release && pipeline.loadedModelCount > 0) {
-                    pipeline.releaseModels()
-                    note("model released after $away s in the background")
-                }
-            }
-        }
+            },
+            release = { away ->
+                pipeline.releaseModels()
+                note("model released after $away s in the background")
+            },
+        ).also { it.start() }
+    }
+
+    private fun backgroundStateChanged() {
+        scope.launch { backgroundRelease?.start() }
     }
 
     /**
@@ -494,20 +581,28 @@ class CaptionSession(
         get() = pipeline.phase.failure.let { it != null && it.engineUnavailability?.kind != EngineUnavailability.Kind.NotEnoughStorage }
 
     /** Whether the caption screen is in front: set as MainActivity starts and stops. */
-    var appIsActive = false
+    @Volatile var appIsActive = false
         set(active) {
             if (active != field) note(if (active) "app back on screen" else "app left the screen (phase ${if (pipeline.phase.isListening) "listening" else "not listening"})")
             val changed = active != field
             if (active && !microphoneGoneAtRestart) restartRefused = false
             field = active
+            tellWatched()
+            // Back in front, the screen is covered once its window says it has the focus again.
+            if (!active) screenHasFocus = false
+            listeningNoticeCoveredNow.value = active && screenHasFocus
             if (active && microphoneGoneAtRestart) showMicrophoneGone()
             checkCaptionsStillRunning()
             if (changed && active) {
                 light.stop()
                 cameBack()
             }
-            // Android may end an app that is out of sight before the next autosave.
-            if (changed && !active) conversations.save(ended = false)
+            // Android may end an app that is out of sight before the next
+            // autosave, or before a settings change still being written lands.
+            if (changed && !active) {
+                settings.waitForWrites()
+                conversations.save(ended = false)
+            }
         }
 
     /**
@@ -524,8 +619,10 @@ class CaptionSession(
         }
     }
 
+    private val historyWriter = TranscriptHistoryWriter(historyStore)
+
     private val conversations = ConversationSaver(
-        writer = TranscriptHistoryWriter(historyStore),
+        writer = historyWriter,
         lines = { pipeline.segments },
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
@@ -533,19 +630,39 @@ class CaptionSession(
         speakerName = pipeline::displayName,
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
-        setSaveHistory = { on -> settings.change { it.saveHistory = on } },
+        saveHistoryInTurn = { on -> settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } } },
         scope = scope,
         problemAudio = problemAudio,
         spokenLanguage = { (pipeline.activeSettings ?: chosenSettings()).languageCode },
+        onMainThread = ::onMainThread,
+        speakerNames = pipeline::speakerNames,
+        saveDone = ::refreshSavingTrouble,
     )
+
+    /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
+    private fun onMainThread(step: () -> Unit) = runBlocking { withContext(Dispatchers.Main.immediate) { step() } }
+
     val savedConversations = object : SavedConversations {
-        override fun list() = historyStore.listSummaries()
+        // The caption screen hands a conversation that captions stopped,
+        // cleared or closed to the writer without waiting for it: History,
+        // reading off the main thread, reads after it is written, or a
+        // conversation stopped just before was missing from the list.
+        override fun list(): List<TranscriptSessionSummary> {
+            historyWriter.waitUntilIdle()
+            return historyStore.listSummaries()
+        }
 
-        override fun search(query: String) = historyStore.search(query)
+        override fun search(query: String): List<TranscriptSessionSummary> {
+            historyWriter.waitUntilIdle()
+            return historyStore.search(query)
+        }
 
-        override fun load(id: UUID) = historyStore.load(id)
+        override fun load(id: UUID) = conversations.load(id)
 
-        override fun starredLines() = historyStore.starredLines()
+        override fun starredLines(): List<StarredLine> {
+            historyWriter.waitUntilIdle()
+            return historyStore.starredLines()
+        }
 
         override fun sizeOnDisk() = historyStore.totalSizeOnDisk()
 
@@ -553,11 +670,23 @@ class CaptionSession(
 
         // A conversation deleted is gone from the phone, so the copy last
         // shared as a file goes with it, whichever conversation that was.
+        override fun noteDeleteFailure(detail: String) = note("delete failed: $detail")
+
         override fun delete(id: UUID) {
+            val summaries = historyStore.listSummaries()
+            val summary = summaries.firstOrNull { it.id == id }
+            val running = conversations.isCurrent(id)
             conversations.delete(id)
+            summary?.let { gone ->
+                val next = summaries.filter { it.startedAt > gone.startedAt }.minOfOrNull { it.startedAt }
+                journal.removeCaptionLines(gone, running, next)
+            }
             forgetSharedCopy()
-            if (CaptionState.screen.value.recentConversation?.id == id) dismissRecentConversation()
-            publish()
+            // The caption screen is drawn on the main thread, at every word.
+            onMainThread {
+                if (CaptionState.screen.value.recentConversation?.id == id) dismissRecentConversation()
+                publish()
+            }
         }
 
         // Her words and the room's sound kept with a marked problem are part
@@ -568,40 +697,68 @@ class CaptionSession(
             forgetSharedCopy()
             deleteMarkedCaptionLines()
             problemAudio.deleteAll()
-            dismissRecentConversation()
-            publish()
+            onMainThread {
+                dismissRecentConversation()
+                publish()
+            }
         }
 
-        override fun rename(id: UUID, title: String) = conversations.rename(id, title).also { refreshSavingTrouble() }
+        // History names from its own thread; the warning is on the caption
+        // screen, which the main thread changes at every word.
+        override fun rename(id: UUID, title: String) = conversations.rename(id, title).also { onMainThread { refreshSavingTrouble() } }
 
         // A line still on the caption screen shows the change at once, as on
         // the iPhone, not only once the next caption redraws the screen.
-        override fun toggleStar(sessionID: UUID, segmentID: UUID) = conversations.toggleStar(sessionID, segmentID).also { starring ->
-            starring?.let { CaptionState.markStarred(segmentID, it) }
-            refreshSavingTrouble()
+        // History stars from its own thread; the caption screen and its
+        // warning are the main thread's, which changes them at every word.
+        // The line shows its star as it is now: a star given on the caption
+        // screen while History's was written is newer than History's answer.
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?) = conversations.toggleStar(sessionID, segmentID, to).also {
+            onMainThread {
+                CaptionState.markStarred(segmentID, conversations.isStarred(segmentID))
+                refreshSavingTrouble()
+            }
         }
 
         override fun saveWordFix(heard: String, written: String, everyTime: Boolean) = this@CaptionSession.saveWordFix(heard, written, everyTime)
 
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): Boolean {
-            val fix = WordFix(heard, written)
-            val onScreen = { line: UUID, change: WordFix ->
-                runBlocking { withContext(Dispatchers.Main.immediate) { pipeline.correctWord(line, change) } } != null
-            }
-            val saved = conversations.fixLine(sessionID, segmentID, fix, onScreen)
-            if (saved && !conversations.isCurrent(sessionID)) onScreen(segmentID, fix)
-            return saved
-        }
+        override fun wordFixes() = settings.current.value.wordFixes
 
+        // Whether the line on screen changed, decided in the one main-thread
+        // step that reads and fixes it: History asks from its own thread,
+        // and the engine can rewrite the line before the fix gets there.
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult =
+            conversations.fixLineEverywhere(sessionID, segmentID, WordFix(heard, written)) { line, change -> pipeline.correctWord(line, change) != null }
+
+        // History asks on the main thread, and a phone can be slow to write:
+        // the switch and the keeping time show at once, and the conversation
+        // closed, the settings file and the shared copies are written and
+        // deleted off it. Done on it, a slow write froze the screen, and one
+        // that stuck could close the app as not responding. Both are the
+        // captions' own work, not History's: History leaving meanwhile left
+        // the keeping time chosen but the old conversations it said it would
+        // delete, and the shared copies, on the phone.
         override fun switchSaving(on: Boolean) {
-            conversations.switchSaving(on)
+            val written = conversations.switchSaving(on)
             publish()
+            scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) { written() }
         }
 
         override suspend fun keepFor(retention: HistoryRetention) {
-            settings.change { it.historyRetention = retention }
-            conversations.deleteExpired()
-            forgetSharedCopy()
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val stored = settings.changeInTurn { it.historyRetention = retention }
+                    withContext(Dispatchers.IO) { stored() }
+                    conversations.deleteExpired()
+                    withContext(Dispatchers.IO) { forgetSharedCopy() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // The session's scope stops the captions on an error;
+                    // the keeping time's clean-up is not the captions'.
+                    noteUnrelatedError(error)
+                }
+            }.join()
         }
 
         override fun opened(id: UUID) = conversations.opened(id)
@@ -637,15 +794,20 @@ class CaptionSession(
             seconds = { SystemClock.elapsedRealtime() / 1000.0 },
             changed = {
                 captionsBusy.value = it.isListening || it.isTransitioning
-                if (soundsOnlyChoice.chosen != pipeline.soundsOnlyChosen) soundsOnlyChoice.chosen = pipeline.soundsOnlyChosen
+                saveSoundsOnlyChoice()
                 conversations.listeningChanged()
             },
             publish = ::publish,
             say = ::announceStopOrReturn,
         )
-        pipeline.onPhaseChange = phaseChanges::phaseChanged
+        voice.onReconnect = ::backgroundStateChanged
+        pipeline.onWaitingModelLoading = ::backgroundStateChanged
+        pipeline.onPhaseChange = {
+            phaseChanges.phaseChanged(it)
+            backgroundStateChanged()
+        }
         pipeline.onSoundAlertsAvailabilityChange = {
-            CaptionState.soundAlertsNotWorking(pipeline.soundAlertsNotWorking)
+            CaptionState.soundAlertsNotWorking(pipeline.soundAlertsNotWorking, pipeline.soundAlertsMicrophoneSilent)
             checkCaptionsStillRunning()
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
@@ -659,7 +821,8 @@ class CaptionSession(
         val started = settings.current.value
         started.speakerProfiles.forEach(pipeline::enroll)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
-        scope.launch { combine(settings.current, settings.saveFailed) { _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { settings.takenUp.collect(::settingsTakenUp) }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
                 CameraLight.watch(context.applicationContext, on) { light.stop() }
@@ -668,6 +831,9 @@ class CaptionSession(
         }
         context.registerReceiver(batteryReadings, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         context.registerReceiver(batterySaving, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        context.registerReceiver(screenWatch, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
+        screenOn = power.isInteractive
+        tellWatched()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) watchHeat()
         loadRecentConversation()
     }
@@ -706,10 +872,40 @@ class CaptionSession(
 
     internal fun captionsActive(): Boolean = pipeline.mayLoadModels
 
+    private val recordingHandover = CaptionsHandover()
+
+    /**
+     * Running captions are paused, and a start still loading or waiting for a retry is stopped; both come back by [giveCaptionsBack].
+     * The recording is read from a file, so sound alerts that were on keep listening meanwhile with the speech model let go.
+     * A night of sounds only is left running as it is.
+     */
     internal fun stopCaptionsForRecording() {
+        val handedOver = recordingHandover.begin(pipeline.phase, pipeline.isRecoveringByItself)
         replies.userTookControl()
-        pipeline.stopFromNotification()
+        if (!pipeline.soundsOnlyChosen) pipeline.stopFromNotification()
         pipeline.releaseModels()
+        if (handedOver && chosenSettings().soundAlerts.isEnabled) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.listenForSoundsOnly(chosenSettings()) }
+        }
+    }
+
+    /** The user took the captions over (stopped, paused or started them): they are no longer ours to give back. */
+    private fun dropRecordingHandover() {
+        if (recordingHandover.cancel()) {
+            saveSoundsOnlyChoice()
+            publish()
+        }
+    }
+
+    /** Sounds kept only while a recording is transcribed are not her night choice: after the app is ended, captions are what she wants back. */
+    private fun saveSoundsOnlyChoice() {
+        val chosen = pipeline.soundsOnlyChosen && !recordingHandover.pausedHere
+        if (soundsOnlyChoice.chosen != chosen) soundsOnlyChoice.chosen = chosen
+    }
+
+    /** The recording is over or its screen was left: captions paused for it carry on, others are not started. */
+    internal fun giveCaptionsBack() {
+        if (recordingHandover.end(pipeline.phase)) listen()
     }
 
     internal suspend fun holdCaptionsForRecording() = withContext(Dispatchers.Main.immediate) { pipeline.beginRecordingTranscription() }
@@ -717,7 +913,10 @@ class CaptionSession(
     internal suspend fun waitOutCaptionsLoad() = withContext(Dispatchers.Main.immediate) { pipeline.waitOutAbandonedLoad() }
 
     internal suspend fun recordingTranscriptionDone() =
-        withContext(NonCancellable + Dispatchers.Main.immediate) { pipeline.endRecordingTranscription() }
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            pipeline.endRecordingTranscription()
+            giveCaptionsBack()
+        }
 
     /** A transcribed recording goes into History like a conversation, unless the reader has turned saving off. */
     internal fun saveRecording(record: TranscriptSessionRecord): HistorySave = conversations.saveRecording(record)
@@ -728,11 +927,15 @@ class CaptionSession(
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
+        dropRecordingHandover()
         scope.launch { pipeline.listenForSoundsOnly(chosenSettings()) }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
+        // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
+        if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
+        dropRecordingHandover()
         restartRefused = false
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
@@ -753,6 +956,7 @@ class CaptionSession(
     }
 
     fun pause() {
+        dropRecordingHandover()
         light.stop()
         replies.userTookControl()
         pipeline.pause()
@@ -761,7 +965,9 @@ class CaptionSession(
     fun stopFromNotification() {
         light.stop()
         replies.userTookControl()
+        // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
         pipeline.stopFromNotification()
+        dropRecordingHandover()
     }
 
     /**
@@ -776,22 +982,36 @@ class CaptionSession(
     /** The listening service ended: a blinking light goes dark with it. */
     fun stopCameraLight() = light.stop()
 
-    /** Settings' "Clear captions from the screen": the conversation so far is saved first. */
     /**
-     * When the question before this promised the lines stay in History
-     * ([keepingHistory]) and saving them fails now, they stay on screen and
-     * false comes back, as on the iPhone. What the question said counts, not
-     * how saving stands now: an autosave failing while it was open otherwise
-     * let the lines go unsaved under the promise.
+     * Settings' and the caption screen's "Clear captions from the screen":
+     * the conversation so far is saved first. When the question before this
+     * promised the lines stay in History ([keepingHistory]), they go once
+     * that save is in; if it fails they stay on screen and [askAgain] asks
+     * the question again, as on the iPhone, now saying saving isn't working.
+     * What the question said counts, not how saving stands now: an autosave
+     * failing while it was open otherwise let the lines go unsaved under the
+     * promise. The main thread draws the captions and does not wait for the
+     * save: on a phone slow to write they froze until it was in.
      */
-    fun clearCaptions(keepingHistory: Boolean = false): Boolean {
-        if (!conversations.clear(keepingHistory, pipeline::clearTranscript)) {
-            publish()
-            return false
-        }
+    fun clearCaptions(keepingHistory: Boolean = false, askAgain: () -> Unit = {}) {
+        val clearedNow = conversations.clear(
+            keepingHistory,
+            answered = { cleared ->
+                if (cleared) {
+                    captionsCleared()
+                } else {
+                    publish()
+                    askAgain()
+                }
+            },
+            clearLines = pipeline::clearTranscript,
+        )
+        if (clearedNow) captionsCleared()
+    }
+
+    private fun captionsCleared() {
         dismissRecentConversation()
         publish()
-        return true
     }
 
     /**
@@ -813,9 +1033,7 @@ class CaptionSession(
 
     fun canAskToRepeat() = replies.canSay(SpokenReplies.REPEAT_REQUEST)
 
-    fun askToRepeat() {
-        replies.askToRepeat(settings.current.value.speechRate)
-    }
+    fun askToRepeat(): Boolean = replies.askToRepeat(settings.current.value.speechRate)
 
     fun canSay(text: String) = replies.canSay(text)
 
@@ -846,14 +1064,17 @@ class CaptionSession(
         settings.change { it.quickPhrases = AppSettings.defaultQuickPhrases(Localization.language) }
     }
 
-    fun memoryShort(footprintBytes: Long) {
-        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase)
-        conversations.memoryShort()
+    /** Android says memory is short; [outOfSight] when no screen of the app is showing, and the app is next in line to be ended. */
+    fun memoryShort(footprintBytes: Long, outOfSight: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
+        pipeline.handleMemoryWarning(footprintBytes, pausedForSpeech = replies.holdsCaptionsForAPhrase, severity = severity)
+        if (outOfSight) settings.waitForWrites()
+        conversations.memoryShort(outOfSight)
     }
 
     fun close() {
         runCatching { context.unregisterReceiver(batteryReadings) }
         runCatching { context.unregisterReceiver(batterySaving) }
+        runCatching { context.unregisterReceiver(screenWatch) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             (heat as? HeatListener)?.let {
                 it.changed = null
@@ -861,6 +1082,9 @@ class CaptionSession(
             }
         }
         pipeline.close()
+        // Captions stopping hand their conversation to the writer without
+        // waiting: a session closed has it written.
+        historyWriter.waitUntilIdle()
         network.close()
         voice.shutdown()
         scope.cancel()
@@ -871,12 +1095,27 @@ class CaptionSession(
         downloadAwake.keepAwake(null)
     }
 
-    fun settingsChanged() {
+    fun settingsChanged() = settingsRestart.request()
+
+    /**
+     * The saved settings came back once their file could be read, with this
+     * session's changes ([SettingsHolder.takenUp]); [before] are the ones in
+     * use until then. As at launch, the saved voices are listened for and
+     * the sound alerts apply, paused or not, and running captions start again
+     * on the person's own language and engine, once also when the change
+     * being saved restarts them.
+     */
+    private fun settingsTakenUp(before: AppSettings) {
+        pipeline.settingsTakenUp(settings.current.value, before)
+        settingsChanged()
+    }
+
+    fun phoneModelChosen() {
         scope.launch {
             when (pipeline.phase) {
                 PipelinePhase.Idle -> Unit
                 PipelinePhase.Paused -> pipeline.settingsChangedWhilePaused()
-                else -> pipeline.restart(chosenSettings())
+                else -> settings.current.value.let { pipeline.phoneModelChanged(it.whisperModelVariant, it.phoneModelFile) { chosenSettings() } }
             }
         }
     }
@@ -887,8 +1126,11 @@ class CaptionSession(
      * alerts, and a dark screen says nothing of it. Android has no word of
      * a call that ended without giving the microphone back.
      */
-    private fun checkCaptionsStillRunning() {
-        stoppedCaptions.update(stoppedCause(), ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphoneGranted()), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
+    private fun checkCaptionsStillRunning(cause: StoppedCaptionsNotice.Cause? = stoppedCause()) {
+        // Asked only when the answer counts: at every word it was a call into
+        // the system on Android 8 to 10, for a refused restart that is rare.
+        val microphone = restartRefused && appIsActive && microphoneGranted()
+        stoppedCaptions.update(cause, ServiceRestart.screenSaysCaptionsAreOff(appIsActive, restartRefused, microphone), settings.current.value.notifyWhenInBackground, pipeline.soundAlertsMeantToRun)?.let(::applyNoticeUpdate)
     }
 
     private fun applyNoticeUpdate(update: StoppedCaptionsNotice.Update) {
@@ -914,6 +1156,11 @@ class CaptionSession(
             is StoppedCaptionsNotice.Update.Revise -> {
                 if (!notifier.revise(update.content)) stoppedCaptions.postFailed()
             }
+            is StoppedCaptionsNotice.Update.Realert -> {
+                val delivery = notifier.realert(update.content)
+                delivery.buzz?.let { pipeline.ignoreSounds(it) }
+                if (!delivery.posted) stoppedCaptions.postFailed()
+            }
             is StoppedCaptionsNotice.Update.Replace -> {
                 applyNoticeUpdate(update.old)
                 applyNoticeUpdate(update.new)
@@ -928,17 +1175,22 @@ class CaptionSession(
         if (restartRefused) {
             if (microphoneGranted()) StoppedCaptionsNotice.Cause.EndedByPhone else StoppedCaptionsNotice.Cause.Failed(microphoneTakenAway())
         } else {
+            val interrupted = interruptedBySystem || pipeline.isWaitingOnOtherApp
             StoppedCaptionsNotice.cause(
                 pipeline.phase,
                 pipeline.isRecoveringByItself,
-                interruptedBySystem,
+                interrupted,
                 callEndedDuringInterruption = false,
                 soundsOnlyStopped = pipeline.soundsOnlyStoppedByItself,
-                interruptedByCall = (audio as? AndroidAudioCapture)?.callInProgress == true,
+                // Only an interruption asks whether it is a call: the phone's
+                // audio mode is a call into the system, twice at every word.
+                interruptedByCall = interrupted && (audio as? AndroidAudioCapture)?.callInProgress == true,
                 soundsOnlyChosen = pipeline.soundsOnlyChosen,
                 soundAlertsNotWorking = pipeline.soundAlertsNotWorking,
+                soundAlertsMicrophoneSilent = pipeline.soundAlertsMicrophoneSilent,
                 engine = pipeline.activeEngineKind,
                 spokenLanguage = (pipeline.activeSettings ?: chosenSettings()).spokenLanguage,
+                homeServerAddress = (pipeline.activeSettings ?: chosenSettings()).homeServerAddress,
             )
         }
 
@@ -1013,10 +1265,15 @@ class CaptionSession(
     }
 
     private fun publish() {
+        // Worked out once for the record and the notice: during an
+        // interruption it asks the system for the phone's audio mode, and
+        // this runs at every word.
+        val stopped = stoppedCause()
         // Kept through whatever comes back by itself (a retry, waiting for
         // Wi-Fi), ended by what the stopped-captions notice reports.
-        listeningRecord.phaseChanged(pipeline.phase, stopped = stoppedCause(), soundsOnly = pipeline.soundsOnlyShown)
-        checkCaptionsStillRunning()
+        listeningRecord.phaseChanged(pipeline.phase, stopped = stopped, soundsOnly = pipeline.soundsOnlyShown)
+        checkCaptionsStillRunning(stopped)
+        NightStartCheck.latch.nightStart(NightStartCheck.isNightStart(pipeline.soundsOnlyShown, recordingHandover.pausedHere))
         val transcribing = pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings()
         askBuiltInLanguagesWhenWaiting()
         val handOvers = pipeline.builtInHandOvers
@@ -1047,6 +1304,9 @@ class CaptionSession(
             speakerName = pipeline::displayName,
             downloadSecondsRemaining = pipeline.downloadSecondsRemaining,
             pausedForSpeech = replies.holdsCaptions && pipeline.phase == PipelinePhase.Paused,
+            pausedForRecording = recordingHandover.pausedHere && (pipeline.phase == PipelinePhase.Paused || pipeline.phase == PipelinePhase.Idle),
+            startsAgainAfterRecording = recordingHandover.pausedHere && pipeline.phase == PipelinePhase.Idle,
+            soundAlertsPaused = PhasePresentation.soundAlertsPausedForRecording(settings.current.value.soundAlerts.isEnabled, pipeline.isListeningForSoundsOnly),
             coveringForCloud = pipeline.isCoveringForCloud,
             coveredEngine = chosenSettings().engine,
             coverReason = pipeline.coverReason,
@@ -1101,7 +1361,7 @@ class CaptionSession(
     /** On screen the banner says so with a buzz; with the app away it becomes a notification, as on the iPhone. */
     fun batteryWarningRaised(warning: BatteryWarning) {
         if (appIsActive) {
-            buzz(BATTERY_BUZZ)
+            guardedBuzz(SoundEvent.Importance.Low, BATTERY_BUZZ)
         } else if (settings.current.value.notifyWhenInBackground) {
             notifier.post(warning.notificationContent)
         }
@@ -1123,12 +1383,12 @@ class CaptionSession(
             announcer.skipLinesSoFar(segments)
             return
         }
-        val text = announcer.announcement(
+        val pieces = announcer.announcementPieces(
             segments,
             speakerName = { if (display.showSpeakerNames && it.speakerClusterID != null) pipeline.displayName(it) else null },
             isUncertain = { display.markUncertainLines && CaptionConfidence.isUncertain(it, transcribing.engine, transcribing.whisperModelVariant) },
         ) ?: return
-        announce(text)
+        announce(CaptionSpeechText.announcement(pieces, transcribing.languageCode))
     }
 
     /**
@@ -1187,6 +1447,21 @@ class CaptionSession(
      * built-in recognizer only ever stands in while that model waits for
      * Wi-Fi, never as the chosen engine.
      */
+    private fun replyRoute(): SpeakingOutput.Kind {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return SpeakingOutput.Kind.PhoneSpeaker
+        return ReplySettle.routeKind(
+            playing = SpeakerChoice.playing(audio)?.map { it.kind },
+            connected = SpeakerChoice.outputs(audio).map { it.kind },
+        )
+    }
+
+    private fun bufferLatencyMillis(): Int? {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return null
+        val frames = audio.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: return null
+        val rate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: return null
+        return if (frames > 0 && rate > 0) (frames * 1_000L / rate).toInt() else null
+    }
+
     private fun chosenSettings(): AppSettings = settings.current.value.let { saved ->
         if (saved.engine == TranscriptionEngineKind.AppleSpeech) saved.copy().apply { engine = TranscriptionEngineKind.WhisperKit } else saved
     }
@@ -1253,13 +1528,23 @@ class CaptionSession(
     @Volatile
     private var lastFreeBytes: Long? = null
 
-    private fun journalNow(freeBytes: Long?) = DiagnosticsJournal(
-        journal.reportLines(::utcOffsetAt),
+    @Volatile
+    private var lastExits: List<String> = emptyList()
+
+    private fun journalNow(freeBytes: Long?, forHelper: Boolean = false) = DiagnosticsJournal(
+        if (forHelper) journal.helperReportLines(::utcOffsetAt) else journal.reportLines(::utcOffsetAt),
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
+        lastExits,
     )
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it })
+    private fun readExits() {
+        lastExits = recentExits()
+    }
+
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+
+    override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
     override fun diagnostics(journal: DiagnosticsJournal?): DiagnosticsFacts {
         val read = journal ?: journalNow(lastFreeBytes)
@@ -1296,7 +1581,7 @@ class CaptionSession(
             batteryPercent = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }?.takeIf { it >= 0 },
             charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
             freeBytes = read.freeBytes,
-            memoryInUseBytes = Debug.getPss() * 1_024,
+            memoryInUseBytes = (memoryReading.kilobytes() ?: 0L) * 1_024,
             memoryAvailableBytes = memory.availMem,
             memoryTotalBytes = memory.totalMem,
             builtInRecognition = BuiltInRecognition.answer,
@@ -1308,6 +1593,7 @@ class CaptionSession(
             coveringForCloud = pipeline.isCoveringForCloud,
             lockScreenAllowed = ListeningService.shown(context),
             lockScreenShowing = ListeningService.showingOnLockScreen,
+            recentExits = read.exits,
         )
     }
 
@@ -1336,6 +1622,10 @@ class CaptionSession(
             utcOffsetSeconds = utcOffsetAt(now),
             includeCaptions = settings.current.value.saveHistory,
             held = heldLine?.let { id -> pipeline.segments.firstOrNull { it.id == id } },
+            conversationId = conversations.currentId,
+            conversationOf = { segment ->
+                pipeline.segments.indexOfFirst { it.id == segment.id }.takeIf { it >= 0 }?.let { conversations.conversationOfLine(it) }
+            },
         )
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
@@ -1356,6 +1646,15 @@ class CaptionSession(
         settings.current.value.let { homeComputerEngine(it).sendReport(text, it.languageCode) }
     }
 
+    /** An error that nothing caught in a coroutine of the app: captions stop with the usual notice and retry. */
+    fun unexpectedError(error: Throwable) = pipeline.unexpectedError(error)
+
+    /** An error in settings work: only written to the journal, as captions are not part of it. */
+    fun noteUnrelatedError(error: Throwable) = pipeline.noteUnrelatedError(error)
+
+    /** The lock screen watcher failed again and again and was left stopped. */
+    fun noteWatcherGaveUp() = note("lock screen watcher stopped after repeated errors")
+
     private fun note(text: String) = journal.append(text, System.currentTimeMillis() / 1_000.0)
 
     private fun appVersion(): String {
@@ -1366,7 +1665,11 @@ class CaptionSession(
     /** Heat, Battery Saver and the memory the app holds: all slow captions down with nothing on screen saying so. */
     private fun deviceState(): String {
         val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "${power.currentThermalStatus}" else "-"
-        return "thermal $thermal low power ${power.isPowerSaveMode} memory ${Debug.getPss() / 1_024}MB"
+        // On the main thread the value is the last background reading, which
+        // can be older than the event (marked "earlier").
+        val (kilobytes, fresh) = memoryReading.kilobytesWithFreshness()
+        val memory = kilobytes?.let { "${it / 1_024}MB" + if (fresh) "" else " (earlier reading)" } ?: "-"
+        return "thermal $thermal low power ${power.isPowerSaveMode} memory $memory"
     }
 
     private fun utcOffsetAt(at: Double): Int = TimeZone.getDefault().getOffset((at * 1_000).toLong()) / 1_000
@@ -1381,8 +1684,10 @@ class CaptionSession(
         savingTrouble.update(
             settingsFailed = settings.saveFailed.value,
             historyFailed = settings.current.value.saveHistory && conversations.lastSaveFailure != null,
+            settingsUnreadable = settings.settingsUnreadable.value,
+            settingsSavesThatWorked = settings.savesThatWorked.value,
         )
-        CaptionState.savingTrouble(savingTrouble.shouldShow)
+        CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable)
     }
 
     /** What was said since the last autosave is written first, so a conversation opened from the captions has every line. */
@@ -1392,11 +1697,15 @@ class CaptionSession(
 
     /** Her name, typed: it buzzes when said, and goes first on the names list so every engine expects it, as on the iPhone. */
     fun addNameAlert(name: String) {
+        if (!AlertSuggestions.canBeFound(name)) return
         addAlert(name)
         addWord(name)
     }
 
-    fun addAlert(phrase: String) = setImportantWords(ImportantWords.adding(phrase, settings.current.value.keywordAlerts))
+    fun addAlert(phrase: String) {
+        lists.addAlert(phrase)
+        wordsPush.alerts()
+    }
 
     fun dismissNameAlertOffer() = settings.change { it.nameAlertOfferDismissed = true }
 
@@ -1412,12 +1721,20 @@ class CaptionSession(
     fun dismissModelFitOffer(model: PhoneModel) = settings.change { it.dismissModelFitOffer(model.variant, Build.MODEL.orEmpty()) }
 
     /** A word the captions got wrong goes first in the word list. */
-    fun addWord(word: String) = setWords(listOf(word) + settings.current.value.vocabulary)
+    fun addWord(word: String) {
+        lists.addWord(word)
+        wordsPush.words()
+    }
 
     /** The words that buzz when said; a running engine listens for them from the next line. */
     fun setImportantWords(alerts: List<KeywordAlert>) {
-        settings.change { it.keywordAlerts = alerts }
-        pipeline.setKeywordAlerts(alerts)
+        lists.setAlerts(alerts)
+        wordsPush.alerts()
+    }
+
+    fun changeImportantWords(edit: (List<KeywordAlert>) -> List<KeywordAlert>) {
+        lists.changeAlerts(edit)
+        wordsPush.alerts()
     }
 
     /** Which sounds alert, and from how faint; a running pipeline judges the next sound by them. */
@@ -1456,15 +1773,19 @@ class CaptionSession(
         // phone can't listen for them (a print from an older voice model):
         // the voice it was taken for keeps its name on its other lines.
         val savedNames = settings.current.value.speakerProfiles.map { it.name }.toSet()
+        // Another saved person typed in another case, or saved with spaces
+        // around the name, is that person under the name as saved, as a
+        // rename in Settings is.
+        val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
-        val print = pipeline.nameSpeaker(line, trimmed, lineOnly)
-            ?: return pipeline.segments.firstOrNull { it.id == lineID }?.let { pipeline.displayName(it) == trimmed } == true
+        val print = pipeline.nameSpeaker(line, named, lineOnly)
+            ?: return pipeline.segments.firstOrNull { it.id == lineID }?.let { pipeline.displayName(it) == named } == true
         when (val naming = SpeakerNaming.of(oldName, trimmed, savedNames, isRespelling)) {
-            is SpeakerNaming.Rename -> renamePerson(naming.from, trimmed)
+            is SpeakerNaming.Rename -> renamePerson(naming.from, named)
             SpeakerNaming.Unchanged -> Unit
             SpeakerNaming.NewPrint -> {
-                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile(name = trimmed, embedding = print) }
+                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile(name = named, embedding = print) }
                 speakerLabelsChanged()
             }
         }
@@ -1478,6 +1799,11 @@ class CaptionSession(
      * apart is also Noa and Noam, Dana and Dani, so the dialog asks which
      * was meant, as on the iPhone. Null when Save only names this voice.
      */
+    fun speakerNameOf(lineID: UUID): String? {
+        val line = pipeline.segments.firstOrNull { it.id == lineID } ?: return null
+        return line.speakerClusterID?.let { voice -> pipeline.speakerClusters.firstOrNull { it.id == voice }?.name }
+    }
+
     fun savedPersonRenamed(lineID: UUID, name: String): String? {
         val trimmed = name.trim()
         val line = pipeline.segments.firstOrNull { it.id == lineID }?.takeIf { pipeline.hasVoice(it) } ?: return null
@@ -1487,9 +1813,8 @@ class CaptionSession(
     }
 
     private fun renamePerson(from: String, to: String) {
-        settings.change { current -> current.speakerProfiles = current.speakerProfiles.map { if (it.name == from) it.copy(name = to) else it } }
-        val words = settings.current.value.vocabulary
-        if (from in words) setWords(words.map { if (it == from) to else it })
+        lists.renamePerson(from, to)
+        wordsPush.words()
         pipeline.renameSpeakers(from, to)
         speakerLabelsChanged()
         conversations.renameSpeaker(from, to)
@@ -1510,9 +1835,10 @@ class CaptionSession(
     }
 
     override fun renameSpeaker(name: String, to: String) {
-        val trimmed = to.trim()
-        if (trimmed.isEmpty() || trimmed == name || settings.current.value.speakerProfiles.none { it.name == name }) return
-        renamePerson(name, trimmed)
+        val profiles = settings.current.value.speakerProfiles
+        val destination = SavedPersonMerge.destination(name, to, profiles.map { it.name })
+        if (destination.isEmpty() || destination == name || profiles.none { it.name == name }) return
+        renamePerson(name, destination)
     }
 
     override fun removeSpeaker(name: String) {
@@ -1553,7 +1879,7 @@ class CaptionSession(
             val fileName = fileName(recording)
             val name = RecordingImport.personName(fileName)
             val samples = name?.let { withContext(Dispatchers.IO) { AudioFileSamples.load(context, recording) } }
-            val print = samples?.let { pipeline.embeddingInBackground(it) }
+            val print = samples?.let { pipeline.embeddingInBackground(it, keepModel = true) }
             if (name == null || print == null) {
                 unusable += fileName
                 continue
@@ -1561,6 +1887,8 @@ class CaptionSession(
             save(name, print)
             added[name] = (added[name] ?: 0) + 1
         }
+        // Kept between the recordings, which would each load it again.
+        pipeline.releaseVoiceModel()
         return RecordingImport.Result(added, unusable)
     }
 
@@ -1577,15 +1905,23 @@ class CaptionSession(
 
     /** The names and words the engines are given, in order; a running engine has them from the next sentence. */
     fun setWords(words: List<String>) {
-        settings.change { it.vocabulary = VocabularyHints.normalized(words) }
-        val terms = settings.current.value.vocabulary
-        scope.launch { pipeline.setVocabulary(terms) }
+        lists.setWords(words)
+        wordsPush.words()
+    }
+
+    fun changeWords(edit: (List<String>) -> List<String>) {
+        lists.changeWords(edit)
+        wordsPush.words()
     }
 
     fun setWordFixes(fixes: List<WordFix>) {
-        settings.change { it.wordFixes = WordFixes.normalized(fixes) }
-        val kept = settings.current.value.wordFixes
-        scope.launch { pipeline.setWordFixes(kept) }
+        lists.setWordFixes(fixes)
+        wordsPush.fixes()
+    }
+
+    fun changeWordFixes(edit: (List<WordFix>) -> List<WordFix>) {
+        lists.changeWordFixes(edit)
+        wordsPush.fixes()
     }
 
     /**
@@ -1617,35 +1953,45 @@ class CaptionSession(
     private var untold: HeardWord? = null
 
     private fun tell(word: HeardWord) {
-        buzz(AlertVibration.keyword)
-        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.text(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName))
+        guardedBuzz(SoundEvent.Importance.Low, AlertVibration.keyword)
+        if (ScreenReader.isOn(context)) announce(HeardWordAnnouncement.spoken(word, pipeline.segments, settings.current.value.display.showSpeakerNames, pipeline::displayName, settings.current.value.languageCode))
     }
 
-    private val held = mutableListOf<String>()
+    private val held = mutableListOf<AnnotatedString>()
     private var holding: Job? = null
 
     /**
      * TalkBack has no priority for an announcement, and the next one cuts
      * off the one being spoken: a caption line or "Said: ..." a moment after
      * "Attention! Smoke alarm" left the alarm unheard. For a few seconds
-     * after a safety sound everything else waits, then is said together;
+     * after a safety sound everything else waits, then the lines are said together;
      * the iPhone gives the alarm a high priority instead.
      */
-    private fun announce(text: String, critical: Boolean = false) {
+    private fun announce(text: String, critical: Boolean = false) = announce(AnnotatedString(text), critical)
+
+    private fun announce(text: AnnotatedString, critical: Boolean = false) {
         if (critical) AnnouncementHold.holdFor(CRITICAL_ANNOUNCEMENT_MILLIS)
         if (critical || (AnnouncementHold.remaining() == 0L && held.isEmpty())) {
-            ScreenReader.announce(context, text)
+            ScreenReader.speak(context, text)
             return
         }
         held += text
-        if (holding == null) holding = scope.launch {
-            AnnouncementHold.waitOut()
-            val waiting = held.joinToString(". ")
-            held.clear()
-            holding = null
-            // Left the app meanwhile: what waited was about the screen she left.
-            if (appIsActive && ScreenReader.isOn(context)) ScreenReader.announce(context, waiting)
+        if (holding == null) holding = scope.launch { AnnouncementHold.waitOut(::sayHeld) }
+    }
+
+    private fun sayHeld(): CharSequence? {
+        val waiting = buildAnnotatedString {
+            held.forEachIndexed { index, said ->
+                if (index > 0) append(". ")
+                append(said)
+            }
         }
+        held.clear()
+        holding = null
+        // Left the app meanwhile: what waited was about the screen she left.
+        if (!appIsActive || !ScreenReader.isOn(context)) return null
+        ScreenReader.speak(context, waiting)
+        return waiting
     }
 
     /**
@@ -1672,6 +2018,12 @@ class CaptionSession(
 
     fun dismissMissedSound() = CaptionState.missedSound(null)
 
+    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
+
+    private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
+        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+    }
+
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
             heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
@@ -1679,7 +2031,7 @@ class CaptionSession(
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
-            buzz(AlertVibration.pattern(alert.event.importance), alert.event.importance)
+            guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             val critical = alert.event.importance == SoundEvent.Importance.Critical
             val said = if (critical) tr("שימו לב! %1", "Attention! %1", listOf(alert.event.name)) else tr("התראה: %1", "Alert: %1", listOf(alert.event.name))
             if (ScreenReader.isOn(context)) announce(said, critical)
@@ -1713,10 +2065,9 @@ class CaptionSession(
     }
 
     fun saveWordFix(heard: String, written: String, everyTime: Boolean) {
-        val fix = WordFix(heard, written)
-        val known = settings.current.value.vocabulary.any { it.equals(fix.written.trim(), ignoreCase = true) }
-        if (fix.written.isNotBlank() && !known) addWord(fix.written.trim())
-        if (everyTime) setWordFixes(WordFixes.adding(fix, settings.current.value.wordFixes))
+        val saved = lists.saveWordFix(WordFix(heard, written), everyTime)
+        if (saved.words != null) wordsPush.words()
+        if (saved.fixes != null) wordsPush.fixes()
     }
 
     /**
@@ -1725,9 +2076,7 @@ class CaptionSession(
      * dialog then stays open and says so, and nothing is kept for next time.
      */
     fun fixLine(line: UUID, heard: String, written: String): Boolean {
-        val before = pipeline.segments.lastOrNull { it.id == line }?.text
         val text = pipeline.correctWord(line, WordFix(heard, written)) ?: return false
-        if (text == before) return false
         conversations.fixLiveLine(line, text)
         return true
     }
@@ -1751,6 +2100,10 @@ class CaptionSession(
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,
+        onRelease = { address, release ->
+            if (!HomeServerRelease.isOutOfDate(release)) ScreenReader.forgetSaid(homeUpdateSaidKey(address))
+            CaptionState.homeComputerAnswered(address, release)
+        },
     )
 
     internal fun engine(settings: AppSettings): TranscriptionEngine = when (settings.engine) {
@@ -1780,14 +2133,28 @@ class CaptionSession(
                 variant = settings.phoneModel.variant,
                 marker = loadMarker,
                 keepAwake = downloadAwake::keepAwake,
+                leastMemoryBytes = settings.phoneModel.leastRamBytes,
+                totalMemory = { totalMemory() },
             ),
             voiceScorerFactory = ::voiceScore,
+            previewDemand = ::previewDemand,
             heat = { heatNow },
             lowPowerMode = { savingPower },
             onFitMeasurement = { passes, seconds, lowPower ->
                 ModelFitWatch.measurement(ran, passes, seconds, now = System.currentTimeMillis() / 1000.0, device = Build.MODEL.orEmpty(), lowPower = lowPower)
                     ?.let { measured -> this.settings.change { if (ModelFitWatch.keeps(it.phoneLiveMeasurement, measured)) it.phoneLiveMeasurement = measured } }
             },
+        )
+    }
+
+    /** Who can see or hear the live line now, read by the phone model before every preview (see `LivePreviews`). */
+    internal fun previewDemand(): PreviewDemand {
+        val current = settings.current.value
+        return PreviewDemand(
+            appInFront = appIsActive,
+            lockScreenCaptions = current.display.lockScreenCaptions,
+            alertWordsSet = current.keywordAlerts.any { it.isEnabled },
+            screenOn = screenOn,
         )
     }
 
@@ -1819,6 +2186,9 @@ class CaptionSession(
                 shortfallMegabytes = PhoneModelDownloader(model, source, modelFetcher).shortfallMegabytes(freeSpace()),
                 network = pipeline.networkConditions,
                 allowCellular = current.allowCellularModelDownload,
+                // As the loader checks it: a model this phone cannot run is
+                // neither downloaded nor counted on.
+                runsHere = current.phoneModel.runsIn(totalMemory()),
             )
         }
     }
@@ -1828,12 +2198,15 @@ class CaptionSession(
         val unreachable = (pipeline.phase as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind
         if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
         refreshBackup()
-        return BackupModel.shouldOffer(unreachable, backupState.value)
+        val current = settings.current.value
+        return BackupModel.shouldOffer(unreachable, backupState.value, current.spokenLanguage, current.phoneModel.variant)
     }
 
-    override fun downloadBackup() {
+    override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()
+
+    override fun downloadBackup(): Boolean {
         refreshBackup()
-        if (!BackupModel.canStart(backupState.value)) return
+        if (!BackupModel.canStart(backupState.value)) return false
         val current = settings.current.value
         val language = current.spokenLanguage
         val download = PhoneModelDownloader(modelFile(current), current.phoneModel.source, modelFetcher)
@@ -1873,6 +2246,7 @@ class CaptionSession(
             if (!done && !stoppedForWiFi) backupFailedLanguage = language
             refreshBackup()
         }
+        return true
     }
 
     /** The phone's own model: the chosen one, or the spoken language's recommended one; see `PhoneModelCatalog`. */
@@ -1889,7 +2263,7 @@ class CaptionSession(
             makeRoom = { makeRoom(it) },
             scope = scope,
             measure = { progress -> PhoneSpeedMeter(context.applicationInfo.nativeLibraryDir).run(progress) },
-            applied = ::settingsChanged,
+            applied = ::phoneModelChosen,
             captionsBusy = captionsBusy,
             device = Build.MODEL.orEmpty(),
             totalMemory = ::totalMemory,
@@ -1910,7 +2284,7 @@ class CaptionSession(
     private fun voiceScore(): ((FloatArray) -> Float?)? {
         val scorer = voiceScorer ?: return null
         scorer.reset()
-        return { input -> scorer.score(input) }
+        return scorer.framed()
     }
 
     companion object {
@@ -1929,7 +2303,6 @@ class CaptionSession(
         const val PROBLEM_AUDIO_FOLDER = "problem-audio"
         const val LISTENING_CUT_IDENTIFIER = "listening-cut"
         private const val SAMPLE_RATE = 16_000
-        private const val BACKGROUND_CHECK_SECONDS = 30L
 
         /** The iPhone's warning buzz: two taps, the second stronger. */
         val BATTERY_BUZZ = AlertVibration(listOf(AlertVibration.Pulse(0.0, 0.1, 0.6f, 0.5f), AlertVibration.Pulse(0.2, 0.15, 1f, 0.5f)))

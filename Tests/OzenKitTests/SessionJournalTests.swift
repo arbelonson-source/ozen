@@ -272,4 +272,220 @@ struct SessionJournalTests {
         #expect(!onDiskAlready.contains("not on disk yet"), "a single fresh append should be buffered, not hit disk immediately")
         #expect(journal.entries().map(\.text) == ["not on disk yet"], "entries() must flush and see it right away regardless of the buffering delay")
     }
+
+    private func markProblem(_ journal: SessionJournal, words: [String], at time: TimeInterval) {
+        let segments = words.map {
+            TranscriptSegment(id: UUID(), text: $0, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 60)
+        }
+        for line in ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: segments, device: "-", utcOffsetSeconds: 0) {
+            journal.append(line, at: time)
+        }
+        journal.append("  sound saved: problem.wav", at: time)
+    }
+
+    @Test("the helper's lines carry the caption rows of the newest marked problem and none of an older one")
+    func helperLinesKeepOnlyTheNewestCaptions() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        journal.append("listening", at: 1_800_000_000)
+        markProblem(journal, words: ["older words alpha", "older words beta"], at: 1_800_000_010)
+        journal.append("microphone stopped delivering audio", at: 1_800_000_020)
+        markProblem(journal, words: ["newer words gamma", "newer words delta", "newer words epsilon"], at: 1_800_000_030)
+
+        let lines = journal.helperReportLines(utcOffsetAt: { _ in 0 })
+
+        #expect(lines.filter { $0.contains("  line (") }.count == 3)
+        #expect(lines.contains { $0.contains("newer words gamma") })
+        #expect(lines.contains { $0.contains("newer words epsilon") })
+        #expect(!lines.contains { $0.contains("older words") })
+        #expect(lines.filter { $0.contains("PROBLEM MARKED") }.count == 2)
+        #expect(lines.contains { $0.hasSuffix("microphone stopped delivering audio") })
+        #expect(lines.contains { $0.hasSuffix("listening") })
+    }
+
+    @Test("with one marked problem the helper's lines are the journal's lines")
+    func helperLinesWithOneProblemAreUnchanged() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        journal.append("listening", at: 1_800_000_000)
+        markProblem(journal, words: ["only words one", "only words two"], at: 1_800_000_010)
+        journal.append("stopped", at: 1_800_000_020)
+
+        #expect(journal.helperReportLines(utcOffsetAt: { _ in 0 }) == journal.reportLines(utcOffsetAt: { _ in 0 }))
+    }
+
+    @Test("caption rows with no marked problem above them stay out of the helper's lines")
+    func helperLinesDropOrphanCaptionRows() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        journal.append("  line (final, sure -, 10:00:00): orphan words", at: 1_800_000_000)
+        journal.append("listening", at: 1_800_000_010)
+
+        #expect(journal.helperReportLines(utcOffsetAt: { _ in 0 }).count == 1)
+        #expect(!journal.helperReportLines(utcOffsetAt: { _ in 0 }).joined().contains("orphan"))
+    }
+
+    private func markedJournal() -> SessionJournal {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        func mark(_ words: [String], at time: TimeInterval) {
+            let segments = words.map {
+                TranscriptSegment(id: UUID(), text: $0, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 60)
+            }
+            for line in ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: segments, device: "-", utcOffsetSeconds: 0) {
+                journal.append(line, at: time)
+            }
+        }
+        journal.append("listening", at: 1_000)
+        mark(["words of the first"], at: 1_100)
+        mark(["more of the first"], at: 1_900)
+        journal.append("stopped", at: 2_000)
+        journal.append("listening", at: 3_000)
+        mark(["words of the second"], at: 3_100)
+        journal.append("stopped", at: 4_000)
+        return journal
+    }
+
+    private func summary(from start: TimeInterval, to end: TimeInterval?, lastLineAt: TimeInterval? = nil) -> TranscriptSessionSummary {
+        TranscriptSessionSummary(id: UUID(), startedAt: start, endedAt: end, segmentCount: 1, preview: "", engine: .whisperKit, lastLineAt: lastLineAt)
+    }
+
+    @Test("deleting a conversation takes out the caption lines marked inside it, and only those")
+    func deletingConversationRemovesItsCaptionLines() {
+        let journal = markedJournal()
+        let before = journal.entries()
+
+        journal.removeCaptionLines(of: summary(from: 1_000, to: 2_000), running: false, nextStartedAt: 3_000)
+
+        let kept = journal.entries()
+        #expect(!kept.contains { $0.text.contains("of the first") })
+        #expect(kept.filter { $0.text.contains("of the second") }.count == 1)
+        #expect(kept.filter { !ProblemSnapshot.isCaptionLine($0.text) } == before.filter { !ProblemSnapshot.isCaptionLine($0.text) })
+        #expect(kept.filter { $0.text.hasPrefix("PROBLEM MARKED") }.count == 3)
+        #expect(kept.count == before.count - 2)
+    }
+
+    @Test("deleting a conversation nothing was marked in changes nothing")
+    func deletingUnmarkedConversationChangesNothing() throws {
+        let journal = markedJournal()
+        let before = journal.entries()
+
+        journal.removeCaptionLines(of: summary(from: 5_000, to: 6_000), running: false)
+
+        #expect(journal.entries() == before)
+    }
+
+    @Test("a conversation with no end time runs up to the next one, and a running one has no end")
+    func conversationWithoutEndTime() {
+        let cutShort = markedJournal()
+        cutShort.removeCaptionLines(of: summary(from: 1_000, to: nil, lastLineAt: 1_900), running: false, nextStartedAt: 3_000)
+        #expect(!cutShort.entries().contains { $0.text.contains("of the first") })
+        #expect(cutShort.entries().contains { $0.text.contains("of the second") })
+
+        let running = markedJournal()
+        running.removeCaptionLines(of: summary(from: 3_000, to: nil), running: true)
+        #expect(running.entries().contains { $0.text.contains("of the first") })
+        #expect(!running.entries().contains { $0.text.contains("of the second") })
+    }
+
+    @Test("a conversation that listening resumed in before its summary was saved again still takes the lines marked after its old end")
+    func resumedConversationKeepsOpenEnd() {
+        let journal = markedJournal()
+        journal.removeCaptionLines(of: summary(from: 3_000, to: 3_050), running: true)
+        #expect(!journal.entries().contains { $0.text.contains("of the second") })
+        #expect(journal.entries().contains { $0.text.contains("of the first") })
+    }
+
+    private func mark(_ journal: SessionJournal, _ words: String, at time: TimeInterval, conversation: UUID?, microphone: String? = nil) {
+        let segment = TranscriptSegment(id: UUID(), text: words, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 60)
+        let input = microphone.map { AudioInputDescriptor(uid: "u", portName: $0, portType: .builtInMic) }
+        for line in ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: input, stats: PipelineStats(), segments: [segment], device: "-", utcOffsetSeconds: 0, conversationID: conversation) {
+            journal.append(line, at: time)
+        }
+    }
+
+    @Test("a problem marked in the quiet after the last caption, before the conversation closed, goes with its conversation")
+    func markedInTheQuietAfterTheLastCaption() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        let first = summary(from: 1_000, to: 1_500)
+        let other = UUID()
+        mark(journal, "said before the quiet", at: 1_900, conversation: first.id)
+        mark(journal, "said in another", at: 1_950, conversation: other, microphone: "mic conversation \(first.id.uuidString)")
+
+        journal.removeCaptionLines(of: first, running: false)
+
+        #expect(!journal.entries().contains { $0.text.contains("said before the quiet") })
+        #expect(journal.entries().contains { $0.text.contains("said in another") })
+    }
+
+    @Test("an interrupted conversation's window stops where the next one starts, and a block naming the next one is never touched")
+    func interruptedThenNewConversation() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        let interrupted = summary(from: 1_000, to: nil, lastLineAt: 1_900)
+        mark(journal, "old block of the interrupted", at: 1_920, conversation: nil)
+        mark(journal, "old block of the new", at: 1_960, conversation: nil)
+        mark(journal, "named block of the new", at: 1_940, conversation: UUID())
+
+        journal.removeCaptionLines(of: interrupted, running: false, nextStartedAt: 1_950)
+
+        let kept = journal.entries().map(\.text).joined(separator: "\n")
+        #expect(!kept.contains("old block of the interrupted"))
+        #expect(kept.contains("old block of the new"))
+        #expect(kept.contains("named block of the new"))
+    }
+
+    @Test("the conversation named in a header is read back, and a header without one reads as none")
+    func readsConversationFromHeader() {
+        let id = UUID()
+        let named = ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: [], device: "-", utcOffsetSeconds: 0, conversationID: id)[0]
+        let plain = ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: [], device: "-", utcOffsetSeconds: 0)[0]
+        #expect(ProblemSnapshot.conversationID(inHeader: named) == id)
+        #expect(ProblemSnapshot.conversationID(inHeader: plain) == nil)
+        #expect(named.hasPrefix("PROBLEM MARKED: engine "))
+    }
+
+    @Test("an older block marked in the quiet after the saved end goes too, while one at the hundredth the next conversation starts in stays")
+    func olderBlockInTheQuietAndAtTheBoundary() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        let first = summary(from: 1_000.004, to: 1_500)
+        mark(journal, "at the very start", at: 1_000.004, conversation: nil)
+        mark(journal, "in the quiet", at: 1_800, conversation: nil)
+        mark(journal, "in the next hundredth", at: 1_950.0049, conversation: nil)
+        mark(journal, "inside the next", at: 1_951, conversation: nil)
+
+        journal.removeCaptionLines(of: first, running: false, nextStartedAt: 1_950.004)
+
+        let kept = journal.entries().map(\.text).joined(separator: "\n")
+        #expect(!kept.contains("at the very start"))
+        #expect(!kept.contains("in the quiet"))
+        #expect(kept.contains("in the next hundredth"))
+        #expect(kept.contains("inside the next"))
+    }
+
+    @Test("an older block marked after the saved end of the newest conversation goes with it")
+    func olderBlockAfterTheNewestConversationsEnd() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        mark(journal, "after the saved end", at: 1_800, conversation: nil)
+
+        journal.removeCaptionLines(of: summary(from: 1_000, to: 1_500), running: false)
+
+        #expect(!journal.entries().contains { $0.text.contains("after the saved end") })
+    }
+
+    @Test("a problem marked after a break, while the screen still shows the earlier conversation, leaves each line with its own conversation")
+    func rowsKeepTheirOwnConversation() {
+        let journal = SessionJournal(fileURL: temporaryFile())
+        let earlier = summary(from: 1_000, to: 1_500)
+        let later = summary(from: 2_000, to: nil)
+        let old = TranscriptSegment(id: UUID(), text: "said in the earlier", isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 60)
+        let new = TranscriptSegment(id: UUID(), text: "said in the later", isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 60)
+        for line in ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: [old, new], device: "-", utcOffsetSeconds: 0, conversationID: later.id, conversationOf: { $0.id == old.id ? earlier.id : later.id }) {
+            journal.append(line, at: 2_100)
+        }
+        #expect(journal.entries().filter { ProblemSnapshot.isCaptionLine($0.text) }.count == 2)
+
+        journal.removeCaptionLines(of: earlier, running: false, nextStartedAt: 2_000)
+
+        let kept = journal.entries().map(\.text).joined(separator: "\n")
+        #expect(!kept.contains("said in the earlier"))
+        #expect(kept.contains("said in the later"))
+        journal.removeCaptionLines(of: later, running: true)
+        #expect(!journal.entries().contains { $0.text.contains("said in the later") })
+    }
 }

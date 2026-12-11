@@ -81,12 +81,12 @@ public final class AVAudioInputManager: AudioCapturing {
         // `.playAndRecord` rather than `.record` so the type-to-speak
         // feature can play synthesized speech without tearing the session
         // down; `.measurement` turns off the system's voice processing so
-        // Whisper gets the raw signal it was trained on; `.allowBluetooth`
+        // Whisper gets the raw signal it was trained on; `.bluetoothHandsFree`
         // is what makes an AirPods *microphone* (HFP) selectable at all.
         try session.setCategory(
             .playAndRecord,
             mode: .measurement,
-            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
         )
         // iOS silences vibration while an app records, and captions are
         // recording whenever an alert can happen: without this the buzz for
@@ -161,6 +161,18 @@ public final class AVAudioInputManager: AudioCapturing {
             throw error
         }
         return stream
+    }
+
+    /// Marks a capture as open without starting the engine, for tests of
+    /// the recovery paths: a real engine needs a working microphone, and on
+    /// a loaded runner its teardown can block the main thread on the audio
+    /// server until the test app is aborted.
+    func openCaptureWithoutEngine() throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            throw CaptureError.invalidInputFormat
+        }
+        let (_, continuation) = AsyncStream<[Float]>.makeStream()
+        activeTap = try TapState(inputFormat: format, continuation: continuation, onLevel: { _ in })
     }
 
     public func stopCapture() {
@@ -445,7 +457,7 @@ public final class AVAudioInputManager: AudioCapturing {
             try? session.setCategory(
                 .playAndRecord,
                 mode: .measurement,
-                options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+                options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
             )
         }
         refreshAvailableInputs()
@@ -651,12 +663,14 @@ private final class TapState: @unchecked Sendable {
     let onLevel: @Sendable (Float) -> Void
     private let converter: AVAudioConverter
     private let targetFormat: AVAudioFormat
-    private var lastLevelPost: CFAbsoluteTime = 0
+    private var levelGate = LevelPostGate()
+    private let meterDemand: LevelMeterDemand
 
     init(
         inputFormat: AVAudioFormat,
         continuation: AsyncStream<[Float]>.Continuation,
-        onLevel: @escaping @Sendable (Float) -> Void
+        onLevel: @escaping @Sendable (Float) -> Void,
+        meterDemand: LevelMeterDemand = .shared
     ) throws {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw AVAudioInputManager.CaptureError.invalidInputFormat
@@ -681,6 +695,7 @@ private final class TapState: @unchecked Sendable {
         self.inputFormat = inputFormat
         self.continuation = continuation
         self.onLevel = onLevel
+        self.meterDemand = meterDemand
         self.converter = converter
         self.targetFormat = target
     }
@@ -710,9 +725,9 @@ private final class TapState: @unchecked Sendable {
         let samples = Array(UnsafeBufferPointer(start: channelData[0], count: Int(output.frameLength)))
         continuation.yield(samples)
 
-        let now = CFAbsoluteTimeGetCurrent()
-        if now - lastLevelPost >= 0.05 {
-            lastLevelPost = now
+        // Only the on-screen meters read the level. With none showing (the
+        // screen is off all night) skip the RMS and the main-actor hop.
+        if levelGate.shouldPost(now: CFAbsoluteTimeGetCurrent(), meterWanted: meterDemand.isWanted) {
             onLevel(EnergyVoiceDetector.meterLevel(forRMS: EnergyVoiceDetector.rms(samples)))
         }
     }

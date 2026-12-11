@@ -89,7 +89,16 @@ bash setup.sh
 
 `setup.sh` installs everything into `~/ozen-server`, makes a pairing code
 once, prints it, and makes the QR page `pairing.html`. Scan it as in step 4.
-To start the server with the computer, the
+Before it downloads anything it checks the NVIDIA card (6 GB of memory, a
+GTX 16-series or RTX 20-series or newer) and the free disk space, and says in
+plain words if the computer can't do it; `bash setup.sh --cpu` uses the
+processor instead. What it did is saved in `~/ozen-server/setup.log`.
+
+To start the server with the computer, run `bash setup.sh --service`: it
+installs a user service, turns on `loginctl enable-linger` (so it starts at
+boot, before anyone signs in) and restarts itself if it stops. Running it again
+updates the files, keeps the pairing code and restarts the service. By hand,
+the
 [server README](../server/README.md#starting-with-the-computer) gives a small
 service file and these commands (the last line makes it start at boot,
 before anyone signs in):
@@ -168,6 +177,7 @@ if you have not saved it yet.
 | "The computer answered but didn’t accept the code." | The computer is on, but the code on the phone is not the one it expects. | Scan the QR code again, or type the code again. |
 | "No answer from the computer." | The phone cannot reach it. | Check that it is on and awake, and on the same Wi-Fi as the phone (or online, for a `wss://` address). If it moved to a new network, scan its QR code again. On an iPhone, the message also says to check that Ozen is allowed under Settings › Privacy & Security › Local Network. |
 | "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again." | The computer is on, but it answered with an error or with something the phone does not understand. It used to be reported as "No answer", which sent people to check a computer that was fine. | Restart Ozen on the computer, or scan the QR code again. |
+| "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again." | The computer, or something else on that port, answered, but not in the secure way the phone expects: a wrong port number, a plain address where a secure one is needed (or the other way round), or a certificate the phone does not trust. It used to be reported as "No answer", which sent people to check a computer that was fine. | Check the port number in the home computer settings, or scan the QR code again. |
 | "The computer’s pairing changed. Scan its QR code again." | The computer has a new certificate (for example its certificate file was deleted), so the saved code no longer fits. | Scan the QR code again. |
 | "The home computer can’t caption …" (with the language's name) | The speech model on the computer does not know the language the phone is set to. | See [When the computer cannot caption the language](#when-the-computer-cannot-caption-the-language). |
 | "The address or code is missing" | One of the two is empty. | Fill in both. |
@@ -197,7 +207,14 @@ then depends on whether the phone has its own model downloaded as a backup:
 - **Without the backup.** Captions stop and wait. The phone asks the
   computer again every 15 seconds and starts captions once it answers. The
   status line offers to add the backup. A backup that finishes downloading
-  during the wait takes over by itself.
+  during the wait takes over by itself. With Ozen out of sight or the
+  screen off, the phone asks less often after two minutes, up to every
+  five minutes, and asks at once when it joins a network or Ozen is back
+  on screen. On Android, after about ten minutes of that it no longer stays
+  awake just to ask, so with the screen off and sound alerts off it asks
+  the next time the phone wakes. On an iPhone with sound alerts off, iOS
+  may pause Ozen once it is out of sight, and then it asks again only
+  when Ozen is opened.
 
 While captions wait, the microphone stays on for sound alerts only, so a
 doorbell or smoke alarm still alerts you. Nothing is captioned or sent.
@@ -224,6 +241,13 @@ Some answers are not "off or asleep", and the screen says so:
   with an error or something the phone does not understand. The phone still
   tries again by itself, and carries on with its own model if it has the
   backup.
+- **"The computer answered, but the secure connection didn’t match, or
+  something else is answering on that port. Check the port number in the home
+  computer settings, or scan its QR code again."** Something answered, but
+  not in the secure way the phone expects: the port number is wrong, a plain
+  address is used where a secure one is needed, or the certificate is one
+  the phone does not trust. The computer may well be on. The phone still tries
+  again by itself, and carries on with its own model if it has the backup.
 - **"The address or code is missing".** Nothing is saved to ask. Tap the
   line to open Settings and scan the QR code. Nothing is retried on a timer;
   captions start as soon as an address is saved. If sound alerts are on,
@@ -246,16 +270,40 @@ To get captions, pick another engine under **Transcription engine**
 (manoa timlul), or set the phone to a language the computer's model knows.
 Test connection says the same words, so it can be checked there.
 
+Amharic is one to be careful with: the model the computer uses for languages
+other than Hebrew wrote almost nothing right in Amharic in a test (a word error
+rate of 197%, because it also added many words nobody said), even where it
+accepts the language. For Amharic, use a cloud service that takes it.
+
+Hindi is weak on the phone: Tiny and Base can't write it, Small writes it
+badly, and even Turbo, the best phone model, gets many words wrong. The app
+suggests the home computer or a cloud service. The home computer was not
+measured on Hindi; the model it uses got fewer words wrong than the phone in a
+test on a computer, though still about one word in three.
+
 If the test finds no answer at home, see
 [Troubleshooting](troubleshooting.md#the-home-computer-settings--home-computer--test-connection):
 usually a sleeping computer, or Windows treating the Wi-Fi as "public".
 
 ## Keeping it updated
 
-To update the server, run the setup again: double-click
-`Ozen-Home-Setup.cmd` again, or run `bash setup.sh` again on Linux. This
-updates the server and keeps the pairing code, so the phone does not need
-to be paired again. On Linux, restart the service afterwards.
+When the computer runs an older Ozen than the phone app needs, the phone says
+"Your home computer's Ozen is out of date. Download the setup again and run
+it." on its main screen and in the **Home computer** (ha-machshev ba-bayit)
+section of Settings. Captions keep working meanwhile. Once the computer is
+updated, its pairing page also shows which release it runs; a page made by an older Ozen
+has no such line. On Linux the page is written again when `bash setup.sh`
+finishes successfully.
+
+To update the server, run the setup again. On Windows, download
+`Ozen-Home-Setup.cmd` afresh from the
+[newest release](https://github.com/arbelonson-source/ozen/releases/latest)
+and double-click it. Do not use a copy downloaded earlier: it installs the
+release it came from. On Linux, first get the newer files (update your copy of
+the Ozen folder, for example with `git pull`), then run `bash setup.sh` again:
+it installs what is in the folder it runs from. This updates the server and
+keeps the pairing code, so the phone does not need to be paired again. On
+Linux, restart the service afterwards.
 
 The speech models are not replaced by themselves. A newer version of a model
 is fetched only if you delete its folder (`models--...`) and restart the
@@ -268,37 +316,67 @@ On the phone, in the **Home computer** (ha-machshev ba-bayit) section, tap
 phone's own speech recognition until the QR code is scanned again. You can
 also pick another engine under **Transcription engine** (manoa timlul).
 
-On a Windows computer, the [server README](../server/README.md#removing-it)
-lists the commands that remove the startup task, the two firewall rules and the
-`C:\ozen` folder (run in PowerShell as administrator). Then delete "Ozen -
-pair a phone" from the Start menu, and uninstall Tailscale from Windows
-Settings, under Apps, if it was only there for Ozen.
+On a Windows computer, open PowerShell as administrator and run:
 
-On Linux, stop and disable the service, delete its service file and the
-`~/ozen-server` folder (the server, its pairing code, its certificate and any
-reports a phone sent), then let systemd forget the service:
+```
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
+```
+
+The setup keeps that file in the install folder. If the computer was set up
+with an older version and the file is not there, run `setup-windows.ps1` from
+the setup files folder with `-Uninstall -Dir C:\ozen`. Do not run
+`Ozen-Home-Setup.cmd` for this: setup stops before it copies the file when the
+graphics card is missing, too old, or too small. If you installed into another
+folder with `-Dir`, run the `setup-windows.ps1` in that folder instead: it
+removes the install it sits in, so the command needs no `-Dir`.
+
+It shows what it will remove and asks first. It stops and removes the
+startup task, the two firewall rules, the "Ozen - pair a phone" shortcut and
+the `C:\ozen` folder, and nothing else; if you run it a second time it says
+there is nothing left. The speech models (several GB) stay unless you add
+`-RemoveModels`; the message says how much space they take. Tailscale also
+stays, because other programs may use it. Uninstall it from Windows Settings,
+under Apps, if it was only there for Ozen (run `tailscale funnel reset` first).
+
+On Linux, run this in the folder with the setup files:
+
+```
+bash setup.sh --uninstall
+```
+
+It shows what it will remove and asks first (`--yes` skips the question). It
+stops and removes the service, and deletes the `~/ozen-server` folder (the
+server, its pairing code, its certificate and any reports a phone sent). If the speech-model cache is inside that folder, the uninstall removes the other files in the install folder but keeps the cache and the folder that holds it, whole (for example `cache/` with everything in it), unless you add `--remove-models`. If you
+installed into another folder by setting `OZEN_HOME`, use the same setting
+when you uninstall. Add `--remove-models` to delete the speech models Ozen
+downloaded; without it they stay, and the message says how much space they take. The uninstall finds
+the models from the cache setting saved at setup (`HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`); if you
+changed it since setup, repeat the same setting when you run the uninstall.
+
+To do the same steps by hand: stop and disable the service (and stop the
+server if you started it without `--service`), delete its service file and the
+install folder (`~/ozen-server`, or the folder you chose with `OZEN_HOME`: use
+that folder in the command below), then let systemd forget the service. Note
+that `rm -r` on the install folder also deletes any speech-model cache you put
+inside it (the uninstall command keeps it unless you add `--remove-models`):
+move it out first if other programs use it.
 
 ```
 systemctl --user disable --now ozen-server
 rm ~/.config/systemd/user/ozen-server.service
-rm -r ~/ozen-server
+rm -r ~/ozen-server    # or the folder you chose with OZEN_HOME
 systemctl --user daemon-reload
 ```
 
-If you installed the server into another folder by setting `OZEN_HOME`,
-delete that folder instead of `~/ozen-server`.
-
 If nothing else on the computer needs to start at boot before anyone signs
-in, undo the last setup command too:
+in, undo the last setup command too (the uninstall leaves it alone):
 
 ```
 sudo loginctl disable-linger "$USER"
 ```
 
-The speech models stay in `~/.cache/huggingface/hub`, in folders whose names
-start with `models--`. Delete the ones Ozen used, if nothing else uses them:
-`models--ivrit-ai--...` for the Hebrew models, and the general Whisper Turbo
-if a phone was set to another language. If you added a firewall rule for the
-phone, remove it as well, for example
+Unless you set another cache folder, the speech models live in `~/.cache/huggingface/hub`, in folders whose names
+start with `models--`. Delete the ones Ozen used only if nothing else uses
+them. If you added a firewall rule for the phone, remove it as well, for example
 `sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp` (and
 the same for port 8766).

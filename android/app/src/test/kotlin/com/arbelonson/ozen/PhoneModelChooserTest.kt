@@ -1,11 +1,13 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ModelFitWatch
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelDownloader
+import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.ReleaseFileFetching
@@ -40,7 +42,12 @@ import kotlinx.coroutines.test.runCurrent
 class PhoneModelChooserTest {
     private val folder = Files.createTempDirectory("ozen-chooser").toFile()
     private val models = File(folder, "models").also { it.mkdirs() }
-    private val settings = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
+    private var savesRefused = false
+    private val settingsStore = SettingsStore(File(folder, "ozen-settings.json"))
+    private val settings = SettingsHolder(settingsStore) { next ->
+        if (savesRefused) throw IOException("No space left on device")
+        settingsStore.saveTakingUp(next)
+    }
     private val scope = TestScope()
     private var applied = 0
     private var network: NetworkConditions? = NetworkConditions.wifi
@@ -61,6 +68,7 @@ class PhoneModelChooserTest {
     private var downloadsStarted = 0
     private var whenHashing: () -> Unit = {}
     private var diskFull = false
+    private var memory: Long? = null
 
     private val fetcher = object : ReleaseFileFetching {
         override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
@@ -107,6 +115,7 @@ class PhoneModelChooserTest {
         },
         applied = { applied += 1 },
         captionsBusy = busy,
+        totalMemory = { memory },
         io = StandardTestDispatcher(scope.testScheduler),
         device = "Pixel 7",
         downloadStarted = { downloadsStarted += 1 },
@@ -119,7 +128,10 @@ class PhoneModelChooserTest {
 
     private fun have(file: String) = File(models, file).writeBytes(ByteArray(4))
 
-    private fun saved() = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json"))).current.value
+    private fun saved(): AppSettings {
+        settings.waitForWrites()
+        return SettingsHolder(SettingsStore(File(folder, "ozen-settings.json"))).current.value
+    }
 
     @Test
     fun `before anything is on the phone a choice is made at once, with nothing downloaded until captions start`() {
@@ -361,6 +373,113 @@ class PhoneModelChooserTest {
         chooser.runCheck(thenChooseBest = true)
         scope.runCurrent()
         assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `keeping the recommended model during the phone test leaves the choice to the test, which picks what a slow 2 GB phone can run`() {
+        memory = 1_850_000_000
+        measured = PhoneSpeed(20.0, 4, 2.0)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = true)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        assertTrue(fetched.isEmpty())
+        scope.advanceTimeBy(20_000)
+        scope.runCurrent()
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `keeping the recommended model during the phone test replaces a model picked by hand before it`() {
+        measured = PhoneSpeed(20.0, 4, 2.0)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = true)
+        scope.runCurrent()
+        chooser.choose("ggml-small-q5_1.bin", byHand = true)
+        assertTrue(chooser.followTheTest())
+        scope.advanceTimeBy(20_000)
+        scope.runCurrent()
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `a model picked by hand after keeping the recommended one during the phone test stays the choice`() {
+        measured = PhoneSpeed(20.0, 4, 2.0)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = true)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        chooser.choose("ggml-small-q5_1.bin", byHand = true)
+        scope.advanceTimeBy(20_000)
+        scope.runCurrent()
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `keeping the recommended model during a phone test that fails chooses the one recommended without a speed figure`() {
+        memory = 1_850_000_000
+        measured = null
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = true)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        scope.advanceTimeBy(20_000)
+        scope.runCurrent()
+        assertEquals(PhoneCheckState.Failed, chooser.check.value)
+        assertEquals(PhoneModelEstimate.recommend(UILanguage.Hebrew, null, 1_850_000_000).file, saved().phoneModelFile)
+    }
+
+    @Test
+    fun `keeping the recommended model during a phone test that fails goes by this phone's memory, not by a speed measured on another phone`() {
+        memory = 1_850_000_000
+        settings.change { it.phoneSpeed = PhoneSpeed(1_000.0, 8, 1.0, device = "Galaxy S10") }
+        measured = null
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = true)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        scope.advanceTimeBy(20_000)
+        scope.runCurrent()
+        assertEquals(PhoneCheckState.Failed, chooser.check.value)
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `a model this phone has too little memory for in all is not downloaded or chosen, the model in use stays and the list says why under its row, while a phone with the memory gets it`() {
+        memory = 1_850_000_000
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.choose("ggml-ivrit-large-v3-turbo.bin", byHand = true)
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty(), "downloaded: $fetched")
+        assertNull(saved().phoneModelFile)
+        assertEquals("ggml-ivrit-large-v3-turbo.bin", chooser.switching.value.fileOrNull)
+        assertEquals(0, applied)
+
+        memory = 2_600_000_000
+        chooser.choose("ggml-ivrit-large-v3-turbo.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf("ggml-ivrit-large-v3-turbo.bin"), fetched)
+        assertEquals("ggml-ivrit-large-v3-turbo.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `a model this phone has too little memory for in all is not switched to even when its file is on the phone`() {
+        memory = 1_850_000_000
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-ivrit-large-v3-turbo.bin")
+        chooser.choose("ggml-ivrit-large-v3-turbo.bin", byHand = true)
+        scope.runCurrent()
+        assertNull(saved().phoneModelFile)
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `with no phone test running, keeping the recommended model is left to the caller and nothing waits for a test`() {
+        assertFalse(chooser.followTheTest())
+        measured = PhoneSpeed(12.0, 2, 2.0)
+        chooser.runCheck(thenChooseBest = false)
+        scope.runCurrent()
+        assertNull(saved().phoneModelFile)
     }
 
     @Test
@@ -843,6 +962,40 @@ class PhoneModelChooserTest {
         assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
         assertFalse(onPhone("ggml-ozen-a3-q5_0.bin"))
         assertEquals(setOf("ggml-small-q5_1.bin"), chooser.installed.value)
+    }
+
+    @Test
+    fun `replacing the model in use keeps the old one while the new choice cannot be written`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-small-q5_1.bin")
+        savesRefused = true
+        chooser.replaceWith("ggml-small-q5_1.bin")
+        assertTrue(settings.saveFailed.value)
+        assertTrue(onPhone("ggml-ozen-a3-q5_0.bin"), "the settings file still names the old model")
+        assertTrue(onPhone("ggml-small-q5_1.bin"))
+        savesRefused = false
+        settings.change {}
+        settings.waitForWrites()
+        scope.runCurrent()
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+        assertFalse(onPhone("ggml-ozen-a3-q5_0.bin"), "once a later write lands the old model goes")
+    }
+
+    @Test
+    fun `an old model kept by a failed write stays when another model is chosen before a write lands`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-small-q5_1.bin")
+        have("ggml-base-q5_1.bin")
+        savesRefused = true
+        chooser.replaceWith("ggml-small-q5_1.bin")
+        chooser.choose("ggml-base-q5_1.bin")
+        savesRefused = false
+        settings.change {}
+        settings.waitForWrites()
+        scope.runCurrent()
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertTrue(onPhone("ggml-ozen-a3-q5_0.bin"))
+        assertTrue(onPhone("ggml-small-q5_1.bin"))
     }
 
     @Test

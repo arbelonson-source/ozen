@@ -14,10 +14,23 @@ class BackupModelTest {
         shortfall: Int? = null,
         network: NetworkConditions? = NetworkConditions.wifi,
         allowCellular: Boolean = false,
+        runsHere: Boolean = true,
     ) = BackupModel.status(
         engine = engine, installed = installed, sizeMegabytes = 626, downloading = downloading, failed = failed,
-        shortfallMegabytes = shortfall, network = network, allowCellular = allowCellular,
+        shortfallMegabytes = shortfall, network = network, allowCellular = allowCellular, runsHere = runsHere,
     )
+
+    @Test
+    fun `a backup the phone has too little memory to run is neither offered nor downloaded, and not ready even once on the phone`() {
+        val tooBig = status(runsHere = false)
+        assertEquals(BackupModelStatus.TooLittleMemory, tooBig)
+        assertEquals(BackupModelStatus.TooLittleMemory, status(runsHere = false, installed = true))
+        assertEquals(BackupModelStatus.TooLittleMemory, status(runsHere = false, failed = true))
+        assertEquals(BackupModelStatus.TooLittleMemory, status(runsHere = false, network = NetworkConditions.offline))
+        assertFalse(BackupModel.canStart(tooBig))
+        assertFalse(BackupModel.shouldOffer(EngineUnavailability.Kind.HomeServerUnreachable, tooBig))
+        assertEquals(BackupModelStatus.NotNeeded, status(runsHere = false, engine = TranscriptionEngineKind.WhisperKit))
+    }
 
     @Test
     fun `only a computer or cloud engine needs a backup - one already on the phone is ready`() {
@@ -46,6 +59,27 @@ class BackupModelTest {
         assertFalse(BackupModel.canStart(status(network = NetworkConditions.cellular)))
         assertFalse(BackupModel.canStart(status(downloading = 0.1)))
         assertFalse(BackupModel.canStart(status(installed = true)))
+    }
+
+    @Test
+    fun `pairing offers the backup only where a download could start right now with the person's yes`() {
+        assertTrue(BackupModel.shouldOfferAfterPairing(BackupModelStatus.Missing(626)))
+        assertTrue(BackupModel.shouldOfferAfterPairing(BackupModelStatus.Failed))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.WaitingForWiFi))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.Offline))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.NotEnoughRoom(300)))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.Downloading(0.2)))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.Ready))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.TooLittleMemory))
+        assertFalse(BackupModel.shouldOfferAfterPairing(BackupModelStatus.NotNeeded))
+    }
+
+    @Test
+    fun `the offer names the model's size for a retry after a failed download too, never zero`() {
+        assertEquals(626, BackupModel.sizeToOffer(BackupModelStatus.Missing(626), 700))
+        assertEquals(626, BackupModel.sizeToOffer(BackupModelStatus.Failed, 626))
+        assertEquals(null, BackupModel.sizeToOffer(BackupModelStatus.Ready, 626))
+        assertEquals(null, BackupModel.sizeToOffer(BackupModelStatus.WaitingForWiFi, 626))
     }
 
     @Test

@@ -1,6 +1,7 @@
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -58,6 +59,65 @@ class Certificate(unittest.TestCase):
             self.assertEqual(read(key), theirs)
             self.assertTrue(lan_tls.belongs_to(cert, serialization.load_pem_private_key(theirs, password=None)))
             self.assertEqual(sorted(os.listdir(folder)), ["lan-cert.pem", "lan-key.pem"])
+
+    def test_an_empty_key_file_left_by_a_power_cut_is_made_again_with_its_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert, key = lan_tls.ensure_certificate(folder)
+            old = read(cert)
+            open(key, "w").close()
+            with self.assertLogs("ozen", "WARNING"):
+                lan_tls.ensure_certificate(folder)
+            made = serialization.load_pem_private_key(read(key), password=None)
+            self.assertTrue(lan_tls.belongs_to(cert, made))
+            self.assertNotEqual(read(cert), old)
+            self.assertIsNotNone(lan_tls.server_context(folder))
+
+    def test_two_starts_mending_a_damaged_key_together_agree_on_one_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert, key = lan_tls.ensure_certificate(folder)
+            open(key, "w").close()
+            real_remove = os.remove
+            pairing_page = {}
+
+            def mend_and_pin():
+                pairing_page["pin"] = lan_tls.certificate_pin(lan_tls.ensure_certificate(folder)[0])
+
+            def the_pairing_page_mends_it_meanwhile(path):
+                if path == key and "start" not in pairing_page:
+                    pairing_page["start"] = threading.Thread(target=mend_and_pin)
+                    pairing_page["start"].start()
+                    pairing_page["start"].join(timeout=1)
+                real_remove(path)
+
+            with self.assertLogs("ozen", "WARNING"), mock.patch("os.remove", the_pairing_page_mends_it_meanwhile):
+                lan_tls.ensure_certificate(folder)
+            pairing_page["start"].join()
+            self.assertEqual(pairing_page["pin"], lan_tls.certificate_pin(cert))
+            self.assertTrue(lan_tls.belongs_to(cert, lan_tls.read_key(key)))
+            self.assertEqual(sorted(os.listdir(folder)), ["lan-cert.pem", "lan-key.pem"])
+
+    def test_a_damaged_certificate_is_made_again_for_the_key_that_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert, key = lan_tls.ensure_certificate(folder)
+            kept = read(key)
+            with open(cert, "w", encoding="utf-8") as f:
+                f.write("-----BEGIN CERTIFICATE-----\ncut off")
+            with self.assertLogs("ozen", "WARNING"):
+                lan_tls.ensure_certificate(folder)
+            self.assertEqual(read(key), kept)
+            self.assertTrue(lan_tls.belongs_to(cert, serialization.load_pem_private_key(kept, password=None)))
+            self.assertEqual(sorted(os.listdir(folder)), ["lan-cert.pem", "lan-key.pem"])
+
+    def test_a_file_reaches_the_disk_before_it_gets_its_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, lan_tls.KEY_FILE)
+            order = []
+            real_fsync, real_link = os.fsync, os.link
+            with mock.patch.object(lan_tls.os, "fsync", lambda fd: (order.append("fsync"), real_fsync(fd))), \
+                    mock.patch.object(lan_tls.os, "link", lambda a, b: (order.append("link"), real_link(a, b))):
+                lan_tls.publish_once(path, "key")
+            self.assertEqual(order[:2], ["fsync", "link"])
+            self.assertEqual(read(path), b"key")
 
     def test_a_file_that_is_already_there_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as folder:

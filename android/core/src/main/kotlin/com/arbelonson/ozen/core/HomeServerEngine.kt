@@ -57,6 +57,8 @@ class HomeServerEngine(
     private val approvalSeconds: Double = DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val certificatePin: String? = null,
+    /** Told what release the computer says it runs, at each hello it answers. */
+    private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
@@ -289,6 +291,9 @@ class HomeServerEngine(
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = HashSet<Long>()
+        // An error frame the computer sends before it closes: it answered,
+        // so the loss is not "can't be reached".
+        var closedBecause: String? = null
         while (true) {
             val frame = try {
                 socket.receive()
@@ -340,6 +345,8 @@ class HomeServerEngine(
                 if (state.second) return
                 // Checked again for real next time: the pipeline asks
                 // whether the computer is back.
+                val said = closedBecause
+                if (said != null) throw EngineUnavailability.homeServerUnreachable("${HomeServer.ANSWERED_WRONGLY_PREFIX}server said $said")
                 throw EngineUnavailability.homeServerUnreachable("connection lost: $error")
             }
             // Only a frame the phone understands proves the server is
@@ -347,6 +354,7 @@ class HomeServerEngine(
             // the stall check from ever handing captions to the phone.
             val message = HomeServerMessage.parse(frame) ?: continue
             noteReply()
+            if (message is HomeServerMessage.Refused && message.code.isNotEmpty()) closedBecause = message.code
             if (message !is HomeServerMessage.Text || message.utterance in finished) continue
             val number = message.utterance
             val id = ids[number] ?: UUID.randomUUID()
@@ -472,7 +480,7 @@ class HomeServerEngine(
             throw error
         } catch (error: Exception) {
             if (error.isCertificateMismatch()) throw EngineUnavailability.homeServerRejected(HomeServer.PAIRING_CHANGED)
-            throw EngineUnavailability.homeServerUnreachable("could not connect: $error")
+            throw HomeServer.connectionFailure(error, "could not connect: ")
         }
         try {
             // Sent inside the timed wait: a connection that never completes
@@ -481,7 +489,7 @@ class HomeServerEngine(
             val hello = HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
             val reply = firstReply(socket, handshakeSeconds, hello)
             return when (val message = HomeServerMessage.parse(reply)) {
-                is HomeServerMessage.Ready -> socket
+                is HomeServerMessage.Ready -> socket.also { onRelease(address, message.release) }
                 is HomeServerMessage.Refused ->
                     if (message.code == "unauthorized") {
                         throw EngineUnavailability.homeServerRejected("pairing code refused ${message.detail}")
@@ -498,7 +506,7 @@ class HomeServerEngine(
         } catch (error: Exception) {
             withContext(NonCancellable) { socket.close() }
             if (error.isCertificateMismatch()) throw EngineUnavailability.homeServerRejected(HomeServer.PAIRING_CHANGED)
-            throw (error as? EngineUnavailability) ?: EngineUnavailability.homeServerUnreachable("$error")
+            throw (error as? EngineUnavailability) ?: HomeServer.connectionFailure(error)
         }
     }
 

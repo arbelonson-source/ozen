@@ -66,13 +66,15 @@ struct CaptionRow: View {
                     uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
                     // Only once the engine says the line is final: a
                     // number still being heard can change under her finger.
-                    linkingPhoneNumbers: segment.isSettled
+                    linkingPhoneNumbers: segment.isSettled,
+                    boxingNumbers: theme.boxesNumbers
                 )
                     .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
                     .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
                     // A tappable number takes the theme's own number colour,
                     // not the system blue, which is dim on the light theme.
                     .tint(theme.numberText)
+                    .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
                     .multilineTextAlignment(.leading)
                     .lineSpacing(display.fontSize * 0.15)
                     .fixedSize(horizontal: false, vertical: true)
@@ -138,7 +140,11 @@ struct NameSpeakerSheet: View {
         tr("השורה הזו ישנה מדי כדי לזהות ממנה את הקול. אפשר ללחוץ לחיצה ארוכה על שורה חדשה יותר של אותו אדם.", "This line is too old to recognize the voice from. Press and hold a newer line by the same person.")
     }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+    private var currentName: String? {
+        segment.speakerClusterID.flatMap { id in viewModel.pipeline.speakerClusters.first(where: { $0.id == id })?.name }
+    }
+
+    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedNames) }
     private var canSave: Bool { !trimmedName.isEmpty && segment.speakerClusterID != nil }
 
     /// Someone already saved, split off as a new "speaker 3": one tap puts
@@ -154,10 +160,13 @@ struct NameSpeakerSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(CaptionLayout.displayText(segment.text, languageCode: viewModel.settings.languageCode))
+                    Text(CaptionLayout.displayText(segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)))
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
+                        .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode))))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)) ? .rightToLeft : .leftToRight)
                 } header: {
                     Text(tr("מי אמר את זה?", "Who said this?"))
                 }
@@ -181,12 +190,13 @@ struct NameSpeakerSheet: View {
                 if segment.speakerClusterID != nil, !savedNames.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
                         ForEach(savedNames, id: \.self) { saved in
+                            let chosen = SavedPersonMerge.isChosen(saved, typed: name, savedNames: savedNames, renaming: currentName)
                             Button {
                                 name = saved
                             } label: {
-                                Label(saved, systemImage: trimmedName == saved ? "checkmark.circle.fill" : "person.wave.2")
+                                Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
                             }
-                            .accessibilityAddTraits(trimmedName == saved ? .isSelected : [])
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
                     }
                 }

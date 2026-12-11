@@ -4,39 +4,52 @@ import OzenKit
 struct FixWordSheet: View {
     let text: String
     let languageCode: String
-    /// What Save says when the line didn't take the fix.
-    var notSaved = tr("השורה כבר לא על המסך, ולכן התיקון לא נשמר.", "The line is no longer on the screen, so the fix was not saved.")
-    /// Returns whether the line changed.
-    let onSave: (WordFix, Bool) -> Bool
+    /// The saved word fixes, so Fix it every time can tell when the list
+    /// has no room left, as the Words screen does.
+    let fixes: [WordFix]
+    /// Returns what became of the fix.
+    let onSave: (WordFix, Bool) -> WordFixResult
     @State private var picked: ClosedRange<Int>?
     @State private var heard = ""
     @State private var written = ""
     @State private var always = false
     /// Save closed the sheet whether or not the line changed, so a fix that
-    /// never landed looked done.
-    @State private var rejected = false
+    /// never landed looked done. The sheet now stays open and says why
+    /// (`WordFixResult.note`), on the caption screen and in History alike,
+    /// as on Android: the line is gone from the captions, is being heard
+    /// again, or no longer has the word because its words changed since the
+    /// sheet opened. Before, the caption screen said the line had left the
+    /// screen while it was still there, and History said to try again when
+    /// trying again could not help. Trying again helps only when History
+    /// couldn't read the conversation just now, and that note says so.
+    @State private var refused: WordFixResult?
     /// After a word is picked the keyboard opens on how it should be
     /// written: at large text the fields sat below the edge, and a grey
     /// Save was all she had to go on.
     @FocusState private var writing: Bool
     @Environment(\.dismiss) private var dismiss
 
-    private var words: [String] {
-        CaptionLayout.displayText(text, languageCode: languageCode).split(whereSeparator: \.isWhitespace).map(String.init)
-    }
+    /// As on Android: a comma or full stop after a word stays off its tile,
+    /// and a name's ending geresh stays on it and in what Save keeps.
+    private var words: [String] { WordFixes.wordsOf(text) }
     private var fix: WordFix { WordFix(heard: heard, written: written) }
     /// Saving needs a fix that changes this line: a typed word the line
     /// doesn't have changed nothing, yet Save closed the sheet as if it had
     /// worked and the word still went into the list. As on Android.
     private var canSave: Bool { FixWordForm.changes(line: text, heard: heard, written: written) }
     private var note: FixWordForm.Note? { FixWordForm.note(line: text, heard: heard, written: written) }
+    /// With the list full, a new fix kept for next time pushed another one
+    /// off the end without a word. The toggle now stays off and says why,
+    /// and Save still fixes this line.
+    private var keepNote: String? { WordFixes.refusalNote(FixWordForm.keepRefusal(line: text, heard: heard, written: written, to: fixes)) }
+    private var keeps: Bool { always && keepNote == nil }
 
     var body: some View {
         NavigationStack {
             Form {
-                if rejected {
+                if let note = refused?.note {
                     Section {
-                        Text(notSaved)
+                        Text(note)
                             .foregroundStyle(ReadableColor(color: .red))
                             .accessibilityIdentifier("fixWordNotSaved")
                     }
@@ -70,7 +83,14 @@ struct FixWordSheet: View {
                     }
                 }
                 Section {
-                    Toggle(tr("תיקון בכל פעם", "Fix it every time"), isOn: $always)
+                    Toggle(tr("תיקון בכל פעם", "Fix it every time"), isOn: Binding(get: { keeps }, set: { always = $0 }))
+                        .disabled(keepNote != nil)
+                        .accessibilityHint(keepNote ?? "")
+                    if let keepNote {
+                        Text(keepNote)
+                            .font(.footnote)
+                            .foregroundStyle(ReadableColor(color: .secondary))
+                    }
                 }
             }
             .navigationTitle(tr("תיקון מילה", "Fix a word"))
@@ -78,12 +98,13 @@ struct FixWordSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("שמירה", "Save")) {
-                        if onSave(fix, always) {
+                        let result = onSave(fix, keeps)
+                        if let note = result.note {
+                            refused = result
+                            Announcement.post(note)
+                        } else {
                             Announcement.post(tr("השורה תוקנה", "Line fixed"))
                             dismiss()
-                        } else {
-                            rejected = true
-                            Announcement.post(notSaved)
                         }
                     }
                     .disabled(!canSave)
@@ -103,6 +124,9 @@ struct FixWordSheet: View {
         .onChange(of: note) { _, note in
             if let note { Announcement.post(noteText(note)) }
         }
+        .onChange(of: keepNote) { _, note in
+            if let note { Announcement.post(note) }
+        }
         // Half the screen left Fix it every time below the edge of an
         // iPhone SE; seven tenths still shows the caption above the sheet.
         .presentationDetents([.fraction(0.7), .large])
@@ -115,8 +139,7 @@ struct FixWordSheet: View {
     }
 
     private func pickedText(_ range: ClosedRange<Int>) -> String {
-        let edge = CharacterSet.punctuationCharacters.union(.whitespaces)
-        return FixWordForm.cleaned(words[range].joined(separator: " ")).trimmingCharacters(in: edge)
+        FixWordForm.pickedText(range, words: words)
     }
 
     private func wordButton(_ index: Int, _ word: String) -> some View {
@@ -126,9 +149,13 @@ struct FixWordSheet: View {
                 .font(selected ? .body.weight(.bold) : .body)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                // 44 points: the smallest target a shaky finger hits
-                // reliably; the padding alone left about 34.
-                .frame(minWidth: 44, minHeight: 44)
+                // 44 points is the smallest target a shaky finger hits
+                // reliably; the padding alone left about 34. iOS 26 draws
+                // the sheet at its seven-tenths height floating inside the
+                // screen's edges, scaled to 96%: a 44-point word came out
+                // 42.25 points under the finger. At 48, as Android's words
+                // to tap, it stays above 44 on every iPhone.
+                .frame(minWidth: 48, minHeight: 48)
                 .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 // The tint alone was hard to see with low vision or in a
                 // bright room.
@@ -140,7 +167,7 @@ struct FixWordSheet: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(word)
+        .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: word, languageCode: languageCode)))
         .accessibilityHint(tr("סימון המילה לתיקון", "Marks the word to fix"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -149,7 +176,7 @@ struct FixWordSheet: View {
     /// run, or the only word), so a neighbour joined by a near-miss can be
     /// taken off again; before, a pick could only grow or move.
     private func tap(_ index: Int) {
-        picked = FixWordForm.tapped(picked, index: index, words: words)
+        picked = FixWordForm.tapped(picked, index: index, line: text)
         if let picked {
             heard = pickedText(picked)
             if written.isEmpty { writing = true }

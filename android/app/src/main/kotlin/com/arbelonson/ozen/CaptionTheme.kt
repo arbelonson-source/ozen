@@ -21,6 +21,7 @@ data class CaptionTheme(
     val numberText: Color,
     val chrome: Color,
     val isLight: Boolean,
+    val boxesNumbers: Boolean = false,
 ) {
     companion object {
         fun of(theme: Theme, systemDark: Boolean, moreContrast: Boolean = false): CaptionTheme =
@@ -43,6 +44,7 @@ data class CaptionTheme(
                 numberText = Color.White,
                 chrome = NUMBER_YELLOW,
                 isLight = false,
+                boxesNumbers = true,
             )
             Theme.Light -> CaptionTheme(
                 background = Color.White,

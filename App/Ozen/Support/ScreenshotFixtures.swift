@@ -59,6 +59,16 @@ enum ScreenshotFixtures {
         /// and a lighter one fits, so the caption screen offers it.
         case modelFit
         case modelFitEnglish
+        /// Ozen in Arabic, the other right-to-left language, whose words
+        /// and digits differ from Hebrew's.
+        case arabic
+        /// Hebrew with sixty finished lines: more than a short transcript.
+        case hebrewLongTranscript
+        /// Amharic and Hindi, the two languages that need a font of their
+        /// own, with a long line at the largest caption size and a warning
+        /// banner above it.
+        case amharicBigCaptions
+        case hindiBigCaptions
     }
 
     @MainActor
@@ -99,6 +109,12 @@ enum ScreenshotFixtures {
         // set before it is seeded for its lines to come out in English.
         if variant == .galleryDark || variant == .galleryLight || variant == .modelFitEnglish || variant == .awaySound {
             viewModel.setAppLanguage(.english)
+        } else if variant == .arabic {
+            viewModel.setAppLanguage(.arabic)
+        } else if variant == .amharicBigCaptions {
+            viewModel.setAppLanguage(.amharic)
+        } else if variant == .hindiBigCaptions {
+            viewModel.setAppLanguage(.hindi)
         }
         // History is kept on disk between launches, and each launch saves
         // this conversation again: the gallery's history showed the same
@@ -134,6 +150,11 @@ enum ScreenshotFixtures {
                 averageSeconds: 2.4,
                 supported: ["openai_whisper-small", "openai_whisper-large-v3-v20240930_626MB"]
             )
+        case .hebrewLongTranscript:
+            viewModel.setAppLanguage(.hebrew)
+            for number in 1...60 {
+                viewModel.pipeline.addLineForScreenshots("Line number \(number) of a long talk")
+            }
         case .hebrewLargeText:
             viewModel.setAppLanguage(.hebrew)
             viewModel.display.fontSize = 50
@@ -143,6 +164,13 @@ enum ScreenshotFixtures {
             viewModel.display.theme = .light
         case .english:
             viewModel.setAppLanguage(.english)
+        case .arabic:
+            viewModel.setAppLanguage(.arabic)
+        case .amharicBigCaptions, .hindiBigCaptions:
+            viewModel.setAppLanguage(variant == .amharicBigCaptions ? .amharic : .hindi)
+            viewModel.display.fontSize = 64
+            viewModel.savesFailForScreenshots = true
+            viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:

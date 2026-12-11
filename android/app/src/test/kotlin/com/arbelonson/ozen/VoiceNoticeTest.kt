@@ -14,8 +14,8 @@ class VoiceNoticeTest {
 
     @Test
     fun `with the media volume at zero it says nobody will hear the phrases, and nothing once there is any volume`() = Localization.withLanguage(UILanguage.English) {
-        assertEquals("The phone’s media volume is at zero, so nobody will hear these phrases.", VoiceNotice.silentMedia(0))
-        assertNull(VoiceNotice.silentMedia(1))
+        assertEquals("The phone’s media volume is at zero, so nobody will hear these phrases.", VoiceNotice.silentMedia(0, 15))
+        assertNull(VoiceNotice.silentMedia(2, 15))
         assertEquals("Turn the volume up", VoiceNotice.turnUp())
     }
 
@@ -23,6 +23,11 @@ class VoiceNoticeTest {
     fun `nothing is said before the phone has answered which voices it has`() = Localization.withLanguage(UILanguage.English) {
         assertNull(VoiceNotice.forSettings(UILanguage.Hebrew, installed = null))
         assertEquals(emptyList(), VoiceNotice.forSay(UILanguage.French, installed = null))
+    }
+
+    @Test
+    fun `text in a script no voice reads gets its own notice`() = Localization.withLanguage(UILanguage.English) {
+        assertEquals("No voice reads this writing, so the text can’t be played aloud.", VoiceNotice.unreadableText())
     }
 
     @Test

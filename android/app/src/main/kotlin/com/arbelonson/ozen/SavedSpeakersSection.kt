@@ -139,7 +139,9 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                         modifier = Modifier
                             .weight(1f)
                             .clickable(onClickLabel = tr("שינוי שם", "Rename")) { renaming = speaker.name }
+                            .heightIn(min = 48.dp)
                             .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Text(speaker.name, style = MaterialTheme.typography.bodyLarge)
                         // Voices saved before the September 2026 voice model are
@@ -190,6 +192,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     renaming?.let { name ->
         RenameSpeakerDialog(
             name,
+            savedNames = profiles.map { it.name },
             onRename = { newName ->
                 renaming = null
                 speakers.renameSpeaker(name, newName)
@@ -216,8 +219,9 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
 }
 
 @Composable
-private fun RenameSpeakerDialog(name: String, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
     var draft by rememberSaveable(name) { mutableStateOf(name) }
+    var merging by rememberSaveable(name) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("שינוי שם", "Rename")) },
@@ -227,9 +231,26 @@ private fun RenameSpeakerDialog(name: String, onRename: (String) -> Unit, onDism
                 OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text(tr("שם", "Name")) }, singleLine = true)
             }
         },
-        confirmButton = { TextButton(onClick = { onRename(draft) }) { Text(tr("שמירה", "Save")) } },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val target = SavedPersonMerge.target(name, draft, savedNames)
+                    if (target == null) onRename(draft) else merging = target
+                },
+            ) { Text(tr("שמירה", "Save")) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("ביטול", "Cancel")) } },
     )
+    merging?.let { target ->
+        val (question, explanation) = SavedPersonMerge.question(target)
+        AlertDialog(
+            onDismissRequest = { merging = null },
+            title = { Text(question) },
+            text = { DialogText(explanation) },
+            confirmButton = { TextButton(onClick = { merging = null; onRename(target) }) { Text(tr("מיזוג", "Merge")) } },
+            dismissButton = { TextButton(onClick = { merging = null }) { Text(tr("ביטול", "Cancel")) } },
+        )
+    }
 }
 
 /**

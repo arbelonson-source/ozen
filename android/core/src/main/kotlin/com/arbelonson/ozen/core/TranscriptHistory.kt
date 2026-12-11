@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
 import java.util.Locale
@@ -45,6 +46,12 @@ class SavedSegment(
      * judged by the conversation's engine and model.
      */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /**
+     * The spoken language this line was heard in, which can differ from its
+     * conversation's when the setting changed partway. Lines saved before it
+     * existed follow the conversation's.
+     */
+    val languageCode: String? = null,
 ) {
     /**
      * The engine's confidence in the line when it was saved. Only a real
@@ -63,16 +70,17 @@ class SavedSegment(
         isStarred: Boolean = this.isStarred,
         confidence: Float? = this.confidence,
         scoredBy: CaptionConfidence.Scorer? = this.scoredBy,
-    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy)
+        languageCode: String? = this.languageCode,
+    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode)
 
     override fun equals(other: Any?): Boolean =
         other is SavedSegment && id == other.id && text == other.text && speakerName == other.speakerName &&
             speakerClusterID == other.speakerClusterID && startTimestamp == other.startTimestamp &&
             isCommitted == other.isCommitted && isStarred == other.isStarred && confidence == other.confidence &&
-            scoredBy == other.scoredBy
+            scoredBy == other.scoredBy && languageCode == other.languageCode
 
     override fun hashCode(): Int =
-        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy).hashCode()
+        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode).hashCode()
 
     override fun toString(): String = "SavedSegment(id=$id, text=$text, speakerName=$speakerName, isStarred=$isStarred)"
 
@@ -94,6 +102,7 @@ class SavedSegment(
                 },
             )
         }
+        languageCode?.let { put("languageCode", it) }
     }
 
     companion object {
@@ -110,6 +119,7 @@ class SavedSegment(
                 isStarred = lenientHistory { container.optional("isStarred")?.asHistoryBoolean() } ?: false,
                 confidence = lenientHistory { container.optional("confidence")?.asHistoryFloat() },
                 scoredBy = lenientHistory { container.optional("scoredBy")?.let { decodedScorer(it) } },
+                languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(TranscriptSessionRecord.Companion::plausibleLanguageCode),
             )
         }
 
@@ -143,6 +153,13 @@ data class TranscriptSessionRecord(
     /** A name the reader gave the conversation ("bikur etzel harofe" - "visit to the doctor"). */
     val title: String? = null,
     /**
+     * The title was made by the app (a transcribed recording takes its file
+     * name), not given by the person, so it does not keep the conversation
+     * from being cleared out. Renaming it removes the mark. Records saved
+     * before this existed read as named.
+     */
+    val titleIsAutomatic: Boolean = false,
+    /**
      * The language the conversation was spoken in (the spoken-language
      * setting when it was first saved). Number highlights and the reading
      * direction of its lines follow it, not whatever the setting says by
@@ -159,7 +176,32 @@ data class TranscriptSessionRecord(
      * as live conversations.
      */
     val fromRecording: Boolean = false,
+    /**
+     * Seconds east of UTC where the conversation took place when it started.
+     * Its clock times and its day follow it, not the zone the phone is in when
+     * it is read or shared. Records saved before this existed have none and
+     * follow the phone's zone.
+     */
+    val utcOffsetSeconds: Int? = null,
+    /**
+     * The zone's name (such as "Asia/Jerusalem") where the conversation
+     * started. A conversation that runs across the night the clocks change
+     * reads each line by the offset the zone had at that line, which the
+     * single offset above cannot say. Records saved before this existed have
+     * none and keep reading by that offset.
+     */
+    val timeZoneId: String? = null,
 ) {
+    /** The offset to read a time of this conversation by: its own, or the phone's at that moment. */
+    fun utcOffsetSeconds(orPhone: (Double) -> Int, at: Double): Int = utcOffsetSeconds(at) ?: orPhone(at)
+
+    /**
+     * The conversation's own offset at [at]: its zone's at that moment, or the
+     * one it started with when it has no zone (or one this phone does not
+     * know). Null for a record saved with neither.
+     */
+    fun utcOffsetSeconds(at: Double): Int? = zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
+
     /** How a line's time reads: the time into the recording, or the clock time of a live conversation. */
     fun timeText(segment: SavedSegment, utcOffsetSeconds: Int): String =
         if (fromRecording) TranscriptFormats.clock(segment.startTimestamp - startedAt)
@@ -170,6 +212,9 @@ data class TranscriptSessionRecord(
      * the current setting for one saved before the language was kept.
      */
     fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
+
+    /** The language to show and export one line in: its own, or else the conversation's. */
+    fun languageCode(segment: SavedSegment, orCurrent: String): String = segment.languageCode ?: languageCode(orCurrent)
 
     /**
      * The details line under a saved conversation: what wrote it, and
@@ -215,12 +260,21 @@ data class TranscriptSessionRecord(
         inputName?.let { put("inputName", it) }
         put("segments", JsonArray(segments.map { it.toJsonObject() }))
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         languageCode?.let { put("languageCode", it) }
         if (cutShort) put("cutShort", true)
         if (fromRecording) put("fromRecording", true)
+        utcOffsetSeconds?.let { put("utcOffsetSeconds", it) }
+        timeZoneId?.let { put("timeZoneId", it) }
     }.toString()
 
     companion object {
+        /** Said when a cut-short conversation is opened or shared; the same words as on the iPhone. */
+        val cutShortNote: String
+            get() = tr("התמלול נעצר לפני סוף ההקלטה, ולכן חלק מהטקסט חסר.", "This transcript stops before the end of the recording, so some text is missing.")
+
+        fun hasWords(from: List<TranscriptSegment>): Boolean = from.any { historyTrimmed(it.text).isNotEmpty() }
+
         /**
          * Converts a live in-memory transcript into a saveable record. A
          * segment whose text is empty (an utterance the engine opened but
@@ -239,6 +293,8 @@ data class TranscriptSessionRecord(
             inputName: String?,
             starred: Set<UUID> = emptySet(),
             languageCode: String? = null,
+            utcOffsetSeconds: Int? = null,
+            timeZoneId: String? = null,
         ): TranscriptSessionRecord {
             val saved = from.mapNotNull { segment ->
                 if (historyTrimmed(segment.text).isEmpty()) {
@@ -254,6 +310,7 @@ data class TranscriptSessionRecord(
                         isStarred = segment.id in starred,
                         confidence = segment.confidence,
                         scoredBy = segment.scoredBy,
+                        languageCode = segment.languageCode,
                     )
                 }
             }
@@ -266,7 +323,15 @@ data class TranscriptSessionRecord(
                 inputName = inputName,
                 segments = saved,
                 languageCode = languageCode,
+                utcOffsetSeconds = utcOffsetSeconds,
+                timeZoneId = timeZoneId,
             )
+        }
+
+        internal fun zoneOffset(timeZoneId: String?, at: Double): Int? {
+            return runCatching {
+                java.time.ZoneId.of(timeZoneId ?: return null).rules.getOffset(java.time.Instant.ofEpochSecond(Math.floor(at).toLong())).totalSeconds
+            }.getOrNull()
         }
 
         /**
@@ -291,12 +356,18 @@ data class TranscriptSessionRecord(
                     container.optional("segments")?.asHistoryArray()?.mapNotNull { entry -> lenientHistory { SavedSegment.fromJsonElement(entry) } }
                 } ?: emptyList(),
                 title = lenientHistory { container.optional("title")?.asHistoryString() },
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 // A value the reader cannot make sense of reads as none.
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(::plausibleLanguageCode),
                 cutShort = lenientHistory { container.optional("cutShort")?.asHistoryBoolean() } ?: false,
                 fromRecording = lenientHistory { container.optional("fromRecording")?.asHistoryBoolean() } ?: false,
+                utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(::plausibleUtcOffset),
+                timeZoneId = lenientHistory { container.optional("timeZoneId")?.asHistoryString() },
             )
         }
+
+        /** Real zones lie within 18 hours of UTC; anything else is damage. */
+        internal fun plausibleUtcOffset(seconds: Int): Int? = seconds.takeIf { it in -64_800..64_800 }
 
         /**
          * A language tag as the settings write it ("he", "en", "pt-BR"):
@@ -327,11 +398,18 @@ data class StarredLine(
     val model: String? = null,
     /** The language the conversation was spoken in, when it kept one. */
     val languageCode: String? = null,
+    /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
+    val utcOffsetSeconds: Int? = null,
+    /** See [TranscriptSessionRecord.timeZoneId]. */
+    val timeZoneId: String? = null,
 ) {
     val id: UUID get() = segment.id
 
-    /** See [TranscriptSessionRecord.languageCode]. */
-    fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
+    /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
+    fun utcOffsetSeconds(at: Double): Int? = TranscriptSessionRecord.zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
+
+    /** The line's own language, else its conversation's, or the current setting when neither was kept. */
+    fun languageCode(orCurrent: String): String = segment.languageCode ?: languageCode ?: orCurrent
 
     /** Whether the line carried the question mark on screen. */
     val isUncertain: Boolean get() = CaptionConfidence.isUncertain(segment, engine, model)
@@ -380,6 +458,8 @@ data class TranscriptSessionSummary(
     /** Lines marked as important. */
     val starredCount: Int = 0,
     val title: String? = null,
+    /** See [TranscriptSessionRecord.titleIsAutomatic]. */
+    val titleIsAutomatic: Boolean = false,
     /**
      * When the newest line began. A conversation the app never got to
      * close (the system ended the app in the background) has no end time, and
@@ -388,6 +468,8 @@ data class TranscriptSessionSummary(
     val lastLineAt: Double? = null,
     /** See [TranscriptSessionRecord.languageCode]. */
     val languageCode: String? = null,
+    /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
+    val utcOffsetSeconds: Int? = null,
 ) {
     /**
      * Up to the last line when the conversation was never closed: the
@@ -403,6 +485,13 @@ data class TranscriptSessionSummary(
     /** See [TranscriptSessionRecord.languageCode]. */
     fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
 
+    data class JournalWindow(val start: Double, val end: Double?)
+
+    fun journalWindow(running: Boolean, nextStartedAt: Double? = null): JournalWindow {
+        fun hundredths(time: Double): Double = Math.round(time * 100).toDouble() / 100
+        return JournalWindow(hundredths(startedAt), if (running) null else nextStartedAt?.let(::hundredths))
+    }
+
     internal fun toJsonObject(): JsonObject = buildJsonObject {
         put("id", historyUuidText(id))
         put("startedAt", historyNumber(startedAt))
@@ -413,8 +502,10 @@ data class TranscriptSessionSummary(
         put("speakerNames", JsonArray(speakerNames.map { JsonPrimitive(it) }))
         put("starredCount", starredCount)
         title?.let { put("title", it) }
+        if (titleIsAutomatic) put("titleIsAutomatic", true)
         lastLineAt?.let { put("lastLineAt", historyNumber(it)) }
         languageCode?.let { put("languageCode", it) }
+        utcOffsetSeconds?.let { put("utcOffsetSeconds", it) }
     }
 
     companion object {
@@ -437,8 +528,10 @@ data class TranscriptSessionSummary(
                 speakerNames = realNames(record.segments),
                 starredCount = record.segments.count { it.isStarred },
                 title = record.title,
+                titleIsAutomatic = record.titleIsAutomatic,
                 lastLineAt = record.segments.maxOfOrNull { it.startTimestamp },
-                languageCode = record.languageCode,
+                languageCode = firstNonEmpty?.languageCode ?: record.languageCode,
+                utcOffsetSeconds = record.utcOffsetSeconds,
             )
         }
 
@@ -454,8 +547,10 @@ data class TranscriptSessionSummary(
                 speakerNames = container.required("speakerNames").asHistoryArray().map { it.asHistoryString() },
                 starredCount = container.required("starredCount").asHistoryInt(),
                 title = container.optional("title")?.asHistoryString(),
+                titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 lastLineAt = container.optional("lastLineAt")?.asHistoryDouble(),
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() },
+                utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(TranscriptSessionRecord.Companion::plausibleUtcOffset),
             )
         }
 
@@ -592,6 +687,7 @@ class TranscriptHistoryStore(
 
     internal val conversationReads = AtomicInteger()
     internal val cacheRefreshes = AtomicInteger()
+    internal val linesEncoded = AtomicInteger()
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
@@ -608,17 +704,18 @@ class TranscriptHistoryStore(
      * and "unknown speaker" labels; v3 had no lines as said, so a result's
      * preview showed "10:30" as "1030"; v4 left out a line whose optional
      * value was damaged, which is kept now; v5 kept Arabic spelling variants
-     * apart, which are folded together now.)
+     * apart, which are folded together now; v6 did not keep each line's
+     * language, so a result's preview was set in the first line's.)
      */
     private fun searchTextFile(recordFile: File): File =
-        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v6.txt")
+        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v7.txt")
 
     /**
      * Search files of earlier formats hold the conversation's words too,
      * so deleting it deletes them.
      */
     private fun olderSearchTextFiles(recordFile: File): List<File> =
-        listOf("v1", "v2", "v3", "v4", "v5").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
+        listOf("v1", "v2", "v3", "v4", "v5", "v6").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
 
     /**
      * Saves a session, overwriting any earlier save with the same id -
@@ -633,12 +730,18 @@ class TranscriptHistoryStore(
      * the history screen. A save without a title therefore keeps the one
      * already on disk (read from the small summary file, not the whole
      * conversation); [rename] is how a title is changed or removed.
+     * A conversation file that is there but can't be read right now makes
+     * the save throw and write nothing (see [readConversation]).
      *
      * [updateSearchCaches] skips the summary and search-text files: real
      * work over every segment, worth skipping when a caller is waiting
      * synchronously for this save to land. Reading the history back without
      * them is unaffected - a missing or stale cache is already rebuilt from
      * the record the next time anything asks for it (see [listSummaries]).
+     *
+     * Only the lines that are new or changed since this store's last save of
+     * the same conversation are encoded again (see [EncodedLines]); the file
+     * is written whole, as before.
      */
     fun save(
         record: TranscriptSessionRecord,
@@ -648,39 +751,9 @@ class TranscriptHistoryStore(
         if (record.segments.isEmpty()) return false
         Files.createDirectories(directory.toPath())
         val file = fileFor(record.id)
-        var toSave = record
-        val remembered = remembered(record.id, file)
-        if (remembered != null) {
-            if (toSave.title == null) toSave = toSave.copy(title = remembered.title)
-            val engine = remembered.engine
-            if (engine != null) {
-                toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode)
-            }
-        } else {
-            val data = readConversation(file)
-            if (data != null) {
-                if (toSave.title == null) {
-                    // A save that skipped the caches leaves the summary older than
-                    // the conversation, so the next save can't trust it: the name
-                    // is then read from the conversation file itself.
-                    val title = cachedSummary(file)?.title ?: lenientHistory { savedTitle(data) }
-                    toSave = toSave.copy(title = title)
-                }
-                // What wrote a conversation is what its first save said, within
-                // seconds of its first lines. Later saves (the stop after an engine
-                // switch, a rename the next day) stamped it with whatever engine
-                // and microphone were in use by then, and History showed those,
-                // and judged its uncertain lines by them.
-                val source = lenientHistory { savedSource(data) }
-                if (source != null) {
-                    toSave = toSave.copy(engine = source.engine ?: toSave.engine, modelVariant = source.modelVariant, inputName = source.inputName, languageCode = source.languageCode)
-                }
-            } else if (toSave.title == null) {
-                toSave = toSave.copy(title = cachedSummary(file)?.title)
-            }
-        }
+        val toSave = keepingSavedDetails(record)
         forget(record.id)
-        PrivateFileWrites.write(file, toSave.toJson().toByteArray(Charsets.UTF_8))
+        PrivateFileWrites.write(file, encodedLines.encode(toSave))
         remember(toSave, file)
         if (!updateSearchCaches) return true
         if (throttleCaches && !cacheRefreshDue(record.id)) return true
@@ -694,17 +767,172 @@ class TranscriptHistoryStore(
         return true
     }
 
+    /**
+     * The encoded lines of the conversation this store saved last, so its
+     * next autosave encodes only the lines that are new or changed and puts
+     * the rest in as they were. The file is the same, byte for byte, as
+     * encoding the whole conversation (see [EncodedLines]).
+     */
+    private val encodedLines = EncodedLines(linesEncoded)
+
+    /**
+     * [record] as [save] writes it: without a title it takes the one the
+     * file has, and it takes the source, language and time zone of the
+     * file's first save. History shows a version waiting for room this way
+     * (see [TranscriptHistoryWriter.loadNow]). Throws when the file is there
+     * but can't be read right now.
+     */
+    private fun takesSavedTitle(record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Boolean, cleared: Boolean): Boolean {
+        if (cleared) return false
+        if (record.title == null) return true
+        return record.titleIsAutomatic && !(savedTitle != null && savedIsAutomatic)
+    }
+
+    fun keepingSavedDetails(record: TranscriptSessionRecord): TranscriptSessionRecord = synchronized(lock) {
+        val file = fileFor(record.id)
+        val cleared = record.title == ""
+        var toSave = if (cleared) record.copy(title = null, titleIsAutomatic = false) else record
+        val remembered = remembered(record.id, file)
+        if (remembered != null) {
+            if (takesSavedTitle(toSave, remembered.title, remembered.titleIsAutomatic, cleared)) toSave = toSave.copy(title = remembered.title, titleIsAutomatic = remembered.titleIsAutomatic)
+            val engine = remembered.engine
+            if (engine != null) {
+                toSave = toSave.copy(engine = engine, modelVariant = remembered.modelVariant, inputName = remembered.inputName, languageCode = remembered.languageCode, utcOffsetSeconds = remembered.utcOffsetSeconds, timeZoneId = remembered.timeZoneId)
+            }
+        } else {
+            val data = readConversation(file)
+            if (data != null) {
+                if ((toSave.title == null || toSave.titleIsAutomatic) && !cleared) {
+                    // A save that skipped the caches leaves the summary older than
+                    // the conversation, so the next save can't trust it: the name
+                    // is then read from the conversation file itself.
+                    val cached = cachedSummary(file)
+                    if (cached != null) {
+                        if (takesSavedTitle(toSave, cached.title, cached.titleIsAutomatic, cleared)) {
+                            toSave = toSave.copy(title = cached.title, titleIsAutomatic = cached.titleIsAutomatic)
+                        }
+                    } else {
+                        val saved = lenientHistory { savedTitle(data) }
+                        if (saved != null && takesSavedTitle(toSave, saved.first, saved.second, cleared)) {
+                            toSave = toSave.copy(title = saved.first, titleIsAutomatic = saved.second)
+                        }
+                    }
+                }
+                // What wrote a conversation is what its first save said, within
+                // seconds of its first lines. Later saves (the stop after an engine
+                // switch, a rename the next day) stamped it with whatever engine
+                // and microphone were in use by then, and History showed those,
+                // and judged its uncertain lines by them.
+                val source = lenientHistory { savedSource(data) }
+                if (source != null) {
+                    toSave = toSave.copy(engine = source.engine ?: toSave.engine, modelVariant = source.modelVariant, inputName = source.inputName, languageCode = source.languageCode, utcOffsetSeconds = source.utcOffsetSeconds, timeZoneId = source.timeZoneId)
+                }
+            }
+        }
+        toSave
+    }
+
+    /**
+     * Null only when there is no such file yet. A file that is there but
+     * can't be read right now (a read error) throws, and [save] writes
+     * nothing: it would replace the name and source the file holds with
+     * none and this save's. [TranscriptHistoryWriter] keeps the
+     * conversation waiting and tries it again after the next save. The
+     * iPhone's store does the same.
+     */
     private fun readConversation(file: File): ByteArray? {
         conversationReads.incrementAndGet()
-        return readBytes(file)
+        return try {
+            Files.readAllBytes(file.toPath())
+        } catch (_: NoSuchFileException) {
+            null
+        }
+    }
+
+    /**
+     * Every twenty seconds the autosave encoded the whole conversation again:
+     * after three hours about a megabyte of text, built from tens of megabytes
+     * of short-lived objects, a third of a second to a second on a slow phone,
+     * and growing with the talk, though only the last line or two had changed.
+     * Each line's encoding is kept with the line it was made from and used
+     * again only for a line equal to it in every field, its numbers compared
+     * bit for bit (0.0 and -0.0 are equal numbers but are written apart); any
+     * other line is encoded afresh. The lines are put into the conversation's
+     * own encoding where its empty list of lines is, so the file is the same
+     * as before. Only touched under the folder's lock, inside [save].
+     */
+    private class EncodedLines(private val encodes: AtomicInteger) {
+        private var conversation: UUID? = null
+        private var lines = HashMap<UUID, Pair<SavedSegment, ByteArray>>()
+
+        /** Lets go of the lines of a deleted conversation (of whichever is held, without an id), so its words don't stay in memory. */
+        fun forget(id: UUID? = null) {
+            if (id != null && conversation != id) return
+            conversation = null
+            lines = HashMap()
+        }
+
+        fun encode(record: TranscriptSessionRecord): ByteArray {
+            val shell = record.copy(segments = emptyList()).toJson().toByteArray(Charsets.UTF_8)
+            val at = indexOf(shell, EMPTY_LINES, 0)
+            if (record.segments.isEmpty() || at < 0 || indexOf(shell, EMPTY_LINES, at + 1) >= 0) {
+                conversation = null
+                lines = HashMap()
+                encodes.addAndGet(record.segments.size)
+                return record.toJson().toByteArray(Charsets.UTF_8)
+            }
+            val known = if (conversation == record.id) lines else HashMap()
+            val next = HashMap<UUID, Pair<SavedSegment, ByteArray>>(record.segments.size * 2)
+            val parts = ArrayList<ByteArray>(record.segments.size)
+            var size = shell.size + record.segments.size
+            for (line in record.segments) {
+                val kept = known[line.id]?.takeIf { sameEncoding(it.first, line) }
+                val bytes = kept?.second ?: line.toJson().toByteArray(Charsets.UTF_8).also { encodes.incrementAndGet() }
+                next[line.id] = line to bytes
+                parts += bytes
+                size += bytes.size
+            }
+            conversation = record.id
+            lines = next
+            val split = at + EMPTY_LINES.size - 1
+            val out = ByteArray(size - 1)
+            System.arraycopy(shell, 0, out, 0, split)
+            var position = split
+            for ((index, part) in parts.withIndex()) {
+                if (index > 0) out[position++] = ','.code.toByte()
+                System.arraycopy(part, 0, out, position, part.size)
+                position += part.size
+            }
+            System.arraycopy(shell, split, out, position, shell.size - split)
+            return out
+        }
+
+        private fun sameEncoding(a: SavedSegment, b: SavedSegment): Boolean =
+            a == b && a.startTimestamp.toRawBits() == b.startTimestamp.toRawBits() &&
+                a.confidence?.toRawBits() == b.confidence?.toRawBits()
+
+        private fun indexOf(data: ByteArray, part: ByteArray, from: Int): Int {
+            outer@ for (start in from..data.size - part.size) {
+                for (offset in part.indices) if (data[start + offset] != part[offset]) continue@outer
+                return start
+            }
+            return -1
+        }
+
+        private companion object {
+            val EMPTY_LINES = "\"segments\":[]".toByteArray(Charsets.UTF_8)
+        }
     }
 
     private class Remembered(
         val title: String?,
+        val titleIsAutomatic: Boolean,
         val engine: TranscriptionEngineKind?,
         val modelVariant: String?,
         val inputName: String?,
         val languageCode: String?,
+        val utcOffsetSeconds: Int?,
+        val timeZoneId: String?,
         val modifiedAt: Long,
         val size: Long,
         val version: Long,
@@ -727,7 +955,7 @@ class TranscriptHistoryStore(
     private fun remember(saved: TranscriptSessionRecord, file: File) = synchronized(memory) {
         val modifiedAt = file.lastModified()
         if (modifiedAt == 0L) return@synchronized
-        memory[saved.id] = Remembered(saved.title, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, modifiedAt, file.length(), shared.version(saved.id))
+        memory[saved.id] = Remembered(saved.title, saved.titleIsAutomatic, saved.engine, saved.modelVariant, saved.inputName, saved.languageCode, saved.utcOffsetSeconds, saved.timeZoneId, modifiedAt, file.length(), shared.version(saved.id))
     }
 
     private fun forget(id: UUID) = synchronized(memory) {
@@ -744,10 +972,13 @@ class TranscriptHistoryStore(
         true
     }
 
-    private class SavedSource(val engine: TranscriptionEngineKind?, val modelVariant: String?, val inputName: String?, val languageCode: String?)
+    private class SavedSource(val engine: TranscriptionEngineKind?, val modelVariant: String?, val inputName: String?, val languageCode: String?, val utcOffsetSeconds: Int?, val timeZoneId: String?)
 
-    private fun savedTitle(data: ByteArray): String? =
-        parseHistoryBytes(data).asHistoryObject().optional("title")?.asHistoryString()
+    private fun savedTitle(data: ByteArray): Pair<String?, Boolean> {
+        val container = parseHistoryBytes(data).asHistoryObject()
+        val automatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false
+        return container.optional("title")?.asHistoryString() to automatic
+    }
 
     private fun savedSource(data: ByteArray): SavedSource {
         val container = parseHistoryBytes(data).asHistoryObject()
@@ -756,10 +987,29 @@ class TranscriptHistoryStore(
             modelVariant = lenientHistory { container.optional("modelVariant")?.asHistoryString() },
             inputName = lenientHistory { container.optional("inputName")?.asHistoryString() },
             languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(TranscriptSessionRecord.Companion::plausibleLanguageCode),
+            utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(TranscriptSessionRecord.Companion::plausibleUtcOffset),
+            timeZoneId = lenientHistory { container.optional("timeZoneId")?.asHistoryString() },
         )
     }
 
     fun load(id: UUID): TranscriptSessionRecord? = decodeRecord(fileFor(id))
+
+    /**
+     * As [load], but a file that is there and can't be read right now (a
+     * read error) throws instead of reading as no conversation: the
+     * conversation open in History then stays on screen. Null when there is
+     * no such file, or it is damaged for good. The iPhone's store does the
+     * same.
+     */
+    @Throws(IOException::class)
+    fun loadThrowing(id: UUID): TranscriptSessionRecord? {
+        val data = try {
+            Files.readAllBytes(fileFor(id).toPath())
+        } catch (_: NoSuchFileException) {
+            return null
+        }
+        return lenientHistory { TranscriptSessionRecord.fromJson(strictUtf8(data)) }
+    }
 
     /** The conversation files in the directory, without reading them. */
     private fun recordFiles(): List<File> =
@@ -912,7 +1162,7 @@ class TranscriptHistoryStore(
                     val cached = cachedSummary(file)
                     if (cached != null) {
                         val snippet = matchingSnippet(query, prepared)
-                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet) else cached
+                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet.text, languageCode = snippet.languageCode) else cached
                     }
                 }
                 // Slow path, once per conversation: read it whole and write
@@ -926,7 +1176,7 @@ class TranscriptHistoryStore(
                 val made = preparedSearch(text) ?: return@mapNotNull null
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
                 val snippet = matchingSnippet(query, made)
-                if (snippet != null) summary.copy(preview = snippet) else summary
+                if (snippet != null) summary.copy(preview = snippet.text, languageCode = snippet.languageCode) else summary
             }
             .sortedByDescending { it.startedAt }
     }
@@ -943,7 +1193,7 @@ class TranscriptHistoryStore(
             .flatMap { record ->
                 record.segments
                     .filter { it.isStarred }
-                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode) }
+                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId) }
             }
 
     /**
@@ -977,12 +1227,20 @@ class TranscriptHistoryStore(
         return changed
     }
 
-    /** Names a saved conversation, or removes its name with an empty one. */
-    fun rename(id: UUID, title: String) {
+    /**
+     * Names a saved conversation, or removes its name with an empty one.
+     * [read] runs once the file is read, before the name is written. A file
+     * that is there but can't be read just now throws, as in [fixText]:
+     * taken for gone, it was named with nothing written, and History said
+     * the name was saved.
+     */
+    fun rename(id: UUID, title: String, read: () -> Unit = {}) {
         val file = fileFor(id)
         val trimmed = historyTrimmed(title)
-        patchRecordFile(file, writeSearchText = true) { object_ ->
-            if (trimmed.isEmpty()) JsonObject(object_ - "title") else JsonObject(object_ + ("title" to JsonPrimitive(trimmed)))
+        patchRecordFile(file, writeSearchText = true, throwIfUnreadable = true) { object_ ->
+            read()
+            val untouched = object_ - "titleIsAutomatic"
+            if (trimmed.isEmpty()) JsonObject(untouched - "title") else JsonObject(untouched + ("title" to JsonPrimitive(trimmed)))
         }
     }
 
@@ -990,17 +1248,21 @@ class TranscriptHistoryStore(
      * Stars a saved line, or takes its star away, after the conversation
      * ended: a line starred later protects its conversation from being
      * cleared out just as one starred while it was said does. Returns the
-     * line's new state, or null when the conversation or line is gone.
+     * line's new state, or null when the conversation or line is gone. With
+     * [to], the line takes that state instead of the other one. With
+     * [throwIfUnreadable], a file that is there but can't be read just now
+     * throws, as in [fixText], so a star waiting for room keeps waiting
+     * instead of being taken for gone.
      */
-    fun toggleStar(segmentID: UUID, inSession: UUID): Boolean? {
+    fun toggleStar(segmentID: UUID, inSession: UUID, to: Boolean? = null, throwIfUnreadable: Boolean = false): Boolean? {
         val file = fileFor(inSession)
         var state: Boolean? = null
-        patchRecordFile(file, writeSearchText = false) { object_ ->
+        patchRecordFile(file, writeSearchText = false, throwIfUnreadable = throwIfUnreadable) { object_ ->
             val lines = object_["segments"] as? JsonArray ?: return@patchRecordFile null
             val index = lines.indexOfFirst { rawSegmentID(it) == segmentID }
             if (index < 0) return@patchRecordFile null
             val line = lines[index] as JsonObject
-            val starred = !((line["isStarred"] as? JsonPrimitive)?.takeIf { !it.isString }?.content == "true")
+            val starred = to ?: !((line["isStarred"] as? JsonPrimitive)?.takeIf { !it.isString }?.content == "true")
             state = starred
             JsonObject(object_ + ("segments" to JsonArray(lines.toMutableList().also { it[index] = JsonObject(line + ("isStarred" to JsonPrimitive(starred))) })))
         }
@@ -1042,8 +1304,10 @@ class TranscriptHistoryStore(
     fun fixText(segmentID: UUID, inSession: UUID, text: String): Boolean = fixText(segmentID, inSession) { text }
 
     /**
-     * Changes the text of one line as the file has it now. False when the
-     * conversation or line is not there (or the file is damaged for good); a
+     * Changes the text of one line as the file has it now, and writes
+     * nothing when that leaves it as it was. False when the conversation or
+     * line is not there, the text stays the same, or the file is damaged for
+     * good; a
      * file that exists but cannot be read now throws, so the caller keeps the
      * change waiting instead of taking it for gone.
      */
@@ -1055,7 +1319,9 @@ class TranscriptHistoryStore(
             if (index < 0) return@patchRecordFile null
             val line = lines[index] as JsonObject
             val old = (line["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@patchRecordFile null
-            JsonObject(object_ + ("segments" to JsonArray(lines.toMutableList().also { it[index] = JsonObject(line + ("text" to JsonPrimitive(change(old)))) })))
+            val text = change(old)
+            if (text == old) return@patchRecordFile null
+            JsonObject(object_ + ("segments" to JsonArray(lines.toMutableList().also { it[index] = JsonObject(line + ("text" to JsonPrimitive(text))) })))
         }
     }
 
@@ -1074,6 +1340,7 @@ class TranscriptHistoryStore(
     fun delete(id: UUID): Unit = synchronized(lock) {
         sweepStrayTemporaries()
         forget(id)
+        encodedLines.forget(id)
         val file = fileFor(id)
         summaryFile(file).delete()
         searchTextFile(file).delete()
@@ -1085,6 +1352,7 @@ class TranscriptHistoryStore(
     fun deleteAll(): Unit = synchronized(lock) {
         shared.bumpAll()
         synchronized(memory) { memory.clear() }
+        encodedLines.forget()
         for (file in recordFiles()) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
@@ -1232,7 +1500,7 @@ class TranscriptHistoryStore(
          * Bumped whenever [TranscriptSessionSummary] changes meaning, so
          * summaries written by an older build are rebuilt instead of trusted.
          */
-        internal const val SUMMARY_FORMAT = 5
+        internal const val SUMMARY_FORMAT = 6
         internal const val SUMMARIES_FOLDER_NAME = "summaries"
         internal const val REMEMBERED_CONVERSATIONS = 8
         internal const val CACHE_REFRESH_MILLIS = 120_000L
@@ -1252,28 +1520,38 @@ class TranscriptHistoryStore(
          * them in the form searches compare (see [normalizedForSearch]),
          * then [SAID_MARK] on a line of its own, then the same lines as
          * they were said, for a result's preview. The mark is punctuation,
-         * which the searchable form never holds.
+         * which the searchable form never holds. After a second mark, each of
+         * those lines' language, empty where none is known.
          */
         internal fun searchableText(record: TranscriptSessionRecord): String {
             val said = ArrayList<String>()
-            record.title?.let { said.add(it) }
+            val languages = ArrayList<String>()
+            record.title?.let {
+                said.add(it)
+                languages.add(record.languageCode.orEmpty())
+            }
             for (segment in record.segments) {
+                val language = (segment.languageCode ?: record.languageCode).orEmpty()
                 said.add(segment.text)
+                languages.add(language)
                 // Not "speaker 2" or "unknown speaker": searching for "2" found
                 // every conversation with a numbered voice.
                 val name = segment.speakerName
                 if (name != null && !TranscriptSessionSummary.isGenericLabel(name)) {
                     said.add(name)
+                    languages.add(language)
                 }
             }
             return said.joinToString("\n") { normalizedForSearch(it) } + "\n" + SAID_MARK + "\n" +
-                said.joinToString("\n") { it.replace("\n", " ") }
+                said.joinToString("\n") { it.replace("\n", " ") } + "\n" + SAID_MARK + "\n" + languages.joinToString("\n")
         }
 
         internal const val SAID_MARK = "§"
 
-        /** A conversation's prepared search text, split back into its two halves. */
-        internal class PreparedSearch(val words: String, private val saidText: String) {
+        /** A conversation's prepared search text, split back into its parts. */
+        internal class PreparedSearch(val words: String, private val saidText: String, private val languageText: String) {
+            val languages: List<String> get() = languageText.split("\n")
+
             val said: List<String> by lazy(LazyThreadSafetyMode.NONE) {
                 saidSplitCount.incrementAndGet()
                 saidText.split("\n")
@@ -1283,9 +1561,11 @@ class TranscriptHistoryStore(
         internal val saidSplitCount = AtomicInteger()
 
         internal fun preparedSearch(text: String): PreparedSearch? {
-            val mark = text.indexOf("\n" + SAID_MARK + "\n")
-            if (mark < 0) return null
-            return PreparedSearch(text.substring(0, mark), text.substring(mark + SAID_MARK.length + 2))
+            val separator = "\n" + SAID_MARK + "\n"
+            val mark = text.indexOf(separator)
+            val languages = text.lastIndexOf(separator)
+            if (mark < 0 || mark + separator.length > languages) return null
+            return PreparedSearch(text.substring(0, mark), text.substring(mark + separator.length, languages), text.substring(languages + separator.length))
         }
 
         /**
@@ -1400,15 +1680,45 @@ class TranscriptHistoryStore(
          * holding every word, or when no line does, those holding any.
          * Opening a search result jumps to these.
          */
-        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> {
+        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> =
+            matchingSegmentIDs(record, query) { true } ?: emptyList()
+
+        /**
+         * As above, checking [keepGoing] every few dozen lines: null, with
+         * nothing partial, once it says to stop.
+         */
+        fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String, keepGoing: () -> Boolean): List<UUID>? {
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
-            val lines = record.segments.map { segment ->
-                segment.id to (normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: ""))
+            val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            for ((index, segment) in record.segments.withIndex()) {
+                if (index % 64 == 0 && !keepGoing()) return null
+                lines.add(segment.id to searchableLine(segment))
             }
             val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
             if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
             return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
+        }
+
+        private fun searchableLine(segment: SavedSegment): String =
+            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: "")
+
+        /**
+         * The first of [matchingSegmentIDs], found without preparing the
+         * lines after it when a line holds every word, so a long
+         * conversation opened from a search can jump before the rest are
+         * looked at.
+         */
+        fun firstMatchingSegmentID(record: TranscriptSessionRecord, query: String): UUID? {
+            val words = searchWords(query)
+            if (words.isEmpty()) return null
+            var holdingAny: UUID? = null
+            for (segment in record.segments) {
+                val line = searchableLine(segment)
+                if (words.all { it.found(line) }) return segment.id
+                if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
+            }
+            return holdingAny
         }
 
         /**
@@ -1418,13 +1728,15 @@ class TranscriptHistoryStore(
          * like a normal preview. Read from the prepared search text, so a
          * search never reads a conversation back off disk to build it.
          */
-        internal fun matchingSnippet(query: String, prepared: PreparedSearch): String? {
+        internal class Snippet(val text: String, val languageCode: String?)
+
+        internal fun matchingSnippet(query: String, prepared: PreparedSearch): Snippet? {
             val words = searchWords(query)
             if (words.isEmpty()) return null
-            val lines = prepared.words.split("\n").zip(prepared.said).filter { it.first.isNotEmpty() }
+            val lines = prepared.words.split("\n").zip(prepared.said.zip(prepared.languages)).filter { it.first.isNotEmpty() }
             val line = lines.firstOrNull { line -> words.all { it.found(line.first) } }
                 ?: lines.firstOrNull { line -> words.any { it.found(line.first) } }
-            return line?.let { TranscriptSessionSummary.truncatedForPreview(it.second) }
+            return line?.let { Snippet(TranscriptSessionSummary.truncatedForPreview(it.second.first), it.second.second.ifEmpty { null }) }
         }
 
         /**
@@ -1449,10 +1761,13 @@ class TranscriptHistoryStore(
          * With [marksUncertain], a line the engine was unsure of says so.
          */
         fun exportText(record: TranscriptSessionRecord, utcOffsetAt: (Double) -> Int, marksUncertain: Boolean = false, decimalComma: Boolean = false, currentLanguageCode: String = "he"): String {
-            val language = record.languageCode(currentLanguageCode)
-            val comma = record.languageCode?.let { NumberText.usesDecimalComma(UILanguage.match(it) ?: UILanguage.Hebrew) } ?: decimalComma
+            val body = exportBody(record, utcOffsetAt, marksUncertain, decimalComma, currentLanguageCode)
+            return if (record.cutShort) "${TranscriptSessionRecord.cutShortNote}\n\n$body" else body
+        }
+
+        private fun exportBody(record: TranscriptSessionRecord, utcOffsetAt: (Double) -> Int, marksUncertain: Boolean, decimalComma: Boolean, currentLanguageCode: String): String {
             val formatted = record.segments.map { segment ->
-                val time = record.timeText(segment, utcOffsetAt(segment.startTimestamp))
+                val time = record.timeText(segment, record.utcOffsetSeconds(utcOffsetAt, segment.startTimestamp))
                 val star = if (segment.isStarred) "★ " else ""
                 // As on the caption screen: pasted into a chat, "050 123
                 // 4567" in a Hebrew line would read "4567 123 050".
@@ -1471,9 +1786,9 @@ class TranscriptHistoryStore(
                 }
                 // Pasted into a chat, a line opening with an English word
                 // would be laid out left to right and read out of order.
-                if (CaptionLayout.opensLeftToRight(line)) CaptionLayout.RIGHT_TO_LEFT_MARK + line else line
+                CaptionLayout.marked(line)
             }
-            val date = formattedDate(record.startedAt, utcOffsetAt(record.startedAt))
+            val date = formattedDate(record.startedAt, record.utcOffsetSeconds ?: utcOffsetAt(record.startedAt))
             val heading = namedHeading(record.title, date) ?: tr("שיחה מתאריך %1", "Conversation from %1", listOf(date))
             if (formatted.isEmpty()) return heading
             val transcript = formatted.joinToString("\n")
@@ -1481,7 +1796,11 @@ class TranscriptHistoryStore(
                 emptyList()
             } else {
                 record.segments.zip(formatted)
-                    .filter { NumberEmphasis.hasListableNumber(it.first.text, language, comma) }
+                    .filter { (segment, _) ->
+                        val said = segment.languageCode ?: record.languageCode
+                        val comma = said?.let { NumberText.usesDecimalComma(UILanguage.match(it) ?: UILanguage.Hebrew) } ?: decimalComma
+                        NumberEmphasis.hasListableNumber(segment.text, said ?: currentLanguageCode, comma)
+                    }
                     .take(NUMBERS_BLOCK_LIMIT)
                     .map { it.second }
             }
@@ -1550,8 +1869,7 @@ class TranscriptHistoryStore(
          */
         fun sharedFileName(kind: SharedKind, title: String?, at: Double, utcOffsetSeconds: Int): String {
             val fallback = if (kind == SharedKind.Starred) tr("שורות מסומנות מתוך אוזן", "Starred lines from Ozen") else tr("שיחה מתוך אוזן", "Conversation from Ozen")
-            val forbidden = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-            val clean = withoutInvisible(title.orEmpty()).replace(forbidden, "_").trimEdges().let { cutToBytes(it, SHARED_TITLE_BYTES) }.trimEdges()
+            val clean = SharedFileName.clean(title.orEmpty(), SHARED_TITLE_BYTES)
             val local = Math.floor(at).toLong() + utcOffsetSeconds
             val date = CivilDate.fromDaysSinceEpoch(CivilDate.localDay(at, utcOffsetSeconds))
             val rest = Math.floorMod(local, 86_400L).toInt()
@@ -1561,66 +1879,6 @@ class TranscriptHistoryStore(
         }
 
         private const val SHARED_TITLE_BYTES = 80
-
-        private val INVISIBLE = Regex("[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\u2028\\u2029\\u200B\\uFEFF]")
-
-        private fun isPictographic(point: Int) =
-            point in 0x1F000..0x1FAFF || point in 0x2190..0x2BFF || point == 0xFE0F
-
-        private fun String.trimEdges() = trim { it == '.' || it == '\u200C' || it.isWhitespace() }
-
-        private fun isTag(point: Int) = point in 0xE0020..0xE007F
-
-        private fun canJoin(point: Int) =
-            Character.isLetter(point) || isPictographic(point) ||
-                Character.getType(point).let { it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() }
-
-        /**
-         * Direction overrides, line separators and zero-width spaces would
-         * hide in a file name (a right-to-left override can make
-         * "evil.txt.exe" look harmless). A non-joiner stays, as Persian and
-         * Hindi words need it. A joiner stays only between two letters or
-         * pictures and goes at the ends or beside spaces. Emoji tag
-         * characters go too, except in a flag's tag sequence.
-         */
-        private fun withoutInvisible(text: String): String {
-            val stripped = INVISIBLE.replace(text, "")
-            val out = StringBuilder()
-            var index = 0
-            while (index < stripped.length) {
-                val point = stripped.codePointAt(index)
-                var next = index + Character.charCount(point)
-                if (point == 0x1F3F4) {
-                    var end = next
-                    while (end < stripped.length && stripped.codePointAt(end).let { isTag(it) && it != 0xE007F }) end += 2
-                    if (end > next && end < stripped.length && stripped.codePointAt(end) == 0xE007F) next = end + 2
-                    out.append(stripped, index, next)
-                } else if (point == 0x200D) {
-                    val joins = out.isNotEmpty() && next < stripped.length &&
-                        canJoin(out.codePointBefore(out.length)) && canJoin(stripped.codePointAt(next))
-                    if (joins) out.appendCodePoint(point)
-                } else if (!isTag(point)) {
-                    out.appendCodePoint(point)
-                }
-                index = next
-            }
-            return out.toString()
-        }
-
-        private fun cutToBytes(text: String, limit: Int): String {
-            val clusters = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
-            clusters.setText(text)
-            var bytes = 0
-            var end = 0
-            var next = clusters.next()
-            while (next != java.text.BreakIterator.DONE) {
-                bytes += text.substring(end, next).toByteArray(Charsets.UTF_8).size
-                if (bytes > limit) break
-                end = next
-                next = clusters.next()
-            }
-            return text.substring(0, end)
-        }
 
         /**
          * A long conversation shared as text opens with the lines that had a
@@ -1649,11 +1907,11 @@ class TranscriptHistoryStore(
                 if (line.sessionID != currentSession) {
                     if (block.isNotEmpty()) blocks.add(block.joinToString("\n"))
                     // Two conversations on one day read apart by their names.
-                    val date = formattedDate(line.sessionStartedAt, utcOffsetAt(line.sessionStartedAt))
+                    val date = formattedDate(line.sessionStartedAt, line.utcOffsetSeconds ?: utcOffsetAt(line.sessionStartedAt))
                     block = arrayListOf(namedHeading(line.sessionTitle, date) ?: date)
                     currentSession = line.sessionID
                 }
-                val time = formattedClockTime(line.segment.startTimestamp, utcOffsetAt(line.segment.startTimestamp))
+                val time = formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 val name = line.segment.speakerName
@@ -1663,7 +1921,7 @@ class TranscriptHistoryStore(
                     "[$time] $warning$said"
                 }
                 // As in `exportText`: read in order when pasted into a chat.
-                block.add(if (CaptionLayout.opensLeftToRight(text)) CaptionLayout.RIGHT_TO_LEFT_MARK + text else text)
+                block.add(CaptionLayout.marked(text))
             }
             if (block.isNotEmpty()) blocks.add(block.joinToString("\n"))
             return blocks.joinToString("\n\n")
@@ -1677,8 +1935,7 @@ class TranscriptHistoryStore(
          */
         private fun namedHeading(title: String?, date: String): String? {
             if (title == null || title.isEmpty()) return null
-            val hebrew = title.codePoints().anyMatch { it in 0x05D0..0x05EA }
-            return (if (hebrew && CaptionLayout.opensLeftToRight(title)) CaptionLayout.RIGHT_TO_LEFT_MARK else "") + "$title, $date"
+            return CaptionLayout.marked(title) + ", $date"
         }
 
         /** Day.month.year of a timestamp in the given UTC offset. */
@@ -1717,6 +1974,10 @@ private inline fun <T> lenientHistory(block: () -> T?): T? = try {
 }
 
 private fun strictUtf8(data: ByteArray): String {
+    // Almost every file is whole, and then this one copy is all that is made:
+    // only a replacement character says to look again.
+    val text = String(data, Charsets.UTF_8)
+    if (text.indexOf('\uFFFD') < 0) return text
     val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)

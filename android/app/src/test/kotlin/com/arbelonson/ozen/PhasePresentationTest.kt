@@ -39,6 +39,8 @@ class PhasePresentationTest {
         scheduledRetry: ScheduledRetry? = null,
         downloadSecondsRemaining: Double? = null,
         pausedForSpeech: Boolean = false,
+        pausedForRecording: Boolean = false,
+        soundAlertsPaused: Boolean = false,
         coveringForCloud: Boolean = false,
         coveredEngine: TranscriptionEngineKind? = null,
         coverReason: EngineUnavailability.Kind? = null,
@@ -53,7 +55,7 @@ class PhasePresentationTest {
         phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining,
         pausedForSpeech, coveringForCloud, coveredEngine, coverReason, offerBackup, soundsOnly = soundsOnly,
         builtInOffered = builtInOffered, modelGettingReady = modelGettingReady, modelJustReady = modelJustReady,
-        coverDetail = coverDetail, spokenLanguage = spokenLanguage,
+        coverDetail = coverDetail, spokenLanguage = spokenLanguage, pausedForRecording = pausedForRecording, soundAlertsPaused = soundAlertsPaused,
     )
 
     @Test
@@ -231,6 +233,23 @@ class PhasePresentationTest {
         assertEquals(Action.OpenEngineSettings, presentation.action)
         assertTrue(presentation.detail?.contains(PhasePresentation.sizeText(1_300)) == true)
         assertEquals(PhaseTint.Problem, presentation.tint)
+    }
+
+    @Test
+    fun `a phone without enough memory for the model says so, and a tap opens the model choice for a lighter one`() {
+        val state = unavailable(EngineUnavailability.Kind.NotEnoughMemory)
+        Localization.withLanguage(UILanguage.English) {
+            val presentation = present(failure(state), TranscriptionEngineKind.WhisperKit)
+            assertEquals("This phone doesn’t have enough memory for this model", presentation.title)
+            assertEquals("Tap to choose a lighter model", presentation.detail)
+            assertEquals(Action.OpenEngineSettings, presentation.action)
+            assertEquals(PhaseTint.Problem, presentation.tint)
+        }
+        Localization.withLanguage(UILanguage.Hebrew) {
+            val presentation = present(failure(state), TranscriptionEngineKind.WhisperKit)
+            assertEquals("אין בטלפון הזה מספיק זיכרון למודל הזה", presentation.title)
+            assertEquals("הקישו כדי לבחור מודל קל יותר", presentation.detail)
+        }
     }
 
     @Test
@@ -726,6 +745,16 @@ class PhasePresentationTest {
     }
 
     @Test
+    fun `the home computer covering for the cloud says so, not that the phone carries on`() {
+        val shown = present(
+            PipelinePhase.Listening, TranscriptionEngineKind.HomeServer,
+            coveringForCloud = true, coveredEngine = TranscriptionEngineKind.Cloud, coverReason = EngineUnavailability.Kind.NoInternet,
+        )
+        assertEquals("אין חיבור לענן, ממשיכים עם המחשב בבית · הקישו כדי להשהות", shown.detail)
+        assertEquals(Action.Pause, shown.action)
+    }
+
+    @Test
     fun `no saved address, a refused key and a slow cloud each say what is wrong, on the screen and in the cover line`() {
         fun shown(why: EngineUnavailability, engine: TranscriptionEngineKind) = present(failure(why), engine)
         fun covering(reason: EngineUnavailability.Kind, detail: String, covered: TranscriptionEngineKind) = present(
@@ -753,5 +782,73 @@ class PhasePresentationTest {
         assertEquals(shown(CloudSpeechError.RateLimited.unavailability, cloud).title, slow.title)
         assertNotEquals(shown(CloudSpeechError.Offline.unavailability, cloud).title, slow.title)
         assertEquals(Action.Retry, slow.action)
+        Localization.withLanguage(UILanguage.English) {
+            val blocked = shown(CloudSpeechError.SecureLinkFailed.unavailability, cloud)
+            assertEquals("Can’t make a secure connection", blocked.title)
+            assertNotEquals(shown(CloudSpeechError.Offline.unavailability, cloud).title, blocked.title)
+            assertEquals(Action.Retry, blocked.action)
+        }
+    }
+
+    @Test
+    fun pausedForARecordingSaysSoAndOffersNoTap() {
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, pausedForRecording = true)
+            assertEquals("Captions are paused while a recording is turned into text", shown.title)
+            assertEquals(PhasePresentation.Action.None, shown.action)
+            assertEquals("Paused", present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit).title)
+        }
+    }
+
+    @Test
+    fun pausedForARecordingWhileSoundsKeepListeningSaysOnlyCaptionsAreOffAndOffersNoTap() {
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, pausedForRecording = true, soundsOnly = true)
+            assertEquals("Captions are paused while a recording is turned into text", shown.title)
+            assertEquals(PhasePresentation.Action.None, shown.action)
+            assertEquals("Listening for sounds only", present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, soundsOnly = true).title)
+        }
+    }
+
+    @Test
+    fun aStartStoppedForARecordingSaysCaptionsAreWaitingNotThatTheyAreOff() {
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(PipelinePhase.Idle, TranscriptionEngineKind.WhisperKit, pausedForRecording = true, soundsOnly = true)
+            assertEquals("Captions are paused while a recording is turned into text", shown.title)
+            assertEquals(PhasePresentation.Action.None, shown.action)
+            assertEquals("Captions are off", present(PipelinePhase.Idle, TranscriptionEngineKind.WhisperKit).title)
+        }
+    }
+
+    @Test
+    fun aStartStoppedForARecordingWithSoundsThatCannotListenSaysSoundAlertsArePausedToo() {
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(PipelinePhase.Idle, TranscriptionEngineKind.WhisperKit, pausedForRecording = true, soundAlertsPaused = true)
+            assertEquals("Captions and sound alerts are paused while a recording is turned into text", shown.title)
+        }
+    }
+
+    @Test
+    fun soundAlertsCountAsPausedForARecordingOnlyWhenNothingListensForSounds() {
+        assertEquals(true, PhasePresentation.soundAlertsPausedForRecording(alertsOn = true, listeningForSounds = false))
+        assertEquals(false, PhasePresentation.soundAlertsPausedForRecording(alertsOn = true, listeningForSounds = true))
+        assertEquals(false, PhasePresentation.soundAlertsPausedForRecording(alertsOn = false, listeningForSounds = false))
+    }
+
+    @Test
+    fun pausedForARecordingWithSoundAlertsOnSaysTheyArePausedToo() {
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, pausedForRecording = true, soundAlertsPaused = true)
+            assertEquals("Captions and sound alerts are paused while a recording is turned into text", shown.title)
+            assertEquals("They come back when it’s done", shown.detail)
+            assertEquals(PhasePresentation.Action.None, shown.action)
+        }
+    }
+
+    @Test
+    fun soundAlertsPausedChangesNothingOutsideARecordingPause() {
+        Localization.withLanguage(UILanguage.English) {
+            assertEquals("Paused", present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, soundAlertsPaused = true).title)
+        }
     }
 }

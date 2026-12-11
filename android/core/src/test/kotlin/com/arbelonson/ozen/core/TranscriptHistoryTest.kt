@@ -17,7 +17,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -106,6 +108,41 @@ class TranscriptHistoryTest {
             assertEquals("AirPods", loaded.inputName)
             assertTrue(loaded.segments.size == 2 && loaded.endedAt == 300.0)
             assertEquals(TranscriptionEngineKind.AppleSpeech, store.listSummaries().firstOrNull()?.engine)
+        }
+    }
+
+    @Test
+    fun `an autosave of a conversation that can't be read right now writes nothing, so its name and source stay, and goes through once it can be read`() {
+        withHistoryDirectory("ozen-history-unreadable") { dir ->
+            val id = UUID.randomUUID()
+            val hello = segment(text = "שלום")
+            val named = TranscriptSessionRecord(
+                id = id, startedAt = 100.0, engine = TranscriptionEngineKind.AppleSpeech, modelVariant = null,
+                inputName = "AirPods", segments = listOf(hello), title = "Dinner with Dana",
+            )
+            TranscriptHistoryStore(dir).save(named, updateSearchCaches = false)
+            val file = File(dir, "${uuidString(id)}.json")
+            val saved = file.readBytes()
+            Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("---------"))
+            try {
+                val store = TranscriptHistoryStore(dir)
+                val autosave = TranscriptSessionRecord(
+                    id = id, startedAt = 100.0, engine = TranscriptionEngineKind.WhisperKit, modelVariant = "small",
+                    inputName = "iPhone Microphone", segments = listOf(hello, segment(text = "מה נשמע")),
+                )
+                assertFails { store.save(autosave) }
+                Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
+                assertContentEquals(saved, file.readBytes())
+
+                store.save(autosave)
+            } finally {
+                Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
+            }
+            val loaded = assertNotNull(TranscriptHistoryStore(dir).load(id))
+            assertEquals("Dinner with Dana", loaded.title)
+            assertEquals(TranscriptionEngineKind.AppleSpeech, loaded.engine)
+            assertEquals("AirPods", loaded.inputName)
+            assertEquals(2, loaded.segments.size)
         }
     }
 
@@ -1122,7 +1159,7 @@ class TranscriptHistorySearchCacheTest {
 
     private fun recordFile(dir: File, id: UUID) = File(dir, "${uuidString(id)}.json")
 
-    private fun searchFile(dir: File, id: UUID, version: Int = 6) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
+    private fun searchFile(dir: File, id: UUID, version: Int = 7) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
 
     @Test
     fun `deleting a conversation deletes its search words of the format before too`() {
@@ -1613,7 +1650,7 @@ class TranscriptHistoryTitleTest {
             assertEquals(listOf(id), store.search("רופא").map { it.id })
             assertTrue(store.search("סבתא").isEmpty())
             val remade = prepared.list()?.toList() ?: emptyList()
-            assertTrue(remade.any { it.endsWith(".search-v6.txt") })
+            assertTrue(remade.any { it.endsWith(".search-v7.txt") })
             assertEquals(listOf(id), store.search("רופא").map { it.id })
         }
     }
@@ -1957,7 +1994,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v7.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             previous.writeText("alpha one")
@@ -1973,7 +2010,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v7.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             assertTrue(current.mkdir())

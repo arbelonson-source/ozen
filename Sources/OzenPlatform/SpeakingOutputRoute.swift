@@ -14,6 +14,15 @@ public enum SpeakingOutputRoute {
         }
     }
 
+    public static func settleSeconds() -> Double {
+        let session = AVAudioSession.sharedInstance()
+        let kinds = chosenSpeaker ? [SpeakingOutput.Kind.phoneSpeaker] : session.currentRoute.outputs.map(kind(of:))
+        let kind = ReplySettle.routeKind(of: kinds)
+        let onDevice = kind == .phoneSpeaker || kind == .earpiece
+        let latency = onDevice ? nil : Int((session.outputLatency * 1_000).rounded())
+        return ReplySettle.seconds(spoken: true, kind: kind, latencyMillis: latency)
+    }
+
     @discardableResult
     public static func useSpeaker() -> Bool {
         startWatchingDevices()
@@ -28,7 +37,7 @@ public enum SpeakingOutputRoute {
         try? session.setCategory(
             .playAndRecord,
             mode: .default,
-            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
         )
     }
 

@@ -33,7 +33,7 @@ enum class HistoryRetention(val rawValue: String) {
 
 val TranscriptSessionSummary.lastActiveAt: Double get() = endedAt ?: lastLineAt ?: startedAt
 
-val TranscriptSessionSummary.isKeptByChoice: Boolean get() = starredCount > 0 || title != null
+val TranscriptSessionSummary.isKeptByChoice: Boolean get() = starredCount > 0 || (title != null && !titleIsAutomatic)
 
 fun TranscriptHistoryStore.deleteConversations(inactiveBefore: Double, protecting: Set<UUID> = emptySet()): Int {
     sweepStrayTemporaries()

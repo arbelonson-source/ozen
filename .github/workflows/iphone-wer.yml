@@ -1,0 +1,111 @@
+name: iPhone words wrong
+
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: Models to run, by the app's names, separated by commas
+        default: ozen-turbo-hebrew-a3-8bit
+      first:
+        description: First clip, counted from 0
+        default: "0"
+      count:
+        description: How many clips
+        default: "36"
+      budget_minutes:
+        description: Start no new clip after this many minutes of testing
+        default: "38"
+
+concurrency:
+  group: iphone-wer
+
+jobs:
+  wer:
+    name: iPhone words wrong (iOS Simulator)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use Xcode 27.1, as the release build does
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: clips
+        with:
+          path: ~/wer/clips
+          key: wer-clips-${{ hashFiles('scripts/model-release/test-speech/he-clips.jsonl') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: models
+        with:
+          path: ~/wer/models
+          key: wer-models-${{ inputs.variants }}-${{ hashFiles('Sources/OzenKit/WhisperModelCatalog.swift') }}
+      - name: Make the clips
+        if: steps.clips.outputs.cache-hit != 'true'
+        run: |
+          brew install ffmpeg
+          FLEURS_CACHE="$RUNNER_TEMP/fleurs" bash scripts/model-release/fetch-test-speech.sh "$HOME/wer/clips"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.clips.outputs.cache-hit != 'true'
+        with:
+          path: ~/wer/clips
+          key: ${{ steps.clips.outputs.cache-primary-key }}
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Find an available iOS Simulator
+        id: sim
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          DEVICE=$(xcrun simctl list devices available -j \
+            | jq -r --arg sdk "$SDK" '
+                ($sdk | split(".") | map(tonumber) | .[0] * 1000 + .[1]) as $max
+                | .devices | to_entries
+                | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
+                    | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
+                | map(select(.v <= $max)) | sort_by(.v) | reverse
+                | .[] | .value[] | select(.name | test("^iPhone (?!Duo)")) | .udid' \
+            | head -n1)
+          test -n "$DEVICE"
+          echo "udid=$DEVICE" >> "$GITHUB_OUTPUT"
+      - name: Build the tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Ozen.xcodeproj -scheme Ozen \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            2>&1 | tee build-raw.log | xcpretty || { grep -n "error:" build-raw.log | head -40; exit 1; }
+      - name: Caption the clips
+        env:
+          TEST_RUNNER_OZEN_WER_VARIANTS: ${{ inputs.variants }}
+          TEST_RUNNER_OZEN_WER_FIRST: ${{ inputs.first }}
+          TEST_RUNNER_OZEN_WER_COUNT: ${{ inputs.count }}
+          TEST_RUNNER_OZEN_WER_BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          set -o pipefail
+          export TEST_RUNNER_OZEN_WER_CLIPS="$HOME/wer/clips"
+          export TEST_RUNNER_OZEN_WER_MODELS="$HOME/wer/models"
+          export TEST_RUNNER_OZEN_WER_OUT="$PWD/wer-out"
+          mkdir -p wer-out "$HOME/wer/models"
+          xcodebuild test-without-building -project Ozen.xcodeproj -scheme Ozen \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:OzenTests/WerBaselineTests -parallel-testing-enabled NO \
+            2>&1 | tee wer-out/xcodebuild.log | grep --line-buffered -E "OZENWER|recorded an issue|error:|Test run|TEST "
+      - name: Score what was captioned
+        if: always()
+        run: |
+          for folder in wer-out/*/; do
+            [ -d "$folder" ] || continue
+            echo "== $folder"
+            python3 scripts/model-release/wer.py --present "$folder" 100 --refs "$HOME/wer/clips/refs.jsonl" | tee "${folder}wer.txt" | grep -E "^total|left out|no report" || true
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iphone-wer-results
+          path: wer-out
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.models.outputs.cache-hit != 'true'
+        with:
+          path: ~/wer/models
+          key: ${{ steps.models.outputs.cache-primary-key }}

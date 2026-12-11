@@ -150,6 +150,28 @@ class CaptionPipelineTokenTest {
         assertTrue(eventually { pipeline.segments[0].text == "I saw Avy today" })
     }
 
+    // History's Fix a word keeps the words the line had when it opened, and
+    // the engine can rewrite the line before the fix reaches it. A fix that
+    // then found nothing to change came back as the line's text, which
+    // History took as a line the screen had fixed: the dialog closed as done
+    // and the fix was kept for next time.
+    @Test
+    fun `a hand correction of a word the engine already took out of the line changes nothing and says so`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.emit(token(id, "I saw aval", at = 1_000.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.commitStaleSegments(now = 1_000_000.0)
+        engine.emit(token(id, "I saw Avi today", final = true, at = 1_002.0))
+        assertTrue(eventually { pipeline.segments[0].text == "I saw Avi today" })
+        assertTrue(pipeline.segments[0].isCommitted)
+
+        assertNull(pipeline.correctWord(id, WordFix("aval", "Avi")))
+        assertEquals("I saw Avi today", pipeline.segments[0].text)
+    }
+
     @Test
     fun `a line rewritten by hand in History moves its keyword highlight`() = runTest {
         val engine = FakeEngine()
@@ -608,6 +630,44 @@ class CaptionPipelineTokenTest {
         assertContentEquals(floatArrayOf(1f, 0f, 0f), print)
         assertEquals("Moshe", pipeline.displayName(pipeline.segments[0]))
         pipeline.stop()
+    }
+
+    @Test
+    fun `a short interjection that never opened a line does not name the next speaker's line`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val embedder = GatedEmbedder()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            embedder = embedder,
+            recovery = AutoRecoveryPolicy.disabled(),
+            now = { 1_000.0 },
+            embedderContext = Dispatchers.Default,
+        )
+        pipeline.start(AppSettings.default)
+        try {
+            audio.push(FloatArray(24_000) { 0.5f })
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 1 })
+            engine.emit(token(UUID.randomUUID(), "hello there"))
+            assertTrue(eventually { pipeline.segments.size == 1 })
+            audio.push(FloatArray(24_000) { -0.5f })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 2 })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { pipeline.speakerClusters.size == 2 })
+            audio.push(FloatArray(24_000) { -0.5f })
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 3 })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { pipeline.segments[0].speakerClusterID != null })
+
+            val print = pipeline.nameSpeaker(pipeline.segments[0], "Dana")
+
+            assertContentEquals(floatArrayOf(0f, 1f, 0f), print)
+        } finally {
+            embedder.release()
+            pipeline.stop()
+        }
     }
 
     @Test

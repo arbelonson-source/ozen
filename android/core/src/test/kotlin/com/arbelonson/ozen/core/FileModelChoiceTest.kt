@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FileModelChoiceTest {
     private val ozen = PhoneModelCatalog.OZEN_HEBREW_FILE
@@ -57,5 +58,24 @@ class FileModelChoiceTest {
     fun whenNothingSuitsTheNormalDownloadIsOffered() {
         assertEquals(ozen, FileModelChoice.toDownload(UILanguage.Hebrew).file)
         assertEquals(turbo, FileModelChoice.toDownload(UILanguage.English).file)
+    }
+
+    @Test
+    fun aPhoneWithLittleMemoryIsOfferedAModelItCanRunNotThe574MegabyteOne() {
+        val twoGigabytes = 2L * 1024 * 1024 * 1024
+        for (language in listOf(UILanguage.English, UILanguage.Hebrew)) {
+            val offered = FileModelChoice.toDownload(language, measuredGflops = null, totalMemoryBytes = twoGigabytes)
+            assertEquals(small, offered.file, "$language")
+        }
+    }
+
+    @Test
+    fun theDownloadOfferedIsTheModelCaptionsWouldRecommendOnThisPhone() {
+        val memories = listOf(1_000_000_000L, 1_850_000_000L, 2_800_000_000L, 3_600_000_000L, 8_000_000_000L, null)
+        for (language in UILanguage.entries) for (memory in memories) for (speed in listOf(null, 20.0, 60.0, 125.0, 400.0)) {
+            val offered = FileModelChoice.toDownload(language, speed, memory)
+            assertEquals(PhoneModelEstimate.recommend(language, speed, memory), offered, "$language $memory $speed")
+            assertTrue(offered.runsIn(memory), "$language $memory $speed: ${offered.file}")
+        }
     }
 }

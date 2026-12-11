@@ -88,7 +88,11 @@ private final class Sockets: HomeServerConnecting, @unchecked Sendable {
     }
 }
 
-private func until(_ timeout: Double = 5, _ condition: @escaping () async -> Bool) async -> Bool {
+/// Each condition holds within milliseconds, and the wait returns as soon
+/// as it does. The ceiling is generous because every test starts at once:
+/// on CI's four threads the engine got its first turn after 5 to 7.5 s,
+/// and a 5 s wait failed there with nothing wrong.
+private func until(_ timeout: Double = 30, _ condition: @escaping () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(timeout)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
@@ -104,7 +108,7 @@ struct HomeServerLateCloseTests {
         let old = SlowCloseSocket()
         let fresh = SlowCloseSocket()
         let engine = HomeServerEngine(
-            address: "10.0.0.5", token: { "1234" }, connector: Sockets([old, fresh]), handshakeSeconds: 2
+            address: "10.0.0.5", token: { "1234" }, connector: Sockets([old, fresh]), handshakeSeconds: 30
         )
         let audio1 = AsyncStream<[Float]>.makeStream()
         let first = Task { do { for try await _ in engine.stream(languageCode: "he", audio: audio1.stream) {} } catch {} }
@@ -136,7 +140,7 @@ struct HomeServerLateCloseTests {
     func closeRightAfterEndIsAFinish() async {
         let socket = CloseOnEndSocket()
         let engine = HomeServerEngine(
-            address: "10.0.0.5", token: { "1234" }, connector: Sockets([socket]), handshakeSeconds: 2
+            address: "10.0.0.5", token: { "1234" }, connector: Sockets([socket]), handshakeSeconds: 30
         )
         let audio = AsyncStream<[Float]>.makeStream()
         let run = Task { () -> (any Error)? in

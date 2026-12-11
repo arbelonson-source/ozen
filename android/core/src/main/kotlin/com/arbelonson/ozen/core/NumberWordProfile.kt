@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +19,9 @@ internal class NumberWordProfile(entry: JsonObject) {
     val numberClockLinks = strings(entry, "numberClockLinks", foldsArabic)
     val numberClockArticles = strings(entry, "numberClockArticles", foldsArabic)
     val clockUnits = strings(entry, "clockUnits", foldsArabic)
+    val clockHourOnes = strings(entry, "clockHourOnes", foldsArabic)
+    val clockMinuteOnes = strings(entry, "clockMinuteOnes", foldsArabic)
+    val clockOneCues = strings(entry, "clockOneCues", foldsArabic)
     val clockUnitLinks = strings(entry, "clockUnitLinks", foldsArabic)
     val ambiguous = strings(entry, "ambiguous", foldsArabic)
     val notACountBefore = strings(entry, "notACountBefore", foldsArabic)
@@ -28,12 +32,15 @@ internal class NumberWordProfile(entry: JsonObject) {
     val repeatUnits = strings(entry, "repeatUnits", foldsArabic)
     val periods = strings(entry, "periods", foldsArabic)
     val idioms = strings(entry, "idioms", foldsArabic)
+    val storyOpeners = strings(entry, "storyOpeners", foldsArabic)
+    val storyKeeps = strings(entry, "storyKeeps", foldsArabic)
     val units = strings(entry, "units", foldsArabic)
     val adverbPeriods = strings(entry, "adverbPeriods", foldsArabic)
     val clockNouns = strings(entry, "clockNouns", foldsArabic)
     val clockOrdinals = strings(entry, "clockOrdinals", foldsArabic)
     val plainWords = strings(entry, "plainWords", foldsArabic)
     val oneFollowsUnit = entry["oneFollowsUnit"]?.jsonPrimitive?.content == "true"
+    val clockStopsBeforeCapitalized = entry["clockStopsBeforeCapitalized"]?.jsonPrimitive?.content == "true"
     private val attachedPrefixes = strings(entry, "attachedPrefixes", foldsArabic).toList()
     private val known = numbers + fractions + units + periods + adverbPeriods + clockNouns + clockOrdinals +
         onceWords + ambiguous + notACountBefore + countsAfter + plainAlone
@@ -44,8 +51,32 @@ internal class NumberWordProfile(entry: JsonObject) {
      * "for", "the") written onto the word, unless the word is itself in a list.
      */
     fun normalize(core: String): String {
-        val word = core.lowercase(Locale.ROOT).replace('’', '\'')
+        val word = Normalizer.normalize(core.lowercase(Locale.ROOT).replace('’', '\''), Normalizer.Form.NFC)
         return if (foldsArabic) stripPrefixes(foldArabicLetters(word), 0) else word
+    }
+
+    /** The hash of each word a number starts at in this language ([numbers], [onceWords], [clockOrdinals], [fractions]), sorted. */
+    private val startHashes: IntArray = (numbers + onceWords + clockOrdinals + fractions).map { it.hashCode() }.distinct().sorted().toIntArray()
+
+    /**
+     * False when the word of [text] from [from] until [to], once [normalize]d,
+     * is none of the words a number starts at, told without making that form.
+     * A word whose every unit is a character by itself ([Graphemes.standsAlone])
+     * normalizes unit by unit: each made lower case, a right single quote an
+     * apostrophe, and nothing composed. A word with any other unit or with
+     * one of [OTHERWISE_NORMALIZED], and a language whose letters are
+     * folded, all say true, to be asked the long way.
+     */
+    fun mayStartANumber(text: String, from: Int, to: Int): Boolean {
+        if (foldsArabic) return true
+        var hash = 0
+        for (index in from until to) {
+            val unit = text[index]
+            if (!Graphemes.standsAlone(unit) || unit in OTHERWISE_NORMALIZED) return true
+            val lower = Character.toLowerCase(unit)
+            hash = 31 * hash + (if (lower == '’') '\'' else lower).code
+        }
+        return startHashes.binarySearch(hash) >= 0
     }
 
     private fun stripPrefixes(word: String, depth: Int): String {
@@ -59,7 +90,26 @@ internal class NumberWordProfile(entry: JsonObject) {
     }
 
     companion object {
+        /**
+         * The characters that stand alone but do not normalize as above: the
+         * dotted capital I, two units in lower case, and two spaces made
+         * other spaces.
+         */
+        internal const val OTHERWISE_NORMALIZED = "\u0130\u2000\u2001"
+
         private val byLanguage: Map<String, NumberWordProfile> by lazy { load() }
+
+        /**
+         * Whether a word is a counting word in any language with a list. The articles that are
+         * also the word for one ("un", "um", "ein") don't count: said over and over they are a
+         * stutter, not a digit.
+         */
+        fun isCountingWordInAnyLanguage(word: String): Boolean = byLanguage.values.any { profile ->
+            val form = profile.normalize(word)
+            form in profile.numbers && form !in articlesSaidAsOne
+        }
+
+        private val articlesSaidAsOne = setOf("um", "uma", "un", "una", "une", "ein", "eine", "einen", "einem", "einer", "eines")
 
         fun profile(languageCode: String): NumberWordProfile? {
             val language = UILanguage.match(languageCode) ?: return null

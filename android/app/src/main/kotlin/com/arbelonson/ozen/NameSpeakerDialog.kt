@@ -28,13 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.tr
 
 @Composable
@@ -45,15 +48,21 @@ internal fun NameSpeakerDialog(
     onSave: (name: String, onlyThisLine: Boolean) -> Boolean,
     onDismiss: () -> Unit,
     renames: (String) -> String? = { null },
+    currentName: () -> String? = { null },
+    languageCode: String = "",
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var tooOld by rememberSaveable { mutableStateOf(false) }
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
     val typing = remember { FocusRequester() }
+    val context = LocalContext.current
     LaunchedEffect(Unit) { if (hasVoice && savedNames.isEmpty()) typing.requestFocus() }
     val commit = { onlyThisLine: Boolean ->
         asking = null
-        tooOld = !onSave(name.trim(), onlyThisLine)
+        val sent = SavedPersonMerge.submitted(name, savedNames)
+        val saved = onSave(sent, onlyThisLine)
+        tooOld = !saved
+        if (saved) ScreenReader.said(context.applicationContext, tr("הקול נשמר: %1", "Voice saved: %1", listOf(sent.trim())))
     }
     // A name one letter from the saved person's this voice carries (Noa and
     // Noam) would rename that person in every saved conversation. Only the
@@ -93,7 +102,11 @@ internal fun NameSpeakerDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(tr("מי אמר את זה?", "Who said this?"), style = MaterialTheme.typography.labelLarge)
-                Text(shown, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val spokenAs = CaptionSpeechText.tag(shown, languageCode)
+                val line = spokenAs?.let { CaptionSpeechText.label(shown, shown, it) } ?: AnnotatedString(shown)
+                LineDirection(CaptionLayout.readsRightToLeft(shown, languageCode)) {
+                    Text(line, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -125,7 +138,7 @@ internal fun NameSpeakerDialog(
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
                     savedNames.forEach { saved ->
-                        val chosen = name.trim() == saved
+                        val chosen = SavedPersonMerge.isChosen(saved, name, savedNames, currentName())
                         FilterChip(
                             selected = chosen,
                             onClick = { name = saved },

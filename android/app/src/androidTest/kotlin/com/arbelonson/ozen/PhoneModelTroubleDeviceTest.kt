@@ -86,4 +86,25 @@ class PhoneModelTroubleDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Captions keep using the current model until the new one is ready.").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(compose.onAllNodesWithTag("phone-model-trouble-$file").fetchSemanticsNodes().isEmpty())
     }
+
+    @Test
+    fun aModelRefusedForTooLittleMemoryIsNotShownAsChosenAndTheModelInUseStaysChosen() {
+        val offered = PhoneModelCatalog.offered(UILanguage.Hebrew)
+        val inUse = offered[1].file
+        val refused = offered[0].file
+        app.settings.change { it.phoneModelFile = inUse }
+        val models = FakePhoneModels(app.settings)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val settings by app.settings.current.collectAsState()
+                Column(Modifier.verticalScroll(rememberScrollState())) { PhoneModelPicker(settings, models, chooseBestAfterTest = false) }
+            }
+        }
+        compose.runOnUiThread { models.switching.value = PhoneModelSwitch.TooLittleMemory(refused) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("phone-model-trouble-$refused").fetchSemanticsNodes().isNotEmpty() }
+        val refusedRow = compose.onNodeWithTag("phone-model-$refused").fetchSemanticsNode()
+        val inUseRow = compose.onNodeWithTag("phone-model-$inUse").fetchSemanticsNode()
+        assertEquals("the refused model reads as chosen", false, refusedRow.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals("the model in use reads as not chosen", true, inUseRow.config.getOrNull(SemanticsProperties.Selected))
+    }
 }

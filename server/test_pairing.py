@@ -32,14 +32,25 @@ class Done:
         self.stdout = stdout
 
 
+STATUS = json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}})
+FUNNEL_ON = ("# Funnel on:\n#     - https://desktop.tail0example.ts.net\n\n"
+             "https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:8765\n")
+
+
+def answers(funnel):
+    def run(command, **options):
+        if not (options.get("capture_output") and options.get("text")):
+            return Done(None)
+        return Done(funnel if command[1:] == ["funnel", "status"] else STATUS)
+    return run
+
+
 class TailscaleAddress(unittest.TestCase):
     def test_a_fresh_install_is_found_by_its_full_path(self):
         def run(command, **options):
             if command[0] == "tailscale":
                 raise FileNotFoundError("not on PATH yet")
-            if not (options.get("capture_output") and options.get("text")):
-                return Done(None)
-            return Done(json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}}))
+            return answers(FUNNEL_ON)(command, **options)
 
         with mock.patch("subprocess.run", run):
             self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
@@ -50,7 +61,8 @@ class TailscaleAddress(unittest.TestCase):
             fake = os.path.join(folder, "tailscale")
             with open(fake, "w", encoding="utf-8") as f:
                 answer = json.dumps({"Self": {"DNSName": "desktop.tail0example.ts.net."}})
-                f.write(f"#!/bin/sh\n[ \"$*\" = \"status --json\" ] && echo '{answer}'\n")
+                f.write(f"#!/bin/sh\n[ \"$*\" = \"status --json\" ] && echo '{answer}'\n"
+                        f"[ \"$*\" = \"funnel status\" ] && printf '{FUNNEL_ON}'\n")
             os.chmod(fake, 0o755)
             with mock.patch.dict("os.environ", {"PATH": folder}):
                 self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
@@ -63,6 +75,55 @@ class TailscaleAddress(unittest.TestCase):
                 self.assertEqual(pairing.TAILSCALE_PATHS[1], os.path.join("D:\\Apps", "Tailscale", "tailscale.exe"))
         finally:
             importlib.reload(pairing)
+
+    def test_tailscale_without_a_funnel_to_ozen_gives_no_address(self):
+        for funnel in ("No serve config\n", "", FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:3000"),
+                       FUNNEL_ON.replace("(Funnel on)", "(tailnet only)"),
+                       FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:87650")):
+            with mock.patch("subprocess.run", answers(funnel)):
+                self.assertIsNone(pairing.tailscale_address(), funnel)
+
+    def test_a_funnel_to_ozen_by_name_counts_too(self):
+        with mock.patch("subprocess.run", answers(FUNNEL_ON.replace("127.0.0.1", "localhost"))):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
+
+    def test_a_funnel_to_a_server_on_another_port_counts_for_that_port(self):
+        funnel = FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(port=9000), "wss://desktop.tail0example.ts.net")
+            self.assertIsNone(pairing.tailscale_address())
+
+    def test_a_funnel_that_reaches_ozen_only_on_a_path_gives_no_address(self):
+        for mount in ("/ozen", "/ozen/"):
+            with mock.patch("subprocess.run", answers(FUNNEL_ON.replace("|-- / proxy", f"|-- {mount} proxy"))):
+                self.assertIsNone(pairing.tailscale_address(), mount)
+
+    def test_the_root_of_a_funnel_with_other_paths_still_counts(self):
+        funnel = FUNNEL_ON.replace("|-- / proxy http://127.0.0.1:8765",
+                                   "|-- /      proxy http://127.0.0.1:8765\n|-- /files path /srv/files")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
+
+    def test_a_public_port_to_another_service_and_a_tailnet_only_port_to_ozen_gives_no_address(self):
+        funnel = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n\n"
+                  "https://desktop.tail0example.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertIsNone(pairing.tailscale_address())
+
+    def test_the_address_is_the_public_port_that_reaches_ozen(self):
+        funnel = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n\n"
+                  "https://desktop.tail0example.ts.net:8443 (Funnel on)\n|-- / proxy http://127.0.0.1:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net:8443")
+
+    def test_a_tcp_funnel_that_ends_the_encryption_and_reaches_ozen_counts(self):
+        funnel = ("|-- tcp://desktop.tail0example.ts.net:443 (TLS terminated, Funnel on)\n"
+                  "|-- tcp://100.64.0.7:443\n|--> tcp://localhost:8765\n")
+        with mock.patch("subprocess.run", answers(funnel)):
+            self.assertEqual(pairing.tailscale_address(), "wss://desktop.tail0example.ts.net")
+        for passed_on in (funnel.replace("TLS terminated", "TLS over TCP"), funnel.replace("Funnel on", "tailnet only")):
+            with mock.patch("subprocess.run", answers(passed_on)):
+                self.assertIsNone(pairing.tailscale_address(), passed_on)
 
     def test_no_tailscale_anywhere_gives_no_address(self):
         def run(command, **_):
@@ -141,6 +202,13 @@ class PairingPage(unittest.TestCase):
         self.assertIn("Address: <code>192.168.1.20</code>", page)
         self.assertNotIn("<code>wss://", page)
 
+    def test_the_page_says_which_release_the_computer_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(link_status, "server_release", lambda *a: "v0.4.130"), \
+                    open(self.make_page(folder), encoding="utf-8") as f:
+                page = f.read()
+        self.assertIn("Ozen on this computer: <code>v0.4.130</code>", page)
+
     def test_the_page_holding_the_code_is_readable_only_by_its_owner(self):
         with tempfile.TemporaryDirectory() as folder:
             out = self.make_page(folder)
@@ -175,12 +243,60 @@ class PairingPage(unittest.TestCase):
                 runpy.run_path(pairing.__file__, run_name="__main__")
             self.assertTrue(os.path.exists(out))
 
+    def test_the_page_carries_the_funnel_to_the_servers_own_port(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = os.path.join(folder, "pairing-code")
+            with open(code, "w", encoding="utf-8") as f:
+                f.write("example-code-123\n")
+            out = os.path.join(folder, "pairing.html")
+            argv = ["pairing.py", "--port", "9000", "--code-file", code, "--out", out, "--no-open", "--cert-dir", folder]
+            printed = io.StringIO()
+            funnel = answers(FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000"))
+            with mock.patch("sys.argv", argv), mock.patch("sys.stdout", printed), mock.patch("subprocess.run", funnel):
+                pairing.main()
+            self.assertIn(urllib.parse.quote("wss://desktop.tail0example.ts.net", safe=""), printed.getvalue())
+
     def test_a_page_whose_permissions_cannot_be_changed_is_still_made(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch("os.chmod", side_effect=PermissionError("locked")):
             out = self.make_page(folder)
             with open(out, encoding="utf-8") as f:
                 self.assertIn("example-code-123", f.read())
             self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+
+
+class FunnelCheck(unittest.TestCase):
+    """The Windows setup asks pairing.py whether a Funnel reaches the
+    server, so it offers the away-from-home address only when the QR code
+    would carry one."""
+
+    def check(self, funnel, *extra):
+        with mock.patch("sys.argv", ["pairing.py", "--funnel-check", *extra]), \
+                mock.patch("subprocess.run", answers(funnel)), self.assertRaises(SystemExit) as done:
+            pairing.main()
+        return done.exception.code
+
+    def test_it_succeeds_only_when_the_qr_code_would_carry_the_funnel(self):
+        self.assertIn(self.check(FUNNEL_ON), (0, None))
+        loose = ("https://desktop.tail0example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3000\n"
+                 "https://desktop.tail0example.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n")
+        for funnel in (loose, FUNNEL_ON.replace("|-- / proxy", "|-- /ozen proxy"), "No serve config\n"):
+            self.assertEqual(self.check(funnel), 1, funnel)
+
+    def test_it_asks_about_the_servers_own_port(self):
+        funnel = FUNNEL_ON.replace("127.0.0.1:8765", "127.0.0.1:9000")
+        self.assertEqual(self.check(funnel), 1)
+        self.assertIn(self.check(funnel, "--port", "9000"), (0, None))
+
+    def test_the_windows_setup_asks_pairing_py_about_the_port_it_funnels(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(pairing.__file__)), "setup-windows.ps1"),
+                  encoding="utf-8") as f:
+            setup = f.read()
+        body = re.search(r"function FunnelIsOn \{(.*?)\n\}", setup, re.S).group(1)
+        self.assertIn("'pairing.py') --funnel-check --port $ServerPort", body)
+        self.assertNotIn("funnel status", body)
+        self.assertIn("RunTailscale @('funnel', '--bg', \"$ServerPort\")", setup)
+        self.assertIn("$ServerPort = 8765", setup)
+        self.assertEqual(pairing.SERVER_PORT, 8765)
 
 
 class PairingLink(unittest.TestCase):

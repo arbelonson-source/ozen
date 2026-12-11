@@ -1,0 +1,40 @@
+name: Linux setup
+
+on:
+  pull_request:
+    paths:
+      - server/setup.sh
+      - server/download_models.py
+      - server/wait_ready.py
+      - scripts/test-linux-setup.sh
+      - scripts/test-linux-setup-edges.sh
+      - scripts/stamp-home-setup.sh
+      - scripts/test-stamp-home-setup.sh
+      - scripts/test-release-zip.sh
+      - .github/workflows/release.yml
+      - server/Ozen-Home-Setup.cmd
+      - server/setup-windows.ps1
+      - .github/workflows/linux-setup.yml
+  workflow_dispatch:
+
+concurrency:
+  group: linux-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Linux setup script (checks, service file)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck server/setup.sh scripts/test-linux-setup.sh scripts/test-linux-setup-edges.sh scripts/stamp-home-setup.sh scripts/test-stamp-home-setup.sh scripts/test-release-zip.sh
+      - name: Run setup.sh with a stub graphics card (no downloads, no service start)
+        run: bash scripts/test-linux-setup.sh
+      - name: Setup refusals, a service update and how the earlier server is recognised
+        run: bash scripts/test-linux-setup-edges.sh
+      - name: The release stamps its tag and zip hash into the setup file
+        run: bash scripts/test-stamp-home-setup.sh
+      - name: The release zip holds every file the Windows setup uses from its folder
+        run: bash scripts/test-release-zip.sh

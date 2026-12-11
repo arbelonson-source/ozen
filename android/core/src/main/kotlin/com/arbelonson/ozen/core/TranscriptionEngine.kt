@@ -70,12 +70,28 @@ data class TranscriptToken(
     val scoredBy: CaptionConfidence.Scorer? = null,
     /** A final for a line the lost connection cut short: shown as it stands, but not finished. */
     val isCutOff: Boolean = false,
+    /** Set by the pipeline: the spoken language the engine was listening in. */
+    val languageCode: String? = null,
     /**
      * How many of the voice model's 0.256 s chunks heard a voice in the
      * audio behind this text, when the phone's own Whisper scored it (see
      * `WhisperResultFilter.isUnvoicedPhrase`). Null means nothing counted.
      */
     val voicedChunks: Int? = null,
+    /**
+     * Where the speech behind this text begins, in samples counted from the
+     * first sample the engine was given on this stream (as
+     * `setDecodeProgress` counts), when the engine can say. The replay's
+     * grace uses it: words that begin after it are live speech. Null means
+     * nothing is said, and the words count as before the grace.
+     */
+    val speechStartSample: Int? = null,
+    /**
+     * Where the audio this text was read from ends, counted as
+     * [speechStartSample] is. With both, a line that appears late takes
+     * the voice heard in its own audio.
+     */
+    val speechEndSample: Int? = null,
 )
 
 /**
@@ -164,6 +180,14 @@ data class EngineUnavailability(
 
         /** Android only: the model file on the phone did not match the published one, so it was removed; the next try downloads it again. */
         ModelDamaged("modelDamaged"),
+
+        /**
+         * Android only: the phone has too little memory in all for the
+         * model (see `PhoneModel.leastRamBytes`), so it was neither
+         * downloaded nor loaded. Loaded anyway, it got the app ended by
+         * Android, the captions gone until the app was opened again.
+         */
+        NotEnoughMemory("notEnoughMemory"),
 
         /**
          * Android only: the phone's own model file isn't on the phone, and
@@ -339,6 +363,17 @@ interface TranscriptionEngine {
      */
     suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {}
 
+    /** Whether this engine says when its stream is connected ([setConnectionReport]). */
+    val reportsConnection: Boolean get() = false
+
+    /**
+     * How the engine says its stream is open and the service is ready for
+     * audio, before any caption arrives (a connected stream can stay silent
+     * for as long as nobody speaks). Set before every [stream]; null clears
+     * it. Engines that report nothing ignore it.
+     */
+    suspend fun setConnectionReport(report: (() -> Unit)?) {}
+
     /**
      * What the engine knows about how its work has gone (how long passes
      * take, how much it threw away), for the journal when a problem is
@@ -361,6 +396,9 @@ interface TranscriptionEngine {
 
     /** Whether an on-phone model is loaded right now: what [release] gives back. */
     val holdsModel: Boolean get() = false
+
+    /** Whether an on-phone model is being loaded right now, and so may be held a moment later. */
+    val isLoadingModel: Boolean get() = false
 
     /**
      * Hands over the timing of the passes counted so far, when there are enough of them and they have not been

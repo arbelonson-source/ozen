@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CloudKeyCheck
 import com.arbelonson.ozen.core.CloudSpeechError
 import com.arbelonson.ozen.core.cloudKeyWasRejected
+import com.arbelonson.ozen.core.cloudSecureLinkFailed
 import com.arbelonson.ozen.core.cloudTimedOut
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.CaptionProblemText
@@ -138,6 +140,7 @@ class PhasePresentation private constructor(
             "key" -> Icons.Rounded.Key
             "creditcard" -> Icons.Rounded.CreditCard
             "clock" -> Icons.Rounded.Schedule
+            "lock.slash" -> Icons.Rounded.Lock
             "desktopcomputer.trianglebadge.exclamationmark" -> Icons.Rounded.Computer
             else -> if (tint == PhaseTint.Problem) Icons.Rounded.ErrorOutline else Icons.Rounded.Warning
         }
@@ -170,6 +173,20 @@ class PhasePresentation private constructor(
         }
 
     companion object {
+        /** Sound alerts are paused with the captions for a recording only when no microphone is listening for sounds meanwhile. */
+        private fun pausedForARecording(soundAlertsPaused: Boolean) = PhasePresentation(
+            title = if (soundAlertsPaused) {
+                tr("הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
+            } else {
+                tr("הכתוביות מושהות בזמן שהקלטה הופכת לטקסט", "Captions are paused while a recording is turned into text")
+            },
+            detail = tr("הן יחזרו לבד כשהיא תסתיים", "They come back when it’s done"),
+            systemImage = "pause.circle.fill",
+            tint = PhaseTint.Attention,
+        )
+
+        fun soundAlertsPausedForRecording(alertsOn: Boolean, listeningForSounds: Boolean): Boolean = alertsOn && !listeningForSounds
+
         /**
          * About what two lines of the status button hold on an ordinary
          * phone: 17-18 Hebrew letters a line. A longer detail was cut off
@@ -197,6 +214,8 @@ class PhasePresentation private constructor(
             modelJustReady: Boolean = false,
             coverDetail: String? = null,
             spokenLanguage: UILanguage = UILanguage.Hebrew,
+            pausedForRecording: Boolean = false,
+            soundAlertsPaused: Boolean = false,
         ): PhasePresentation {
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
@@ -213,7 +232,7 @@ class PhasePresentation private constructor(
                     tint = PhaseTint.Attention,
                 )
             }
-            if (onlySounds) {
+            if (onlySounds && !pausedForRecording) {
                 return PhasePresentation(
                     title = tr("מאזינה לצלילים בלבד", "Listening for sounds only"),
                     detail = tr("הקישו כדי להחזיר כתוביות", "Tap to bring captions back"),
@@ -240,7 +259,7 @@ class PhasePresentation private constructor(
             }
 
             return when (phase) {
-                PipelinePhase.Idle -> PhasePresentation(
+                PipelinePhase.Idle -> if (pausedForRecording) pausedForARecording(soundAlertsPaused) else PhasePresentation(
                     title = tr("הכתוביות כבויות", "Captions are off"),
                     detail = tr("הקישו כדי להתחיל", "Tap to start"),
                     systemImage = "play.circle.fill",
@@ -279,6 +298,8 @@ class PhasePresentation private constructor(
                             tint = PhaseTint.Attention,
                             action = Action.StopSpeaking,
                         )
+                    } else if (pausedForRecording) {
+                        pausedForARecording(soundAlertsPaused)
                     } else {
                         PhasePresentation(
                             title = tr("מושהה", "Paused"),
@@ -374,6 +395,12 @@ class PhasePresentation private constructor(
                         } else {
                             tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
                         },
+                        Action.Pause,
+                    )
+
+                coveringForCloud && engine == TranscriptionEngineKind.HomeServer && coveredEngine == TranscriptionEngineKind.Cloud ->
+                    listening(
+                        tr("אין חיבור לענן, ממשיכים עם המחשב בבית · הקישו כדי להשהות", "Can’t reach the cloud, so the home computer carries on · Tap to pause"),
                         Action.Pause,
                     )
 
@@ -649,6 +676,14 @@ class PhasePresentation private constructor(
                     action = Action.Retry,
                 )
 
+                EngineUnavailability.Kind.NotEnoughMemory -> PhasePresentation(
+                    title = CaptionProblemText.notEnoughMemory(),
+                    detail = tr("הקישו כדי לבחור מודל קל יותר", "Tap to choose a lighter model"),
+                    systemImage = "cpu",
+                    tint = PhaseTint.Problem,
+                    action = Action.OpenEngineSettings,
+                )
+
                 EngineUnavailability.Kind.ModelDamaged -> PhasePresentation(
                     title = DamagedModelNotice.text(),
                     detail = tr("הקישו כדי להוריד אותו שוב", "Tap to download it again"),
@@ -681,7 +716,15 @@ class PhasePresentation private constructor(
                     action = Action.OpenEngineSettings,
                 )
 
-                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudTimedOut) {
+                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudSecureLinkFailed) {
+                    PhasePresentation(
+                        title = tr("אי אפשר ליצור חיבור מאובטח", "Can’t make a secure connection"),
+                        detail = tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"),
+                        systemImage = "lock.slash",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
+                    )
+                } else if (engineFailure.cloudTimedOut) {
                     PhasePresentation(
                         title = CaptionProblemText.temporarilyUnavailable(engine),
                         detail = tr("הקישו כדי לנסות שוב", "Tap to try again"),
@@ -718,7 +761,7 @@ class PhasePresentation private constructor(
                     )
                 } else if (HomeServer.answeredWrongly(engineFailure)) {
                     PhasePresentation(
-                        title = HomeServer.answeredWronglyText(),
+                        title = HomeServer.answeredWronglyText(engineFailure?.detail),
                         detail = tr("הקישו כדי לנסות שוב", "Tap to try again"),
                         systemImage = "desktopcomputer.trianglebadge.exclamationmark",
                         tint = PhaseTint.Attention,

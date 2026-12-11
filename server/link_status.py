@@ -4,8 +4,17 @@ import os
 
 PROBLEM_FILE = "encrypted-link-problem.txt"
 PAGE_FILE = "pairing.html"
+VERSION_FILE = "VERSION"
 START = "<!--encrypted-link-problem-->"
 END = "<!--/encrypted-link-problem-->"
+
+
+def server_release(folder=os.path.dirname(os.path.abspath(__file__))):
+    try:
+        with open(os.path.join(folder, VERSION_FILE), encoding="utf-8-sig") as f:
+            return f.read(64).strip() or "dev"
+    except (OSError, UnicodeError):
+        return "dev"
 
 
 def reason_for(error, port):

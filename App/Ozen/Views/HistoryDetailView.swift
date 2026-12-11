@@ -22,6 +22,22 @@ struct HistoryDetailView: View {
     @State private var hasJumped = false
     @State private var scrollRequest = 0
     @State private var hasLoaded = false
+    /// The rest of what the screen shows, worked out after the lines are
+    /// on screen; a newer reading or the screen closing stops it.
+    @State private var extrasTask: Task<Void, Never>?
+    @State private var visibleLines = VisibleLines()
+    @State private var placeRequest: PlaceRequest?
+    /// The first read found the file there but unreadable just now; it is
+    /// read again every few seconds until it reads, and Try again (a new
+    /// value here) reads it at once.
+    @State private var cantRead = false
+    @State private var readTries = 0
+    /// This conversation's readings once it is shown, numbered as each
+    /// reads the file (see `refresh()`).
+    @State private var rereads = HistoryRereads()
+    /// The reading after a star, a fix or a name, read again every few
+    /// seconds while it can't be read just now.
+    @State private var rereading: Task<Void, Never>?
     /// The line this was opened at, lit up for a moment once scrolled to.
     @State private var arrivedLineID: UUID?
     /// VoiceOver is moved onto a line jumped to; the flash alone left it
@@ -31,7 +47,7 @@ struct HistoryDetailView: View {
     /// The share text, built once per loaded record and export setting.
     @State private var exportedText: String?
     @State private var confirmingDelete = false
-    @State private var deleteError: String?
+    @State private var deleteFailed = false
     @State private var starRefused = false
     @State private var nameRefused = false
     @State private var renaming = false
@@ -41,6 +57,18 @@ struct HistoryDetailView: View {
     /// The jumps to a line land without a long animated scroll, as on the
     /// caption screen.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private final class VisibleLines {
+        var rows: [UUID: HistoryPlace] = [:]
+        var viewportHeight = 0.0
+        var firstRestTop: Double?
+    }
+
+    private struct PlaceRequest: Equatable {
+        let place: HistoryPlace
+        let viewportHeight: Double
+        let serial: Int
+    }
 
     private struct ExportKey: Equatable, Sendable {
         let record: TranscriptSessionRecord
@@ -60,6 +88,7 @@ struct HistoryDetailView: View {
     }
 
     private static let listedNumberLines = 12
+    private static let listSpace = "historyList"
 
     /// "What time was the appointment again?": every line with a number in
     /// it, gathered at the top, each one a tap away from where it was said.
@@ -71,17 +100,19 @@ struct HistoryDetailView: View {
             // uses the line IDs, and a second view with the same ID would
             // be the one a tap scrolls to.
             ForEach(Array(lines.enumerated()), id: \.offset) { _, segment in
+                let line = NumberLineLabel(
+                    segment: segment,
+                    isUncertain: viewModel.display.markUncertainLines
+                        && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
+                    languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
+                )
                 Button {
                     withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(segment.id, anchor: .center) }
                     focusLine(segment.id)
                 } label: {
-                    NumberLineLabel(
-                        segment: segment,
-                        isUncertain: viewModel.display.markUncertainLines
-                            && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
-                        languageCode: record.languageCode(orCurrent: viewModel.settings.languageCode)
-                    )
+                    line
                 }
+                .accessibilityLabel(Text(line.accessibilityText))
                 .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
                 .contextMenu { copyButton(segment.text) }
                 .accessibilityActions { copyButton(segment.text) }
@@ -102,6 +133,12 @@ struct HistoryDetailView: View {
         let slots = SpeakerColorSlots(record.segments.map { (clusterID: $0.speakerClusterID, name: $0.speakerName) })
         return ScrollViewReader { proxy in
             List {
+                if record.cutShort {
+                    Section {
+                        Label(TranscriptSessionRecord.cutShortNote, systemImage: "exclamationmark.triangle")
+                            .accessibilityElement(children: .combine)
+                    }
+                }
                 if let stats, stats.totalWords > 0 {
                     ConversationSummarySection(stats: stats, slots: slots)
                 }
@@ -117,17 +154,23 @@ struct HistoryDetailView: View {
                             slots: slots,
                             showsTime: timeMarks.contains(segment.id),
                             recordingStart: record.fromRecording ? record.startedAt : nil,
+                            utcOffsetSeconds: record.utcOffsetSeconds(at: segment.startTimestamp),
                             markUncertain: viewModel.display.markUncertainLines,
                             engine: record.engine,
                             model: record.modelVariant,
                             fontSize: viewModel.display.fontSize,
                             emphasizeNumbers: viewModel.display.emphasizeNumbers,
                             isMatch: isMatch,
-                            languageCode: record.languageCode(orCurrent: viewModel.settings.languageCode)
+                            languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
                         )
                         .listRowBackground(isMatch || segment.id == arrivedLineID ? Color.yellow.opacity(0.3) : nil)
                         .accessibilityFocused($focusedLineID, equals: segment.id)
                         .id(segment.id)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in
+                            visibleLines.rows[segment.id] = HistoryPlace(id: segment.id, top: frame.minY, height: frame.height)
+                            if index == 0, visibleLines.firstRestTop == nil { visibleLines.firstRestTop = Double(frame.minY) }
+                        }
+                        .onDisappear { visibleLines.rows[segment.id] = nil }
                         .contextMenu {
                             starButton(segment)
                             if segment.isCommitted { fixButton(segment) }
@@ -140,7 +183,7 @@ struct HistoryDetailView: View {
                         }
                     }
                 } header: {
-                    Text(HistoryDays.heading(startedAt: record.startedAt))
+                    Text(HistoryDays.heading(startedAt: record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds))
                 } footer: {
                     Text(record.sourceLine)
                 }
@@ -157,6 +200,15 @@ struct HistoryDetailView: View {
                 try? await Task.sleep(for: .seconds(2))
                 withAnimation(.easeOut(duration: 0.8)) { arrivedLineID = nil }
             }
+            .onChange(of: placeRequest) { _, request in
+                guard let request else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo(request.place.id, anchor: UnitPoint(x: 0.5, y: request.place.anchorY(viewportHeight: request.viewportHeight)))
+                }
+            }
+            .coordinateSpace(name: Self.listSpace)
+            .onGeometryChange(for: Double.self) { $0.size.height } action: { visibleLines.viewportHeight = $0 }
             .onChange(of: scrollRequest) { _, _ in
                 guard matches.indices.contains(currentMatch) else { return }
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(matches[currentMatch], anchor: .center) }
@@ -179,7 +231,7 @@ struct HistoryDetailView: View {
         Button {
             if !viewModel.toggleStarInHistory(sessionID: sessionID, segmentID: segment.id) { starRefused = true }
             onHistoryChanged()
-            Task { await refresh() }
+            refreshAfterChange()
         } label: {
             if segment.isStarred {
                 Label(tr("הסרת הסימון", "Remove the star"), systemImage: "star.slash")
@@ -240,7 +292,7 @@ struct HistoryDetailView: View {
                 ShareLink(
                     item: exportedText ?? "",
                     subject: Text(tr("שיחה מתוך אוזן", "Conversation from Ozen")),
-                    message: Text(Date(timeIntervalSince1970: record.startedAt).formatted(inAppLanguage: .abbreviated, time: .shortened))
+                    message: Text(Date(timeIntervalSince1970: record.startedAt).formatted(inAppLanguage: .abbreviated, time: .shortened, utcOffsetSeconds: record.utcOffsetSeconds))
                 ) {
                     Label(tr("שיתוף", "Share"), systemImage: "square.and.arrow.up")
                 }
@@ -266,7 +318,15 @@ struct HistoryDetailView: View {
 
     var body: some View {
         Group {
-            if !hasLoaded {
+            if cantRead {
+                ContentUnavailableView {
+                    Label(tr("אי אפשר לקרוא את השיחה כרגע", "The conversation can’t be read just now"), systemImage: "clock.arrow.circlepath")
+                } description: {
+                    Text(tr("השיחה עדיין שמורה בטלפון. מנסים שוב בעוד כמה שניות.", "It’s still saved on the phone. Trying again in a few seconds."))
+                } actions: {
+                    Button(tr("נסו שוב", "Try again")) { readTries += 1 }
+                }
+            } else if !hasLoaded {
                 ProgressView()
             } else if let record {
                 transcriptList(record)
@@ -277,7 +337,11 @@ struct HistoryDetailView: View {
         .navigationTitle(record?.title ?? tr("שיחה", "Conversation"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { viewModel.historyOpened(sessionID) }
-        .onDisappear { viewModel.historyClosed(sessionID) }
+        .onDisappear {
+            viewModel.historyClosed(sessionID)
+            rereading?.cancel()
+            extrasTask?.cancel()
+        }
         .toolbar { toolbarContent }
         .task(id: exportKey) {
             exportedText = nil
@@ -294,11 +358,11 @@ struct HistoryDetailView: View {
             exportedText = text
         }
         .sheet(item: $fixingLine) { line in
-            FixWordSheet(text: line.text, languageCode: record?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, notSaved: tr("התיקון לא נשמר. אפשר לנסות שוב עוד רגע.", "The fix was not saved. Try again in a moment.")) { fix, always in
-                let changed = viewModel.applyWordFix(fix, always: always, lineID: line.id, text: line.text, sessionID: sessionID)
+            FixWordSheet(text: line.text, languageCode: record?.languageCode(of: line, orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
+                let result = viewModel.applyWordFix(fix, always: always, lineID: line.id, sessionID: sessionID)
                 onHistoryChanged()
-                Task { await refresh() }
-                return changed
+                refreshAfterChange()
+                return result
             }
             .alertOverlay(for: viewModel)
         }
@@ -311,6 +375,11 @@ struct HistoryDetailView: View {
                 }
                 let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 record?.title = trimmed.isEmpty ? nil : trimmed
+                // A reading made before the name was saved doesn't take it
+                // away when it comes back; the one after it brings back
+                // anything that reading had, such as a star.
+                rereads.changed()
+                refreshAfterChange()
                 // The list behind this screen shows the name too.
                 onHistoryChanged()
             }
@@ -320,10 +389,10 @@ struct HistoryDetailView: View {
         }
         .starNotChangedAlert(isPresented: $starRefused)
         .nameNotSavedAlert(isPresented: $nameRefused)
-        .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+        .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: $deleteFailed) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         } message: {
-            Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.\n%1", "What wasn’t deleted is still saved on the phone. You can try again.\n%1", args: ["\(deleteError ?? "")"]))
+            Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
         }
         .confirmationDialog(tr("למחוק את השיחה הזו?", "Delete this conversation?"), isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(tr("מחיקה", "Delete"), role: .destructive) {
@@ -332,18 +401,19 @@ struct HistoryDetailView: View {
                     onHistoryChanged()
                     dismiss()
                 } catch {
-                    deleteError = error.localizedDescription
+                    viewModel.noteDeleteFailure(error)
+                    deleteFailed = true
                 }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         }
-        .task {
+        .task(id: readTries) {
             await load()
             // The conversation still being captioned keeps growing on disk
             // (the autosave loop writes it roughly every 20s) while this
             // screen stays open; every other, closed conversation's saved
             // copy never changes again, so there's nothing to re-read.
-            guard viewModel.isCurrentConversation(sessionID) else { return }
+            guard hasLoaded, viewModel.isCurrentConversation(sessionID) else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))
                 guard !Task.isCancelled else { return }
@@ -355,14 +425,56 @@ struct HistoryDetailView: View {
     /// Re-reads this conversation's saved state, leaving scroll position,
     /// the current search-match index, and any in-progress rename alone --
     /// only `load()` (once, at open) sets those.
+    ///
+    /// A file that is there but can't be read just now (a read error, or
+    /// iOS keeping it locked) leaves everything as shown. Read as no
+    /// conversation, the open one turned into "Conversation not found" right
+    /// after the fix sheet said to try again in a moment, and there was
+    /// nothing left to try again from without leaving the screen.
+    ///
+    /// Each reading is numbered as it reads the file, and one is shown only
+    /// when no reading that read the file after it has been shown. Shown as
+    /// each came back, a reading of the file made just before a star, a name
+    /// or a fix was saved could come back after that change's own reading:
+    /// the star went away (and the next tap starred the line again), or the
+    /// name or the fix seemed to vanish, until the next reading. Numbered as
+    /// each began, one begun later that read the file first, before a star
+    /// was saved, could come back after one that waited for a free thread
+    /// and read the star, and take it away again. A reading that comes back
+    /// after the screen closed, or after a newer change took its place, is
+    /// not shown.
     private func refresh() async {
-        let store = viewModel.historyStore
+        await rereads.read(reread, show: show)
+    }
+
+    /// Read again after a star, a fix or a name. Not read just now, it is
+    /// read again every few seconds until it reads, a reading begun after it
+    /// has been shown, or the screen closes: a closed conversation is never
+    /// read again by itself, so it kept the line as it was before the change
+    /// until it was opened again. A newer change's reading takes its place.
+    private func refreshAfterChange() {
+        rereading?.cancel()
+        rereading = Task { await rereads.afterChange(reread, show: show) }
+    }
+
+    private func reread(_ reads: @escaping @Sendable () -> Void) async -> Loaded? {
+        let read = viewModel.savedConversation
         let id = sessionID
         let query = searchQuery
         let language = viewModel.settings.languageCode
-        let loaded = await Task.detached(priority: .utility) {
-            Loaded(store: store, id: id, query: query, languageCode: language)
+        return await Task.detached(priority: .utility) { () -> Loaded? in
+            reads()
+            do {
+                return try Loaded(record: read(id), query: query, languageCode: language)
+            } catch {
+                return nil
+            }
         }.value
+    }
+
+    private func show(_ loaded: Loaded) {
+        extrasTask?.cancel()
+        extrasTask = nil
         record = loaded.record
         stats = loaded.stats
         if let index = Self.position(of: currentMatch, from: matches, in: loaded.matches) {
@@ -386,7 +498,10 @@ struct HistoryDetailView: View {
     }
 
     /// Everything the screen shows about one saved conversation, worked
-    /// out together off the main thread.
+    /// out together off the main thread. The conversation is read as it
+    /// will be saved: read from its file, a word fixed while the phone was
+    /// full kept its old words here though the fix sheet had said it was
+    /// done, and the person fixed the same word again.
     nonisolated private struct Loaded: Sendable {
         let record: TranscriptSessionRecord?
         let stats: ConversationStats?
@@ -394,50 +509,84 @@ struct HistoryDetailView: View {
         let timeMarks: Set<UUID>
         let numberLineIDs: [UUID]
 
-        init(store: TranscriptHistoryStore, id: UUID, query: String, languageCode: String) {
-            let loaded = store.load(id: id)
+        init(record loaded: TranscriptSessionRecord?, query: String, languageCode: String) {
             record = loaded
-            stats = loaded.map(ConversationStats.compute(from:))
-            guard let loaded else {
+            guard let loaded,
+                  let extras = HistoryOpening.extras(of: loaded, query: query, languageCode: languageCode, isCancelled: { false })
+            else {
+                stats = nil
                 matches = []
                 timeMarks = []
                 numberLineIDs = []
                 return
             }
-            // With no search, the button steps through starred lines.
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                matches = loaded.segments.filter(\.isStarred).map(\.id)
-            } else {
-                matches = TranscriptHistoryStore.matchingSegmentIDs(in: loaded, query: query)
-            }
+            stats = extras.stats
+            matches = extras.matches
             timeMarks = CaptionLayout.timeMarkedLineIDs(in: loaded.segments)
-            numberLineIDs = loaded.segments.filter { NumberEmphasis.hasListableNumber($0.text, languageCode: loaded.languageCode(orCurrent: languageCode)) }.map(\.id)
+            numberLineIDs = extras.numberLineIDs
         }
     }
 
     /// Loaded and summarised once, off the main thread: a long
     /// conversation's words shouldn't be counted on every redraw, or hold
     /// up the screen sliding in.
+    ///
+    /// A file that is there but can't be read just now says so and is read
+    /// again every few seconds, until it reads, as a conversation or as one
+    /// that is gone, or the screen closes. Taken for no conversation, it said
+    /// "Conversation not found", as if it had been deleted, and one no longer
+    /// being captioned is never read again.
     private func load() async {
         guard !hasLoaded else { return }
-        let store = viewModel.historyStore
+        let read = viewModel.savedConversation
         let id = sessionID
         let query = searchQuery
         let language = viewModel.settings.languageCode
-        let loaded = await Task.detached(priority: .userInitiated) {
-            Loaded(store: store, id: id, query: query, languageCode: language)
-        }.value
-        record = loaded.record
-        stats = loaded.stats
-        matches = loaded.matches
-        timeMarks = loaded.timeMarks
-        numberLineIDs = loaded.numberLineIDs
+        let first: HistoryOpening.FirstScreen?
+        do {
+            first = try await HistoryReadRetry.untilRead(unreadable: { cantRead = true }) {
+                try await Task.detached(priority: .userInitiated) {
+                    try read(id).map { HistoryOpening.firstScreen(of: $0, query: query) }
+                }.value
+            }
+        } catch {
+            return
+        }
+        cantRead = false
+        record = first?.record
+        stats = nil
+        matches = first?.matches ?? []
+        timeMarks = first?.timeMarks ?? []
+        numberLineIDs = []
         // Opened at a starred line: "next" continues from that one.
-        if let initialLineID, let index = loaded.matches.firstIndex(of: initialLineID) {
+        if let initialLineID, let index = matches.firstIndex(of: initialLineID) {
             currentMatch = index
             hasJumped = true
         }
         hasLoaded = true
+        guard let shown = first?.record else { return }
+        extrasTask = Task { await loadExtras(of: shown, query: query, languageCode: language) }
+    }
+
+    /// The summary, every match and the numbers come after the lines are
+    /// on screen, worked out off the main thread. The line the person is
+    /// reading is kept where it is when they arrive and push the lines down.
+    private func loadExtras(of shown: TranscriptSessionRecord, query: String, languageCode: String) async {
+        let work = Task.detached(priority: .utility) {
+            HistoryOpening.extras(of: shown, query: query, languageCode: languageCode, isCancelled: { Task.isCancelled })
+        }
+        let extras = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled, let extras else { return }
+        let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id, firstRestTop: visibleLines.firstRestTop ?? 0, viewportHeight: visibleLines.viewportHeight)
+        stats = extras.stats
+        numberLineIDs = extras.numberLineIDs
+        if let index = Self.position(of: currentMatch, from: matches, in: extras.matches) {
+            currentMatch = index
+        }
+        matches = extras.matches
+        if let reading {
+            placeRequest = PlaceRequest(place: reading, viewportHeight: visibleLines.viewportHeight, serial: (placeRequest?.serial ?? 0) + 1)
+        }
     }
 }
 
@@ -467,7 +616,6 @@ private struct NumberLineLabel: View {
                 if isUncertain {
                     Image(systemName: "questionmark.circle")
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. "))
                 }
                 Text(
                     caption: CaptionLayout.directed(segment.text, languageCode: languageCode),
@@ -482,6 +630,18 @@ private struct NumberLineLabel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+    }
+
+    var accessibilityText: AttributedString {
+        var spokenLine = segment
+        spokenLine.isStarred = false
+        if let name = segment.speakerName, TranscriptSessionSummary.isGenericLabel(name) { spokenLine.speakerName = nil }
+        return CaptionSpeechText.label(
+            whole: SavedLineSpeech.label(for: spokenLine, time: nil, uncertain: isUncertain),
+            endingWith: segment.text,
+            languageCode: languageCode
+        )
     }
 }
 
@@ -548,6 +708,7 @@ private struct SavedLineRow: View {
     let slots: SpeakerColorSlots
     let showsTime: Bool
     let recordingStart: TimeInterval?
+    let utcOffsetSeconds: Int?
     let markUncertain: Bool
     let engine: TranscriptionEngineKind
     let model: String?
@@ -612,7 +773,7 @@ private struct SavedLineRow: View {
 
     private var timeText: String {
         if let recordingStart { return TranscriptFormats.clock(segment.startTimestamp - recordingStart) }
-        return Date(timeIntervalSince1970: segment.startTimestamp).formatted(inAppLanguage: .omitted, time: .shortened)
+        return Date(timeIntervalSince1970: segment.startTimestamp).formatted(inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: utcOffsetSeconds)
     }
 
     private var spokenTimeText: String {

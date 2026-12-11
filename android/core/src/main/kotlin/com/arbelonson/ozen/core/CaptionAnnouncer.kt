@@ -32,6 +32,9 @@ class CaptionAnnouncer {
     private var scannedCount = 0
     private var firstOpenIndex: Int? = null
 
+    /** A stretch of an announcement; [languageCode] is what a caption piece was heard in, null for the app's own words. */
+    data class Piece(val text: String, val isCaption: Boolean, val languageCode: String? = null)
+
     /**
      * The text to announce for lines finished since the last call, or null
      * when there is nothing new. [speakerName] returns null for lines whose
@@ -42,9 +45,15 @@ class CaptionAnnouncer {
         segments: List<TranscriptSegment>,
         speakerName: (TranscriptSegment) -> String?,
         isUncertain: (TranscriptSegment) -> Boolean = { false },
-    ): String? {
+    ): String? = announcementPieces(segments, speakerName, isUncertain)?.joinToString("") { it.text }
+
+    fun announcementPieces(
+        segments: List<TranscriptSegment>,
+        speakerName: (TranscriptSegment) -> String?,
+        isUncertain: (TranscriptSegment) -> Boolean = { false },
+    ): List<Piece>? {
         forgetLinesNoLongerShown(segments)
-        val parts = mutableListOf<String>()
+        val parts = mutableListOf<List<Piece>>()
         val start = scanStart(segments)
         noteScanned(segments, start)
         for (segment in segments.subList(start, segments.size)) {
@@ -61,21 +70,28 @@ class CaptionAnnouncer {
             val tail = grownTail(before, words)
             if (tail != null) {
                 val name = speakerName(segment)
-                if (tail.isNotEmpty()) parts += if (name != null && name != lastSpeaker) "$name: $tail" else tail
+                if (tail.isNotEmpty()) {
+                    parts += listOfNotNull(
+                        name?.takeIf { it != lastSpeaker }?.let { Piece("$it: ", isCaption = false) },
+                        Piece(tail, isCaption = true, languageCode = segment.languageCode),
+                    )
+                }
                 lastSpeaker = name
                 lastLine = segment
                 continue
             }
             val name = speakerName(segment)
             // After a quiet stretch the name comes again, as on screen.
-            var part = text
-            if (name != null && (name != lastSpeaker || CaptionLayout.startsAfterQuiet(segment, lastLine))) part = "$name: $text"
-            if (isUncertain(segment)) part = tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") + part
+            val part = mutableListOf<Piece>()
+            if (isUncertain(segment)) part += Piece(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. "), isCaption = false)
+            if (name != null && (name != lastSpeaker || CaptionLayout.startsAfterQuiet(segment, lastLine))) part += Piece("$name: ", isCaption = false)
+            part += Piece(text, isCaption = true, languageCode = segment.languageCode)
             parts += part
             lastSpeaker = name
             lastLine = segment
         }
-        return if (parts.isEmpty()) null else parts.joinToString("\n")
+        if (parts.isEmpty()) return null
+        return parts.flatMapIndexed { index, part -> if (index == 0) part else listOf(Piece("\n", isCaption = false)) + part }
     }
 
     /**

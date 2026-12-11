@@ -46,6 +46,11 @@ data class TranscriptSegment(
      * computer, doesn't re-judge the lines written before it.
      */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /**
+     * The spoken language the line was heard in. The setting can change
+     * while the line is still on screen and in the same conversation.
+     */
+    val languageCode: String? = null,
 ) {
     /**
      * Final because the engine said so, not by `commitStale`'s guess:
@@ -53,6 +58,9 @@ data class TranscriptSegment(
      * phone number in it.
      */
     val isSettled: Boolean get() = isCommitted && !isProvisionalCommit
+
+    /** The language to show and read this line in: the one it was heard in, or the setting's when it carries none. */
+    fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
 }
 
 /**
@@ -219,6 +227,22 @@ class CaptionStabilizer(
     val segments: List<TranscriptSegment> get() = ArrayList(stored)
 
     /**
+     * The line with [id], looked up from the end without the copy of every
+     * line [segments] makes: the pipeline asks at every word, and a phone
+     * left listening for days holds thousands of lines.
+     */
+    fun line(id: UUID): TranscriptSegment? = lastIndexOf(id).let { if (it >= 0) stored[it] else null }
+
+    /** The newest line, without copying the others. */
+    val lastLine: TranscriptSegment? get() = stored.lastOrNull()
+
+    /** The newest line still being written, without copying the others. */
+    val lastOpenLine: TranscriptSegment? get() = stored.lastOrNull { !it.isCommitted }
+
+    /** The newest line the engine can still write to: not finished, nor only guessed finished. */
+    val lastUnsettledLine: TranscriptSegment? get() = stored.lastOrNull { !it.isSettled }
+
+    /**
      * Lines committed by the safety net rather than by the engine. That
      * commit is a guess that nothing more is coming; if the engine turns
      * out to be merely slow, its next update proves the guess wrong.
@@ -307,7 +331,7 @@ class CaptionStabilizer(
             // An engine can send an empty update (Apple's recognizer does
             // when a request ends on silence). Text the reader has already
             // seen must never vanish because of it.
-            if (trimmingStabilizerWhitespace(token.text).isNotEmpty()) {
+            if (hasStabilizerText(token.text)) {
                 line = line.copy(text = settled(token))
             }
             line = line.copy(lastUpdateTimestamp = token.timestamp)
@@ -334,6 +358,7 @@ class CaptionStabilizer(
             confidence = token.confidence,
             uncertainWords = token.uncertainWords,
             scoredBy = if (token.confidence == null) null else token.scoredBy,
+            languageCode = token.languageCode,
         )
         stored.add(segment)
         if (!segment.isCommitted) openIndices.add(stored.size - 1)
@@ -356,6 +381,30 @@ class CaptionStabilizer(
         provisionalCommits.remove(id)
         openIndices.remove(index)
         return line
+    }
+
+    /**
+     * Ends the newest line, still open, after [headText] and starts a new
+     * open line [tailID] with [tailText] straight after it: someone else
+     * began talking before the engine ended the utterance. Returns the two
+     * lines, or null when [id] isn't the newest open line.
+     */
+    fun split(id: UUID, headText: String, tailID: UUID, tailText: String, allowFinished: Boolean = false): Pair<TranscriptSegment, TranscriptSegment>? {
+        val index = lastIndexOf(id)
+        if (index < 0 || index != stored.size - 1) return null
+        val finished = stored[index].isSettled
+        if (finished && !allowFinished) return null
+        val line = stored[index]
+        val head = line.copy(text = headText, isCommitted = true, isProvisionalCommit = false)
+        // A line the engine already finished is cut into two finished lines.
+        val tail = line.copy(id = tailID, text = tailText, speakerClusterID = null, isCommitted = finished, isProvisionalCommit = false)
+        stored[index] = head
+        stored.add(tail)
+        provisionalCommits.remove(id)
+        liveAgreements.remove(id)
+        openIndices.remove(index)
+        if (!finished) openIndices.add(index + 1)
+        return head to tail
     }
 
     /**
@@ -432,7 +481,20 @@ private fun isStabilizerSpaceOrNewline(codePoint: Int): Boolean =
         else -> codePoint in 0x09..0x0D || codePoint == 0x85
     }
 
-private fun trimmingStabilizerWhitespace(text: String): String = trimmingStabilizerScalars(text) { isStabilizerSpaceOrNewline(it) }
+/**
+ * Whether [text] has anything but spaces and line breaks, read in place: a
+ * line still being written comes at every word with all of its words so
+ * far, and trimming a copy of it to find out cost a copy of the line.
+ */
+private fun hasStabilizerText(text: String): Boolean {
+    var index = 0
+    while (index < text.length) {
+        val codePoint = text.codePointAt(index)
+        if (!isStabilizerSpaceOrNewline(codePoint)) return true
+        index += Character.charCount(codePoint)
+    }
+    return false
+}
 
 private fun trimmingStabilizerSpaces(text: String): String =
     trimmingStabilizerScalars(text) { Character.getType(it).toByte() == Character.SPACE_SEPARATOR || it == 0x09 }

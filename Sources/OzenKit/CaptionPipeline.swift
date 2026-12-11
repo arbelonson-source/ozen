@@ -24,6 +24,11 @@ public final class CaptionPipeline {
             // Download progress moves many times a second; only a change
             // of step is news.
             noteStep(from: oldValue)
+            if phase.isListening {
+                networkReturnReset.clear()
+                deferredNetworkReturn?.cancel()
+                deferredNetworkReturn = nil
+            }
             reviewRouting()
             guard oldValue.preparationProgress == nil || phase.preparationProgress == nil else { return }
             onPhaseChange?(phase)
@@ -76,7 +81,10 @@ public final class CaptionPipeline {
     /// else.
     public private(set) var routedElsewhere: RoutedElsewhere?
     @ObservationIgnored private var routingCandidate: RoutedElsewhere?
-    @ObservationIgnored private var routingTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var routingTask: Task<Void, Never>?
+    /// How the settle time of a routing mismatch is waited out, so a test
+    /// decides when it has passed.
+    @ObservationIgnored var routingSettleWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// Her own pick stopped sending sound `fallbackAfterFailures` times in
     /// a row, so captions listen through the phone's own microphone until
     /// she picks one, the pick comes back after going away, or captions
@@ -97,6 +105,13 @@ public final class CaptionPipeline {
     /// alert before it isn't replayed as if it had just been heard.
     public private(set) var screenSoundAlert: SoundAlert?
     private var screenSoundAlertRaisedAt: TimeInterval?
+    /// Alerts delivered to `onSoundAlert` that did not become
+    /// `screenSoundAlert` (a doorbell heard with a smoke alarm): each still
+    /// needs its own buzz and announcement. `ownCueSerial` changes when one
+    /// is added; the screen takes them with `takeOwnCueSoundAlerts()`.
+    private var ownCueSoundAlerts: [(alert: SoundAlert, queuedAt: TimeInterval)] = []
+    public static let ownCueMaxAge: TimeInterval = 5
+    public private(set) var ownCueSerial = 0
     /// The alert whose banner the screen shows. A lesser sound heard while
     /// it lasts is `screenSoundAlert` (it buzzes and is read out) but
     /// doesn't take the banner (`SoundAlert.takesBanner(from:)`): closing a
@@ -108,6 +123,8 @@ public final class CaptionPipeline {
     public var soundPolicy: SoundEventPolicy
     private var soundsIgnoredFrom: TimeInterval = 0
     private var soundsIgnoredUntil: TimeInterval = 0
+    private var buzzingFrom: TimeInterval = 0
+    private var buzzingUntil: TimeInterval = 0
 
     /// The settings the running (or last-run) session was started with.
     /// Engine/model/language changes need a restart; input changes don't.
@@ -134,13 +151,28 @@ public final class CaptionPipeline {
     /// being captioned meanwhile, and a computer that woke up just after a
     /// check left her without captions for most of a minute more (44 s in
     /// a drill with the real server). A check is one connection attempt.
+    /// After two minutes out of sight the checks come further apart (see
+    /// `WaitingPace`).
     public var homeServerWaitSeconds: Double = 15
     /// The cloud counterpart of `homeServerWaitSeconds`: with a cloud engine
     /// chosen, no model on the phone to take over and the quick retries used
     /// up, the cloud is asked this often and captions start once it answers.
     /// Calmer than the home computer's 15 s: the cloud is asked over the
-    /// internet, and an outage there rarely ends within seconds.
+    /// internet, and an outage there rarely ends within seconds. Out of
+    /// sight it too is asked less often after two minutes.
     public var cloudWaitSeconds: Double = 30
+    var waitingSteadySeconds = WaitingPace.steadySeconds
+    var waitingLongestSeconds = WaitingPace.longestSeconds
+    /// The captions are on screen, as the app reports it. Waiting captions
+    /// then keep asking at their first, quick pace, and coming back in
+    /// sight asks at once (see `sleepBeforeNextCheck`).
+    public var watched = false {
+        didSet {
+            if watched, !oldValue { cutWaitShort() }
+        }
+    }
+    private var waitNudges = 0
+    private var waitSleep: Task<Void, Never>?
 
     private static let cloudProblemsForAPerson: Set<EngineUnavailability.Kind> = [.cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered]
     /// While the phone covers for the cloud after losing the internet, how
@@ -168,6 +200,9 @@ public final class CaptionPipeline {
     /// than a minute left", stayed on screen all that time.
     public var downloadQuietSeconds: Double = 30
     public var downloadQuietGaps: Double = 3
+    /// How the quiet time above is waited out, so a test decides when it
+    /// has passed instead of racing a busy machine's real clock.
+    public var downloadQuietWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// After this many checks in a row found it back, switch at the next
     /// finished line even without a quiet moment: a TV or a lively table
     /// may never go quiet for long, and every minute on the phone's own
@@ -197,6 +232,7 @@ public final class CaptionPipeline {
     public var cloudFlapWindowSeconds: Double = 300
     private var cloudSwitchedBackAt: ContinuousClock.Instant?
     private var cloudFlaps = 0
+    private var homeComputerTriedAfterPhoneModel = false
     public var currentCloudRecheckSeconds: Double {
         cloudRecheckSeconds * Double(1 << cloudFlaps)
     }
@@ -207,7 +243,7 @@ public final class CaptionPipeline {
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
-    private var lastFinalHeard: (position: Int, text: String)?
+    private var lastFinalHeard: (position: Int, text: String, endedAt: Int)?
     private var cutOffHeard: (position: Int, text: String)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
@@ -217,15 +253,34 @@ public final class CaptionPipeline {
     private var pendingReplayedLines: Set<UUID> = []
     private var replayedLines: Set<UUID> = []
     private var utteranceFirstHeard: [UUID: Int] = [:]
+    /// Where a replay begins in `recentAudio`, the last line's words it
+    /// leaves out, and when each open line was first heard. A start that
+    /// ends before its engine hears the replay (a phone model that fails to
+    /// load) leaves its own in `unheardReplayFrom`: the next cover replays
+    /// from there, not from the failed start's beginning, which left out
+    /// what was said before the cloud was lost.
+    private struct ReplayFrom {
+        let begin: Int
+        let dedupe: [String]
+        let dedupeEndedAt: Int?
+        let firstHeard: [UUID: Int]
+        let heardAt: Int?
+        let cutOff: (position: Int, text: String)?
+    }
+    private var pendingReplayFrom: ReplayFrom?
+    private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
     static let replayPauseSteps = 5
-    static let replayMaxSeconds = 20.0
+    nonisolated static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
     static let replayWordsGraceSeconds = 8.0
     private var homeServerRecheck: Task<Void, Never>?
     private var cloudRecheck: Task<Void, Never>?
+    private var cloudWaitRestarted = false
+    private var connectionPendingRun: UUID?
+    private(set) var cloudWaitPace: WaitingPace?
     /// The room the last download refused for want of space needed, so a
     /// return to the app only retries once that much is free.
     private var storageNeededMegabytes: Int?
@@ -263,7 +318,16 @@ public final class CaptionPipeline {
         getWaitingModelReadyIfAllowed()
         guard let held = retryAfterTranscription else { return }
         retryAfterTranscription = nil
-        Task { await retry(settings: held.settings) }
+        let stops = stopCount
+        Task {
+            if held.kind == .start {
+                if phase == .idle || phase.failure != nil, stopCount == stops, let settings = held.settings {
+                    await start(settings: settings)
+                }
+            } else {
+                await retry(settings: held.settings)
+            }
+        }
     }
 
     /// Captions stopped while their model was still loading go on loading
@@ -318,11 +382,17 @@ public final class CaptionPipeline {
     private let engineFactory: @MainActor (AppSettings) -> any TranscriptionEngine
     /// The engine of the current run, so vocabulary edits reach it live.
     private var currentEngine: (any TranscriptionEngine)?
+    private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
+    /// Reads the line being written for `keywordMatcher` at every word
+    /// without working out again the words it already read.
+    private let keywordReader = KeywordAlertReader()
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private let now: @Sendable () -> TimeInterval
+    private let returnClock: @Sendable () -> TimeInterval
+    private let buzzClock: @Sendable () -> TimeInterval
     private var clusterer: EmbeddingClusterer
     private var stabilizer: CaptionStabilizer
     private var engineCache: [String: any TranscriptionEngine] = [:]
@@ -379,17 +449,62 @@ public final class CaptionPipeline {
     public private(set) var soundsOnlyStoppedByItself = false
     /// How long each wait for a stopped microphone is; a test makes it instant.
     public var soundsOnlyRetryWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How the stall watch in sounds-only waits between checks; a test records
+    /// the steps and makes them instant.
+    public var soundsOnlyWatchSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var staleCommitTask: Task<Void, Never>?
+    private var staleCommitNap: Task<Void, Never>?
+    public static let idleCheckSeconds = 1.0
+    public var staleCommitSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How the wait between two checks of the home computer or the cloud
+    /// is slept, so a test decides when a check is due.
+    var waitingSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// The delay before an automatic retry, and before a network return that
+    /// was held back; a test ends them itself.
+    var retrySleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    var networkReturnSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
+    private var soundsOnlyArrivals: ArrivalCounter?
+    var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
     private var utteranceClusterAssignments: [UUID: Int] = [:]
     /// The newest voice print heard for each recent line, so a line the
     /// user says belongs to someone else can seed that person's cluster.
     private var utteranceEmbeddings: [UUID: [Float]] = [:]
     private var utteranceEmbeddingOrder: [UUID] = []
     private static let utteranceEmbeddingLimit = 64
+    /// What the voice analysis has heard over each line being written, to
+    /// tell a second person starting inside it (`hear`).
+    private struct LineVoice {
+        var windows: [Int: Int] = [:]
+        var speaker: Int?
+        var boundaryWords = 0
+        var boundaryText: [String] = []
+        var suspectPrefix: [String] = []
+        var suspectStart: Int?
+        var suspectCluster: Int?
+        var suspectWindows = 0
+        var confirmed: (cluster: Int, startWords: Int)?
+        var suspectEmbedding: [Float]?
+        var suspectKnown = false
+        var claimedLate = false
+        /// Windows of other voices that were held, then moved here by a
+        /// split with no words of their own past `wordlessFrom`.
+        var wordless: [Int: Int] = [:]
+        var wordlessFrom = 0
+    }
+    private var lineVoices: [UUID: LineVoice] = [:]
+    /// Where the rest of a line goes once a second speaker split it: every
+    /// later update the engine sends for `engineID` carries the whole
+    /// sentence, so the words already said (`spoken`) are cut off and the
+    /// remainder goes to the line `target`.
+    private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
+    private var splitRouteOwner: [UUID: UUID] = [:]
+    private var splitSuccessors: [UUID: UUID] = [:]
+    /// Windows in a row of another known voice before a line is split.
+    static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
-    private var chunksArrived: Int { chunksArrivedCounter.value }
+    var chunksArrived: Int { chunksArrivedCounter.value }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -398,6 +513,14 @@ public final class CaptionPipeline {
     /// model writes a sentence's first word a second or two after it
     /// began, and a switch back in that gap lost the sentence's start.
     private var lastSpeechAt: TimeInterval?
+    /// The run whose voice analysis is going on. Audio waits unheard until
+    /// it ends (the first model load can take tens of seconds), so an old
+    /// `lastSpeechAt` doesn't mean the room is quiet.
+    private var analyzingVoiceRun: UUID?
+    var isReadingVoice: Bool { analyzingVoiceRun == runID }
+    /// Chunks of this capture the voice reader has taken. Fewer than the
+    /// capture delivered means talk may be waiting unheard.
+    private var voiceChunksRead = 0
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -406,6 +529,42 @@ public final class CaptionPipeline {
     private var recentSpeechCluster: (id: Int, at: TimeInterval)?
     private static let minimumSpeechFractionForEmbedding = 0.4
     private static let recentSpeechClusterSeconds: TimeInterval = 4
+    /// Every voice window of this run with where its speech was, and where
+    /// each recent line's audio was, both counted in samples of the live
+    /// audio. A line that appears late (a slow phone, the app in the
+    /// background) takes the voice heard in its own audio, never whoever
+    /// spoke last. Engines that don't say where a line's audio was leave it
+    /// to `recentSpeechCluster`.
+    private var heardVoices = HeardVoices()
+    private var lineSpans: [UUID: AudioSpan] = [:]
+    private var lineSpanOrder: [UUID] = []
+    private static let lineSpanLimit = 64
+    /// Voice windows heard past the audio an open line has reported so far.
+    /// The line's next words show whether they were said on it.
+    private var awaitedVoices: (line: UUID, windows: [VoiceWindow])?
+    private static let awaitedVoiceLimit = 32
+
+    private struct VoiceWindow {
+        let embedding: [Float]
+        let cluster: Int
+        let opened: Bool
+        let openedByPair: Bool
+        let doubtful: Bool
+        let speech: AudioSpan
+        var place: WordPlace
+    }
+    /// Where on its line's words a voice window was heard.
+    private struct WordPlace {
+        var wordsBefore: Int
+        var prefixBefore: [String]
+        var wordless = false
+    }
+    /// The open line of the window being read now: a split meanwhile moves
+    /// it to the new line, as it moves the windows waiting for the line.
+    private var voiceBeingRead: (line: UUID, place: WordPlace)?
+    /// Samples of replay the engine hears before the live audio, which the
+    /// voice reader never gets.
+    private var replayedSamples = 0
     /// Every `start()` gets a fresh run id; async continuations from an
     /// earlier run (a progress callback arriving after a restart, say)
     /// compare against it and drop themselves instead of clobbering state.
@@ -443,9 +602,14 @@ public final class CaptionPipeline {
     /// A phone call (or another app) holds the audio session. Retrying
     /// then would only use up attempts; recovery waits for it to end.
     private var systemInterrupted = false
+    private var soundsOnlyAskedDuringCall = false
     /// A retry that came due while a voice sample was recording, with the
     /// settings it was asked with; it runs when the recording ends.
-    private struct HeldRetry { let settings: AppSettings? }
+    private struct HeldRetry {
+        enum Kind { case retry, resume, start }
+        let settings: AppSettings?
+        var kind: Kind = .retry
+    }
     private var retryAfterRecording: HeldRetry?
     private var recordingTranscriptions = 0
     /// Whether any recording is being turned into text: with two running,
@@ -460,7 +624,9 @@ public final class CaptionPipeline {
     /// The person said this session's model may download over cellular.
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
-    private var networkRetryTask: Task<Void, Never>?
+    private(set) var networkRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
+    @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
     /// The run whose microphone opened before its model finished loading
     /// (a takeover), so a microphone the phone gives up on meanwhile ends
@@ -490,8 +656,12 @@ public final class CaptionPipeline {
         audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
         network: (any NetworkMonitoring)? = nil,
         availableStorageBytes: (@Sendable () -> Int64?)? = nil,
-        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
+        returnClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        buzzClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.returnClock = returnClock
+        self.buzzClock = buzzClock
         self.recovery = recovery
         self.audioWatchdog = audioWatchdog
         self.audio = audio
@@ -520,7 +690,20 @@ public final class CaptionPipeline {
     }
 
     public func start(settings: AppSettings) async {
-        guard !phase.isListening, !phase.isTransitioning, !isRecordingVoice else { return }
+        guard !phase.isListening, !phase.isTransitioning else { return }
+        guard !isRecordingVoice else {
+            if phase == .idle || phase.failure != nil, retryAfterRecording == nil {
+                retryAfterRecording = HeldRetry(settings: settings, kind: .start)
+            }
+            return
+        }
+        guard !isTranscribingRecording else {
+            if phase == .idle || phase.failure != nil, retryAfterTranscription == nil {
+                retryAfterTranscription = HeldRetry(settings: settings, kind: .start)
+            }
+            return
+        }
+        soundsOnlyAskedDuringCall = false
         // Only a second model loading on the phone is worth waiting for: the
         // home computer, the cloud and Apple's recognizer load nothing here,
         // and waiting kept captions on "loading model" after the home
@@ -565,6 +748,8 @@ public final class CaptionPipeline {
         cutOffHeard = nil
         utteranceFirstHeard = [:]
         let replay = pendingReplay
+        unheardReplayFrom = pendingReplayFrom
+        pendingReplayFrom = nil
         replayDedupe = pendingReplayDedupe
         replayUtterance = nil
         replayGraceCrossedMidUtterance = false
@@ -572,6 +757,7 @@ public final class CaptionPipeline {
         pendingReplay = []
         pendingReplayDedupe = []
         pendingReplayedLines = []
+        homeSilentUntil = [:]
         activeSettings = settings
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
@@ -579,6 +765,7 @@ public final class CaptionPipeline {
             coverReason = nil
             coverDetail = nil
             coveredSettings = nil
+            homeComputerTriedAfterPhoneModel = false
             homeServerRecheck?.cancel()
             homeServerRecheck = nil
             cloudRecheck?.cancel()
@@ -691,6 +878,11 @@ public final class CaptionPipeline {
         // its stream for the model instead of being lost.
         let earlySource = isCoveringForCloud ? try? audio.startCapture() : nil
         earlyCaptureRun = earlySource == nil ? nil : run
+        // Kept as it arrives, not once the model is ready: a model that
+        // then failed to load took what was said meanwhile with it, and the
+        // home computer that took over never heard it.
+        let earlyFan = earlySource.map { audioFanOut($0, run: run) }
+        if let earlyFan { fanOut = earlyFan }
         let loadsModelOnPhone = settings.engine == .whisperKit
         if loadsModelOnPhone {
             isPreparingEngine = true
@@ -722,7 +914,7 @@ public final class CaptionPipeline {
             preparationWaiters = [:]
             waiting.forEach { $0.resume() }
         }
-        guard runID == run else { return }
+        guard runID == run else { return abandon(earlyFan) }
         if case .unavailable(var why) = availability {
             // Refused because the only connection left is cellular: the
             // same wait for Wi-Fi as before a download, with its "download
@@ -734,7 +926,7 @@ public final class CaptionPipeline {
             // downloads switched on meanwhile, is no reason to wait.
             if why.kind == .modelDownloadFailed {
                 let megabytes = await engine.pendingDownloadMegabytes()
-                guard runID == run else { return }
+                guard runID == run else { return abandon(earlyFan) }
                 let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
                     why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes, modelWasRemoved: why.modelWasRemoved)
@@ -744,33 +936,26 @@ public final class CaptionPipeline {
             return
         }
         await engine.setVocabulary(primedVocabulary(userVocabulary: settings.vocabulary))
-        guard runID == run else { return }
+        guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
         currentEngine = engine
+        currentEngineKey = engineCacheKey(settings)
 
         phase = .startingAudio
-        let source: AsyncStream<[Float]>
-        if let earlySource {
-            source = earlySource
+        let fan: AudioFanOut
+        if let earlyFan {
+            fan = earlyFan
         } else {
             do {
-                source = try audio.startCapture()
+                fan = audioFanOut(try audio.startCapture(), run: run)
             } catch {
                 fail(.audioSessionFailed, detail: String(describing: error))
                 return
             }
         }
-
-        let fan = AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.runID == run else { return }
-                self.stats.glitchedAudioChunks += 1
-            }
-        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
-            counter.increment()
-            recentAudio.append(chunk, writer: writer)
-        }
         fanOut = fan
+        voiceChunksRead = 0
+        unheardReplayFrom = nil
         let engineAudio: AsyncStream<[Float]>
         var crossing: ReplayReader?
         if replay.isEmpty {
@@ -784,16 +969,25 @@ public final class CaptionPipeline {
             await engine.setDecodeProgress(replayed.report)
             guard runID == run else { return }
         }
+        replayedSamples = replay.count
+        forgetHeardVoices()
+        let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
+        if awaitsConnection {
+            connectionPendingRun = run
+            await engine.setConnectionReport { [weak self] in
+                Task { @MainActor [weak self] in self?.confirmConnection(run: run) }
+            }
+            guard runID == run else { return }
+        } else {
+            connectionPendingRun = nil
+            await engine.setConnectionReport(nil)
+            guard runID == run else { return }
+        }
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
-        stats.sessionStartedAt = now()
-        listeningStartedAt = stats.sessionStartedAt
-        phase = .listening
-        logEvent(.listening)
-        listeningSince = now()
-        audioWatchdog.reset()
+        if !awaitsConnection { publishListening() }
 
         embeddingTask = Task { [weak self] in
             await self?.consumeEmbeddings(embedderAudio, run: run)
@@ -821,6 +1015,8 @@ public final class CaptionPipeline {
             do {
                 for try await token in tokens {
                     guard self.runID == run else { break }
+                    self.confirmConnection(run: run)
+                    if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
@@ -837,7 +1033,7 @@ public final class CaptionPipeline {
             // on its own (recognizer error, model crash) while audio is
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
-            guard self.runID == run, self.phase.isListening else { return }
+            guard self.runID == run, self.phase.isListening || self.connectionPendingRun == run else { return }
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -850,22 +1046,79 @@ public final class CaptionPipeline {
             }
         }
 
+        let sleep = staleCommitSleep
         staleCommitTask = Task { [weak self] in
+            var carriedSeconds = 0.0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(AudioStallWatchdog.tickSeconds))
                 guard let self, self.runID == run else { return }
+                let idle = !self.stabilizer.hasOpenLine
+                let planned = idle ? Self.idleCheckSeconds : AudioStallWatchdog.tickSeconds
+                let started = self.now()
+                let nap = Task { await sleep(planned) }
+                self.staleCommitNap = idle ? nap : nil
+                await withTaskCancellationHandler { await nap.value } onCancel: { nap.cancel() }
+                self.staleCommitNap = nil
+                guard !Task.isCancelled, self.runID == run else { return }
+                let elapsed = nap.isCancelled ? min(planned, self.now() - started) : planned
                 self.commitStaleSegments()
-                self.checkAudioIsArriving()
+                let total = carriedSeconds + elapsed
+                let ticks = self.audioWatchdog.ticks(forElapsed: total)
+                carriedSeconds = max(0, total - Double(ticks) * AudioStallWatchdog.tickSeconds)
+                self.checkAudioIsArriving(elapsedTicks: ticks)
             }
         }
     }
 
+    private func forgetCloudWaitRestart() {
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        connectionPendingRun = nil
+    }
+
+    private func publishListening() {
+        stats.sessionStartedAt = now()
+        listeningStartedAt = stats.sessionStartedAt
+        phase = .listening
+        logEvent(.listening)
+        listeningSince = now()
+        cloudWaitRestarted = false
+        cloudWaitPace = nil
+        audioWatchdog.reset()
+    }
+
+    private func confirmConnection(run: UUID) {
+        guard connectionPendingRun == run, runID == run else { return }
+        connectionPendingRun = nil
+        publishListening()
+    }
+
+    private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
+        AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.runID == run else { return }
+                self.stats.glitchedAudioChunks += 1
+            }
+        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
+            counter.increment()
+            recentAudio.append(chunk, writer: writer)
+        }
+    }
+
+    /// A start overtaken while its model loaded stops keeping the audio
+    /// it began early; the capture itself is the newer start's.
+    private func abandon(_ earlyFan: AudioFanOut?) {
+        earlyFan?.cancel()
+    }
+
     public func stop() {
         stopCount += 1
+        forgetCloudWaitRestart()
         recentAudio.clear()
         pendingReplay = []
         pendingReplayDedupe = []
         pendingReplayedLines = []
+        pendingReplayFrom = nil
+        unheardReplayFrom = nil
         replayedLines = []
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -897,19 +1150,33 @@ public final class CaptionPipeline {
     /// instead would lose the conversation already on screen. Only while
     /// captions are running does it stay, and while `pausedForSpeech`: the
     /// phone saying a reply holds them for a phrase, and loading the model
-    /// again then would miss the first words of the answer.
+    /// again then would miss the first words of the answer. Running, any
+    /// other engine kept beside the one in use (a second loaded model, say
+    /// the phone's while the cloud captions) goes without a pause in the
+    /// captions (`MemoryRelief`).
     public func handleMemoryWarning(footprintBytes: Int64? = nil, pausedForSpeech: Bool = false) {
         logEvent(.memoryWarning(footprintMegabytes: footprintBytes.map { Int($0 / StorageSpaceGate.bytesPerMegabyte) }))
+        let stopped: Bool
         switch phase {
         case .idle:
-            engineCache.removeAll()
+            stopped = true
         case .paused where !pausedForSpeech:
-            engineCache.removeAll()
+            stopped = true
         case .failed where scheduledRetry == nil:
-            engineCache.removeAll()
+            stopped = true
         default:
-            break
+            stopped = false
         }
+        var inUse: Set<String> = []
+        if !stopped {
+            guard phase == .listening || phase == .paused, !isPreparingEngine else { return }
+            guard let key = currentEngineKey ?? activeSettings.map({ engineCacheKey($0) }) else { return }
+            inUse.insert(key)
+            if waitingModelTask != nil || waitingModelReady, let covered = coveredSettings { inUse.insert(engineCacheKey(covered)) }
+        }
+        let relief = MemoryRelief.plan(cachedEngines: Array(engineCache.keys), inUse: inUse, captionsRunning: !stopped)
+        relief.enginesToDrop.forEach { engineCache[$0] = nil }
+        if let note = relief.journalNote { logEvent(.note(note)) }
     }
 
     /// `releasingAudio` is for a pause the person asked for: nothing listens
@@ -934,14 +1201,25 @@ public final class CaptionPipeline {
     /// paused would otherwise vanish on resume, silently restarting with
     /// whatever was in effect before the pause.
     public func resume(settings: AppSettings? = nil) async {
-        guard phase == .paused, !isRecordingVoice, var effective = settings ?? activeSettings else { return }
+        guard phase == .paused, var effective = settings ?? activeSettings else { return }
+        // A voice sample holds the microphone: the resume waits for it to
+        // end, instead of being dropped with nothing to bring captions back.
+        guard !isRecordingVoice else {
+            retryAfterRecording = HeldRetry(settings: settings, kind: .resume)
+            return
+        }
+        soundsOnlyAskedDuringCall = false
         // A pause is not a new start: the phone's model that was covering
         // for the cloud or the home computer (the caller's settings still
         // say so) carries on, rather than trying it again with nothing
         // buffered and then reloading the model. The recheck brings it
         // back once it answers.
         let instead = await insteadOfARefusingBuiltIn()
-        guard phase == .paused, !isRecordingVoice else { return }
+        guard phase == .paused else { return }
+        guard !isRecordingVoice else {
+            retryAfterRecording = HeldRetry(settings: settings, kind: .resume)
+            return
+        }
         if let instead {
             effective = instead
         } else {
@@ -984,7 +1262,8 @@ public final class CaptionPipeline {
             return
         }
         if settings.engine == .cloud || settings.engine == .homeServer {
-            settings.engine = .whisperKit
+            let homeCoversCloud = coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
+            settings.engine = homeCoversCloud ? .homeServer : .whisperKit
         }
         nextStartCoversCloud = true
     }
@@ -1012,6 +1291,7 @@ public final class CaptionPipeline {
     /// language changed. The transcript is kept; a switch mid-conversation
     /// shouldn't wipe what was already read.
     public func restart(settings: AppSettings) async {
+        forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
         // with nothing to bring them back. The restart waits for it.
@@ -1069,6 +1349,7 @@ public final class CaptionPipeline {
     /// captions stopped again until someone noticed.
     public func retryAfterTap(settings: AppSettings? = nil) async {
         guard case .failed = phase else { return }
+        forgetCloudWaitRestart()
         recovery.reset()
         await retry(settings: settings)
     }
@@ -1176,6 +1457,30 @@ public final class CaptionPipeline {
         return min(alert.bannerSeconds, max(0, alert.bannerSeconds - (now() - raised)))
     }
 
+    /// Whether an alert of this importance may buzz now: nothing is
+    /// buzzing, or it is more important than the pattern playing, which it
+    /// then replaces. Same rule as Android's `AlertBuzzGuard`, timed on the
+    /// uptime clock so a wall clock set back cannot let a lower alert in.
+    public func mayBuzz(_ importance: SoundEvent.Importance) -> Bool {
+        buzzGuard.mayBuzz(importance, at: buzzClock())
+    }
+
+    private var buzzGuard = AlertBuzzGuard()
+
+    /// The one gate every phone vibration passes: true when the pattern
+    /// may play (and is then recorded as the running one), false when a
+    /// pattern of the same or a higher rank is still playing. The caller
+    /// plays the haptic only on true.
+    public func startBuzz(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) -> Bool {
+        guard mayBuzz(importance) else { return false }
+        ignoreSounds(whileVibrating: vibration, importance: importance)
+        return true
+    }
+
+    /// A pattern of the phone's own is still playing (without the tail
+    /// the classifier may still report it for).
+    public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
+
     /// Stops taking a buzz for a sound while the phone vibrates for an
     /// alert, and for a moment after, since the classifier reports what it
     /// heard a little late. A phone buzzing on a table is, to the
@@ -1183,8 +1488,15 @@ public final class CaptionPipeline {
     /// vibration raises an alert of its own, which vibrates again. Only
     /// `SoundEventCatalog.vibrationLookalikes` are ignored; a siren, a smoke
     /// alarm or the doorbell in the same moment still comes through.
-    public func ignoreSounds(whileVibrating vibration: AlertVibration) {
+    public func ignoreSounds(whileVibrating vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         let start = now()
+        buzzGuard.started(importance, vibration: vibration, at: buzzClock())
+        if (buzzingFrom..<buzzingUntil).contains(start) {
+            buzzingUntil = max(buzzingUntil, start + vibration.totalSeconds)
+        } else {
+            buzzingFrom = start
+            buzzingUntil = start + vibration.totalSeconds
+        }
         let end = start + vibration.totalSeconds + Self.soundReportDelaySeconds
         // A buzz still going on carries on; otherwise the window starts now.
         // Kept as a range: a clock set back an hour after a buzz otherwise
@@ -1201,6 +1513,8 @@ public final class CaptionPipeline {
     /// window is about a second long.
     static let soundReportDelaySeconds: TimeInterval = 1.5
 
+    private var readingSoundAlerts: [SoundAlert] = []
+
     private func handle(soundObservation observation: SoundObservation) {
         // Judged by when the classifier produced the reading, not when it
         // got here, and dropped before the policy, so the phone's own buzz
@@ -1213,15 +1527,29 @@ public final class CaptionPipeline {
         guard let alert = soundPolicy.evaluate(observation) else { return }
         soundAlerts.append(alert)
         // A reading comes most important first, then surest: a later label
-        // of it as urgent as the first is still the less likely one.
-        let weakerInSameReading = screenSoundAlert.map { $0.timestamp == alert.timestamp && $0.event.importance >= alert.event.importance } ?? false
+        // of it as urgent as one already taken is still the less likely
+        // one, but only when it can be the same sound; another sound is its
+        // own alert, announced without taking the screen from the one
+        // above it.
+        if readingSoundAlerts.first?.timestamp != alert.timestamp { readingSoundAlerts = [] }
+        let weakerInSameReading = readingSoundAlerts.contains {
+            $0.event.importance >= alert.event.importance
+                && SoundEventCatalog.mayBeSameSound($0.event.identifier, alert.event.identifier)
+        }
         if !weakerInSameReading {
-            if alert.takesBanner(from: currentBannerSoundAlert) {
-                bannerSoundAlert = alert
-                bannerSoundAlertRaisedAt = now()
+            let outranked = readingSoundAlerts.contains { $0.event.importance >= alert.event.importance }
+            readingSoundAlerts.append(alert)
+            if !outranked {
+                if alert.takesBanner(from: currentBannerSoundAlert) {
+                    bannerSoundAlert = alert
+                    bannerSoundAlertRaisedAt = now()
+                }
+                screenSoundAlert = alert
+                screenSoundAlertRaisedAt = now()
+            } else {
+                ownCueSoundAlerts.append((alert, now()))
+                ownCueSerial += 1
             }
-            screenSoundAlert = alert
-            screenSoundAlertRaisedAt = now()
             onSoundAlert?(alert)
         }
         if soundAlerts.count > Self.maxSoundAlerts {
@@ -1229,8 +1557,18 @@ public final class CaptionPipeline {
         }
     }
 
+    /// The queued alerts still fresh enough to cue; older ones (heard while
+    /// the app was away, already a notification) are dropped.
+    public func takeOwnCueSoundAlerts(at time: TimeInterval? = nil) -> [SoundAlert] {
+        let current = time ?? now()
+        defer { ownCueSoundAlerts = [] }
+        return ownCueSoundAlerts.filter { (0...Self.ownCueMaxAge).contains(current - $0.queuedAt) }.map(\.alert)
+    }
+
     private func scanForKeywords(in segment: TranscriptSegment) {
-        let matches = segment.isCommitted ? keywordMatcher.matches(in: segment.text) : keywordMatcher.matches(inLiveText: segment.text)
+        let matches = segment.isCommitted
+            ? keywordReader.matches(in: segment.text, with: keywordMatcher)
+            : keywordReader.matches(inLiveText: segment.text, with: keywordMatcher)
         guard !matches.isEmpty else {
             // The finished text can take back a word a live guess had: the
             // line's bell and highlight follow what the line says now.
@@ -1342,8 +1680,9 @@ public final class CaptionPipeline {
             }
             // Only stopped captions let it go unsaid: paused, starting or
             // waiting to try again, they come back on whatever microphone
-            // is left, with nothing saying it changed.
-            microphoneDrop.inputChanged(from: lastSelectedInput, to: current, isListening: phase != .idle, preferredUID: activeSettings?.preferredInputUID)
+            // is left, with nothing saying it changed. Sound alerts alone
+            // keep the phase idle but are listening too, so they say it.
+            microphoneDrop.inputChanged(from: lastSelectedInput, to: current, isListening: phase != .idle || isListeningForSoundsOnly, preferredUID: activeSettings?.preferredInputUID)
         }
         // Remembered apart from the list: the one that just went away is
         // no longer in it.
@@ -1388,8 +1727,9 @@ public final class CaptionPipeline {
         routingTask = nil
         routedElsewhere = nil
         guard let candidate else { return }
+        let wait = routingSettleWait
         routingTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(RoutedElsewhere.settleSeconds))
+            await wait(RoutedElsewhere.settleSeconds)
             guard !Task.isCancelled, let self, self.routingCandidate == candidate else { return }
             self.routedElsewhere = candidate
         }
@@ -1712,10 +2052,20 @@ public final class CaptionPipeline {
             retryAfterRecording = nil
             await restart(settings: settings)
         } else if wasRunning {
+            retryAfterRecording = nil
             await resume()
         } else if let held = retryAfterRecording {
             retryAfterRecording = nil
-            await retry(settings: held.settings)
+            switch held.kind {
+            case .retry: await retry(settings: held.settings)
+            case .resume: await resume(settings: held.settings)
+            case .start:
+                if phase.failure != nil {
+                    await retry(settings: held.settings)
+                } else if let settings = held.settings ?? activeSettings, phase == .idle {
+                    await start(settings: settings)
+                }
+            }
         } else if soundsOnlyChosen {
             await listenForSoundsOnly()
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
@@ -1815,6 +2165,13 @@ public final class CaptionPipeline {
         clusterer.displayName(forClusterID: segment.speakerClusterID)
     }
 
+    /// `displayName(for:)` as the voices are named now, for a save made on
+    /// another thread (see `EmbeddingClusterer.displayNames()`).
+    public func speakerNames() -> @Sendable (TranscriptSegment) -> String {
+        let names = clusterer.displayNames()
+        return { names($0.speakerClusterID) }
+    }
+
     /// A conversation ended: the next one's unnamed voices are numbered
     /// from 1 again (see `EmbeddingClusterer.startNewConversation`), and the
     /// record of which finished line belongs to whom is let go.
@@ -1822,10 +2179,12 @@ public final class CaptionPipeline {
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = nil
+        forgetHeardVoices()
         utteranceClusterAssignments = [:]
         utteranceEmbeddings = [:]
         utteranceEmbeddingOrder = []
         correctedUtterances = []
+        lineVoices = [:]
     }
 
     #if DEBUG
@@ -1939,6 +2298,18 @@ public final class CaptionPipeline {
         coveredSettings?.whisperModelVariant = variant
     }
 
+    /// Saved settings came back in place of the ones captions began with
+    /// (`SettingsStore.saveTakingUp`): the voices they hold are listened
+    /// for, and their sound alerts apply at once, also while captions are
+    /// paused or only sounds are listened for, where no restart reaches.
+    /// Captions start again only by the caller's restart, while they run.
+    public func settingsTakenUp(_ settings: AppSettings, replacing before: AppSettings) {
+        for profile in settings.speakerProfiles where !before.speakerProfiles.contains(where: { $0.id == profile.id }) {
+            enroll(profile: profile)
+        }
+        if soundPolicy.preferences != settings.soundAlerts { setSoundAlertPreferences(settings.soundAlerts) }
+    }
+
     public func setSoundAlertPreferences(_ preferences: SoundAlertPreferences) {
         soundPolicy.preferences = preferences
         activeSettings?.soundAlerts = preferences
@@ -1994,9 +2365,14 @@ public final class CaptionPipeline {
     /// is lined up with `cleared` word by word instead, and the cut goes
     /// where they match best, as long as no more than a third of the
     /// cleared words differ. Rewritten further than that, the line comes
-    /// back whole: a repeat is better than a loss. Also returns how many of
+    /// back whole: a repeat is better than a loss. With `dropsUnmatched`
+    /// (the rest of a line split between two speakers, whose first words are
+    /// already on the first person's line) a rewrite drops as many words
+    /// from the start as were said instead, so nothing shows twice. The cut
+    /// may move up to two words either way where the words line up better
+    /// (an old word the engine dropped). Also returns how many of
     /// the cleared words `text` accounted for.
-    private static func words(of text: String, after cleared: [String]) -> (rest: String?, clearedWordsUsed: Int) {
+    private static func words(of text: String, after cleared: [String], dropsUnmatched: Bool = false) -> (rest: String?, clearedWordsUsed: Int) {
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return (nil, 0) }
         let comparable = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
@@ -2025,7 +2401,38 @@ public final class CaptionPipeline {
         for clearedWords in 0...cleared.count {
             consider(clearedWords: clearedWords, cut: comparable.count)
         }
-        guard let best else { return (words.joined(separator: " "), cleared.count) }
+        guard let best else {
+            if dropsUnmatched {
+                let spokenJoined = cleared.joined().lowercased()
+                var joined = ""
+                for (index, word) in comparable.enumerated() {
+                    joined += word.lowercased()
+                    if joined == spokenJoined {
+                        return (index + 1 < words.count ? words[(index + 1)...].joined(separator: " ") : nil, cleared.count)
+                    }
+                    if joined.count > spokenJoined.count { break }
+                }
+                let upper = min(comparable.count, cleared.count + 2)
+                let lower = min(max(0, cleared.count - 2), upper)
+                var cut = min(cleared.count, upper)
+                var cost = edits[cleared.count][cut]
+                for candidate in lower...upper {
+                    let candidateCost = edits[cleared.count][candidate]
+                    let leavesWords = candidate < comparable.count
+                    let cutLeavesWords = cut < comparable.count
+                    let better = candidateCost < cost
+                        || (candidateCost == cost && leavesWords && !cutLeavesWords)
+                        || (candidateCost == cost && leavesWords == cutLeavesWords
+                            && abs(candidate - cleared.count) < abs(cut - cleared.count))
+                    if better {
+                        cost = candidateCost
+                        cut = candidate
+                    }
+                }
+                return (cut < words.count ? words[cut...].joined(separator: " ") : nil, cleared.count)
+            }
+            return (words.joined(separator: " "), cleared.count)
+        }
         guard best.cut < words.count else { return (nil, best.clearedWords) }
         return (words[best.cut...].joined(separator: " "), best.clearedWords)
     }
@@ -2039,7 +2446,7 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
-    private func handle(token incoming: TranscriptToken) {
+    func handle(token incoming: TranscriptToken) {
         defer { finishCrossedOverlap() }
         stats.tokensReceived += 1
         // ivrit.ai's model starts some lines with an invisible direction
@@ -2054,7 +2461,12 @@ public final class CaptionPipeline {
             let finished = incoming.isFinal && !incoming.isCutOff
             utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
             if finished, !cleaned.isEmpty {
-                lastFinalHeard = (heardAt, cleaned)
+                lastFinalHeard = (heardAt, cleaned, recentAudio.totalAppended)
+            }
+            if incoming.isCutOff, !cleaned.isEmpty {
+                cutOffHeard = (heardAt, cleaned)
+            } else if finished {
+                cutOffHeard = nil
             }
             if incoming.isCutOff, !cleaned.isEmpty {
                 cutOffHeard = (heardAt, cleaned)
@@ -2063,6 +2475,40 @@ public final class CaptionPipeline {
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
+        var incoming = incoming
+        hearAwaitedVoices(with: incoming)
+        if incoming.isFinal {
+            let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
+            if lineVoices[line]?.confirmed != nil {
+                handle(token: TranscriptToken(
+                    utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
+                    speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                    startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                    voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+                    speechEndSample: incoming.speechEndSample
+                ))
+            }
+            splitOnEndOfLine(engineID: incoming.utteranceID)
+        }
+        if let route = splitRoutes[incoming.utteranceID] {
+            if incoming.isFinal {
+                splitRoutes[incoming.utteranceID] = nil
+                splitRouteOwner[route.target] = nil
+            }
+            guard let rest = Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
+                if incoming.isFinal { commitWithoutNewWords(route.target) }
+                return
+            }
+            incoming = TranscriptToken(
+                utteranceID: route.target, text: rest, isFinal: incoming.isFinal, timestamp: incoming.timestamp,
+                speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
+                startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
+                voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+                speechEndSample: incoming.speechEndSample
+            )
+            cleaned = rest
+            incomingText[route.target] = incoming.isFinal ? nil : rest
+        }
         // A sentence cleared from the screen mid-way keeps arriving with all
         // of its words so far. Dropping it whole lost everything said after
         // the tap, on screen and in History; only the words that are the
@@ -2078,7 +2524,7 @@ public final class CaptionPipeline {
                 // A first line of only cleared words keeps what it showed
                 // after the tap, so the next speaker's line leaves it out too.
                 var carried = Array(cleared[clearedWordsUsed...])
-                if rest == nil, let shown = stabilizer.segments.last(where: { $0.id == incoming.utteranceID }) {
+                if rest == nil, let shown = stabilizer.segment(id: incoming.utteranceID) {
                     carried += Self.comparableWords(shown.text)
                 }
                 if !carried.isEmpty { clearedTurnCarry = (incoming.timestamp, carried) }
@@ -2104,15 +2550,14 @@ public final class CaptionPipeline {
             confidence: incoming.confidence,
             startsNewSpeakerTurn: incoming.startsNewSpeakerTurn,
             uncertainWords: WordFixes.applyToUncertain(fixes, text: heardText, incoming.uncertainWords.map(HebrewText.removingDirectionMarks)),
-            voicedChunks: incoming.voicedChunks
+            voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
+            speechEndSample: incoming.speechEndSample
         )
         stats.lastTokenAt = now()
         // A brand-new utterance with nothing to show yet isn't worth an
         // (empty) row on screen; wait for text before creating it.
-        // Searched from the end, where the line being written is: a phone
-        // left listening for days holds thousands of lines.
-        let isKnown = stabilizer.segments.lastIndex { $0.id == token.utteranceID } != nil
-        if !isKnown && token.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let isKnown = stabilizer.segment(id: token.utteranceID) != nil
+        if !isKnown && CaptionStabilizer.isBlank(token.text) {
             return
         }
         // "toda. toda. toda." ("thanks") invented window after window on a
@@ -2127,27 +2572,111 @@ public final class CaptionPipeline {
             return
         }
         dropLinesTheReplayRewrites()
+        let span = noteSpan(of: token)
         var enriched = token
         if enriched.speakerClusterID == nil {
             if let assigned = utteranceClusterAssignments[token.utteranceID] {
                 enriched.speakerClusterID = assigned
-            } else if !isKnown, !token.startsNewSpeakerTurn, let recent = recentSpeechCluster, now() - recent.at <= Self.recentSpeechClusterSeconds {
-                enriched.speakerClusterID = recent.id
-                utteranceClusterAssignments[token.utteranceID] = recent.id
+            } else if !token.startsNewSpeakerTurn {
+                let voice: Int? = if let span {
+                    stabilizer.segment(id: token.utteranceID)?.speakerClusterID == nil && !correctedUtterances.contains(token.utteranceID)
+                        ? heardVoices.voice(during: span) : nil
+                } else if !isKnown {
+                    recentSpeechCluster.flatMap { now() - $0.at <= Self.recentSpeechClusterSeconds ? $0.id : nil }
+                } else {
+                    nil
+                }
+                if let voice {
+                    enriched.speakerClusterID = voice
+                    utteranceClusterAssignments[token.utteranceID] = voice
+                }
             }
         }
         enriched.scoredBy = activeSettings.map { CaptionConfidence.Scorer(engine: $0.engine, model: $0.whisperModelVariant) }
-        let previously = stabilizer.segments.last { $0.id == token.utteranceID }
+        enriched.languageCode = activeSettings?.languageCode
+        let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
         noteFinished(segment, previously: previously)
-        upsert(segment)
+        upsert(segment, isNew: previously == nil)
         stats.hasOpenLine = stabilizer.hasOpenLine
-        scanForKeywords(in: withHandFixes(segment))
+        if stats.hasOpenLine { staleCommitNap?.cancel() }
+        if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
+        if let successor = splitSuccessors[token.utteranceID], let kept = stabilizer.segment(id: token.utteranceID),
+           kept.isCommitted, let rest = stabilizer.segment(id: successor) {
+            scanForKeywords(in: withHandFixes(kept))
+            scanForKeywords(in: withHandFixes(rest))
+        } else {
+            scanForKeywords(in: withHandFixes(segment))
+        }
+    }
+
+    private func forgetHeardVoices() {
+        heardVoices = HeardVoices()
+        lineSpans = [:]
+        lineSpanOrder = []
+        awaitedVoices = nil
+    }
+
+    private func hearAwaitedVoices(with token: TranscriptToken) {
+        let line = splitRoutes[token.utteranceID]?.target ?? token.utteranceID
+        guard awaitedVoices?.line == line else { return }
+        if let start = token.speechStartSample, let end = token.speechEndSample {
+            let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
+            // Read again after each one: a split moves the rest to the new line.
+            while let awaited = awaitedVoices, let index = awaited.windows.firstIndex(where: { span.holds($0.speech) }) {
+                var rest = awaited.windows
+                let window = rest.remove(at: index)
+                awaitedVoices = (awaited.line, rest)
+                hear(window, on: awaited.line)
+            }
+        }
+        if token.isFinal || awaitedVoices?.windows.isEmpty == true { awaitedVoices = nil }
+    }
+
+    private func awaitAudio(of line: UUID, for window: VoiceWindow) {
+        var windows = awaitedVoices?.line == line ? awaitedVoices?.windows ?? [] : []
+        windows.append(window)
+        awaitedVoices = (line, Array(windows.suffix(Self.awaitedVoiceLimit)))
+    }
+
+    private func hear(_ window: VoiceWindow, on line: UUID) {
+        hear(window.embedding, clusterID: window.cluster, opened: window.opened, openedByPair: window.openedByPair,
+             doubtful: window.doubtful, line: line, wordsBefore: window.place.wordsBefore, prefixBefore: window.place.prefixBefore,
+             wordless: window.place.wordless)
+    }
+
+    private func noteSpan(of token: TranscriptToken) -> AudioSpan? {
+        guard let start = token.speechStartSample, let end = token.speechEndSample else { return nil }
+        let span = AudioSpan(start: start - replayedSamples, end: end - replayedSamples)
+        setSpan(span, of: token.utteranceID)
+        return span
+    }
+
+    private func setSpan(_ span: AudioSpan, of line: UUID) {
+        if lineSpans.updateValue(span, forKey: line) == nil {
+            lineSpanOrder.append(line)
+            if lineSpanOrder.count > Self.lineSpanLimit { lineSpans[lineSpanOrder.removeFirst()] = nil }
+        }
+    }
+
+    /// The earliest line still without a speaker whose own audio holds `speech`.
+    private func lineAwaiting(_ speech: AudioSpan) -> TranscriptSegment? {
+        for id in lineSpanOrder where lineSpans[id]?.holds(speech) == true {
+            if let line = segments.last(where: { $0.id == id }), line.speakerClusterID == nil,
+               utteranceClusterAssignments[id] == nil, !correctedUtterances.contains(id) {
+                return line
+            }
+        }
+        return nil
     }
 
     private func consumeEmbeddings(_ audioStream: AsyncStream<[Float]>, run: UUID) async {
         var buffer: [Float] = []
         var speechSamples = 0
+        var silentSamples = 0
+        var heardSamples = 0
+        var speechFrom: Int?
+        var speechTo = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         for await chunk in audioStream {
             guard runID == run else { return }
@@ -2166,12 +2695,32 @@ public final class CaptionPipeline {
                 lastSpeechAt = now()
                 speechSamples += chunk.count
                 stats.speechChunks += 1
+                speechFrom = speechFrom ?? heardSamples
+                speechTo = heardSamples + chunk.count
             }
-            guard buffer.count >= windowSamples else { continue }
+            heardSamples += chunk.count
+            // A reader far behind has lost the oldest chunks: no more than
+            // the buffer holds can still be waiting.
+            voiceChunksRead = max(voiceChunksRead + 1, (fanOut?.delivered ?? 0) - AudioFanOut.defaultBufferLimit + 1)
+            if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
+            let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
+            guard buffer.count >= windowSamples || partialReady else { continue }
             let window = buffer
+            let openLine = stabilizer.segments.last(where: { !$0.isSettled })
+            let wordsBefore = openLine.map { lineVoices[$0.id]?.boundaryWords ?? 0 } ?? 0
+            let prefixBefore = openLine.map { lineVoices[$0.id]?.boundaryText ?? [] } ?? []
+            let wordsNow = openLine.map { Self.wordCount(of: incomingText[$0.id] ?? $0.text) } ?? 0
+            if let openLine {
+                if lineVoices.count > 64 { lineVoices = lineVoices.filter { $0.key == openLine.id } }
+                lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
+                lineVoices[openLine.id]?.boundaryText = Self.comparableWords(incomingText[openLine.id] ?? openLine.text)
+            }
             let speechFraction = Double(speechSamples) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
             speechSamples = 0
+            silentSamples = 0
+            let speech = AudioSpan(start: speechFrom ?? heardSamples, end: speechTo)
+            speechFrom = nil
             guard speechFraction >= Self.minimumSpeechFractionForEmbedding else { continue }
 
             // A few hundred spectrum frames per window: real work, done off
@@ -2183,25 +2732,46 @@ public final class CaptionPipeline {
             // the first embedding loads the model and can take many seconds,
             // and asking afterwards gave the voice to whichever line had
             // started meanwhile, leaving the speaker's own line unnamed.
-            let heardDuring = stabilizer.segments.last(where: { !$0.isCommitted })?.id
+            let heardDuring = openLine?.id
             // With no line open, the newest line that exists now: lines after
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
+            analyzingVoiceRun = run
+            voiceBeingRead = heardDuring.map { ($0, WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)) }
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
+            if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
-            let clusterCountBefore = clusterer.clusters.count
             let clusterID = clusterer.assign(embedding: embedding)
-            if clusterer.clusters.count > clusterCountBefore {
+            let opened = clusterer.lastWindowOpened
+            if opened {
                 stats.speakerClustersOpened += 1
             }
             speakerClusters = clusterer.clusters
+            heardVoices.add(clusterID, speech: speech)
 
-            guard let currentUtteranceID = heardDuring else {
+            let read = voiceBeingRead
+            voiceBeingRead = nil
+            let voice = VoiceWindow(
+                embedding: embedding, cluster: clusterID, opened: opened, openedByPair: clusterer.lastWindowOpenedByPair,
+                doubtful: clusterer.lastWindowDoubtful, speech: speech,
+                place: read?.place ?? WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)
+            )
+            // A line takes only a voice heard in its own audio. An open
+            // line's audio may not have been reported that far yet.
+            var saidOn = read?.line
+            if let id = saidOn, let span = lineSpans[id], !span.holds(speech) {
+                if speech.end > span.end, stabilizer.segment(id: id)?.isSettled == false {
+                    awaitAudio(of: id, for: voice)
+                    continue
+                }
+                saidOn = nil
+            }
+            guard let currentUtteranceID = saidOn else {
                 // Heard before any line was open. A line that opened while
                 // the embedding ran, and has no speaker yet, takes this
                 // voice (the earliest such line); a slow first embedding
@@ -2210,19 +2780,280 @@ public final class CaptionPipeline {
                 // claimed is that line's speaker, not the next one's;
                 // passing it on named a short reply by someone else after
                 // the person asking.
-                if let opened = lineOpenedAfter(lastBefore) {
-                    give(embedding, clusterID: clusterID, toLine: opened.id)
+                if let openedLine = lineAwaiting(speech) ?? lineOpenedAfter(lastBefore) {
+                    hear(embedding, clusterID: clusterID, opened: opened, openedByPair: voice.openedByPair, doubtful: voice.doubtful,
+                         line: openedLine.id, wordsBefore: 0, prefixBefore: [])
+                    lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
                 } else {
                     recentSpeechCluster = (clusterID, now())
                 }
                 continue
             }
-            give(embedding, clusterID: clusterID, toLine: currentUtteranceID)
+            hear(voice, on: currentUtteranceID)
         }
     }
 
-    /// The earliest line after `lastBefore` with no speaker yet. Looks from
+    private func retryConfirmedSplit(line: UUID) {
+        guard var voice = lineVoices[line], let confirmed = voice.confirmed, let embedding = voice.suspectEmbedding,
+              !correctedUtterances.contains(line) else { return }
+        _ = trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice)
+    }
+
+    /// The engine is ending the line: one window of another voice already
+    /// known, that no window of the first person has answered since, is a
+    /// short reply, too short for two windows. Splits on it now, before the
+    /// final reaches the line. A voice never heard before still needs two.
+    private func splitOnEndOfLine(engineID: UUID) {
+        let line = splitRoutes[engineID]?.target ?? engineID
+        if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
+           !correctedUtterances.contains(line) {
+            retryConfirmedSplit(line: line)
+            let votes = votes(of: voice, on: line)
+            if lineVoices[line] != nil, let top = votes.max(by: { $0.value < $1.value }),
+               top.key != voice.speaker, top.value > votes[voice.speaker ?? -1, default: 0] {
+                lineVoices[line]?.speaker = top.key
+                give(embedding, clusterID: top.key, toLine: line)
+            }
+            return
+        }
+        guard var voice = lineVoices[line], let speaker = voice.speaker, let start = voice.suspectStart,
+              let embedding = voice.suspectEmbedding, !correctedUtterances.contains(line), voice.suspectKnown,
+              let cluster = voice.suspectCluster, cluster != speaker, start > 0 else { return }
+        _ = trySplit(line: line, at: start, toCluster: cluster, embedding: embedding, voice: &voice)
+    }
+
+    /// The windows that count toward a line's speaker: a voice with no
+    /// words of its own on the line takes none of them.
+    private func votes(of voice: LineVoice, on line: UUID) -> [Int: Int] {
+        let written = Self.wordCount(of: incomingText[line] ?? stabilizer.segment(id: line)?.text ?? "")
+        return written > voice.wordlessFrom
+            ? voice.windows : voice.windows.merging(voice.wordless.mapValues { -$0 }, uniquingKeysWith: +)
+    }
+
+    private static let partialWindowSpeechSamples = Int(0.4 * sampleRate)
+    private static let partialWindowSilenceSamples = Int(0.3 * sampleRate)
+
+    private static func wordCount(of text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    /// One window's voice over the line being written. A line's speaker is
+    /// the voice heard over most of it, not the last one: a window of
+    /// another voice only changes it once that voice has been heard for
+    /// longer. When another voice is heard in
+    /// `windowsToConfirmSpeakerChange` windows in a row (or the voice
+    /// analysis opens a new speaker for it, which already took two windows),
+    /// a second person began talking inside the line: the words said before
+    /// that voice's first window stay with the first person, and the rest
+    /// goes to a new line for the second (`splitLine`).
+    private func hear(_ embedding: [Float], clusterID c: Int, opened: Bool, openedByPair: Bool, doubtful: Bool, line: UUID, wordsBefore: Int, prefixBefore: [String], wordless: Bool = false) {
+        var voice = lineVoices[line] ?? LineVoice()
+        if voice.claimedLate, !doubtful {
+            voice.claimedLate = false
+            if let heard = voice.speaker, heard != c, !correctedUtterances.contains(line) {
+                var fresh = LineVoice()
+                fresh.speaker = c
+                fresh.windows = [c: 1]
+                fresh.boundaryWords = voice.boundaryWords
+                fresh.boundaryText = voice.boundaryText
+                voice = fresh
+                lineVoices[line] = voice
+                give(embedding, clusterID: c, toLine: line)
+                return
+            }
+        }
+        voice.windows[c, default: 0] += 1
+        if wordless, c != voice.speaker {
+            voice.wordless[c, default: 0] += 1
+            voice.wordlessFrom = wordsBefore
+        }
+        if correctedUtterances.contains(line) {
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        guard let speaker = voice.speaker, speaker != c else {
+            if doubtful {
+                if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
+                if voice.confirmed == nil {
+                    voice.suspectCluster = nil
+                    voice.suspectWindows = 0
+                }
+            } else {
+                voice.suspectStart = nil
+                voice.suspectCluster = nil
+                voice.suspectWindows = 0
+                voice.confirmed = nil
+                voice.suspectEmbedding = nil
+            }
+            voice.speaker = voice.speaker ?? c
+            lineVoices[line] = voice
+            give(embedding, clusterID: c, toLine: line)
+            return
+        }
+        if let confirmed = voice.confirmed, c != confirmed.cluster {
+            lineVoices[line] = voice
+            return
+        }
+        if voice.suspectStart == nil {
+                    voice.suspectStart = wordsBefore
+                    voice.suspectPrefix = prefixBefore
+                }
+        if doubtful, voice.confirmed == nil {
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            return
+        }
+        voice.suspectEmbedding = embedding
+        if voice.suspectCluster == c {
+            voice.suspectWindows += 1
+        } else {
+            if voice.suspectCluster != nil, !openedByPair {
+                voice.suspectStart = wordsBefore
+                voice.suspectPrefix = prefixBefore
+            }
+            voice.suspectCluster = c
+            voice.suspectWindows = 1
+            voice.suspectKnown = !opened
+        }
+        if openedByPair || voice.suspectWindows >= Self.windowsToConfirmSpeakerChange {
+            voice.confirmed = (c, voice.suspectStart ?? wordsBefore)
+        }
+        if let confirmed = voice.confirmed,
+           trySplit(line: line, at: confirmed.startWords, toCluster: confirmed.cluster, embedding: embedding, voice: &voice) {
+            return
+        }
+        lineVoices[line] = voice
+        let votes = votes(of: voice, on: line)
+        if voice.confirmed == nil, votes[c, default: 0] > votes[speaker, default: 0] {
+            voice.speaker = c
+            lineVoices[line]?.speaker = c
+            give(embedding, clusterID: c, toLine: line)
+        }
+    }
+
+    /// Moves the words from `startWords` on to a new line of voice
+    /// `cluster`. With nothing said before that point the whole line is
+    /// that voice's. False when the line can't be split yet: the engine has
+    /// not written words past `startWords`, the engine is the cloud (which
+    /// finishes a sentence as one line per speaker itself), or the line is
+    /// not the newest.
+    private func trySplit(line: UUID, at startWords: Int, toCluster cluster: Int, embedding: [Float], voice: inout LineVoice) -> Bool {
+        guard activeSettings?.engine != .cloud else { return false }
+        if startWords == 0 {
+            voice.speaker = cluster
+            voice.confirmed = nil
+            voice.suspectStart = nil
+            voice.suspectCluster = nil
+            voice.suspectWindows = 0
+            lineVoices[line] = voice
+            give(embedding, clusterID: cluster, toLine: line)
+            return true
+        }
+        let engineID = splitRouteOwner[line] ?? line
+        guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
+        let engineText = incomingText[line]
+        let engineWords = (engineText ?? before.text).split(whereSeparator: \.isWhitespace).map(String.init)
+        let cut = Self.position(of: startWords, prefix: voice.suspectPrefix, in: engineWords)
+        guard cut > 0, engineWords.count > cut else { return false }
+        var shownCut = cut
+        if engineText != nil, let fixes = activeSettings?.wordFixes, !fixes.isEmpty {
+            shownCut = Self.wordCount(of: WordFixes.apply(fixes, to: engineWords.prefix(cut).joined(separator: " ")))
+        }
+        guard Self.wordCount(of: before.text) > shownCut else { return false }
+        let newID = UUID()
+        let sent = Self.comparableWords(engineWords.joined(separator: " "))
+        guard let cutLine = stabilizer.split(id: line, afterWords: shownCut, newID: newID) else { return false }
+        var kept = cutLine.kept
+        let rest = cutLine.rest
+        let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
+        if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
+        splitRoutes[engineID] = (newID, spoken)
+        splitRouteOwner[line] = nil
+        splitRouteOwner[newID] = engineID
+        if splitSuccessors.count > 32 { splitSuccessors = [:] }
+        splitSuccessors[line] = newID
+        incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
+        let previously = segments.last { $0.id == line }
+        if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
+        upsert(kept)
+        noteFinished(kept, previously: previously)
+        upsert(rest, isNew: true)
+        stats.hasOpenLine = stabilizer.hasOpenLine
+        moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
+        lineVoices[line] = nil
+        var next = LineVoice()
+        next.windows[cluster] = max(1, voice.suspectWindows)
+        next.speaker = cluster
+        next.boundaryWords = engineWords.count - cut
+        next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
+        lineVoices[newID] = next
+        give(embedding, clusterID: cluster, toLine: newID)
+        if let span = lineSpans[line] { setSpan(span, of: newID) }
+        moveAwaitedVoices(from: line, to: newID, cut: cut, in: engineWords, otherwise: next)
+        if let read = voiceBeingRead, read.line == line {
+            voiceBeingRead = (newID, Self.moved(read.place, cut: cut, in: engineWords, otherwise: next))
+        }
+        return true
+    }
+
+    /// Where the `count` words heard earlier (`prefix`) end in the line's
+    /// words now: a revised "can not" / "cannot" moves the count.
+    private static func position(of count: Int, prefix: [String], in engineWords: [String]) -> Int {
+        guard prefix.count == count, count > 0 else { return count }
+        let rest = words(of: engineWords.joined(separator: " "), after: prefix, dropsUnmatched: true).rest
+        return engineWords.count - (rest.map { wordCount(of: $0) } ?? 0)
+    }
+
+    /// A window's place on the new line of a split, counted from the cut.
+    /// One with no words of its own past the cut counts as heard after the
+    /// words there now, as a live window would.
+    private static func moved(_ place: WordPlace, cut: Int, in engineWords: [String], otherwise next: LineVoice) -> WordPlace {
+        let end = position(of: place.wordsBefore, prefix: place.prefixBefore, in: engineWords)
+        let wordless = end <= cut || end >= engineWords.count
+        return WordPlace(
+            wordsBefore: wordless ? next.boundaryWords : end - cut,
+            prefixBefore: wordless ? next.boundaryText : Array(next.boundaryText.prefix(end - cut)),
+            wordless: wordless
+        )
+    }
+
+    /// Voices still waiting for a line that was just split were heard after
+    /// the voice that split it, so they wait for the new line.
+    private func moveAwaitedVoices(from line: UUID, to newID: UUID, cut: Int, in engineWords: [String], otherwise next: LineVoice) {
+        guard let awaited = awaitedVoices, awaited.line == line else { return }
+        awaitedVoices = (newID, awaited.windows.map { window in
+            var moved = window
+            moved.place = Self.moved(window.place, cut: cut, in: engineWords, otherwise: next)
+            return moved
+        })
+    }
+
+    private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {
+        if keywordReader.matches(in: kept.text, with: keywordMatcher).isEmpty {
+            keywordHitSegmentIDs.remove(line)
+        }
+        let matches = keywordReader.matches(inLiveText: rest.text, with: keywordMatcher)
+        guard !matches.isEmpty else { return }
+        keywordHitSegmentIDs.insert(newID)
+        var alreadyAlerted: [KeywordMatch] = []
+        keywordHits = keywordHits.map { hit in
+            guard hit.segmentID == line, hit.match.wordIndex >= cut else { return hit }
+            var moved = hit.match
+            moved.wordIndex -= cut
+            alreadyAlerted.append(moved)
+            return KeywordHit(id: hit.id, segmentID: newID, match: moved, timestamp: hit.timestamp)
+        }
+        keywordDeduplicator.newMatches(utteranceID: newID, matches: alreadyAlerted)
+    }
+
+    /// The earliest line after `lastBefore` with no speaker yet and no word
+    /// on where its audio was (see `lineAwaiting` for those). Looks from
     /// the end, where new lines are. When `lastBefore` is no longer in the
     /// list (a replay dropped it), nothing is claimed: the voice then waits
     /// for the line about to start, as before.
@@ -2234,6 +3065,7 @@ public final class CaptionPipeline {
         }
         return segments[start...].first {
             $0.speakerClusterID == nil && utteranceClusterAssignments[$0.id] == nil && !correctedUtterances.contains($0.id)
+                && lineSpans[$0.id] == nil
         }
     }
 
@@ -2283,9 +3115,14 @@ public final class CaptionPipeline {
         return fixed
     }
 
-    private func upsert(_ shown: TranscriptSegment) {
+    /// `isNew`: the stabilizer had no line with this id before. Every line
+    /// on screen came from the stabilizer, which forgets none until both
+    /// are cleared together (the screenshot lines have ids no engine
+    /// sends), so such a line isn't on screen and is added without being
+    /// looked for through every line said.
+    private func upsert(_ shown: TranscriptSegment, isNew: Bool = false) {
         let segment = withHandFixes(shown)
-        if let index = segments.lastIndex(where: { $0.id == segment.id }) {
+        if !isNew, let index = segments.lastIndex(where: { $0.id == segment.id }) {
             // The voice analysis names the speaker on the shown line only;
             // the stabilizer's copy, committed after a pause, doesn't carry it.
             var segment = segment
@@ -2312,14 +3149,16 @@ public final class CaptionPipeline {
     /// Fixes one word of a finished line by hand. The line is read as it is
     /// now, the fix is kept for it when the engine rewrites the line later,
     /// and the keyword highlight follows the new text. Nil when the line is
-    /// gone or still being heard.
+    /// gone, still being heard, or no longer has the word: History's sheet
+    /// keeps the words the line had when it opened, and a fix that changed
+    /// nothing was taken as done and kept for next time.
     @discardableResult
     public func correctWord(inSegment id: UUID, with fix: WordFix) -> String? {
         guard let index = segments.lastIndex(where: { $0.id == id }), segments[index].isCommitted else { return nil }
         let current = segments[index].text
         let text = WordFixes.apply([fix], to: current)
-        guard text != current else { return current }
-        handFixes[id, default: []].append(fix)
+        guard text != current else { return nil }
+        handFixes[id] = WordFixes.adding(fix, to: handFixes[id] ?? [])
         segments[index].text = text
         if keywordMatcher.matches(in: text).isEmpty {
             keywordHitSegmentIDs.remove(id)
@@ -2362,12 +3201,14 @@ public final class CaptionPipeline {
             downloadSecondsRemaining = nil
             return
         }
+        networkReturnReset.noteDownload(fraction)
         downloadEstimator.record(fraction: fraction, at: time)
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
         let quiet = downloadEstimator.quietLimit(floor: downloadQuietSeconds, gaps: downloadQuietGaps)
+        let wait = downloadQuietWait
         downloadQuiet = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(quiet))
+            await wait(quiet)
             guard !Task.isCancelled else { return }
             self?.downloadSecondsRemaining = nil
         }
@@ -2425,8 +3266,22 @@ public final class CaptionPipeline {
         guard let settings = activeSettings, settings.engine == .cloud, !isCoveringForCloud else { return false }
         var onPhone = settings
         onPhone.engine = .whisperKit
-        return await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil
+        if await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil { return true }
+        guard !settings.homeServerAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        var home = settings
+        home.engine = .homeServer
+        let key = engineCacheKey(home)
+        if let until = homeSilentUntil[key], now() < until { return false }
+        let answers = await probeEngine(for: home).checkAvailability(languageCode: home.languageCode) == .available
+        homeSilentUntil[key] = answers ? nil : now() + Self.homeSilentSeconds
+        return answers
     }
+
+    /// A home computer that did not answer the hand-over check is not asked
+    /// again on every cloud timeout for this long: away from home each
+    /// check can wait for its own timeout, on top of the request's.
+    static let homeSilentSeconds: TimeInterval = 60
+    private var homeSilentUntil: [String: TimeInterval] = [:]
 
     private func engineCacheKey(_ settings: AppSettings) -> String {
         "\(settings.engine.rawValue)|\(settings.whisperModelVariant)|\(settings.allowServerFallbackForAppleSpeech)|\(settings.cloudProvider.rawValue)|\(settings.chosenCloudModel)|\(settings.homeServerAddress)|\(settings.homeServerCertificatePin ?? "")|\(settings.homeServerBeam)"
@@ -2435,9 +3290,9 @@ public final class CaptionPipeline {
     /// A tap that stopped delivering (see `AudioStallWatchdog`) becomes a
     /// visible failure, which automatic recovery answers with a fresh
     /// audio engine: the same thing a manual stop and start would do.
-    private func checkAudioIsArriving() {
-        guard phase.isListening else { return }
-        guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession) else { return }
+    private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
+        guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
+        guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession, elapsedTicks: ticks) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
         fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
@@ -2470,7 +3325,7 @@ public final class CaptionPipeline {
     }
 
     private func captureLost(run: UUID) {
-        guard runID == run, phase.isListening || earlyCaptureRun == run, !systemInterrupted else { return }
+        guard runID == run, phase.isListening || earlyCaptureRun == run || connectionPendingRun == run, !systemInterrupted else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
         fail(.audioSessionFailed, detail: "the microphone never settled after it changed", inputName: countPickFailure())
@@ -2517,9 +3372,24 @@ public final class CaptionPipeline {
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
         guard case .failed(let before) = phase, before == failure else { return }
+        var settings = settings
         let engine = cachedEngine(for: settings)
-        let needsDownload = await engine.pendingDownloadMegabytes() != nil
+        var needsDownload = await engine.pendingDownloadMegabytes() != nil
         guard case .failed(let current) = phase, current == failure else { return }
+        if needsDownload {
+            let home = await homeComputerCover(replacing: settings, after: failure, chosen: activeSettings)
+            guard case .failed(let still) = phase, still == failure else { return }
+            // The phone's model may have finished downloading during the
+            // check, whatever it answered: it keeps its place first.
+            let phoneReady = await engine.pendingDownloadMegabytes() == nil
+            guard case .failed(let last) = phase, last == failure else { return }
+            if phoneReady {
+                needsDownload = false
+            } else if let home {
+                settings = home
+                needsDownload = false
+            }
+        }
         // Read again after the check: a name added or a microphone picked
         // during it reached `activeSettings`, not the copy made before it.
         // A different model picked meanwhile is not the one checked.
@@ -2543,10 +3413,14 @@ public final class CaptionPipeline {
         logEvent(.note("cloud unavailable, the phone's own model took over"))
         prepareReplay()
         nextStartCoversCloud = true
-        coverReason = failure.engineUnavailability?.kind
-        coverDetail = failure.engineUnavailability?.detail
-        coveredSettings = activeSettings
+        let homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
+        if !homeCoversCloud {
+            coverReason = failure.engineUnavailability?.kind
+            coverDetail = failure.engineUnavailability?.detail
+            coveredSettings = activeSettings
+        }
         await start(settings: onPhone)
+        await homeComputerAfterPhoneModelFailed(after: failure)
         if coverReason == .homeServerUnreachable, coveredSettings?.engine == .homeServer {
             if let back = homeServerSwitchedBackAt, back.duration(to: .now) < .seconds(homeServerFlapWindowSeconds) {
                 homeServerFlaps = min(homeServerFlaps + 1, 4)
@@ -2567,21 +3441,56 @@ public final class CaptionPipeline {
         }
     }
 
+    /// With no phone model to take over from a cloud that can't be reached,
+    /// a paired home computer that answers on the local network captions
+    /// instead; the cloud is asked again as for the phone's model.
+    private func homeComputerCover(replacing phone: AppSettings, after failure: PipelineFailure, chosen: AppSettings?) async -> AppSettings? {
+        guard let kind = failure.engineUnavailability?.kind, kind == .noInternet || kind == .temporarilyUnavailable,
+              let chosen, chosen.engine == .cloud,
+              !chosen.homeServerAddress.trimmingCharacters(in: .whitespaces).isEmpty
+        else { return nil }
+        var home = phone
+        home.engine = .homeServer
+        guard await probeEngine(for: home).checkAvailability(languageCode: home.languageCode) == .available else { return nil }
+        return home
+    }
+
+    /// A phone model that is installed but fails to load while it covers
+    /// the cloud: the home computer is tried once as the next cover, with
+    /// the same conditions as when no model is installed. Once per cover,
+    /// so a computer that then fails does not send captions back and forth.
+    private func homeComputerAfterPhoneModelFailed(after failure: PipelineFailure) async {
+        guard isCoveringForCloud, !homeComputerTriedAfterPhoneModel,
+              case .failed(let loadFailure) = phase, loadFailure.engineUnavailability?.kind == .modelLoadFailed,
+              let onPhone = activeSettings, onPhone.engine == .whisperKit
+        else { return }
+        guard await homeComputerCover(replacing: onPhone, after: failure, chosen: coveredSettings) != nil,
+              case .failed(let still) = phase, still == loadFailure, !isRecordingVoice,
+              let latest = activeSettings, engineCacheKey(latest) == engineCacheKey(onPhone)
+        else { return }
+        var home = latest
+        home.engine = .homeServer
+        homeComputerTriedAfterPhoneModel = true
+        cancelScheduledRetry()
+        logEvent(.note("the phone's model didn't load, the home computer took over"))
+        prepareReplay(from: unheardReplayFrom ?? replayFromNow())
+        nextStartCoversCloud = true
+        await start(settings: home)
+    }
+
     /// What was said while the home computer or the cloud was already gone,
     /// but before the phone gave up on it, never got a caption: the phone's
     /// model hears it first, then the live audio. Only the speech after the
     /// last line that engine finished, a little before it so a half-heard word is
     /// whole, and never more than `replayMaxSeconds`.
-    private func prepareReplay() {
+    private func prepareReplay(from: ReplayFrom? = nil) {
+        let from = from ?? replayFromNow()
         pendingReplay = []
-        pendingReplayDedupe = []
         pendingReplayedLines = []
+        pendingReplayFrom = from
+        pendingReplayDedupe = from.dedupe
         let rate = Self.sampleRate
-        var begin = sessionAudioStart
-        if let heard = lastFinalHeard {
-            begin = max(begin, heard.position - Int(Self.replayMarginSeconds * rate))
-            pendingReplayDedupe = Self.comparableWords(heard.text)
-        }
+        let begin = from.begin
         let (heardTail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
         let slack = tailEnd - heardTail.count > begin ? Int(Self.replayMarginSeconds * rate) : 0
         var detector = EnergyVoiceDetector()
@@ -2592,11 +3501,11 @@ public final class CaptionPipeline {
         // The margin can reach back into the line before the last finished one,
         // which would then show again: start at the first pause in it instead.
         var skipped = 0
-        if let heard = lastFinalHeard, slack == 0, speech.count >= Self.replayPauseSteps {
+        if let heardAt = from.heardAt, slack == 0, speech.count >= Self.replayPauseSteps {
             let pause = (0...(speech.count - Self.replayPauseSteps)).first { first in
                 !speech[first..<(first + Self.replayPauseSteps)].contains(true)
             }
-            if let pause, tailEnd - heardTail.count + pause * step < heard.position { skipped = pause }
+            if let pause, tailEnd - heardTail.count + pause * step < heardAt { skipped = pause }
         }
         guard speech.dropFirst(skipped).contains(true) else {
             pendingReplayDedupe = []
@@ -2605,12 +3514,28 @@ public final class CaptionPipeline {
         let tail = Array(heardTail.dropFirst(skipped * step))
         pendingReplay = tail
         let windowStart = tailEnd - tail.count
+        // A line that ended before a window the cap cut short isn't in the
+        // replay: its words at the start of a new line are the new line's own.
+        if windowStart > begin, let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
         // An unfinished line that began before the replayed audio stays on screen: trim against its words.
-        if let cut = cutOffHeard, cut.position < windowStart + slack {
+        if let cut = from.cutOff, cut.position < windowStart + slack {
             pendingReplayDedupe = Self.comparableWords(cut.text)
         }
-        let inside = Set(utteranceFirstHeard.filter { $0.value >= windowStart + slack }.keys)
+        let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
         pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
+    }
+
+    private func replayFromNow() -> ReplayFrom {
+        var begin = sessionAudioStart
+        var dedupe: [String] = []
+        if let heard = lastFinalHeard {
+            begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
+            dedupe = Self.comparableWords(heard.text)
+        }
+        return ReplayFrom(
+            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, firstHeard: utteranceFirstHeard,
+            heardAt: lastFinalHeard?.position, cutOff: cutOffHeard
+        )
     }
 
     /// The lines the engine that failed never finished were kept, cut off,
@@ -2665,6 +3590,7 @@ public final class CaptionPipeline {
         let reader = ReplayReader(queue.makeAsyncIterator())
         let run = runID
         let grace = Int(Self.replayWordsGraceSeconds * Self.sampleRate)
+        reader.setGraceEnd(replay.count + grace)
         let audio = AsyncStream<[Float]>(unfolding: { [weak self] in
             guard let chunk = await reader.next() else { return nil }
             if !byDecoding, chunk.isLive, reader.takeLive(chunk.samples.count, grace: grace) {
@@ -2845,7 +3771,9 @@ public final class CaptionPipeline {
         }
     }
 
-    private func canSwitchBack(answeredChecks: Int) -> Bool {
+    func canSwitchBack(answeredChecks: Int) -> Bool {
+        if isReadingVoice { return false }
+        if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         let lineOpen = stabilizer.segments.last.map { !$0.isCommitted } ?? false
@@ -3105,14 +4033,50 @@ public final class CaptionPipeline {
         case .waitingForWiFi, .modelDownloadFailed:
             let wasUsable = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
             returned = !wasUsable && ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular)
+        case .noInternet where homeServerRecheck != nil && activeSettings?.engine == .cloud:
+            returned = false
         case .noInternet, .homeServerUnreachable:
-            returned = !(previous?.isConnected ?? false) && conditions.isConnected
+            returned = conditions.isConnected
         default:
             returned = false
         }
-        guard returned else { return }
+        guard returned else {
+            // The cloud wait has no retry of its own on a connection
+            // change, and its checks may be minutes apart by now.
+            if conditions.isConnected { cutWaitShort() }
+            return
+        }
+        if isDownloadWait(kind), !networkReturnReset.allows(at: returnClock()) {
+            deferNetworkReturn()
+            return
+        }
         recovery.reset()
         startNetworkRetry()
+    }
+
+    private func isDownloadWait(_ kind: EngineUnavailability.Kind) -> Bool {
+        kind == .waitingForWiFi || kind == .modelDownloadFailed
+    }
+
+    private func deferNetworkReturn() {
+        deferredNetworkReturn?.cancel()
+        deferredNetworkReturn = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let left = networkReturnReset.waitLeft(at: returnClock())
+                if left <= 0 { break }
+                await networkReturnSleep(left)
+            }
+            guard !Task.isCancelled, let self else { return }
+            deferredNetworkReturn = nil
+            guard networkRetryTask == nil, !systemInterrupted,
+                  let kind = phase.failure?.engineUnavailability?.kind, isDownloadWait(kind),
+                  let network = lastNetwork,
+                  ModelDownloadGate.canRetryDownload(on: network, allowCellular: allowsCellularDownload),
+                  networkReturnReset.allows(at: returnClock())
+            else { return }
+            recovery.reset()
+            startNetworkRetry()
+        }
     }
 
     private var allowsCellularDownload: Bool {
@@ -3139,8 +4103,12 @@ public final class CaptionPipeline {
         if active {
             cancelScheduledRetry()
             stopListeningForSounds()
-        } else if soundsOnlyChosen, !isListeningForSoundsOnly {
-            Task { [weak self] in await self?.listenForSoundsOnly(retrying: true) }
+        } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
+            Task { [weak self] in
+                guard let self, soundsOnlyChosen || soundsOnlyAskedDuringCall else { return }
+                soundsOnlyAskedDuringCall = false
+                await listenForSoundsOnly(retrying: true)
+            }
         } else if let failure = phase.failure {
             recovery.reset()
             scheduleAutoRecovery(for: failure)
@@ -3163,7 +4131,10 @@ public final class CaptionPipeline {
         guard !systemInterrupted else { return }
         guard let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
-            if waitForHomeServer(after: failure) || comesBackWithoutTimer(failure) {
+            let kind = failure.engineUnavailability?.kind
+            let phoneWrites = activeSettings.map { PhoneModelLanguage.anyModelWrites($0.spokenLanguage) } ?? true
+            let waitsForCloud = (kind == .noInternet || (kind == .temporarilyUnavailable && !phoneWrites)) && waitForCloud(after: failure)
+            if waitForHomeServer(after: failure) || waitsForCloud || comesBackWithoutTimer(failure) {
                 listenForSoundsMeanwhile(after: failure)
             }
             return
@@ -3173,8 +4144,9 @@ public final class CaptionPipeline {
         retryToken = token
         scheduledRetry = ScheduledRetry(at: now() + delay, attempt: recovery.attempts)
         logEvent(.retryScheduled(attempt: recovery.attempts, afterSeconds: delay))
+        let sleep = retrySleep
         retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            await sleep(delay)
             guard let self, !Task.isCancelled, self.retryToken == token, case .failed = self.phase else { return }
             // Detach from this task before retrying: `retry` cancels any
             // scheduled retry, and cancelling the task it's running on
@@ -3228,6 +4200,7 @@ public final class CaptionPipeline {
         guard let soundDetector else { return }
         let run = runID
         let arrivals = ArrivalCounter()
+        soundsOnlyArrivals = arrivals
         let fan = AudioFanOut(source: source, count: 1, onChunk: { [arrivals] _ in arrivals.increment() })
         fanOut = fan
         isListeningForSoundsOnly = true
@@ -3248,7 +4221,9 @@ public final class CaptionPipeline {
         }
     }
 
-    /// The same stall watch captions have. Nothing else listens in
+    /// The same stall watch captions have, checking every two seconds instead
+    /// of four times a second (the phone is awake all night for it; the time
+    /// to notice a dead microphone stays the same). Nothing else listens in
     /// sounds-only, and the microphone can die without a word (the audio
     /// system starting over, a headset gone): a night of sound alerts then
     /// went on "listening" to nothing. A stall takes the path of a lost
@@ -3258,11 +4233,13 @@ public final class CaptionPipeline {
     /// not the microphone, so it is not the one to use here.
     private func watchForSilentMicrophone(counting arrivals: ArrivalCounter, run: UUID) {
         soundsOnlyWatchTask?.cancel()
-        var watchdog = audioWatchdog
+        var watchdog = audioWatchdog.checking(everySeconds: AudioStallWatchdog.soundsOnlyTickSeconds)
         watchdog.reset()
+        let tick = watchdog.tickSeconds
+        let sleep = soundsOnlyWatchSleep
         soundsOnlyWatchTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(AudioStallWatchdog.tickSeconds))
+                await sleep(tick)
                 guard let self, !Task.isCancelled, self.runID == run, self.isListeningForSoundsOnly else { return }
                 if watchdog.tick(chunksReceived: arrivals.value, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession) {
                     self.soundsOnlyCaptureLost(run: run)
@@ -3290,9 +4267,11 @@ public final class CaptionPipeline {
         case .listening, .paused, .idle: break
         default: return
         }
-        guard !systemInterrupted, !isRecordingVoice,
-              soundDetector != nil, soundPolicy.preferences.isEnabled
-        else { return }
+        guard !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled else { return }
+        guard !systemInterrupted else {
+            if !retrying { soundsOnlyAskedDuringCall = true }
+            return
+        }
         let wasListening = phase.isListening
         stopListeningForSounds()
         cancelScheduledRetry()
@@ -3442,7 +4421,8 @@ public final class CaptionPipeline {
     /// tapped retry. A single hiccup is still only retried.
     private func coverOnceRetriesRunOut(after failure: PipelineFailure) {
         guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
-              var onPhone = activeSettings, onPhone.engine == .cloud
+              var onPhone = activeSettings, onPhone.engine == .cloud,
+              PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
         pendingCover = failure
@@ -3470,10 +4450,15 @@ public final class CaptionPipeline {
         // quick retry straight to "answers again" a minute later, and a
         // computer that never answered left no sign the phone was waiting.
         logEvent(.note("waiting for the home computer, asking it every \(String(format: "%g", homeServerWaitSeconds)) s"))
+        let nudgedAtFailure = waitNudges
         homeServerRecheck = Task { [weak self] in
+            guard var pace = self?.waitingPace(from: self?.homeServerWaitSeconds) else { return }
+            var seen = nudgedAtFailure
             while !Task.isCancelled {
-                guard let seconds = self?.homeServerWaitSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+                self?.startOverIfCutShort(&pace, since: seen, asking: "the home computer")
+                seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 // Read again on every pass: a backup model picked, a name
                 // added or a microphone chosen during the wait reached
@@ -3508,18 +4493,31 @@ public final class CaptionPipeline {
     /// cloud that stayed unreachable through every quick retry, on a phone
     /// with no model installed, left captions stopped until a tap. Asks the
     /// cloud every `cloudWaitSeconds` and starts captions once it answers.
-    /// Only for a passing problem: a key, credit or permission problem needs
-    /// a person, and `PhasePresentation` already points them to Settings.
+    /// Only for a passing problem (busy, unreachable or timed out): a key,
+    /// credit or permission problem needs a person, and `PhasePresentation`
+    /// already points them to Settings. No change to the status: like the
+    /// home computer's wait, it keeps saying what stopped and that a tap tries again.
     private func waitForCloud(after failure: PipelineFailure) -> Bool {
-        guard failure.engineUnavailability?.kind == .temporarilyUnavailable,
+        guard let kind = failure.engineUnavailability?.kind, kind == .temporarilyUnavailable || kind == .noInternet,
               activeSettings?.engine == .cloud
         else { return false }
         homeServerRecheck?.cancel()
-        logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        let restartedByTheWait = cloudWaitRestarted
+        cloudWaitRestarted = false
+        if !restartedByTheWait {
+            logEvent(.note("waiting for the cloud, asking it every \(String(format: "%g", cloudWaitSeconds)) s"))
+        }
+        let nudgedAtFailure = waitNudges
+        let carriedPace = restartedByTheWait ? cloudWaitPace : nil
         homeServerRecheck = Task { [weak self] in
+            guard var pace = carriedPace ?? self?.waitingPace(from: self?.cloudWaitSeconds) else { return }
+            var seen = nudgedAtFailure
             while !Task.isCancelled {
-                guard let seconds = self?.cloudWaitSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+                self?.startOverIfCutShort(&pace, since: seen, asking: "the cloud")
+                self?.cloudWaitPace = pace
+                seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 guard let chosen = self.activeSettings, chosen.engine == .cloud else { return }
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
@@ -3539,12 +4537,46 @@ public final class CaptionPipeline {
                 }
                 self.logEvent(.note("the cloud answers again, starting captions"))
                 self.homeServerRecheck = nil
-                self.recovery.reset()
+                self.cloudWaitRestarted = true
                 await self.retry()
                 return
             }
         }
         return true
+    }
+
+    private func waitingPace(from first: Double?) -> WaitingPace? {
+        first.map { WaitingPace(firstSeconds: $0, steadySeconds: waitingSteadySeconds, longestSeconds: waitingLongestSeconds) }
+    }
+
+    /// The wait before the next check of `waitForHomeServer` or
+    /// `waitForCloud`. Asked every 15 s (or 30 s) for as long as it took,
+    /// with the microphone on for sound alerts keeping the app running, a
+    /// computer left off at home or a cloud that stayed down kept waking
+    /// the radio all day. While someone watches the captions (`watched`)
+    /// that pace stays; out of sight it lasts two minutes, then the checks
+    /// come further apart, up to five minutes. A new connection or the
+    /// captions coming back in sight cut the wait short, so joining home
+    /// Wi-Fi or opening the app asks at once, and the pace starts over.
+    /// The caller awaits the sleep itself, so a long wait doesn't keep
+    /// the pipeline alive.
+    private func sleepBeforeNextCheck(_ pace: inout WaitingPace, since seen: Int) -> Task<Void, Never> {
+        let seconds = waitNudges == seen ? pace.next(watched: watched) : 0
+        let wait = waitingSleep
+        let sleep = Task { await wait(seconds) }
+        waitSleep = sleep
+        return sleep
+    }
+
+    private func startOverIfCutShort(_ pace: inout WaitingPace, since seen: Int, asking asked: String) {
+        guard waitNudges != seen, !Task.isCancelled else { return }
+        pace.startOver()
+        logEvent(.note("a new connection or the captions back in sight, asking \(asked) again now"))
+    }
+
+    private func cutWaitShort() {
+        waitNudges += 1
+        waitSleep?.cancel()
     }
 
     /// The phone's backup can finish downloading while captions wait for
@@ -3573,10 +4605,15 @@ public final class CaptionPipeline {
     }
 
     private func tearDownSession() {
+        homeSilentUntil = [:]
         runID = UUID()
         stats.soundDetectionRunning = false
         currentEngine = nil
+        currentEngineKey = nil
         recentSpeechCluster = nil
+        splitRoutes = [:]
+        splitSuccessors = [:]
+        splitRouteOwner = [:]
         streamTask?.cancel()
         streamTask = nil
         replayTask?.cancel()
@@ -3588,6 +4625,7 @@ public final class CaptionPipeline {
         soundClassifierUnavailable = false
         isListeningForSoundsOnly = false
         soundsOnlyChosen = false
+        soundsOnlyAskedDuringCall = false
         soundsOnlyStoppedByItself = false
         soundsOnlyRetryTask?.cancel()
         soundsOnlyRetryTask = nil
@@ -3595,6 +4633,7 @@ public final class CaptionPipeline {
         soundsOnlyWatchTask = nil
         staleCommitTask?.cancel()
         staleCommitTask = nil
+        staleCommitNap = nil
         fanOut?.cancel()
         fanOut = nil
         audio.stopCapture()
@@ -3695,6 +4734,23 @@ private final class ReplayReader: @unchecked Sendable {
 
     private var tokensHandled = 0
     private var crossingAfter: Int?
+    private var graceEnd = Int.max
+    private var crossed = false
+
+    func setGraceEnd(_ position: Int) { decodeLock.withLock { graceEnd = position } }
+
+    /// True once, for a token whose speech begins after the grace: its
+    /// words are live speech, so the crossing happens before they are
+    /// handled, not after, and a report waiting for the tokens before it
+    /// has nothing left to do. Nil (the engine says nothing) never counts.
+    func beginsAfterGrace(_ start: Int?) -> Bool {
+        decodeLock.withLock {
+            guard let start, start >= graceEnd, !crossed else { return false }
+            crossed = true
+            crossingAfter = nil
+            return true
+        }
+    }
 
     /// True once, on the report that takes the decoded live audio past the
     /// grace; the crossing then waits until the pipeline has handled the
@@ -3705,7 +4761,7 @@ private final class ReplayReader: @unchecked Sendable {
         decodeLock.withLock {
             let before = liveDecoded
             liveDecoded = max(before, count)
-            guard before < grace, liveDecoded >= grace else { return false }
+            guard before < grace, liveDecoded >= grace, !crossed else { return false }
             crossingAfter = tokens
             return true
         }
@@ -3724,6 +4780,7 @@ private final class ReplayReader: @unchecked Sendable {
         decodeLock.withLock {
             guard let after = crossingAfter, tokensHandled >= after else { return false }
             crossingAfter = nil
+            crossed = true
             return true
         }
     }

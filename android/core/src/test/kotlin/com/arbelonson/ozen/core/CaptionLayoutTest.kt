@@ -10,6 +10,11 @@ import kotlinx.coroutines.test.runTest
 
 class CaptionLayoutTest {
     @Test
+    fun `a tablet column is 800 dp wide, the same as on the iPhone`() {
+        assertEquals(800, CaptionLayout.TABLET_MAX_WIDTH)
+    }
+
+    @Test
     fun `a short line is left exactly as it is`() {
         assertEquals("מה שלומך? טוב.", CaptionLayout.readableText("מה שלומך? טוב."))
     }

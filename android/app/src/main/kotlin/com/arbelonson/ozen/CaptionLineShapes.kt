@@ -36,7 +36,7 @@ internal class CaptionLineShapes {
     ): List<Shape> {
         val next = HashMap<UUID, Pair<Key, Shape>>(segments.size * 2)
         val shapes = segments.map { segment ->
-            val key = Key(segment, languageCode, scoringEngine, scoringModel)
+            val key = Key(segment, segment.languageCode(languageCode), scoringEngine, scoringModel)
             val entry = kept[segment.id]?.takeIf { it.first == key } ?: (key to make(key))
             next[segment.id] = entry
             entry.second

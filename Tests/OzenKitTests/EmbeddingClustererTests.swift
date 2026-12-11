@@ -499,4 +499,41 @@ struct EmbeddingClustererDoubtfulTests {
         #expect(clusterer.clusters.count == 2)
         #expect(clusterer.clusters.first?.name == nil)
     }
+
+    @Test("the names a save reads on another thread are each voice's name at that moment, and stay so as voices are named after")
+    func displayNamesStayAsTheyWere() {
+        var clusterer = EmbeddingClusterer()
+        let first = clusterer.assign(embedding: [1, 0, 0, 0])
+        clusterer.startNewConversation()
+        let second = clusterer.assign(embedding: [0, 1, 0, 0])
+        let third = clusterer.assign(embedding: [0, 0, 1, 0])
+        clusterer.nameCluster(id: third, name: "Dana")
+        let voices: [Int?] = [first, second, third, nil, 999]
+        let before = voices.map { clusterer.displayName(forClusterID: $0) }
+        let names = clusterer.displayNames()
+        clusterer.nameCluster(id: second, name: "Avi")
+        clusterer.forgetName("Dana")
+        #expect(voices.map(names) == before)
+        #expect(voices.map { clusterer.displayName(forClusterID: $0) } != before)
+        #expect(Array(before[1...2]) == [before[0], "Dana"])
+    }
+
+    @Test("a window that opens a voice at the active limit says so even though the count stays the same")
+    func openingAtTheLimitIsReported() {
+        var clusterer = EmbeddingClusterer()
+        let dimensions = EmbeddingClusterer.activeUnnamedLimit + 2
+        func voice(_ index: Int) -> [Float] {
+            (0..<dimensions).map { $0 == index ? 1 : 0 }
+        }
+        for index in 0..<EmbeddingClusterer.activeUnnamedLimit {
+            clusterer.assign(embedding: voice(index))
+            #expect(clusterer.lastWindowOpened)
+        }
+        clusterer.assign(embedding: voice(0))
+        #expect(!clusterer.lastWindowOpened)
+        let before = clusterer.clusters.count
+        clusterer.assign(embedding: voice(EmbeddingClusterer.activeUnnamedLimit))
+        #expect(clusterer.clusters.count == before)
+        #expect(clusterer.lastWindowOpened)
+    }
 }

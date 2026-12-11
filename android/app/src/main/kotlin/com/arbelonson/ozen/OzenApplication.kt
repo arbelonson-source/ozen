@@ -2,12 +2,16 @@ package com.arbelonson.ozen
 
 import android.app.Application
 import android.os.Debug
+import android.os.Handler
+import android.text.format.DateFormat
+import com.arbelonson.ozen.core.ClockFormat
 import com.arbelonson.ozen.core.CloudHTTP
 import com.arbelonson.ozen.core.PhoneModelPartialCleanup
 import com.arbelonson.ozen.core.SettingsStore
+import com.arbelonson.ozen.core.TranslationTable
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
+import com.arbelonson.ozen.core.errorGuardedScope
 import java.io.File
-import kotlinx.coroutines.MainScope
 
 class OzenApplication : Application() {
     val settings by lazy { SettingsHolder(SettingsStore(File(filesDir, "ozen-settings.json"))) }
@@ -17,7 +21,7 @@ class OzenApplication : Application() {
     @Volatile
     var cloudKeyCheckHTTP: CloudHTTP = UrlConnectionCloudHTTP()
     val engineSettings by lazy {
-        EngineSettings(settings, cloudKeys, homeServerCode, { captions.checkHomeComputer() }, MainScope(), http = { cloudKeyCheckHTTP.send(it) }) { captions.settingsChanged() }
+        EngineSettings(settings, cloudKeys, homeServerCode, { captions.checkHomeComputer() }, errorGuardedScope { captions.noteUnrelatedError(it) }, http = { cloudKeyCheckHTTP.send(it) }) { captions.settingsChanged() }
     }
     private val session = lazy { CaptionSession(this, settings, homeServerCode, cloudKeys) }
     val captions by session
@@ -25,13 +29,20 @@ class OzenApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ClockFormat.phoneUses24Hours = { DateFormat.is24HourFormat(this) }
         Thread({ PhoneModelPartialCleanup.removeStale(filesDir, System.currentTimeMillis()) }, "ozen-part-cleanup").start()
+        Thread({ runCatching { TranslationTable.table(StartCaptionsRequest.appLanguage(settings)) } }, "ozen-translations").start()
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (MemoryPressure.isWarning(level) && session.isInitialized()) {
-            captions.memoryShort(footprintBytes = Debug.getPss() * 1_024)
-        }
+        if (!MemoryPressure.isWarning(level) || !session.isInitialized()) return
+        val outOfSight = MemoryPressure.outOfSight(level)
+        val severity = MemoryPressure.severity(level)
+        val main = Handler(mainLooper)
+        Thread({
+            val footprint = Debug.getPss() * 1_024
+            main.post { captions.memoryShort(footprintBytes = footprint, outOfSight = outOfSight, severity = severity) }
+        }, "ozen-memory-reading").start()
     }
 }

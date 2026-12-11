@@ -2,6 +2,7 @@ package com.arbelonson.ozen.core
 
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -32,8 +33,9 @@ fun SonioxEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
+    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(SonioxSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(SonioxSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
 
 fun SpeechmaticsEngine(
     http: CloudHTTP = UrlConnectionCloudHTTP(),
@@ -43,8 +45,9 @@ fun SpeechmaticsEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
+    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(SpeechmaticsSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(SpeechmaticsSpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
 
 fun AssemblyAIEngine(
     http: CloudHTTP = UrlConnectionCloudHTTP(),
@@ -54,8 +57,9 @@ fun AssemblyAIEngine(
     approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     timeSource: TimeSource = TimeSource.Monotonic,
     handshakeSeconds: Double = CloudStreamEngine.DEFAULT_HANDSHAKE_SECONDS,
+    stallSeconds: Double = CloudStreamEngine.DEFAULT_STALL_SECONDS,
     apiKey: () -> String?,
-): CloudStreamEngine = CloudStreamEngine(AssemblyAISpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, apiKey)
+): CloudStreamEngine = CloudStreamEngine(AssemblyAISpeech, http, connector, pingSeconds, pongSeconds, approvalSeconds, timeSource, handshakeSeconds, stallSeconds, apiKey)
 
 /**
  * Live captions from a service that streams (see `CloudStreamService`)
@@ -66,8 +70,12 @@ fun AssemblyAIEngine(
  * A key the service turns down, or no credit, ends the stream with that
  * reason, which only a person can fix. A connection that drops, or stops
  * answering pings, ends it as no internet, which `CloudCover` answers by
- * carrying on with the phone's own model. Either way the line on screen
- * is marked cut, as the other engines mark theirs.
+ * carrying on with the phone's own model. So does a connection that
+ * never finishes opening, and, from a service that confirms the audio
+ * it takes in, one that answers its pings but has left `stallSeconds`
+ * of audio unconfirmed: a service stuck that way left the screen empty
+ * for as long as people talked. Either way the line on screen is marked
+ * cut, as the other engines mark theirs.
  *
  * The Swift engine is generic over the service; here the service is an
  * object passed in, and [SonioxEngine], [SpeechmaticsEngine] and
@@ -83,6 +91,7 @@ class CloudStreamEngine(
     private val approvalSeconds: Double = CloudSpeechEngine.DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val handshakeSeconds: Double = DEFAULT_HANDSHAKE_SECONDS,
+    private val stallSeconds: Double = DEFAULT_STALL_SECONDS,
     private val apiKey: () -> String?,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.Cloud
@@ -91,6 +100,16 @@ class CloudStreamEngine(
 
     companion object {
         const val DEFAULT_HANDSHAKE_SECONDS = 10.0
+
+        /**
+         * Well inside the `CaptionPipeline.REPLAY_MAX_SECONDS` the phone's
+         * model is given again, so the speech the service never confirmed
+         * is all replayed, with room left for the handover itself.
+         */
+        const val DEFAULT_STALL_SECONDS = 12.0
+        private const val QUIET_SECONDS = 2.0
+        private const val HANDOVER_SECONDS = 5.0
+        private val QUIET_POLL = 100.milliseconds
     }
 
     private val lock = Any()
@@ -106,6 +125,13 @@ class CloudStreamEngine(
     private var endSent = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
+    private var stalled = false
+    private var lastFrameAt: TimeMark? = null
+
+    /** Which connection is the current one, so a sender or a receive left over from the last one can't count in this one's audio. */
+    private var stream = 0
+    private val unconfirmed = ArrayDeque<Long>()
+    private var confirmedPieces = 0
 
     /**
      * The service takes the names list with the settings that open the
@@ -114,6 +140,14 @@ class CloudStreamEngine(
      */
     override suspend fun setVocabulary(terms: List<String>) {
         synchronized(lock) { vocabulary = terms }
+    }
+
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override val reportsConnection: Boolean get() = true
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
     }
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
@@ -134,7 +168,7 @@ class CloudStreamEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
+            return EngineAvailability.Unavailable(CloudSpeechError.classifying(error).unavailability)
         }
         if (response.status !in 200 until 300) {
             return EngineAvailability.Unavailable(service.failure(response).unavailability)
@@ -163,17 +197,26 @@ class CloudStreamEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            throw CloudSpeechError.Offline
+            throw if (CloudSpeechError.classifying(error) == CloudSpeechError.SecureLinkFailed) CloudSpeechError.SecureLinkFailed else CloudSpeechError.Offline
         }
-        synchronized(lock) {
+        val current = synchronized(lock) {
             endSent = false
             pongLost = false
             pingSentAt = null
+            stalled = false
+            lastFrameAt = timeSource.markNow()
+            unconfirmed.clear()
+            confirmedPieces = 0
+            stream += 1
+            stream
         }
         val settings = service.config(languageCode, currentVocabulary())
+        // One time for the whole opening: the settings going out and the
+        // service's reply that it has started share it.
+        val openingEnds = timeSource.markNow() + handshakeSeconds.seconds
         if (settings.isNotEmpty()) {
             val sent = try {
-                withTimeoutOrNull(handshakeSeconds.seconds) {
+                withTimeoutOrNull(timeLeft(openingEnds)) {
                     socket.send(settings)
                     true
                 }
@@ -190,6 +233,7 @@ class CloudStreamEngine(
             }
         }
         val started = CompletableDeferred<Unit>()
+        val connected = connectionReport
         if (!service.waitsForStart) started.complete(Unit)
         // Not children of this call, as the Swift engine's tasks are not: a
         // send that does not end when cancelled must not hold the stream up.
@@ -201,11 +245,23 @@ class CloudStreamEngine(
             // closes a session over a piece shorter than 50 ms or longer
             // than a second (3007), so the audio goes in pieces between.
             val pieces = CloudAudioFrames()
+            var captured = 0L
             audio.collect { chunk ->
                 ensureActive()
-                for (piece in pieces.add(chunk)) {
+                captured += chunk.size
+                val ready = pieces.add(chunk)
+                if (ready.isEmpty() && !maySend(socket, null, captured, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    throw CancellationException("stalled")
+                }
+                for (piece in ready) {
+                    if (!maySend(socket, piece.size, captured, current)) {
+                        withContext(NonCancellable) { socket.close() }
+                        throw CancellationException("stalled")
+                    }
                     sendIgnoringFailure { socket.send(HomeServer.pcm16(piece)) }
                     chunks += 1
+                    ensureActive()
                 }
             }
             // A stream that was stopped never ended its audio, and its
@@ -213,6 +269,10 @@ class CloudStreamEngine(
             if (!isActive) return@launch
             val last = pieces.finish()
             if (last != null) {
+                if (!maySend(socket, last.size, captured, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    throw CancellationException("stalled")
+                }
                 sendIgnoringFailure { socket.send(HomeServer.pcm16(last)) }
                 chunks += 1
             }
@@ -220,6 +280,15 @@ class CloudStreamEngine(
             // connection as soon as it has answered the last words.
             markEndSent()
             sendIgnoringFailure { socket.send(service.endMessage(chunks)) }
+            var waited = 0L
+            while (isActive && synchronized(lock) { current == stream && unconfirmed.isNotEmpty() }) {
+                if (!maySend(socket, null, captured + waited, current)) {
+                    withContext(NonCancellable) { socket.close() }
+                    return@launch
+                }
+                delay(QUIET_POLL)
+                waited += (QUIET_POLL.inWholeMilliseconds * CloudSpeechEngine.SAMPLE_RATE / 1000).toLong()
+            }
         }
         val heartbeat = workers.launch {
             var nextCheck = pingSeconds.seconds
@@ -249,11 +318,23 @@ class CloudStreamEngine(
         // receive, which reports no internet.
         val startWatch = workers.launch {
             if (service.waitsForStart) {
-                delay(handshakeSeconds.seconds)
+                delay(timeLeft(openingEnds))
                 if (!started.isCompleted) withContext(NonCancellable) { socket.close() }
             }
         }
-        val receiver = workers.async { receive(socket, key, languageCode, started, tokens, stopping) }
+        val handshake = workers.launch {
+            if (!service.waitsForStart && connected != null) {
+                try {
+                    socket.ping()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    return@launch
+                }
+                connected()
+            }
+        }
+        val receiver = workers.async { receive(socket, key, languageCode, current, started, connected, tokens, stopping) }
         try {
             receiver.await()
         } catch (error: CancellationException) {
@@ -264,14 +345,19 @@ class CloudStreamEngine(
             sender.cancel()
             heartbeat.cancel()
             startWatch.cancel()
+            handshake.cancel()
         }
     }
+
+    private fun timeLeft(end: TimeMark): Duration = (-end.elapsedNow()).coerceAtLeast(Duration.ZERO)
 
     private suspend fun receive(
         socket: HomeServerSocket,
         key: String,
         languageCode: String,
+        current: Int,
         started: CompletableDeferred<Unit>,
+        connected: (() -> Unit)?,
         tokens: SendChannel<TranscriptToken>,
         stopping: AtomicBoolean,
     ) {
@@ -283,6 +369,11 @@ class CloudStreamEngine(
                 withContext(NonCancellable) { socket.close() }
                 // Stopping captions leaves the lines as they are.
                 if (stopping.get()) throw CancellationException("cancelled")
+                if (synchronized(lock) { stalled }) {
+                    lines.cutOff(nowSeconds())?.let { tokens.trySend(it) }
+                    forgetApproval()
+                    throw CloudSpeechError.TimedOut
+                }
                 val ended = synchronized(lock) { endSent && !pongLost }
                 if (ended) {
                     lines.finish(nowSeconds()).forEach { tokens.trySend(it) }
@@ -294,11 +385,20 @@ class CloudStreamEngine(
                 forgetApproval()
                 throw failure(error)
             }
+            synchronized(lock) { if (current == stream) lastFrameAt = timeSource.markNow() }
+            val taken = if (service.confirmsAudio) service.audioTaken(frame) else null
+            if (taken != null) {
+                confirm(taken, current)
+                continue
+            }
             val reply = service.reply(frame, languageCode) ?: continue
             synchronized(lock) { if (approvedKey == key) approvedAt = timeSource.markNow() }
             val now = nowSeconds()
             when (reply) {
-                CloudStreamReply.Started -> started.complete(Unit)
+                CloudStreamReply.Started -> {
+                    started.complete(Unit)
+                    if (service.waitsForStart) connected?.invoke()
+                }
                 is CloudStreamReply.Failure -> {
                     lines.cutOff(now)?.let { tokens.trySend(it) }
                     if (reply.error.needsPerson) forgetApproval()
@@ -329,6 +429,7 @@ class CloudStreamEngine(
             val failure = service.failure(error.code, error.reason)
             if (failure != null) return failure
         }
+        if (CloudSpeechError.classifying(error) == CloudSpeechError.SecureLinkFailed) return CloudSpeechError.SecureLinkFailed
         return CloudSpeechError.Offline
     }
 
@@ -338,6 +439,64 @@ class CloudStreamEngine(
 
     private fun markEndSent() {
         synchronized(lock) { endSent = true }
+    }
+
+    /**
+     * False closes the connection: it is no longer the current one, or
+     * the oldest audio the service has not confirmed was captured
+     * `stallSeconds` ago and it has also sent no frame of any kind for
+     * `QUIET_SECONDS`. Age is counted in capture time, as the phone's
+     * model replay is, not in the audio forwarded, which the silence
+     * gate thins out; the check runs for every piece of audio captured,
+     * forwarded or not. A frame that arrived and is still waiting to be
+     * read is not silence. A live connection keeps sending something
+     * while it works through audio, words in it or not, so one that is
+     * merely slow is waited for, but never past what the phone's model
+     * replays less the handover, however many frames it sends. A service that confirms nothing says
+     * nothing through music or a quiet room alike, so its silence is
+     * never taken for a stall.
+     */
+    private suspend fun maySend(socket: HomeServerSocket, piece: Int?, capturedBefore: Long, current: Int): Boolean {
+        var waited = 0L
+        while (true) {
+            val captured = capturedBefore + waited
+            val verdict = synchronized(lock) {
+                when {
+                    current != stream -> Verdict.Stop
+                    !service.confirmsAudio -> Verdict.Send
+                    unconfirmed.isEmpty() || captured - unconfirmed.first() < stallSeconds * CloudSpeechEngine.SAMPLE_RATE -> {
+                        if (piece != null) unconfirmed.addLast(captured)
+                        Verdict.Send
+                    }
+                    !socket.framesWaiting && (
+                        captured - unconfirmed.first() >= (CaptionPipeline.REPLAY_MAX_SECONDS - HANDOVER_SECONDS) * CloudSpeechEngine.SAMPLE_RATE ||
+                            (lastFrameAt?.elapsedNow() ?: Duration.ZERO) >= QUIET_SECONDS.seconds
+                        ) -> {
+                        stalled = true
+                        Verdict.Stop
+                    }
+                    else -> Verdict.Wait
+                }
+            }
+            when (verdict) {
+                Verdict.Send -> return true
+                Verdict.Stop -> return false
+                Verdict.Wait -> {
+                    delay(QUIET_POLL)
+                    waited += (QUIET_POLL.inWholeMilliseconds * CloudSpeechEngine.SAMPLE_RATE / 1000).toLong()
+                }
+            }
+        }
+    }
+
+    private enum class Verdict { Send, Stop, Wait }
+
+    private fun confirm(taken: Int, current: Int) = synchronized(lock) {
+        if (current != stream) return@synchronized
+        while (confirmedPieces < taken && unconfirmed.isNotEmpty()) {
+            confirmedPieces += 1
+            unconfirmed.removeFirst()
+        }
     }
 
     /**

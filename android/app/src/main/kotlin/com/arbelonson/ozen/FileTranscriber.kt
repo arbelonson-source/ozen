@@ -3,11 +3,14 @@ package com.arbelonson.ozen
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.FileLinePass
 import com.arbelonson.ozen.core.FileModelChoice
+import com.arbelonson.ozen.core.FixedLinesSoFar
 import com.arbelonson.ozen.core.WordFixes
 import com.arbelonson.ozen.core.FileTranscriptRecord
 import com.arbelonson.ozen.core.FileTranscription
@@ -16,9 +19,11 @@ import com.arbelonson.ozen.core.FileTranscriptionJob
 import com.arbelonson.ozen.core.FileTranscriptionProblem
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ModelDownloadGate
+import com.arbelonson.ozen.core.PartialFileRun
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDownloader
+import com.arbelonson.ozen.core.RecordingSaveStep
 import com.arbelonson.ozen.core.SpeechStretch
 import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.TranscribedLine
@@ -72,6 +77,11 @@ class FileTranscriber(
     internal val busyNotice = BusyNotice()
     internal val replacement = ShareReplacement<Uri>()
 
+    private val keepAlive = RunKeepAlive(
+        start = { TranscribeKeepAliveService.start(context) },
+        stop = { TranscribeKeepAliveService.stop(context) },
+    )
+
     private val interrupted = MutableStateFlow<String?>(null)
 
     /** Set once at launch when a recording was cut short by the app being ended; the screen says so and clears it. */
@@ -81,11 +91,15 @@ class FileTranscriber(
         interrupted.value = null
     }
 
+    /** The person's settings, for the caption size the screen's lines follow as saved lines do. */
+    internal val currentSettings: StateFlow<AppSettings> get() = settings.current
+
     private var textKept = false
     private var leftForRecovery = false
+    @Volatile private var madeLines: List<TranscribedLine> = emptyList()
 
     init {
-        scope.launch { shown.collect { busyNotice.follow(it); replacement.follow(it)?.let(::openShared) } }
+        scope.launch { shown.collect { busyNotice.follow(it); keepAlive.follow(it); replacement.follow(it)?.let(::openShared) } }
         scope.launch(Dispatchers.IO) {
             captions.fileKeeper.recoverInterrupted()?.let { interrupted.value = it.name ?: tr("הקלטה", "Recording") }
         }
@@ -142,6 +156,7 @@ class FileTranscriber(
 
     fun close() {
         if (busy) return
+        captions.giveCaptionsBack()
         busyNotice.clear()
         shown.value = FileTranscription.Idle
         source = null
@@ -198,8 +213,10 @@ class FileTranscriber(
         if (source == null) return null
         val installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
         val downloaded = FileModelChoice.downloaded(language, installed)
-        val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, totalMemory())
-        return FileTranscription.Ready(name, language, model, downloaded, FileModelChoice.toDownload(language), duration, captions.captionsActive())
+        val memory = totalMemory()
+        val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, memory)
+        val toDownload = FileModelChoice.toDownload(language, settings.current.value.gflopsOn(Build.MODEL.orEmpty()), memory)
+        return FileTranscription.Ready(name, language, model, downloaded, toDownload, duration, captions.captionsActive())
     }
 
     private fun totalMemory(): Long? =
@@ -233,6 +250,7 @@ class FileTranscriber(
         val loader = ModelFileLoader(
             file, context.applicationInfo.nativeLibraryDir, PhoneSpeedMeter.engineThreads(),
             download = downloader, network = { captions.networkNow() }, freeBytes = { captions.freeSpace() }, makeRoom = { captions.makeRoom(it) }, variant = model.variant,
+            leastMemoryBytes = model.leastRamBytes, totalMemory = { totalMemory() },
         )
         val loaded = try {
             loader.load(ready.language.languageCode, current.allowCellularModelDownload) { progress -> showPreparing(model, progress) }
@@ -242,21 +260,34 @@ class FileTranscriber(
         var scorer: SileroVoiceScorer? = null
         var kept = false
         captions.fileKeeper.begin(name, ready.durationSeconds, model.variant, ready.language.languageCode)
+        madeLines = emptyList()
         val passes = Executors.newSingleThreadExecutor { Thread(it, "ozen-recording-pass") }
         try {
             scorer = SileroVoiceScorer.fromAssets(context) ?: throw Problem(FileTranscriptionProblem.ModelFailed)
             val terms = VocabularyHints.combining(current.vocabulary, current.keywordAlerts)
-            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher())
+            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher(), modelName = model.file)
             val transcript = transcribe(uri, model, scorer, linePass)
-            val lines = transcript.lines.map { it.copy(text = WordFixes.apply(current.wordFixes, it.text)) }
-            val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode)
-            val history = withContext(NonCancellable + Dispatchers.IO) { captions.saveRecording(record) }
-            kept = true
-            if (history !is HistorySave.Failed) captions.fileKeeper.finished()
-            shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            val lines = withFixesNow(transcript.lines)
+            val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode, cutShort = transcript.endMissing)
+            RecordingSaveStep.finish(Dispatchers.IO, save = { captions.saveRecording(record) }) { history ->
+                kept = true
+                if (history !is HistorySave.Failed) captions.fileKeeper.finished()
+                shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            }
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (failure: Exception) {
+            val problem = (failure as? Problem)?.kind ?: FileTranscriptionProblem.Unexpected
+            val shownPartway = withContext(NonCancellable + Dispatchers.IO) {
+                PartialFileRun.result(name, language, model, withFixesNow(madeLines), problem) { lines ->
+                    val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode, cutShort = true)
+                    captions.saveRecording(record).also { history ->
+                        kept = true
+                        if (history !is HistorySave.Failed) captions.fileKeeper.finished()
+                    }
+                }.also { if (it is FileTranscription.Done) shown.value = it }
+            }
+            if (shownPartway is FileTranscription.Done) return
             withContext(NonCancellable + Dispatchers.IO) {
                 textKept = captions.fileKeeper.keepCutShort()
                 leftForRecovery = !textKept && captions.fileKeeper.hasUnfinishedCopy()
@@ -268,6 +299,12 @@ class FileTranscriber(
             loaded.release()
             passes.shutdown()
         }
+    }
+
+    /** The lines as heard, with the word fixes the person has at this moment: a fix added mid-run reaches every line. */
+    private fun withFixesNow(lines: List<TranscribedLine>): List<TranscribedLine> {
+        val fixes = settings.current.value.wordFixes
+        return lines.map { it.copy(text = WordFixes.apply(fixes, it.text)) }
     }
 
     private fun showPreparing(model: PhoneModel, progress: EnginePreparationProgress) {
@@ -284,13 +321,18 @@ class FileTranscriber(
         val clock = TimeSource.Monotonic.markNow()
         val cutter = FileSpeechCutter(linePass.longestStretchSeconds) { chunk -> scorer.frames(chunk) ?: throw Problem(FileTranscriptionProblem.ModelFailed) }
         val lines = ArrayList<TranscribedLine>()
+        // The lines with the person's word fixes as they are now, for the
+        // screen and the copy kept in case the app is ended. Worked out again
+        // only when a line is added (just that line) or the list changes
+        // (every line, from the words heard), not on every progress report.
+        val shownLines = FixedLinesSoFar()
         var heard = 0L
         val take: suspend (SpeechStretch, FloatArray) -> Unit = { stretch, window ->
             val text = linePass.text(window, voicedChunks = (stretch.voicedFrames + FRAMES_PER_CHUNK - 1) / FRAMES_PER_CHUNK)
             if (text.isNotEmpty()) {
                 lines.add(TranscribedLine(stretch.startSeconds, stretch.endSeconds, text))
-                val fixes = settings.current.value.wordFixes
-                val soFar = lines.map { it.copy(text = WordFixes.apply(fixes, it.text)) }
+                madeLines = lines.toList()
+                val soFar = shownLines.of(lines, settings.current.value.wordFixes)
                 withContext(Dispatchers.IO) { captions.fileKeeper.linesSoFar(soFar) }
             }
         }
@@ -298,7 +340,7 @@ class FileTranscriber(
             val done = heard.toDouble() / SAMPLE_RATE
             val fraction = TranscriptionProgress.fraction(done, duration)
             val left = TranscriptionProgress.secondsLeft(clock.elapsedNow().inWholeMilliseconds / 1_000.0, done, duration)
-            shown.value = working(model, Stage.Transcribing, fraction ?: 0f, left, lines.toList())
+            shown.value = working(model, Stage.Transcribing, fraction ?: 0f, left, shownLines.of(lines, settings.current.value.wordFixes))
         }
         report()
         coroutineScope {
@@ -318,7 +360,8 @@ class FileTranscriber(
         }
         cutter.finish(take)
         if (lines.isEmpty()) throw Problem(DecodeFeed.problemWithoutText(end))
-        return Transcript(lines, end != DecodeEnd.Whole)
+        val endsEarly = TranscriptionProgress.endsEarly(heard.toDouble() / SAMPLE_RATE, duration)
+        return Transcript(lines, end != DecodeEnd.Whole || endsEarly)
     }
 
     private companion object {

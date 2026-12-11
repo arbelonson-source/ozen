@@ -305,6 +305,30 @@ class BuiltInWhileWaitingPipelineTest {
     }
 
     @Test
+    fun `a model loading behind the built-in recognition counts as loading, then as loaded`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val gate = PrepareGate()
+        model.prepareGate = gate
+        val pipeline = pipeline(network, model, builtInEngine())
+        onBuiltIn(pipeline)
+        var told = 0
+        var countedWhenTold = -1
+        pipeline.onWaitingModelLoading = {
+            told += 1
+            countedWhenTold = pipeline.loadingModelCount
+        }
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.heldPrepares == 1 })
+        assertEquals(1, told, "the clean-up was not told a model began to load")
+        assertEquals(1, countedWhenTold, "the model did not count as loading when the clean-up was told")
+        assertEquals(1, pipeline.loadingModelCount)
+        gate.open()
+        assertTrue(eventually { pipeline.loadedModelCount == 1 })
+        assertEquals(0, pipeline.loadingModelCount)
+    }
+
+    @Test
     fun `a model that finishes loading while a recording is transcribed is let go, then loaded again after it`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.cellular)
         val model = waitingModel()
@@ -392,5 +416,94 @@ class BuiltInWhileWaitingPipelineTest {
         gate.open()
         restarting.await()
         assertTrue(eventually { pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit && pipeline.phase == PipelinePhase.Listening })
+    }
+
+    @Test
+    fun `a critical memory warning lets go of a ready model that waits for the line to finish`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val builtIn = builtInEngine()
+        val pipeline = pipeline(network, model, builtIn)
+        onBuiltIn(pipeline)
+        builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.prepareCount >= 1 && !pipeline.waitingModelGettingReady })
+        delay(200.milliseconds)
+        assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+        val releases = model.releaseCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+
+        assertEquals(releases + 1, model.releaseCount, "the ready waiting model stayed loaded")
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+        assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+    }
+
+    @Test
+    fun `after a critical memory warning let go of the waiting model, a connection change does not load it again at once`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val builtIn = builtInEngine()
+        val pipeline = pipeline(network, model, builtIn)
+        assertEquals(120.0, pipeline.memoryReliefSeconds, "the default memory hold changed")
+        pipeline.memoryReliefSeconds = 5.0
+        onBuiltIn(pipeline)
+        builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.prepareCount >= 1 && !pipeline.waitingModelGettingReady })
+        delay(200.milliseconds)
+        val prepares = model.prepareCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+        network.change(NetworkConditions.cellular)
+        network.change(NetworkConditions.wifi)
+        delay(1_000.milliseconds)
+
+        assertEquals(prepares, model.prepareCount, "the model was loaded again while memory was still short")
+        assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+
+        delay(6_000.milliseconds)
+        assertTrue(eventually { model.prepareCount > prepares }, "the model never came back after the memory pressure passed")
+    }
+
+    @Test
+    fun `the model comes back when the memory hold ends even if the connection never changes again`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val builtIn = builtInEngine()
+        val pipeline = pipeline(network, model, builtIn)
+        pipeline.memoryReliefSeconds = 5.0
+        onBuiltIn(pipeline)
+        builtIn.emit(line(UUID.randomUUID(), "still talking", final = false))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { model.prepareCount >= 1 && !pipeline.waitingModelGettingReady })
+        delay(200.milliseconds)
+        val prepares = model.prepareCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+        delay(1_000.milliseconds)
+        assertEquals(prepares, model.prepareCount, "the model was loaded again while memory was still short")
+
+        delay(6_000.milliseconds)
+        assertTrue(eventually { model.prepareCount > prepares }, "the hold ended and nothing brought the model back")
+    }
+
+    @Test
+    fun `a critical memory warning keeps the model that took over`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        val pipeline = pipeline(network, model, builtInEngine())
+        onBuiltIn(pipeline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit && pipeline.phase == PipelinePhase.Listening })
+        val releases = model.releaseCount
+
+        pipeline.handleMemoryWarning(severity = MemorySeverity.Critical)
+
+        assertEquals(releases, model.releaseCount, "the model in use was let go")
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
     }
 }

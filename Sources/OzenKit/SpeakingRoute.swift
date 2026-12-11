@@ -1,7 +1,7 @@
 import Foundation
 
 public struct SpeakingOutput: Equatable, Sendable {
-    public enum Kind: Sendable {
+    public enum Kind: Sendable, CaseIterable {
         case phoneSpeaker, earpiece, bluetooth, hearingAid, wired, car, other
     }
 

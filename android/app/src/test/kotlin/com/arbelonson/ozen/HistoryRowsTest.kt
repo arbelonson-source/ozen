@@ -1,11 +1,14 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.ConversationStats
+import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
+import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -17,7 +20,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class HistoryRowsTest {
     private val jerusalem = ZoneId.of("Asia/Jerusalem")
@@ -169,6 +174,23 @@ class HistoryRowsTest {
         val mentioned = NumbersMentioned.of(record, "he")
         assertTrue(mentioned.listed.isEmpty())
         assertNull(mentioned.moreText)
+    }
+
+    @Test
+    fun `a line heard in another language is laid out, read and listed in its own`() {
+        val saved = TranscriptSessionRecord(
+            startedAt = morning, endedAt = null, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+            segments = listOf(line("בוקר טוב", at = morning), line("10:30", at = morning + 10), line("Take three pills", at = morning + 20)),
+            languageCode = "he",
+        ).toJson()
+        val record = TranscriptSessionRecord.fromJson(
+            saved.replace("\"text\":\"10:30\"", "\"text\":\"10:30\",\"languageCode\":\"en\"")
+                .replace("\"text\":\"Take three pills\"", "\"text\":\"Take three pills\",\"languageCode\":\"en\""),
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he")
+        assertEquals(listOf("he", "en", "en"), lines.map { it.languageCode })
+        assertEquals(listOf(true, false, false), lines.map { it.rightToLeft })
+        assertTrue(NumbersMentioned.of(record, "he").listed.any { it.text == "Take three pills" })
     }
 
     @Test
@@ -348,5 +370,167 @@ class HistoryRowsTest {
         assertEquals("1 minute, 2 seconds. Hello", recorded.spoken)
         val live = SavedLine.of(record(false), jerusalem, languageCode = "en").single()
         assertEquals("${live.time}. Hello", live.spoken)
+    }
+
+    @Test
+    fun `lines across the night the clocks go back read 1 30 then 2 30, and a record with only an offset keeps its old reading`() {
+        val before = 1_792_881_000.0
+        val after = 1_792_888_200.0
+        fun record(zone: String?) = TranscriptSessionRecord(
+            startedAt = before,
+            engine = TranscriptionEngineKind.WhisperKit,
+            modelVariant = null,
+            inputName = null,
+            segments = listOf(line("before", before), line("after", after)),
+            utcOffsetSeconds = 10_800,
+            timeZoneId = zone,
+        )
+        val phone = ZoneId.of("UTC")
+        val own = SavedLine.of(record("Asia/Jerusalem"), phone, languageCode = "en")
+        assertTrue(own[1].time!!.contains("2:30"), own[1].time)
+        assertFalse(own[1].time!!.contains("3:30"), own[1].time)
+        val old = SavedLine.of(record(null), phone, languageCode = "en")
+        assertTrue(old[1].time!!.contains("3:30"), old[1].time)
+        val starred = StarredLine(UUID.randomUUID(), before, line("after", after), utcOffsetSeconds = 10_800, timeZoneId = "Asia/Jerusalem")
+        assertTrue(SavedLine.of(starred, phone, languageCode = "en").time!!.contains("2:30"))
+    }
+
+    @Test
+    fun `a long conversation's lines are prepared as they are shown, not all before the screen opens`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 5_000).map { line("Take 2 pills at 10:30, then call 050-1234567 about line $it", morning + it * 3) },
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        assertEquals(5_000, lines.size)
+        assertEquals(0, lines.preparedCount)
+        assertSame(lines[4_321], lines[4_321])
+        assertEquals(1, lines.preparedCount)
+        assertEquals(record.segments[4_321].id, lines[4_321].id)
+    }
+
+    @Test
+    fun `opening prepares no line, and preparing ahead prepares every one until it is told to stop`() = Localization.withLanguage(UILanguage.English) {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val lines = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        assertEquals(0, lines.preparedCount)
+        val shown = lines[150]
+        SavedLine.prepareAhead(lines) { true }
+        assertEquals(200, lines.preparedCount)
+        assertSame(shown, lines[150])
+
+        val left = SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+        var asked = 0
+        SavedLine.prepareAhead(left) { asked++ < 20 }
+        assertEquals(20, left.preparedCount)
+    }
+
+    @Test
+    fun `a conversation read again replaces the one on screen with every line already prepared`() = runBlocking {
+        val record = TranscriptSessionRecord(
+            startedAt = morning,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 200).map { line("Take 2 pills at 10:30, line $it", morning + it * 3) },
+        )
+        val rereads = HistoryRereads()
+        var preparedWhenPublished: Int? = null
+        val read = rereads.read<LinesPreparedWhenShown>(
+            { reads ->
+                readWithLinesPrepared({ it }) {
+                    reads()
+                    SavedLine.of(record, jerusalem, languageCode = "he") as LinesPreparedWhenShown
+                }
+            },
+        ) { preparedWhenPublished = it.preparedCount }
+        assertTrue(read)
+        assertEquals(200, preparedWhenPublished)
+        assertNull(readWithLinesPrepared<LinesPreparedWhenShown>({ it }) { null })
+    }
+
+    private fun lecture(title: String? = null, cutShort: Boolean = false) = TranscriptSessionRecord(
+        startedAt = morning,
+        engine = TranscriptionEngineKind.HomeServer,
+        modelVariant = "home server",
+        inputName = null,
+        title = title,
+        cutShort = cutShort,
+        segments = (0 until 300).map { line(if (it % 3 == 0) "Take 2 pills at 10:30, line $it" else "שלום לכולם, היום נדבר על הרפואה", morning + it * 3) },
+    )
+
+    @Test
+    fun `a conversation opens with its lines before its summary and numbers, which then count in a jump`() {
+        val record = lecture(title = "Rounds", cutShort = true)
+        val open = OpenConversation.of(record, "", marksUncertain = false, languageCode = "he", withExtras = false)
+        assertEquals(300, open.lines.size)
+        assertNull(open.extras)
+        assertEquals(0, (open.lines as LinesPreparedWhenShown).preparedCount)
+        assertEquals(3, open.headerItems)
+
+        open.extras = ConversationExtras.of(record, "", "he")
+        assertEquals(2, open.extras!!.rows)
+        assertEquals(5, open.headerItems)
+        assertEquals(150, open.indexOfLine(record.segments[150].id))
+    }
+
+    @Test
+    fun `filled in afterwards, the summary and the numbers are the same as read with the conversation`() {
+        val record = lecture()
+        val together = OpenConversation.of(record, "", marksUncertain = false, languageCode = "he", withExtras = true).extras!!
+        assertEquals(ConversationStats.compute(record), together.stats)
+        assertEquals(NumbersMentioned.of(record, "he").listed, together.numbers!!.listed)
+        assertEquals(NumbersMentioned.of(record, "he").moreText, together.numbers!!.moreText)
+
+        val searched = ConversationExtras.of(record, "pills", "he")
+        assertNull(searched.numbers)
+        assertEquals(1, searched.rows)
+    }
+
+    @Test
+    fun `opened from a search, a conversation names its first match at once and every match afterwards, the same as read together`() {
+        val record = lecture()
+        for (query in listOf("pills", "pills 10:30", "שלום הרפואה", "line 299", "nowhere", "pills nowhere", "")) {
+            val together = OpenConversation.of(record, query, marksUncertain = false, languageCode = "he", withExtras = true)
+            val first = OpenConversation.of(record, query, marksUncertain = false, languageCode = "he", withExtras = false)
+            assertTrue(together.matchesAreAll, query)
+            assertEquals(together.matches.take(1), first.matches, query)
+            assertEquals(together.matches.isEmpty() || query.isBlank(), first.matchesAreAll, query)
+            first.findAllMatches(TranscriptHistoryStore.matchingSegmentIDs(record, query))
+            assertEquals(together.matches, first.matches, query)
+            assertEquals(together.lines.size, first.lines.size)
+            assertEquals(together.starred, first.starred)
+        }
+    }
+
+    @Test
+    fun `rows that arrive in a list nobody has touched show at its top, however late`() {
+        assertEquals(ListPlace(0, 0), placeForExtras(2, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(0, 0), placeForExtras(1, untouched = true, focused = null, visible = listOf(RowOnScreen("name", 0, 0), RowOnScreen("when", 1, 90))))
+        assertNull(placeForExtras(0, untouched = true, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+    }
+
+    @Test
+    fun `rows that arrive in a touched list go in above the lines without moving what is on screen or under the screen reader`() {
+        val name = RowOnScreen("name", 0, 0)
+        val date = RowOnScreen("when", 1, 90)
+        val line = RowOnScreen("a line", 40, -12)
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(RowOnScreen("when", 0, 0))))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date)))
+        assertEquals(ListPlace(3, -90), placeForExtras(2, untouched = false, focused = "when", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "name", visible = listOf(name, date)))
+        assertNull(placeForExtras(2, untouched = false, focused = "a line", visible = listOf(line)))
+        assertNull(placeForExtras(2, untouched = false, focused = null, visible = listOf(name)))
+        // The name taken away in the same reading: the date is one row higher in the new list.
+        assertEquals(ListPlace(2, -90), placeForExtras(2, untouched = false, focused = null, visible = listOf(name, date), nameGone = true))
     }
 }

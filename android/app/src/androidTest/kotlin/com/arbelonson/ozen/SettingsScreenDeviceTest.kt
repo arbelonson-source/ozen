@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasScrollAction
@@ -337,6 +339,31 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         assertEquals(listOf("Savta", "Savta", "Yossi"), app.settings.current.value.speakerProfiles.map { it.name })
+    }
+
+    @Test
+    fun renamingOntoAnotherSavedPersonsNameAsksFirstAndAMergeJoinsThemEvenWithSpacesAroundTheSavedName() {
+        val print = FloatArray(512) { 0.1f }
+        app.settings.change { it.speakerProfiles = listOf(SpeakerProfile(name = "Dana", embedding = print), SpeakerProfile(name = "Yossi ", embedding = print)) }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Dana").performScrollTo().performClick()
+        val name = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        name.performTextClearance()
+        name.performTextInput("yossi")
+        val save = compose.onNode(hasText("Save") and hasAnyAncestor(isDialog()))
+        save.performClick()
+
+        val mergeQuestion = isDialog() and hasAnyDescendant(hasText("Merge"))
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(mergeQuestion)).performClick()
+        compose.onNode(mergeQuestion).assertDoesNotExist()
+        name.assert(hasText("yossi"))
+        assertEquals(listOf("Dana", "Yossi "), app.settings.current.value.speakerProfiles.map { it.name })
+
+        save.performClick()
+        compose.onNode(hasText("Merge") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Yossi ", "Yossi "), app.settings.current.value.speakerProfiles.map { it.name })
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test
@@ -816,6 +843,8 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("That address doesn’t look right").assertDoesNotExist()
         compose.onNodeWithText("Outside the home network, use the address that starts with wss://").assertDoesNotExist()
         address.performImeAction()
+        // The address is saved off the main thread, which the test rule does not wait for.
+        compose.waitUntil(5_000) { app.settings.current.value.homeServerAddress == "ws://192.168.1.20:8765" }
         assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(" device-test-code ")
         compose.onNodeWithText("The pairing code from the computer").performImeAction()
@@ -2378,6 +2407,37 @@ class SettingsScreenDeviceTest {
         assertEquals(listOf(true, false), promised)
     }
 
+    // The save the question promised is no longer waited for on the main
+    // thread, so the phone refuses it only after Delete closed the question:
+    // the question comes back then, saying the lines won't be saved.
+    @Test
+    fun aClearWhoseSaveIsRefusedAfterTheQuestionClosedAsksAgainSayingTheyWontBeSaved() {
+        var failing = false
+        var asked: ClearAgain? = null
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                Column {
+                    ClearCaptionsRow(saving = true, saveFailing = { failing }, onClear = { keepingHistory ->
+                        if (keepingHistory) asked = this
+                        true
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Clear captions from the screen").performClick()
+        compose.onNodeWithText("They stay saved in History.").assertExists()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete all captions from the screen?").assertDoesNotExist()
+        failing = true
+        compose.runOnUiThread { checkNotNull(asked) { "Delete never answered the question" }.askAgain() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Saving to History isn’t working right now, so they won’t be saved.").assertExists()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete all captions from the screen?").assertDoesNotExist()
+    }
+
     @Test
     fun diagnosticsListASoundHeardTooFaintToAlertWithHowSureAndWhen() {
         // As if the phone had heard a faint doorbell; nothing resets the
@@ -2466,8 +2526,10 @@ class SettingsScreenDeviceTest {
     fun theNightPageNamesEmergencyAlertsTurnedOffAndPutsNotificationsTurnedOffAboveTheSteps() {
         val allowedBefore = AlertNotifier.allowed
         val alarmsBefore = AlertNotifier.alarmsAllowed
+        val postableBefore = AlertNotifier.alarmsPostable
         AlertNotifier.allowed = { false }
         AlertNotifier.alarmsAllowed = { false }
+        AlertNotifier.alarmsPostable = { false }
         AlertNotifier.alarmsOverrideDoNotDisturb = { false }
         app.settings.change {
             it.notifyWhenInBackground = true
@@ -2489,6 +2551,7 @@ class SettingsScreenDeviceTest {
         } finally {
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
+            AlertNotifier.alarmsPostable = postableBefore
         }
     }
 
@@ -2606,7 +2669,10 @@ class SettingsScreenDeviceTest {
             shell("dumpsys battery unplug")
             shell("dumpsys battery set level 37")
             shell("cmd thermalservice override-status 3")
-            shell("cmd power set-mode 1")
+            // Asked right after the unplug, Android can still count the phone
+            // as charging and refuse Battery Saver, so it is asked until on.
+            val power = app.getSystemService(PowerManager::class.java)
+            assertTrue("Android never turned Battery Saver on", within(10_000) { shell("cmd power set-mode 1"); power.isPowerSaveMode })
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.waitUntil(10_000) { shown("Battery", "37%") && shown("Battery Saver", "On") }
@@ -2778,6 +2844,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             app.settings.change { it.appLanguage = AppLanguage.Hebrew }
             compose.activityRule.scenario.recreate()
+            assertTrue("the phone's voices were never looked for again", within(15_000) { !app.captions.voice.isLooking })
             compose.runOnUiThread { app.captions.voice.installed.value = setOf(UILanguage.English) }
             val notice = VoiceNotice.forSettings(UILanguage.Hebrew, setOf(UILanguage.English))!!
             compose.onNodeWithText(notice).performScrollTo().assertIsDisplayed()
@@ -2881,11 +2948,6 @@ class SettingsScreenDeviceTest {
     private fun hour(title: String, shown: String) =
         compose.onNode(hasText(title) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, shown))
 
-    /**
-     * Typing raises the keyboard, and while it slides in the screen above it
-     * moves: a click on a button below the field landed where the button had
-     * been and did nothing, about one full run in three.
-     */
     // The app gives a computer HomeServerEngine.DEFAULT_HANDSHAKE_SECONDS
     // to answer and then says so. GitHub's emulator, drawing the progress
     // bar at about two frames a second, was seen still "Checking…" after 30
@@ -2898,15 +2960,33 @@ class SettingsScreenDeviceTest {
             compose.waitUntil(timeoutMillis = waitMillis) { answer() }
         } catch (error: ComposeTimeoutException) {
             val checking = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Checking…")).fetchSemanticsNodes().isNotEmpty()
-            throw AssertionError("no \"No answer from the computer\" in $waitMillis ms; the app was ${if (checking) "still checking" else "not checking"}", error)
+            // A tap that reaches the button saves the typed address first.
+            val saved = app.settings.current.value.homeServerAddress
+            throw AssertionError("no \"No answer from the computer\" in $waitMillis ms; the app was ${if (checking) "still checking" else "not checking"}, saved address \"$saved\"", error)
         }
     }
 
+    /**
+     * Typing raises the keyboard, and while it slides the screen above it
+     * moves: a click on a button below the field lands where the button had
+     * been and does nothing. The insets read zero as soon as hiding is asked
+     * for, and a show asked for by the last field can still arrive after
+     * that, so the keyboard has to stay away for a while.
+     */
     private fun keyboardAway() {
         val window = compose.activity.window
-        compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
-        compose.waitUntil(5_000) {
-            compose.runOnUiThread { ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom == 0 }
+        val hide = { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        compose.runOnUiThread { hide() }
+        var awaySince: Long? = null
+        compose.waitUntil(10_000) {
+            val up = compose.runOnUiThread {
+                val shown = (ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
+                if (shown) hide()
+                shown
+            }
+            val now = SystemClock.uptimeMillis()
+            if (up) awaySince = null else if (awaySince == null) awaySince = now
+            awaySince?.let { now - it >= 1_000 } == true
         }
         compose.waitForIdle()
     }

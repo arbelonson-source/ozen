@@ -11,14 +11,18 @@ import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import com.arbelonson.ozen.core.LockScreenCaptionContent
+import com.arbelonson.ozen.core.LockScreenCaptionLine
 import com.arbelonson.ozen.core.LockScreenCaptions
 import com.arbelonson.ozen.core.LockScreenTextSize
 import com.arbelonson.ozen.core.LockScreenUpdateThrottle
 import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.RestartingWatcher
+import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.errorGuardedScope
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -28,22 +32,46 @@ import kotlinx.coroutines.launch
 class ListeningService : Service() {
     private val captions get() = (application as OzenApplication).captions
     private val settings get() = (application as OzenApplication).settings
-    private val scope = MainScope()
-    private var watching: Job? = null
+    private val scope = errorGuardedScope {
+        flush = null
+        captions.unexpectedError(it)
+    }
+    private var finished = false
+    private val watcher = RestartingWatcher(
+        scope = scope,
+        now = { SystemClock.elapsedRealtime() / 1_000.0 },
+        shouldRun = { running && !finished },
+        onError = { captions.unexpectedError(it) },
+        onGaveUp = { captions.noteWatcherGaveUp() },
+        body = { watch() },
+    )
     private val throttle = LockScreenUpdateThrottle()
     private var flush: Job? = null
     private var drawnPublic: Boolean? = null
+    private val manager by lazy { getSystemService(NotificationManager::class.java) }
+    private val taps by lazy { Taps(this) }
+    private var channelLanguage: UILanguage? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REPOST) {
+            if (!running || finished) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            putBack()
+            return START_STICKY
+        }
         running = true
+        finished = false
         if (intent?.action == ACTION_PAUSE) {
             captions.stopFromNotification()
             finish()
             return START_NOT_STICKY
         }
-        if (intent == null && !captions.resumeAfterRestart()) {
+        val restart = intent == null || intent.action == ACTION_RESUME
+        if (restart && !captions.resumeAfterRestart()) {
             finish()
             return START_NOT_STICKY
         }
@@ -56,9 +84,9 @@ class ListeningService : Service() {
                 // The sharing type goes up first: Android 14 refuses to hand out
                 // the projection to a service that is not yet of that type.
                 val types = if (sharing || captions.phoneSoundOn) MICROPHONE_AND_SHARING else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                startForeground(NOTIFICATION_ID, notification(this, content, public), types)
+                startForeground(NOTIFICATION_ID, notice(content, public), types)
             } else {
-                startForeground(NOTIFICATION_ID, notification(this, content, public))
+                startForeground(NOTIFICATION_ID, notice(content, public))
             }
         } catch (error: SecurityException) {
             return foregroundRefused(error)
@@ -67,8 +95,8 @@ class ListeningService : Service() {
         }
         if (sharing) takePhoneSound(intent)
         drawn(content, public)
-        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = intent == null)
-        if (watching == null) watching = scope.launch { watch() }
+        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        watcher.start()
         return START_STICKY
     }
 
@@ -95,6 +123,7 @@ class ListeningService : Service() {
         captions.endPhoneSound()
         captions.stopCameraLight()
         showingOnLockScreen = false
+        watcher.stop()
         scope.cancel()
         val phase = captions.pipeline.phase
         if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) || captions.pipeline.soundsOnlyChosen) captions.stopFromNotification()
@@ -115,8 +144,21 @@ class ListeningService : Service() {
         val display = current.display
         val textSize = LockScreenTextSize.of(display.fontSize)
         val status = screen.status.title.takeUnless { screen.captionsRunning }
-        return LockScreenCaptions.content(status, now = secondsNow(), textSize) { CaptionState.lockScreenLines(it, textSize, display.showSpeakerNames, current.languageCode) }
+        return LockScreenCaptions.content(status, now = secondsNow(), textSize) { lockScreenLines(it, textSize, display.showSpeakerNames, current.languageCode) }
             .copy(status = screen.status.title)
+    }
+
+    /**
+     * The channel is made once, and again in a new language for its name;
+     * the two taps are looked up once. Made at every word, each was a call
+     * into the system.
+     */
+    private fun notice(content: LockScreenCaptionContent, public: Boolean): Notification {
+        if (channelLanguage != content.language) {
+            manager.createNotificationChannel(listeningChannel())
+            channelLanguage = content.language
+        }
+        return notification(this, content, public, taps)
     }
 
     private fun drawn(content: LockScreenCaptionContent, public: Boolean) {
@@ -131,17 +173,23 @@ class ListeningService : Service() {
      * looked at again every half minute, so the age moves on and the lines
      * go after a quarter of an hour. Turning the lock screen captions on or
      * off goes at once: a line left on the locked phone she just hid them
-     * from is what she switched off.
+     * from is what she switched off. The caption screen in front, or out of
+     * it, is looked at again too.
      */
     private suspend fun watch() = coroutineScope {
         launch {
             while (true) {
-                delay(KEEP_ALIVE_MILLISECONDS)
-                captions.keepListeningRecordAlive()
+                delay(REFRESH_MILLISECONDS)
                 refresh()
             }
         }
-        CaptionState.screen.combine(settings.current) { _, _ -> }.collect { refresh() }
+        launch {
+            while (true) {
+                delay(ListeningRecorder.KEEP_ALIVE_MILLISECONDS)
+                captions.keepListeningRecordAlive()
+            }
+        }
+        combine(CaptionState.screen, settings.current, captions.listeningNoticeCovered) { _, _, _ -> }.collect { refresh() }
     }
 
     /**
@@ -152,30 +200,57 @@ class ListeningService : Service() {
      */
     private fun refresh() {
         val screen = CaptionState.screen.value
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly)) {
+        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, screen.startsAgainAfterRecording)) {
             finish()
             return
         }
-        val content = content()
         val public = onLockScreen()
-        val decision = if (public != drawnPublic) LockScreenUpdateThrottle.Decision.Send else throttle.decide(content, secondsNow(), linesShown = public)
+        // With the caption screen in front, or the lines kept off the lock
+        // screen, nobody sees them: only a new status is drawn, and the lines
+        // aren't worked out at every word to find that out.
+        val seen = public && !captions.listeningNoticeCovered.value
+        val status = LockScreenCaptionContent(lines = emptyList(), status = screen.status.title)
+        // With the phone locked, new lines go at most once a second and only
+        // a new status goes at once, which the status alone tells: the post
+        // the wait ends with works out the newest lines, not every word.
+        if (seen && public == drawnPublic) {
+            throttle.linesWait(status, secondsNow())?.let { seconds ->
+                refreshAfter(seconds)
+                return
+            }
+        }
+        val looked = if (seen) content() else status
+        val decision = if (public != drawnPublic) LockScreenUpdateThrottle.Decision.Send else throttle.decide(looked, secondsNow(), linesShown = seen)
         when (decision) {
             LockScreenUpdateThrottle.Decision.NothingNew -> Unit
             LockScreenUpdateThrottle.Decision.Send -> {
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this, content, public))
+                val content = if (public && !seen) content() else looked
+                manager.notify(NOTIFICATION_ID, notice(content, public))
                 drawn(content, public)
             }
-            is LockScreenUpdateThrottle.Decision.Wait -> if (flush == null) {
-                flush = scope.launch {
-                    delay((decision.seconds * 1_000).toLong())
-                    flush = null
-                    refresh()
-                }
-            }
+            is LockScreenUpdateThrottle.Decision.Wait -> refreshAfter(decision.seconds)
+        }
+    }
+
+    /** Android 14 lets her swipe the notification away; the service is still listening, so it goes back up. */
+    private fun putBack() {
+        val public = onLockScreen()
+        val content = content()
+        manager.notify(NOTIFICATION_ID, notice(content, public))
+        drawn(content, public)
+    }
+
+    private fun refreshAfter(seconds: Double) {
+        if (flush != null) return
+        flush = scope.launch {
+            delay((seconds * 1_000).toLong())
+            flush = null
+            refresh()
         }
     }
 
     private fun finish() {
+        finished = true
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -183,15 +258,27 @@ class ListeningService : Service() {
     companion object {
         const val CHANNEL_ID = "listening"
         private const val NOTIFICATION_ID = 1
+        internal const val ACTION_REPOST = "com.arbelonson.ozen.REPOST"
         internal const val ACTION_PAUSE = "com.arbelonson.ozen.PAUSE"
         internal const val ACTION_PHONE_SOUND = "com.arbelonson.ozen.PHONE_SOUND"
         internal const val ACTION_SOUNDS_ONLY = "com.arbelonson.ozen.SOUNDS_ONLY"
+        internal const val ACTION_RESUME = "com.arbelonson.ozen.RESUME"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_CONSENT = "consent"
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        private const val KEEP_ALIVE_MILLISECONDS = 30_000L
+        private const val REFRESH_MILLISECONDS = 30_000L
 
         fun start(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java))
+
+        /**
+         * Listening left on when the phone restarted or Ozen was updated,
+         * taken up again as when Android restarts the service itself. Only
+         * before Android 11: from it a service started from the boot gets a
+         * silent microphone.
+         */
+        fun resumeAfterRestart(context: Context) {
+            context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_RESUME))
+        }
 
         /** Captions off for the night: the service stays up for the microphone, listening for sounds alone. */
         fun startSoundsOnly(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_SOUNDS_ONLY))
@@ -208,29 +295,38 @@ class ListeningService : Service() {
         @Volatile var showingOnLockScreen = false
             private set
 
+        /** The newest lines for the lock screen; a seam for tests, to count how often they are worked out. */
+        internal var lockScreenLines: (Int, LockScreenTextSize, Boolean, String) -> List<LockScreenCaptionLine> = CaptionState::lockScreenLines
+
         /** Whether this notification, and with it the lock screen's captions, can be seen; a seam for tests. */
         var shown: (Context) -> Boolean = { context ->
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        /** The listening notification showing [content], its lines only when [public] (captions on the lock screen). */
-        internal fun notification(context: Context, content: LockScreenCaptionContent, public: Boolean): Notification {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, tr("מאזינה", "Listening"), NotificationManager.IMPORTANCE_LOW),
-            )
-            val open = PendingIntent.getActivity(
+        internal fun listeningChannel() = NotificationChannel(CHANNEL_ID, tr("מאזינה", "Listening"), NotificationManager.IMPORTANCE_LOW)
+
+        /** The notification's two taps: opening the app, and Stop. */
+        internal class Taps(context: Context) {
+            val open: PendingIntent = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
             )
-            val stop = PendingIntent.getService(
+            val stop: PendingIntent = PendingIntent.getService(
                 context, 1, Intent(context, ListeningService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE,
             )
+            val dismissed: PendingIntent = PendingIntent.getService(
+                context, 2, Intent(context, ListeningService::class.java).setAction(ACTION_REPOST), PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        /** The listening notification showing [content], its lines only when [public] (captions on the lock screen). */
+        internal fun notification(context: Context, content: LockScreenCaptionContent, public: Boolean, taps: Taps = Taps(context)): Notification {
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_listening)
                 .setContentTitle(content.status)
-                .setContentIntent(open)
-                .addAction(Notification.Action.Builder(null, tr("עצירה", "Stop"), stop).build())
+                .setContentIntent(taps.open)
+                .setDeleteIntent(taps.dismissed)
+                .addAction(Notification.Action.Builder(null, tr("עצירה", "Stop"), taps.stop).build())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)

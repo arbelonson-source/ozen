@@ -51,7 +51,7 @@ targets.append(contentsOf: [
             "OzenKit",
             .product(name: "WhisperKit", package: "argmax-oss-swift"),
         ],
-        resources: [.copy("CAMPlusPlus.mlpackage"), .copy("SileroVAD.mlpackage")],
+        resources: [.process("CAMPlusPlus.mlpackage"), .process("SileroVAD.mlpackage")],
         swiftSettings: [.swiftLanguageMode(.v6)]
     ),
     .testTarget(

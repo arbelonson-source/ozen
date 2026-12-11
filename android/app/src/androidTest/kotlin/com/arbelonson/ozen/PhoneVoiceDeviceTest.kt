@@ -1,15 +1,23 @@
 package com.arbelonson.ozen
 
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.speech.tts.TextToSpeech
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.UILanguage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,11 +26,13 @@ class PhoneVoiceDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val voices = CopyOnWriteArrayList<PhoneVoice>()
+    private val probes = CopyOnWriteArrayList<TextToSpeech>()
 
     @After
     fun letGo() {
         instrumentation.runOnMainSync {
             voices.forEach { it.shutdown() }
+            probes.forEach { it.shutdown() }
             (context.applicationContext as OzenApplication).captions.refreshVoice()
         }
     }
@@ -31,7 +41,13 @@ class PhoneVoiceDeviceTest {
     fun aReplyIsStillSaidAfterThePhonesSpeechEngineWasStopped() {
         val voice = connected()
         speechEngineStopped()
-        assertEquals("the reply was not said", listOf(true, false), said(voice))
+        val reconnectedAt = AtomicLong()
+        voice.onReconnect = { reconnectedAt.set(System.currentTimeMillis()) }
+        val askedAt = System.currentTimeMillis()
+        assertEquals("the reply was not said", listOf(true, false), said(voice, engineMillis = 60_000))
+        val reconnected = reconnectedAt.get()
+        assertTrue("the voice never asked the speech engine to connect again", reconnected != 0L)
+        assertTrue("the voice took ${reconnected - askedAt} ms to ask the speech engine to connect again", reconnected - askedAt < 5_000)
     }
 
     @Test
@@ -78,13 +94,208 @@ class PhoneVoiceDeviceTest {
         assertEquals(false, events.last())
     }
 
+    // The phone's speech engine runs as an app of its own, tens of megabytes
+    // held for as long as Ozen is connected to it: nothing connects it
+    // before a reply or a screen that speaks needs it.
+    @Test
+    fun aNewVoiceLeavesThePhonesSpeechEngineAloneUntilAReplyNeedsItAndThenSaysIt() {
+        lateinit var voice: PhoneVoice
+        val tries = AtomicInteger()
+        instrumentation.runOnMainSync {
+            voice = PhoneVoice(context)
+            voice.onReconnect = { tries.incrementAndGet() }
+        }
+        voices += voice
+        instrumentation.waitForIdleSync()
+        assertTrue("the speech engine was connected as the voice was made", voice.isResting)
+        assertEquals("the speech engine was connected before anything needed it", 0, tries.get())
+        assertNull(voice.installed.value)
+        assertEquals("the reply asked for before the speech engine was connected was not said", listOf(true, false), said(voice))
+    }
+
+    // Coming back to the app looks again for the phone's voices; asking the
+    // speech engine took a tenth of a second on the screen's own thread.
+    @Test
+    fun comingBackLooksForThePhonesVoicesOffTheScreensThread() {
+        val voice = connected()
+        val real = voice.installed.value
+        val stale = setOf(UILanguage.Amharic)
+        var seen: Set<UILanguage>? = null
+        val lookedOn = CopyOnWriteArrayList<Thread>()
+        voice.onLookup = { lookedOn += Thread.currentThread() }
+        instrumentation.runOnMainSync {
+            voice.installed.value = stale
+            voice.refreshVoice()
+            seen = voice.installed.value
+        }
+        assertEquals("the voices were looked for on the screen's own thread", stale, seen)
+        assertWithin(10_000, { "voices after coming back: ${voice.installed.value}" }) { voice.installed.value == real }
+        assertTrue("never looked: $lookedOn", lookedOn.isNotEmpty())
+        assertTrue("looked on the screen's own thread", lookedOn.none { it === Looper.getMainLooper().thread })
+    }
+
+    @Test
+    fun thePhonesSpeechEngineIsLetGoOfOnceNothingHasNeededItForAWhile() {
+        val voice = connected()
+        assertEquals("the reply was not said", listOf(true, false), said(voice))
+        assertWithin(40_000, { "the speech engine was still held after the reply" }) { voice.isResting }
+        assertEquals("the reply after letting go was not said", listOf(true, false), said(voice))
+    }
+
+    // Captions come back once the phone has gone quiet: a reply that is
+    // stopped goes quiet only once the speech engine has stopped saying it,
+    // even with a look for the voices ahead of the stop on its thread, or the
+    // microphone would caption the phone's own voice.
+    @Test
+    fun aStoppedReplyGoesQuietOnlyOnceTheSpeechEngineHasStoppedIt() {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        var heldAfterStop = false
+        instrumentation.runOnMainSync {
+            voice.refreshVoice()
+            voice.stop()
+            heldAfterStop = voice.isBusy && voice.isSpeaking
+        }
+        assertTrue("went quiet before the speech engine had stopped: $events", heldAfterStop)
+        assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
+        assertEquals(false, events.last())
+    }
+
+    // The same with the look held at the engine's thread: the stop waits
+    // behind it, and nothing goes quiet until the look is let through.
+    @Test
+    fun aStoppedReplyStaysHeldWhileALookAheadOfTheStopHoldsTheSpeechEnginesThread() {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        val looking = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        voice.onLookup = {
+            looking.countDown()
+            letThrough.await(20, TimeUnit.SECONDS)
+        }
+        instrumentation.runOnMainSync {
+            voice.refreshVoice()
+            voice.stop()
+        }
+        assertTrue("the look never reached the speech engine's thread", looking.await(10, TimeUnit.SECONDS))
+        Thread.sleep(500)
+        instrumentation.waitForIdleSync()
+        val early = events.toList()
+        val heldWhileLooking = voice.isBusy && voice.isSpeaking
+        letThrough.countDown()
+        assertEquals("went quiet before the speech engine had stopped", listOf(true), early)
+        assertTrue("let go of before the speech engine had stopped: $early", heldWhileLooking)
+        assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
+        assertEquals(listOf(true, false), events.toList())
+    }
+
+    // A look ahead of the stop that finds no voices on an engine still
+    // speaking connects again, and still goes quiet only once the engine has
+    // stopped the reply.
+    @Test
+    fun aStoppedReplyStaysHeldUntilTheSpeechEngineStopsItWhenALookAheadFindsNoVoices() {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        val stopping = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        voice.voicesListed = { false }
+        voice.onStopping = {
+            stopping.countDown()
+            letThrough.await(20, TimeUnit.SECONDS)
+        }
+        instrumentation.runOnMainSync {
+            voice.refreshVoice()
+            voice.stop()
+        }
+        assertTrue("the stop never reached the speech engine's thread", stopping.await(10, TimeUnit.SECONDS))
+        Thread.sleep(500)
+        instrumentation.waitForIdleSync()
+        val early = events.toList()
+        val heldWhileStopping = voice.isBusy && voice.isSpeaking
+        letThrough.countDown()
+        assertEquals("went quiet before the speech engine had stopped", listOf(true), early)
+        assertTrue("let go of before the speech engine had stopped: $early", heldWhileStopping)
+        assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
+        assertEquals(listOf(true, false), events.toList())
+    }
+
+    // The voices looked for as the app came back may be out of date: a reply
+    // in a language the speech engine has no voice for is not said in another
+    // language's voice, and the list is put right for the notices.
+    @Test
+    fun aReplyInALanguageTheSpeechEngineHasNoVoiceForIsNotSaidInAnotherVoice() {
+        val voice = connected()
+        assumeFalse("the phone has an Amharic voice", UILanguage.Amharic in voice.installed.value!!)
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.installed.value = voice.installed.value!! + UILanguage.Amharic
+            voice.onSpeakingChanged = { events += it }
+            voice.speak(AMHARIC, 0.5f)
+        }
+        assertWithin(10_000, { "never finished: $events" }) { !voice.isBusy && events.lastOrNull() == false }
+        assertFalse("said in another language's voice: $events", true in events)
+        assertFalse("still listed with an Amharic voice", UILanguage.Amharic in voice.installed.value!!)
+    }
+
+    // A reply replaced by one in a language with no voice on the phone is
+    // stopped all the same: captions come back once the phone goes quiet,
+    // and must not hear the rest of the first reply.
+    @Test
+    fun aReplyReplacedByOneWithNoVoiceStopsThePhoneSpeaking() {
+        val voice = connected()
+        assumeFalse("the phone has an Amharic voice", UILanguage.Amharic in voice.installed.value!!)
+        val engine = listening()
+        val events = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            voice.onSpeakingChanged = { events += it }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { engine.isSpeaking })
+        instrumentation.runOnMainSync {
+            voice.installed.value = voice.installed.value!! + UILanguage.Amharic
+            voice.speak(AMHARIC, 0.5f)
+        }
+        assertWithin(10_000, { "never finished: $events" }) { !voice.isBusy && events.lastOrNull() == false }
+        assertWithin(1_000, { "the first reply was still being said after going quiet: $events" }) { !engine.isSpeaking }
+    }
+
     private fun connected(): PhoneVoice {
         lateinit var voice: PhoneVoice
-        instrumentation.runOnMainSync { voice = PhoneVoice(context) }
+        instrumentation.runOnMainSync {
+            voice = PhoneVoice(context)
+            voice.refreshVoice()
+        }
         voices += voice
         assertTrue("the speech engine never answered", within(10_000) { voice.installed.value != null })
         assertTrue("no English voice: ${voice.installed.value}", UILanguage.English in voice.installed.value!!)
         return voice
+    }
+
+    // A second connection to the speech engine, whose answer to isSpeaking
+    // covers everything the engine is saying, for any connection.
+    private fun listening(): TextToSpeech {
+        val ready = AtomicInteger(Int.MIN_VALUE)
+        lateinit var engine: TextToSpeech
+        instrumentation.runOnMainSync { engine = TextToSpeech(context) { ready.set(it) } }
+        probes += engine
+        assertTrue("the second connection never answered", within(10_000) { ready.get() != Int.MIN_VALUE })
+        assertEquals(TextToSpeech.SUCCESS, ready.get())
+        return engine
     }
 
     // Each voice's connection to the phone's speech engine. Since Android 11
@@ -101,13 +312,16 @@ class PhoneVoiceDeviceTest {
         Thread.sleep(3_000)
     }
 
-    private fun said(voice: PhoneVoice): List<Boolean> {
+    // A speech engine started from nothing (after the phone stopped it) can
+    // take over ten seconds to say its first phrase, on a phone with no
+    // network to fetch its default voice from; [engineMillis] is for that.
+    private fun said(voice: PhoneVoice, engineMillis: Long = 10_000): List<Boolean> {
         val events = CopyOnWriteArrayList<Boolean>()
         instrumentation.runOnMainSync {
             voice.onSpeakingChanged = { events += it }
             voice.speak("Hello there", 0.5f)
         }
-        within(10_000) { events.lastOrNull() == false }
+        within(engineMillis) { events.lastOrNull() == false }
         return events.toList()
     }
 
@@ -122,5 +336,9 @@ class PhoneVoiceDeviceTest {
 
     private fun assertWithin(millis: Long, message: () -> String, condition: () -> Boolean) {
         if (!within(millis, condition)) fail(message())
+    }
+
+    private companion object {
+        const val AMHARIC = "\u1230\u120B\u121D \u12A5\u1295\u12F4\u1275 \u1290\u1205"
     }
 }

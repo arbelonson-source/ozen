@@ -77,11 +77,30 @@ class ListeningCutTest {
     }
 
     @Test
-    fun `a gap of two minutes or less is a quick restart and says nothing`() {
+    fun `a gap of five minutes or less is a quick restart and says nothing`() {
         val record = ListeningCut.Record(startedAt = at(0, 30), aliveAt = at(1, 10), version = VERSION)
         assertNull(ListeningCut.notice(record, now = at(1, 10) + 119))
-        assertNull(ListeningCut.notice(record, now = at(1, 10) + 120))
-        assertNotNull(ListeningCut.notice(record, now = at(1, 10) + 121))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 121))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 299))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 300))
+        assertNotNull(ListeningCut.notice(record, now = at(1, 10) + 301))
+    }
+
+    @Test
+    fun `a cut older than a day says nothing, as after moving to a new phone`() {
+        val record = ListeningCut.Record(startedAt = at(0, 30), aliveAt = at(1, 10), version = VERSION)
+        assertNotNull(ListeningCut.notice(record, now = at(1, 10) + 86_400))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 86_401))
+        assertNull(ListeningCut.notice(record, now = at(1, 10) + 5 * 86_400))
+        val older = ListeningCut.Record(startedAt = at(0, 30), aliveAt = at(1, 10), version = VERSION - 1)
+        assertNull(ListeningCut.notice(older, now = at(1, 10) + 5 * 86_400, version = VERSION))
+    }
+
+    @Test
+    fun `the record is written every two minutes and a cut needs a gap of two and a half times that`() {
+        assertEquals(120_000L, ListeningRecorder.KEEP_ALIVE_MILLISECONDS)
+        assertEquals(300.0, ListeningCut.LEAST_GAP_SECONDS, 0.0)
+        assertEquals(2.5 * ListeningRecorder.KEEP_ALIVE_MILLISECONDS / 1_000.0, ListeningCut.LEAST_GAP_SECONDS, 0.0)
     }
 
     @Test
@@ -318,5 +337,20 @@ class ListeningCutTest {
         recorder.phaseChanged(PipelinePhase.Listening, recovering = false)
         recorder.phaseChanged(PipelinePhase.Paused, recovering = false)
         assertNull(store.value)
+    }
+
+    @Test
+    fun aRecordWithATimeBeyondTheCalendarIsTreatedAsMissing() {
+        for (alive in listOf("1e17", "1.0E17", "3.3e16", "9.9e307")) {
+            val raw = "listening 1700000000.0 $alive $VERSION"
+            val record = ListeningCut.parse(raw)
+            assertNull(record, raw)
+            assertNull(ListeningCut.notice(record, now = 1_700_000_100.0), raw)
+        }
+        val started = ListeningCut.parse("listening 1e17 1e17 $VERSION")
+        assertNull(started)
+        val fine = ListeningCut.parse("listening 1700000000.0 1700000500.0 $VERSION")
+        assertNotNull(fine)
+        java.time.Instant.ofEpochSecond(fine.aliveAt.toLong())
     }
 }

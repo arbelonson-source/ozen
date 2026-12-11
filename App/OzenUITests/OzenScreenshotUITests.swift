@@ -170,7 +170,13 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
         let window = app.windows.firstMatch.frame
-        XCTAssertLessThanOrEqual(banner.frame.maxY, captions.frame.minY + 1, "banner: the banner covers the captions (banner \(banner.frame), captions \(captions.frame))")
+        // The banners sit in a strip of their own that scrolls when they
+        // are taller than it: the strip, not a banner cut off inside it,
+        // must end where the captions begin.
+        let strip = app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH %@", "Saving on the phone failed")).firstMatch
+        XCTAssertTrue(strip.exists, "banner: the banner is not in its strip")
+        XCTAssertLessThan(banner.frame.minY, captions.frame.minY, "banner: the banner starts below the top of the captions (banner \(banner.frame), captions \(captions.frame))")
+        XCTAssertLessThanOrEqual(strip.frame.maxY, captions.frame.minY + 1, "banner: the banner covers the captions (strip \(strip.frame), banner \(banner.frame), captions \(captions.frame))")
         XCTAssertGreaterThan(captions.frame.height, window.height * 0.3, "banner: the banner left the captions too little room (\(captions.frame))")
     }
 
@@ -229,20 +235,58 @@ final class OzenScreenshotUITests: XCTestCase {
         let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", lineText)).firstMatch
         if !line.waitForExistence(timeout: 10) { print("TREE-DUMP", app.debugDescription) }
         XCTAssertTrue(line.exists, "\(name): the finished line never appeared")
-        line.press(forDuration: 1.2)
         let menuItem = app.buttons[menuTitle]
-        XCTAssertTrue(menuItem.waitForExistence(timeout: 10), "\(name): the hold menu has no \(menuTitle)")
-        menuItem.tap()
-        XCTAssertTrue(app.buttons[saveTitle].waitForExistence(timeout: 10), "\(name): the sheet has no \(saveTitle) button")
+        // The full runs on the iPhone SE and the Duo (46317909459,
+        // 46317911936) tapped the menu's item and the menu stayed, no
+        // sheet; the same test alone passed (46317914229). A menu left
+        // standing is closed and the hold made again, and the screen as it
+        // was goes to the pictures.
+        var opened = false
+        for attempt in 0..<3 where !opened {
+            line.press(forDuration: 1.2)
+            XCTAssertTrue(menuItem.waitForExistence(timeout: 10), "\(name): the hold menu has no \(menuTitle)")
+            menuItem.tap()
+            if app.buttons[saveTitle].waitForExistence(timeout: 6) {
+                opened = true
+            } else {
+                capture(app, name: "debug-\(name)-menu-item-did-nothing-\(attempt)")
+                print("FIX-WORD-MENU-STUCK \(name) attempt \(attempt): \(app.debugDescription)")
+                if menuItem.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap() }
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+        XCTAssertTrue(app.buttons[saveTitle].exists, "\(name): the sheet has no \(saveTitle) button")
         XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5), "\(name): the sheet has no every-time switch")
         XCTAssertTrue(app.textFields[hintField].exists, "\(name): the sheet has no \(hintField) field")
-        let word = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", wordButton)).firstMatch
+        let word = app.buttons.matching(NSPredicate(format: "label == %@", wordButton)).firstMatch
         if !word.waitForExistence(timeout: 5) { print("TREE-DUMP", app.debugDescription) }
-        XCTAssertTrue(word.exists, "\(name): the line's word \(wordButton) is not a button")
+        XCTAssertTrue(word.exists, "\(name): no word button reads exactly \(wordButton), without the punctuation after it")
+        // The sheet slides up as it appears, so its size is read once it
+        // stops moving. Settled, a 44-point word still read 42.25 by 75.86
+        // (79 by 44 drawn at 386/402): iOS 26 draws the sheet at its
+        // seven-tenths height floating inside the screen's edges, scaled
+        // down, so the target is checked where the finger lands, again once
+        // the keyboard has moved the sheet.
+        settle(word)
+        print("FIX-WORD-FRAMES \(name) open: word \(word.frame), save \(app.buttons[saveTitle].frame)")
         XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
+        XCTAssertGreaterThanOrEqual(word.frame.width, 44, "\(name): the word button is \(word.frame.width) pt wide, under the 44-point touch target (\(word.frame))")
         word.tap()
         Thread.sleep(forTimeInterval: 0.5)
+        settle(word)
+        print("FIX-WORD-FRAMES \(name) typing: word \(word.frame), save \(app.buttons[saveTitle].frame)")
+        XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): with the keyboard up the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
         capture(app, name: name)
+    }
+
+    private func settle(_ element: XCUIElement) {
+        var settled = element.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.25)
+            let now = element.frame
+            if now == settled { break }
+            settled = now
+        }
     }
 
     func testFixWordSheetHebrew() throws {
@@ -250,7 +294,7 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testFixWordSheetEnglish() throws {
-        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning,")
+        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning")
     }
 
     func testWordFixesSettingsHebrew() throws {
@@ -259,7 +303,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "word fixes: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "word fixes: settings never appeared")
         let row = scrollDownUntilVisible(app, identifier: "vocabularyRow")
         XCTAssertTrue(row.exists, "word fixes: the names and words row never appeared")
@@ -361,9 +405,15 @@ final class OzenScreenshotUITests: XCTestCase {
         // New lines keep the captions following the newest one; a swipe
         // made just as one arrived could leave them following.
         let jump = app.buttons.matching(NSPredicate(format: "label CONTAINS 'new line' OR label CONTAINS 'To the last line'")).firstMatch
-        for _ in 0..<4 where !jump.exists {
-            transcript.swipeDown()
-            _ = jump.waitForExistence(timeout: 2)
+        // A drag on the lines: the transcript's own element is all of
+        // them, most off screen, and a swipe at its middle left the
+        // captions following on an iPhone SE and the Duo (runs
+        // 46261694507, 46254711127).
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        for drag in 0..<4 where !jump.exists {
+            let from = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .fast, thenHoldForDuration: 0)
+            if !jump.waitForExistence(timeout: 2) { capture(app.screenshot(), name: "debug-reading-back-still-following-\(drag)") }
         }
         XCTAssertTrue(jump.exists, "scrolling up never stopped the captions following the newest line")
         // The swipe's glide comes to rest.
@@ -474,14 +524,9 @@ final class OzenScreenshotUITests: XCTestCase {
         // the reply button was then below the screen's edge (a 6.9-inch
         // iPhone in Hebrew, a 13-inch iPad in English); a tap while the bar
         // was still sliding back in missed it too (the iPad in Hebrew).
-        let revealControls = app.descendants(matching: .any)["showControlsButton"]
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "\(prefix): the reply button never appeared")
-        for _ in 0..<5 where !typeToSpeakButton.isHittable {
-            if revealControls.exists { revealControls.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
-        typeToSpeakButton.tap()
+        tapBarButtonWhenReachable(app, typeToSpeakButton, prefix, opens: "typeToSpeakScreen")
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10), "\(prefix): the reply screen never appeared")
         app.textFields.firstMatch.typeText(reply)
         // A fresh simulator's keyboard covers its lower half with a
@@ -500,7 +545,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         app.launch()
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the caption screen never came back")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
         openSettingsRow(app, rowIdentifier: "soundAlertsRow", screenIdentifier: "soundAlertsScreen", captureName: "\(prefix)-5-sound-alerts", back: settingsTitle)
         app.terminate()
@@ -529,13 +574,30 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(transcript.waitForExistence(timeout: 10), "\(size.name): the transcript never appeared")
             let settings = app.descendants(matching: .any)["settingsButton"]
             let reveal = app.descendants(matching: .any)["showControlsButton"]
-            for _ in 0..<20 {
+            // The turn and the bar sliding up both animate; a bar that came
+            // up near the end of its five idle seconds was hiding again by
+            // the picture (iPhone SE, run 46302215293), so it is brought
+            // back until it is still up after the wait.
+            for _ in 0..<4 {
+                for _ in 0..<20 {
+                    if settings.isHittable { break }
+                    if reveal.exists, reveal.isHittable { reveal.tap() }
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                Thread.sleep(forTimeInterval: 0.5)
                 if settings.isHittable { break }
-                if reveal.exists, reveal.isHittable { reveal.tap() }
-                Thread.sleep(forTimeInterval: 0.25)
             }
-            // The turn and the bar sliding up both animate.
-            Thread.sleep(forTimeInterval: 0.5)
+            // Hittable while still sliding up: the buttons then ran 4
+            // points past the screen's bottom edge (iPhone, run
+            // 46760245312). Measured once the bar rests.
+            var barFrame = settings.frame
+            for _ in 0..<20 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
+                let now = settings.frame
+                if now == barFrame, now.maxY <= app.windows.firstMatch.frame.maxY + 1 { break }
+                barFrame = now
+            }
             // The app's own screenshot, turned, kept a portrait-shaped slice
             // of the screen (run 37720563770); the device's has all of it.
             capture(XCUIScreen.main.screenshot(), name: "\(size.name)-controls-visible")
@@ -553,17 +615,137 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    /// A foldable phone changes the screen's shape in the middle of a
+    /// session, and the simulator cannot fold one mid-run: turning the
+    /// phone is the nearest change of shape it can drive. The lines, the
+    /// buttons and Settings must all still be there and on the screen
+    /// after each change, as on the 5.4-inch outer screen.
+    func testCaptionScreenKeepsItsLinesWhenTheScreenChangesShape() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "galleryDark"]
+        app.launch()
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Good morning")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10), "fold: the first line never appeared")
+        let settings = app.descendants(matching: .any)["settingsButton"]
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(line.exists, "fold: the first line was lost turning to \(orientation.rawValue)")
+            XCTAssertTrue(showControlBarFreshly(app), "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
+            let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+            for identifier in ["settingsButton", "micPickerButton"] {
+                let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
+                XCTAssertTrue(screen.contains(frame), "fold: \(identifier) runs off the screen after turning to \(orientation.rawValue) (\(frame) in \(screen))")
+            }
+        }
+        XCTAssertTrue(showControlBarFreshly(app), "fold: the buttons cannot be reached to open Settings")
+        settings.tap()
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "fold: Settings never opened")
+        let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+        XCTAssertTrue(sheet.frame.minX >= screen.minX && sheet.frame.maxX <= screen.maxX, "fold: Settings run off the side (\(sheet.frame) in \(screen))")
+        capture(app, name: "fold-settings")
+    }
+
+    /// Turning the screen brings the control bar up for a moment, and it
+    /// then hides itself again on its idle timer (the iPad, runs
+    /// 47291663963, 47301045823): a check that reads the bar's buttons one
+    /// after the other can land as it slides away. Waiting for it to hide,
+    /// then bringing it back with the reveal button, starts its five idle
+    /// seconds at a known moment, as a person's tap does.
+    private func showControlBarFreshly(_ app: XCUIApplication) -> Bool {
+        let settings = app.descendants(matching: .any)["settingsButton"]
+        let reveal = app.descendants(matching: .any)["showControlsButton"]
+        for _ in 0..<40 where !reveal.exists { Thread.sleep(forTimeInterval: 0.25) }
+        for _ in 0..<20 {
+            if reveal.exists, reveal.isHittable { reveal.tap() }
+            if settings.isHittable { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        var last = settings.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.25)
+            if reveal.exists, reveal.isHittable {
+                reveal.tap()
+                last = CGRect.null
+                continue
+            }
+            let now = settings.frame
+            if now == last, settings.isHittable { return true }
+            last = now
+        }
+        return false
+    }
+
     /// The caption screen's own control bar at the largest system text
     /// size: every other screen was checked this way, not the one she
     /// spends her time on.
     func testCaptionScreenAccessibilityText() throws {
+        try checkCaptionScreenAtLargestText(variant: "hebrewDefault", pictures: "caption-screen-accessibility-text")
+    }
+
+    /// The blank stretch came and went from one launch to the next (it
+    /// showed in run 46775284438 and not in 46795746835), so one launch
+    /// proves nothing: the lines have to show on each of eight, and still
+    /// show a few seconds later.
+    func testCaptionScreenShowsItsLinesOnEveryLaunch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "hebrewDefault", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        var blank: [String] = []
+        for launch in 1...8 {
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "launch \(launch): the transcript never appeared")
+            var showing = false
+            for _ in 0..<16 where !showing {
+                showing = captionRowShowing(app)
+                if !showing { Thread.sleep(forTimeInterval: 0.25) }
+            }
+            if showing {
+                Thread.sleep(forTimeInterval: 3)
+                showing = captionRowShowing(app)
+            }
+            if !showing {
+                capture(app, name: "launch-\(launch)-blank")
+                blank.append("\(launch)")
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(blank.isEmpty, "no caption line showed between the warning and the bar on launch \(blank.joined(separator: ", ")) of 8")
+    }
+
+    /// Sixty lines, past what a short transcript draws all at once: the
+    /// same screen has to show the newest ones above the bar.
+    func testCaptionScreenAccessibilityTextLongTranscript() throws {
+        try checkCaptionScreenAtLargestText(variant: "hebrewLongTranscript", pictures: "caption-screen-long-transcript")
+    }
+
+    private func captionRowShowing(_ app: XCUIApplication) -> Bool {
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        guard captions.exists else { return false }
+        let bar = app.descendants(matching: .any)["controlBar"]
+        let top = captions.frame.minY
+        let bottom = bar.exists ? min(bar.frame.minY, app.windows.firstMatch.frame.maxY) : app.windows.firstMatch.frame.maxY
+        let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+        return rows.contains { min($0.maxY, bottom) - max($0.minY, top) >= 20 }
+    }
+
+    private func checkCaptionScreenAtLargestText(variant: String, pictures: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
 
         let transcript = app.descendants(matching: .any)["transcriptScroll"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10), "caption screen: the transcript never appeared")
-        capture(app, name: "caption-screen-accessibility-text")
+        // A person opening the screen sees the captions at once, not a
+        // black stretch under the warning (iPhone SE, run 46775284438 and
+        // the first seconds of a long transcript, run 46789905897).
+        var showing = false
+        for _ in 0..<16 where !showing {
+            showing = captionRowShowing(app)
+            if !showing { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        capture(app, name: pictures)
+        XCTAssertTrue(showing, "\(pictures): no caption line showed between the warning and the bar within 4 s of the screen appearing")
         let reveal = app.descendants(matching: .any)["showControlsButton"]
         if reveal.exists { reveal.tap() }
         let settings = app.descendants(matching: .any)["settingsButton"]
@@ -600,7 +782,8 @@ final class OzenScreenshotUITests: XCTestCase {
             if now == last && now.maxY <= screen.maxY + 1 { break }
             last = now
         }
-        capture(app, name: "caption-screen-accessibility-text-controls")
+        capture(app, name: "\(pictures)-controls")
+        checkCaptionsShowBetweenWarningAndBar(app, "caption screen")
         for identifier in ["settingsButton", "micPickerButton", "transcriptScroll"] {
             // "transcriptScroll" names the captions inside the scroll view,
             // which at this size run longer than an iPhone SE's screen; the
@@ -623,6 +806,91 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             XCTAssertTrue(onScreen(frame), "caption screen: \(identifier) runs off the screen at this text size (\(frame) in \(screen))")
         }
+    }
+
+    /// At the largest text a warning over the captions and the control bar
+    /// under them left no caption line in between: on an iPhone SE in
+    /// Arabic and in Hebrew, and on the iPhone Duo (runs 46272079225,
+    /// 46261694507, 46254711127). With the bar up, the newest line has to
+    /// end above the bar and show at least two rows' worth (or all of it,
+    /// if shorter) below the warnings.
+    private func checkCaptionsShowBetweenWarningAndBar(_ app: XCUIApplication, _ prefix: String) {
+        let bar = app.descendants(matching: .any)["controlBar"]
+        let settings = app.descendants(matching: .any)["settingsButton"]
+        let reveal = app.descendants(matching: .any)["showControlsButton"]
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 10), "\(prefix): the control bar is missing")
+        // The bar hides after five idle seconds, and on a slow simulator
+        // the wait below can outlast them (iPhone Duo, run 46302217696):
+        // bring it back and wait again.
+        // The measures count only when the bar was up and where it is now
+        // before and after them: asked as its idle five seconds ran out,
+        // the lines measured were those of the hidden bar's layout against
+        // the shown bar's top (iPhone, run 46760245312).
+        var barTop = CGFloat.zero
+        var captionsTop = CGFloat.zero
+        var rows: [CGRect] = []
+        var settled = false
+        for _ in 0..<4 where !settled {
+            var last = CGRect.null
+            for _ in 0..<30 {
+                if !settings.isHittable, reveal.exists, reveal.isHittable { reveal.tap() }
+                Thread.sleep(forTimeInterval: 0.3)
+                let now = bar.frame
+                if settings.isHittable, now == last { break }
+                last = now
+            }
+            // The captions scroll back to the newest line after the bar is up.
+            Thread.sleep(forTimeInterval: 1.5)
+            guard settings.isHittable else { continue }
+            barTop = bar.frame.minY
+            captionsTop = captions.frame.minY
+            rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+            settled = settings.isHittable && bar.frame.minY == barTop
+        }
+        XCTAssertTrue(settled, "\(prefix): the control bar never stayed on screen for the check")
+        capture(app, name: "\(prefix)-captions-between-warning-and-bar")
+        guard let newest = rows.max(by: { $0.maxY < $1.maxY }) else {
+            XCTFail("\(prefix): no caption line on the screen")
+            return
+        }
+        XCTAssertLessThanOrEqual(newest.maxY, barTop + 1, "\(prefix): the newest line (\(newest)) runs under the bar, which starts at \(barTop)")
+        let shown = min(newest.maxY, barTop) - max(newest.minY, captionsTop)
+        XCTAssertGreaterThanOrEqual(shown, min(newest.height, 150) - 1, "\(prefix): only \(shown) points of the newest line (\(newest)) show between the warnings (ending at \(captionsTop)) and the bar (from \(barTop))")
+    }
+
+    /// A warning taller than the strip it sits in is cut off at the
+    /// strip's bottom; the rest has to come up with a drag.
+    private func checkWarningTextIsNotClipped(_ app: XCUIApplication, _ prefix: String, identifier: String) {
+        let text = app.descendants(matching: .any)[identifier]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "\(prefix): the warning text \(identifier) is missing")
+        XCTAssertFalse(text.label.isEmpty, "\(prefix): the warning text \(identifier) is empty")
+        let window = app.windows.firstMatch.frame
+        let frame = text.frame
+        XCTAssertGreaterThan(frame.height, 0, "\(prefix): the warning text \(identifier) has no height")
+        XCTAssertGreaterThanOrEqual(frame.minX, window.minX - 1, "\(prefix): the warning text (\(frame)) runs off the left edge")
+        XCTAssertLessThanOrEqual(frame.maxX, window.maxX + 1, "\(prefix): the warning text (\(frame)) runs off the right edge")
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        let stripBottom = captions.frame.minY
+        if frame.maxY > stripBottom + 1 {
+            checkCutOffWarningScrolls(app, prefix, identifier: identifier)
+            XCTAssertLessThanOrEqual(text.frame.maxY, stripBottom + 1, "\(prefix): scrolled to its end, the warning text (\(text.frame)) still runs under the captions, which start at \(stripBottom)")
+        }
+    }
+
+    private func checkCutOffWarningScrolls(_ app: XCUIApplication, _ prefix: String, identifier: String = "awayAlertsBlockedBanner") {
+        let banner = app.descendants(matching: .any)[identifier]
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(prefix): the notifications warning is missing")
+        let stripBottom = captions.frame.minY
+        let before = banner.frame
+        guard before.maxY > stripBottom + 1 else { return }
+        let window = app.windows.firstMatch.frame
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (stripBottom - 20) / window.height))
+        from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (before.minY + 10) / window.height)))
+        Thread.sleep(forTimeInterval: 0.5)
+        capture(app, name: "\(prefix)-cut-off-warning-scrolled")
+        XCTAssertLessThan(banner.frame.minY, before.minY - 20, "\(prefix): the cut-off warning (\(before), strip ending at \(stripBottom)) did not scroll")
     }
 
     /// Onboarding at the largest accessibility text size iOS offers: a
@@ -882,7 +1150,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "settings direction: the button to open it never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "settings direction: the screen never appeared")
 
@@ -915,10 +1183,41 @@ final class OzenScreenshotUITests: XCTestCase {
 
         // To the end of Settings: eleven pages stopped at the alerts, and
         // the rows below them were never seen at this size.
-        for index in 2...30 {
-            app.swipeUp()
-            capture(app, name: "settings-accessibility-text-page\(index)")
+        swipeToTheEndOfSettings(app, pictures: "settings-accessibility-text")
+    }
+
+    func testAmharicAndHindiAtTheLargestCaptionSize() throws {
+        for (variant, name) in [("amharicBigCaptions", "amharic"), ("hindiBigCaptions", "hindi")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", variant]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(name): the transcript never appeared")
+            capture(app, name: "\(name)-big-captions")
+            checkCaptionsShowBetweenWarningAndBar(app, name)
+            checkWarningTextIsNotClipped(app, name, identifier: "savingTroubleCloseText")
+            app.terminate()
         }
+    }
+
+    /// Arabic at the largest accessibility text size: the caption screen,
+    /// then Settings to its end. Every other right-to-left picture here is
+    /// Hebrew, and Arabic's words run longer.
+    func testArabicAccessibilityText() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "arabic", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "arabic: the transcript never appeared")
+        capture(app, name: "arabic-accessibility-text-captions")
+        checkCaptionsShowBetweenWarningAndBar(app, "arabic")
+        checkCutOffWarningScrolls(app, "arabic")
+
+        let settingsButton = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "arabic: the settings button never appeared")
+        // The picture above takes long enough for the bar to hide itself.
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "arabic: settings never appeared")
+        capture(app, name: "arabic-accessibility-text-settings-page1")
+        swipeToTheEndOfSettings(app, pictures: "arabic-accessibility-text-settings")
     }
 
     /// Ozen in English throughout, page by page: the gallery's fixture
@@ -948,7 +1247,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "english: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "english: settings never appeared")
         capture(app, name: "english-settings-page1")
         openSettingsRow(app, rowIdentifier: "keywordAlertsRow", screenIdentifier: "keywordAlertsScreen", captureName: "english-keyword-alerts", back: "Settings")
@@ -986,7 +1285,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "hebrew default: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "hebrew default: settings never appeared")
         capture(app, name: "hebrew-settings-page1")
         for index in 2...10 {
@@ -1004,7 +1303,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "english: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "english: settings never appeared")
 
         openSettingsRow(app, rowIdentifier: "modelManagerRow", screenIdentifier: "modelManagerScreen", captureName: "english-model-manager", back: "Settings")
@@ -1043,13 +1342,9 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "pairing: the settings button never appeared")
-        // The control bar hides itself after a while; bring it back first.
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !settingsButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        settingsButton.tap()
+        // The control bar hides itself after a while: a tap on a bar sliding
+        // away failed to scroll it into view (iPhone SE, run 46284114185).
+        tapBarButtonWhenReachable(app, settingsButton, "pairing", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "pairing: settings never appeared")
 
         let link = try XCTUnwrap(URL(string: "ozen://pair?address=wss://desktop.tail0example.ts.net&code=example-code-123"))
@@ -1155,13 +1450,9 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "say stop: the button to open it never appeared")
-        // The control bar hides itself after a while; bring it back first.
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !typeToSpeakButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        typeToSpeakButton.tap()
+        // The control bar hides itself after a while: a tap on a bar sliding
+        // away failed to scroll it into view (iPhone SE, run 46261694507).
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "say stop", opens: "typeToSpeakScreen")
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10), "say stop: the screen never appeared")
 
         let stop = app.buttons["stopSpeakingButton"]
@@ -1193,7 +1484,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "restore: the type to speak button never appeared")
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, "restore")
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "restore", opens: "typeToSpeakScreen")
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "restore: the field never appeared")
         field.tap()
@@ -1229,7 +1520,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
         XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "restore room: the type to speak button never appeared")
-        tapTypeToSpeakWhenReachable(app, typeToSpeakButton, "restore room")
+        tapBarButtonWhenReachable(app, typeToSpeakButton, "restore room", opens: "typeToSpeakScreen")
         let composerScreen = app.descendants(matching: .any)["typeToSpeakScreen"]
         XCTAssertTrue(composerScreen.waitForExistence(timeout: 10), "restore room: the type to speak screen never appeared")
         capture(app, name: "big-text-restore-room-composer")
@@ -1272,7 +1563,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "home server guide: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "home server guide: settings never appeared")
         capture(app, name: "home-server-guide-settings-top")
@@ -1300,7 +1591,7 @@ final class OzenScreenshotUITests: XCTestCase {
             app.launch()
             let settingsButton = app.descendants(matching: .any)["settingsButton"]
             XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(run.name): the settings button never appeared")
-            settingsButton.tap()
+            tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
             XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(run.name): settings never appeared")
             let picker = scrollDownUntilVisible(app, identifier: "cloudServicePicker", maxSwipes: 40)
             if !picker.exists { capture(app, name: "debug-\(run.name)-no-picker") }
@@ -1328,7 +1619,9 @@ final class OzenScreenshotUITests: XCTestCase {
                 app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             } else {
                 // At the largest text the choices are a page of their own.
-                app.navigationBars.buttons.firstMatch.tap()
+                let back = barControl(app, named: "הגדרות")
+                XCTAssertTrue(back.exists, "\(run.name): no way back from the list of services")
+                back.tap()
             }
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: menuItem)
             XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 3), .completed, "\(run.name): the service menu never closed")
@@ -1350,7 +1643,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let settings = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "settings never appeared")
         let field = scrollDownUntilVisible(app, identifier: "cloudKeyField", maxSwipes: 40)
@@ -1358,7 +1651,7 @@ final class OzenScreenshotUITests: XCTestCase {
         bringOffBottomEdge(app, field)
         field.tap()
         field.typeText("example-code-123")
-        app.buttons["Close"].firstMatch.tap()
+        barControl(app, named: "Close").tap()
         let question = app.alerts.element(matching: NSPredicate(format: "label BEGINSWITH 'Send the audio to'"))
         let asked = question.waitForExistence(timeout: 5)
         capture(app, name: "cloud-key-asked-on-close")
@@ -1416,17 +1709,21 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "unstar: the settings button never appeared")
-        let reveal = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<20 where !settingsButton.isHittable {
-            if reveal.exists, reveal.isHittable { reveal.tap() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        settingsButton.tap()
+        // Asked while the bar slid away, "is it hittable" itself failed the
+        // test ("Activation point invalid", iPhone SE, run 46284114185).
+        tapBarButtonWhenReachable(app, settingsButton, "unstar", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "unstar: settings never appeared")
         let historyRow = scrollDownUntilVisible(app, identifier: "historyRow")
         XCTAssertTrue(historyRow.exists, "unstar: the history row never appeared")
         bringOffBottomEdge(app, historyRow)
         historyRow.tap()
+        // A tap while the swipe that brought the row up still coasts only
+        // stops it; the swipes meant for History then ran in Settings (run
+        // 46261694507).
+        let historyScreen = app.descendants(matching: .any)["historyScreen"]
+        if !historyScreen.waitForExistence(timeout: 3), historyRow.exists { historyRow.tap() }
+        if !historyScreen.waitForExistence(timeout: 10) { capture(app, name: "debug-unstar-no-history") }
+        XCTAssertTrue(historyScreen.exists, "unstar: history never appeared")
         let starredRow = scrollDownUntilVisible(app, identifier: "starredLinesRow")
         XCTAssertTrue(starredRow.exists, "unstar: the seeded star never reached history")
         bringOffBottomEdge(app, starredRow)
@@ -1454,7 +1751,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "secondary screens: the settings button never appeared")
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         let settingsScreen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(settingsScreen.waitForExistence(timeout: 10), "secondary screens: settings never appeared")
 
@@ -1528,7 +1825,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let starredScreen = app.descendants(matching: .any)["starredLinesScreen"]
         XCTAssertTrue(starredScreen.waitForExistence(timeout: 10), "secondary screens: starred lines never appeared")
         capture(app, name: "starred-lines-accessibility-text")
-        let backToHistory = app.navigationBars.buttons["היסטוריה"]
+        let backToHistory = barControl(app, named: "היסטוריה")
         XCTAssertTrue(backToHistory.waitForExistence(timeout: 10), "secondary screens: no way back from starred lines")
         backToHistory.tap()
         // One saved conversation: its summary (speaking pace, the longest
@@ -1537,7 +1834,7 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(conversationRow.exists, "secondary screens: the seeded conversation has no row in history")
         bringOffBottomEdge(app, conversationRow)
         conversationRow.tap()
-        let backFromConversation = app.navigationBars.buttons["היסטוריה"]
+        let backFromConversation = barControl(app, named: "היסטוריה")
         if !backFromConversation.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
         XCTAssertTrue(backFromConversation.waitForExistence(timeout: 10), "secondary screens: the conversation never opened")
         capture(app, name: "conversation-accessibility-text")
@@ -1545,7 +1842,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.swipeUp()
         capture(app, name: "conversation-accessibility-text-summary")
         backFromConversation.tap()
-        let backToSettingsFromHistory = app.navigationBars.buttons["הגדרות"]
+        let backToSettingsFromHistory = barControl(app, named: "הגדרות")
         XCTAssertTrue(backToSettingsFromHistory.waitForExistence(timeout: 10), "secondary screens: no way back from history")
         backToSettingsFromHistory.tap()
 
@@ -1555,7 +1852,8 @@ final class OzenScreenshotUITests: XCTestCase {
 
         openSettingsRow(app, rowIdentifier: "vocabularyRow", screenIdentifier: "vocabularyScreen", captureName: "vocabulary-accessibility-text")
 
-        let addSpeaker = scrollDownUntilVisible(app, identifier: "addSpeakerButton")
+        // Settings run 23 pages at this size on an iPhone SE (run 46302215293).
+        let addSpeaker = scrollDownUntilVisible(app, identifier: "addSpeakerButton", maxSwipes: 30)
         XCTAssertTrue(addSpeaker.exists, "secondary screens: the add-speaker button never appeared")
         bringOffBottomEdge(app, addSpeaker)
         addSpeaker.tap()
@@ -1578,11 +1876,15 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             self.capture(app, name: "diagnostics-accessibility-text-status")
             XCTAssertTrue(label.waitForExistence(timeout: 10) && value.exists, "secondary screens: the Whisper model row is missing from diagnostics")
-            XCTAssertGreaterThanOrEqual(value.frame.minY, label.frame.maxY, "secondary screens: diagnostics value sits beside its label at the largest text size")
+            // A selectable value's frame reaches above its letters: on the
+            // iPhone SE the value began 12 points above the label's bottom
+            // while drawn wholly under it (run 46261694507). Beside the
+            // label, its middle would be level with the label's.
+            XCTAssertGreaterThanOrEqual(value.frame.midY, label.frame.maxY, "secondary screens: diagnostics value sits beside its label at the largest text size (label \(label.frame), value \(value.frame))")
             XCTAssertGreaterThanOrEqual(value.frame.width, app.windows.firstMatch.frame.width * 0.6, "secondary screens: diagnostics value is squeezed into a narrow column")
         }
 
-        app.buttons["סגירה"].firstMatch.tap()
+        barControl(app, named: "סגירה").tap()
 
         // A settle delay here didn't help, and the failure this produced
         // was deterministic, not flaky: the same "kAXErrorCannotComplete
@@ -1644,31 +1946,58 @@ final class OzenScreenshotUITests: XCTestCase {
         from.press(forDuration: 0, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    private func tapTypeToSpeakWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String) {
+    /// A picture of each page of Settings from page 2 on, then more pages
+    /// while the last row, the link to the engine's page under About, is
+    /// not on the screen: thirty swipes were once taken as the end without
+    /// looking.
+    private func swipeToTheEndOfSettings(_ app: XCUIApplication, pictures: String) {
+        let lastRow = app.links.matching(NSPredicate(format: "label CONTAINS 'WhisperKit'")).firstMatch
+        var index = 2
+        while index <= 30 || (!(lastRow.exists && lastRow.isHittable) && index <= 45) {
+            swipeUpAlongTheEdge(app)
+            capture(app, name: "\(pictures)-page\(index)")
+            index += 1
+        }
+        XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
+    }
+
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
         let windowBottom = app.windows.firstMatch.frame.maxY
-        var reachable = false
-        var last = CGRect.null
-        for _ in 0..<20 {
-            // Whole on screen and resting where it was half a second ago:
-            // a bar still sliding in is hittable but moves under the tap. A
-            // fixed margin from the bottom never held on an iPhone SE, whose
-            // bar sits lower with no home indicator below it.
-            let frame = button.exists ? button.frame : .null
-            if button.exists, button.isHittable, frame.maxY <= windowBottom, frame == last {
-                reachable = true
-                break
+        for _ in 0..<3 {
+            var reachable = false
+            var last = CGRect.null
+            for _ in 0..<20 {
+                // Whole on screen and resting where it was half a second ago:
+                // a bar still sliding in is hittable but moves under the tap. A
+                // fixed margin from the bottom never held on an iPhone SE, whose
+                // bar sits lower with no home indicator below it.
+                // The frame first: asked while the bar slides, "is it hittable"
+                // itself failed the test ("Activation point invalid", the Duo's
+                // store pictures, run 46254711127).
+                let frame = button.exists ? button.frame : .null
+                if !frame.isEmpty, frame.minY >= 0, frame.maxY <= windowBottom, frame == last, button.isHittable {
+                    reachable = true
+                    break
+                }
+                last = frame
+                if revealControls.exists, revealControls.isHittable { revealControls.tap() }
+                Thread.sleep(forTimeInterval: 0.5)
             }
-            last = frame
-            if revealControls.exists, revealControls.isHittable { revealControls.tap() }
-            if button.exists { bringOffBottomEdge(app, button) }
-            Thread.sleep(forTimeInterval: 0.5)
+            guard reachable else {
+                XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
+                return
+            }
+            // At its frame, not through the element: the bar can start hiding
+            // between the check and the tap, and the element's own tap then
+            // failed scrolling it back into view (iPhone Duo, run 46302217696).
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            // A tap that landed as the bar slid away opens nothing (the
+            // Duo, run 46317911936: the picture showed the bar gone and the
+            // captions unchanged): the bar is brought back and tapped again.
+            guard let screenIdentifier else { return }
+            if app.descendants(matching: .any)[screenIdentifier].waitForExistence(timeout: 3) { return }
         }
-        guard reachable else {
-            XCTFail("\(prefix): the type to speak button never became hittable on screen")
-            return
-        }
-        button.tap()
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {
@@ -1703,9 +2032,43 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         capture(app, name: captureName)
         whileOpen?()
-        let back = app.navigationBars.buttons[backTitle]
+        let back = barControl(app, named: backTitle)
         XCTAssertTrue(back.waitForExistence(timeout: 10), "secondary screens: no way back from \(screenIdentifier)")
         back.tap()
+    }
+
+    /// A button in the navigation bar or its toolbar: the way back, Close.
+    /// On the iPhone Duo with iOS 27.1 the back chevron sits beside the
+    /// side status bar, outside the navigation bar's element, as a button
+    /// with no label and the system's "BackButton" identifier (run
+    /// 46292903411); a query for the page's name in the bar found nothing
+    /// although the chevron was on the screen. XCTest also reported the
+    /// bar's own buttons as "Other" there ("Automation type mismatch",
+    /// run 46254711127). Whatever was there instead goes to the raw log.
+    private func barControl(_ app: XCUIApplication, named name: String) -> XCUIElement {
+        let isClose = name == "Close" || name == "סגירה"
+        let button = (isClose ? app.buttons : app.navigationBars.buttons)[name].firstMatch
+        if button.waitForExistence(timeout: 2) { return button }
+        // With a page of Settings scrolled down on the iPhone Duo the
+        // navigation bar, Close with it, is gone from the screen and from
+        // the tree (run 46317911936); a drag the other way brings it back.
+        if isClose {
+            for _ in 0..<4 where !button.exists {
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+                _ = button.waitForExistence(timeout: 1.5)
+            }
+            if button.exists { return button }
+        }
+        let control = isClose
+            ? app.descendants(matching: .any).matching(NSPredicate(format: "(label == %@ OR identifier == %@) AND elementType != %d", name, name, XCUIElement.ElementType.key.rawValue)).firstMatch
+            : app.buttons.matching(identifier: "BackButton").firstMatch
+        if !control.waitForExistence(timeout: 3) {
+            print("no \(name) control on the screen: \(app.debugDescription)")
+            return control
+        }
+        // A page under the one on top keeps its own way back in the tree.
+        return isClose ? control : app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last(where: \.isHittable) ?? control
     }
 
     /// At the largest text size, a conversation opened from a search keeps
@@ -1719,13 +2082,11 @@ final class OzenScreenshotUITests: XCTestCase {
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "search result: the settings button never appeared")
         // On an iPhone SE the bar had already slid below the screen's edge.
-        let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<5 where !settingsButton.isHittable {
-            if revealControls.exists { revealControls.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
-        settingsButton.tap()
-        let historyRow = scrollDownUntilVisible(app, identifier: "historyRow")
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
+        // At the largest text an iPhone SE's Settings run 23 pages, and 15
+        // swipes stopped in the languages just above History (run
+        // 46261694507).
+        let historyRow = scrollDownUntilVisible(app, identifier: "historyRow", maxSwipes: 30)
         XCTAssertTrue(historyRow.exists, "search result: the history row never appeared")
         bringOffBottomEdge(app, historyRow)
         historyRow.tap()
@@ -1736,7 +2097,15 @@ final class OzenScreenshotUITests: XCTestCase {
         // The seeded conversation says "to take" (lakachat) twice.
         let search = app.searchFields.firstMatch
         if !search.waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 10), "search result: history has no search field")
+        // On the iPhone Duo the search field folds into a Search button in
+        // the column beside the side status bar (run 46302217696).
+        let searchButton = app.buttons["Search"].firstMatch
+        if !search.waitForExistence(timeout: 3), searchButton.exists { searchButton.tap() }
+        if !search.waitForExistence(timeout: 10) {
+            capture(app, name: "debug-search-no-field")
+            print("search result: no search field on the screen: \(app.debugDescription)")
+        }
+        XCTAssertTrue(search.exists, "search result: history has no search field")
         search.tap()
         search.typeText("לקחת\n")
         let result = app.descendants(matching: .any)["conversationRow"].firstMatch
@@ -1805,8 +2174,17 @@ final class OzenScreenshotUITests: XCTestCase {
                 travel = max(10, min(travel, keyboard.frame.minY - 6 - (bar.maxY + 12)))
             }
             let endY = (bar.maxY + 12 + travel) / window.height
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            // Where the field sits under that point, as it does at the top
+            // of the sheet on the iPhone Duo (run 46317911936: 38 drags
+            // that moved only the cursor), the drag starts in the margin
+            // beside it.
+            var startX: CGFloat = 0.5
+            let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            if field.exists, field.frame.minX > 12, field.frame.insetBy(dx: -2, dy: -2).contains(CGPoint(x: window.width / 2, y: bar.maxY + 12)) {
+                startX = field.frame.minX / 2 / window.width
+            }
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: startX, dy: endY))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: startX, dy: startY))
             if slow {
                 start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
             } else {
@@ -1861,7 +2239,12 @@ final class OzenScreenshotUITests: XCTestCase {
             let frame = app.windows.firstMatch.frame
             return frame.width > frame.height
         }
-        wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 10)
+        // The iPhone Duo stays upright when asked to turn (run 46254711127):
+        // there the landscape part is skipped by name, never passed upright.
+        try XCTSkipUnless(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 10) == .completed,
+            "say sheet: this phone stayed upright when asked to turn, so there is no landscape to check"
+        )
         let play = app.buttons["השמעה"].firstMatch
         reach(play, startUp: false)
         capture(app, name: "type-to-speak-accessibility-text-landscape")
@@ -1879,12 +2262,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(name): the settings button never appeared")
-        let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        for _ in 0..<5 where !settingsButton.isHittable {
-            if revealControls.exists { revealControls.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
-        settingsButton.tap()
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(name): settings never appeared")
         openSettingsRow(app, rowIdentifier: "soundAlertsRow", screenIdentifier: "soundAlertsScreen", captureName: "\(name)-sound-alerts") {
             let row = self.scrollDownUntilVisible(app, identifier: "nightAlertsRow", maxSwipes: 20)
@@ -1899,7 +2277,7 @@ final class OzenScreenshotUITests: XCTestCase {
             let test = self.scrollDownUntilVisible(app, identifier: "nightAlertsTest", maxSwipes: 20)
             XCTAssertTrue(test.exists, "\(name): the test notification button never appeared")
             self.capture(app, name: "\(name)-bottom")
-            let back = app.navigationBars.buttons["צלילים בבית"]
+            let back = self.barControl(app, named: "צלילים בבית")
             XCTAssertTrue(back.waitForExistence(timeout: 10), "\(name): no way back to sound alerts")
             back.tap()
         }
@@ -1911,5 +2289,153 @@ final class OzenScreenshotUITests: XCTestCase {
 
     func testNightAlertsAccessibilityText() throws {
         nightAlerts(extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"], name: "night-alerts-accessibility-text")
+    }
+}
+
+/// The main screens at the largest accessibility text size, English and
+/// Hebrew, checked from the frames the accessibility tree reports: nothing
+/// drawn off the side, no text or button over another, no label cut off
+/// with an ellipsis, and the controls that matter reachable by scrolling.
+extension OzenScreenshotUITests {
+    private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    private func largestTextProblems(_ app: XCUIApplication) -> [String] {
+        let textual: Set<String> = ["text", "button", "field", "switch", "link", "segments", "picker", "slider", "stepper"]
+        var found: [String] = []
+        for attempt in 0..<2 {
+            found = []
+            guard let root = try? app.snapshot() else { return ["no accessibility snapshot"] }
+            let window = root.frame
+            var leaves: [ShownElement] = []
+            var keyboards: [CGRect] = []
+            collectShown(root, inBar: false, scrolls: false, into: &leaves, keyboards: &keyboards)
+            let onScreen = leaves.compactMap { leaf -> ShownElement? in
+                guard textual.contains(leaf.kind) else { return nil }
+                let visible = leaf.frame.intersection(window)
+                guard !visible.isNull, visible.width >= 1, visible.height >= 1 else { return nil }
+                guard !keyboards.contains(where: { $0.intersects(visible) }) else { return nil }
+                var shown = leaf
+                shown.visible = visible
+                return shown
+            }
+            for (index, first) in onScreen.enumerated() {
+                if !first.scrolls, first.frame.minX < window.minX - 1 || first.frame.maxX > window.maxX + 1 {
+                    found.append("off the side: \(first)")
+                }
+                if first.label.hasSuffix("…") || first.label.hasSuffix("...") {
+                    found.append("cut off with an ellipsis: \(first)")
+                }
+                for second in onScreen[(index + 1)...] {
+                    if first.scrolls != second.scrolls { continue }
+                    if first.frame.contains(second.frame) || second.frame.contains(first.frame) { continue }
+                    let shared = first.visible.intersection(second.visible)
+                    if shared.width > 2, shared.height > 2 {
+                        found.append("overlap: \(first) over \(second)")
+                    }
+                }
+            }
+            if found.isEmpty || attempt == 1 { break }
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        return found
+    }
+
+    private func checkLargestTextLayout(_ app: XCUIApplication, _ screen: String, picture: String) {
+        capture(app, name: picture)
+        let problems = largestTextProblems(app)
+        XCTAssertTrue(problems.isEmpty, "\(screen) at the largest text size:\n" + problems.joined(separator: "\n"))
+    }
+
+    private func reachByScrolling(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < 6 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "\(what) cannot be reached by scrolling at the largest text size")
+    }
+
+    private func walkMainScreensAtLargestText(variant: String, prefix: String, historyTitle: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(prefix): the transcript never appeared")
+
+        let settingsButton = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
+        tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
+        checkLargestTextLayout(app, "\(prefix) settings, top", picture: "\(prefix)-largest-text-settings-top")
+
+        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle")
+        XCTAssertTrue(quietHours.exists && quietHours.isHittable, "\(prefix): the quiet hours switch cannot be reached by scrolling")
+        checkLargestTextLayout(app, "\(prefix) settings, quiet hours", picture: "\(prefix)-largest-text-settings-quiet-hours")
+
+        let historyRow = scrollDownUntilVisible(app, identifier: "historyRow")
+        XCTAssertTrue(historyRow.exists, "\(prefix): the history row never appeared")
+        checkLargestTextLayout(app, "\(prefix) settings, history row", picture: "\(prefix)-largest-text-settings-deep")
+        bringOffBottomEdge(app, historyRow)
+        historyRow.tap()
+        let historyScreen = app.descendants(matching: .any)["historyScreen"]
+        if !historyScreen.waitForExistence(timeout: 3), historyRow.exists { historyRow.tap() }
+        XCTAssertTrue(historyScreen.waitForExistence(timeout: 10), "\(prefix): history never appeared")
+        checkLargestTextLayout(app, "\(prefix) history, top", picture: "\(prefix)-largest-text-history-top")
+
+        let conversationRow = scrollDownUntilVisible(app, identifier: "conversationRow")
+        XCTAssertTrue(conversationRow.exists, "\(prefix): the saved conversation has no row in history")
+        checkLargestTextLayout(app, "\(prefix) history, conversation list", picture: "\(prefix)-largest-text-history-list")
+        bringOffBottomEdge(app, conversationRow)
+        conversationRow.tap()
+        let back = barControl(app, named: historyTitle)
+        if !back.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "\(prefix): the conversation never opened")
+        checkLargestTextLayout(app, "\(prefix) conversation, top", picture: "\(prefix)-largest-text-conversation-top")
+        app.swipeUp()
+        checkLargestTextLayout(app, "\(prefix) conversation, summary", picture: "\(prefix)-largest-text-conversation-summary")
+        XCTAssertTrue(back.exists, "\(prefix): the way back from the conversation is gone")
+    }
+
+    func testEnglishCaptionScreenAtLargestText() throws {
+        try checkCaptionScreenAtLargestText(variant: "galleryDark", pictures: "english-largest-text-captions")
+    }
+
+    func testEnglishMainScreensAtLargestText() throws {
+        try walkMainScreensAtLargestText(variant: "galleryDark", prefix: "english", historyTitle: "History")
+    }
+
+    func testHebrewMainScreensAtLargestText() throws {
+        try walkMainScreensAtLargestText(variant: "hebrewDefault", prefix: "hebrew", historyTitle: "היסטוריה")
+    }
+
+    private func checkOnboardingFirstPageAtLargestText(variant: String, prefix: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["onboardingScreen"].waitForExistence(timeout: 10), "\(prefix): the first page never appeared")
+        Thread.sleep(forTimeInterval: 0.5)
+        checkLargestTextLayout(app, "\(prefix) onboarding, first page", picture: "\(prefix)-largest-text-onboarding-page1")
+        let next = app.descendants(matching: .any)["onboardingNextButton"]
+        let skip = app.descendants(matching: .any)["onboardingSkipButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5) && skip.exists, "\(prefix): no Next or Skip on the first page")
+        reachByScrolling(app, next, "\(prefix): Next")
+        reachByScrolling(app, skip, "\(prefix): Skip")
+        let window = app.windows.firstMatch.frame
+        for (name, button) in [("Next", next), ("Skip", skip)] {
+            XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(button.frame), "\(prefix): \(name) runs off the screen (\(button.frame) in \(window))")
+        }
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 0.5)
+        checkLargestTextLayout(app, "\(prefix) onboarding, first page scrolled", picture: "\(prefix)-largest-text-onboarding-page1-scrolled")
+        let lastText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'What' OR label BEGINSWITH 'מה שאומרים'")).firstMatch
+        XCTAssertTrue(lastText.exists, "\(prefix): the first page's explanation is missing")
+        XCTAssertLessThanOrEqual(lastText.frame.maxY, next.frame.minY + 1, "\(prefix): the first page's explanation still runs under Next after scrolling to its end (text \(lastText.frame), Next \(next.frame))")
+    }
+
+    func testEnglishOnboardingFirstPageAtLargestText() throws {
+        try checkOnboardingFirstPageAtLargestText(variant: "onboardingEnglish", prefix: "english")
+    }
+
+    func testHebrewOnboardingFirstPageAtLargestText() throws {
+        try checkOnboardingFirstPageAtLargestText(variant: "onboarding", prefix: "hebrew")
     }
 }

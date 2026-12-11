@@ -6,8 +6,10 @@ import com.arbelonson.ozen.core.tr
 import java.time.ZoneId
 
 object ListeningCut {
-    const val LEAST_GAP_SECONDS = 120.0
+    const val LEAST_GAP_SECONDS = 300.0
+    const val MOST_GAP_SECONDS = 86_400.0
     private const val TAG = "listening"
+    private const val LATEST_SECONDS = 32_503_680_000.0
 
     data class Record(val startedAt: Double, val aliveAt: Double, val version: Long)
 
@@ -35,6 +37,7 @@ object ListeningCut {
         val version = parts[3].toLongOrNull()
         if (started == null || alive == null || version == null) return null
         if (!started.isFinite() || !alive.isFinite() || started < 0 || alive < started) return null
+        if (alive > LATEST_SECONDS) return null
         return Record(started, alive, version)
     }
 
@@ -42,6 +45,7 @@ object ListeningCut {
         if (record == null) return null
         val gap = now - record.aliveAt
         if (!gap.isFinite() || gap < 0) return null
+        if (gap > MOST_GAP_SECONDS) return null
         if (record.version == version && gap <= LEAST_GAP_SECONDS) return null
         return Notice(record.aliveAt, gap)
     }

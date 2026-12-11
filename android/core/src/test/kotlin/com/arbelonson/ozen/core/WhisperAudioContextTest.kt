@@ -43,4 +43,12 @@ class WhisperAudioContextTest {
         assertEquals(1_500, WhisperAudioContext.frames(8 * 16_000, isFinal = true, fullWindow = true))
         assertEquals(650, WhisperAudioContext.frames(8 * 16_000, isFinal = true, fullWindow = false))
     }
+
+    @Test
+    fun a_minimum_window_raises_a_short_pass_and_never_passes_the_full_window() {
+        assertEquals(750, WhisperAudioContext.frames(321, isFinal = false, minFrames = 750))
+        assertEquals(750, WhisperAudioContext.frames(321, isFinal = true, minFrames = 750))
+        assertEquals(1_450, WhisperAudioContext.frames(28 * 16_000, isFinal = false, minFrames = 750))
+        assertEquals(1_500, WhisperAudioContext.frames(321, isFinal = false, minFrames = 5_000))
+    }
 }

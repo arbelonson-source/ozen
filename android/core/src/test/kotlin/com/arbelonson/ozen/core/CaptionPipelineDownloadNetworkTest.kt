@@ -8,6 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -18,6 +19,8 @@ private fun TestScope.makeNetworkPipeline(
     pendingDownload: Int? = 626,
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy.disabled(),
     soundDetector: FakeSoundDetector? = null,
+    now: () -> Double = { virtualNow() },
+    timeSource: kotlin.time.TimeSource? = null,
 ): Pair<CaptionPipeline, FakeEngine> {
     val engine = FakeEngine()
     engine.pendingDownload = pendingDownload
@@ -28,6 +31,8 @@ private fun TestScope.makeNetworkPipeline(
         soundDetector = soundDetector,
         recovery = recovery,
         network = network,
+        now = now,
+        timeSource = timeSource,
     )
     pipeline.networkFirstReportWaitSeconds = 0.3
     return pipeline to engine
@@ -249,6 +254,89 @@ class CaptionPipelineDownloadNetworkTest {
     }
 
     @Test
+    fun `network flaps during a failing download do not start it again each time`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val (pipeline, engine) = makeNetworkPipeline(network = network, recovery = AutoRecoveryPolicy())
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, pipeline.phase.failure?.engineUnavailability?.kind)
+
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        repeat(5) {
+            network.change(NetworkConditions.offline)
+            network.change(NetworkConditions.wifi)
+            delay(50.milliseconds)
+        }
+        assertEquals(afterFirstReturn, engine.prepareCount)
+    }
+
+    @Test
+    fun `a jump of the phone's clock does not end the wait between restarts`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        var jump = 0.0
+        val (pipeline, engine) = makeNetworkPipeline(network = network, recovery = AutoRecoveryPolicy(), now = { virtualNow() + jump })
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        jump = 3_600.0
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(50.milliseconds)
+        assertEquals(afterFirstReturn, engine.prepareCount)
+    }
+
+    @Test
+    fun `a return held back by the gate still starts the download once the wait is over`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val (pipeline, engine) = makeNetworkPipeline(network = network)
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(50.milliseconds)
+        assertEquals(afterFirstReturn, engine.prepareCount)
+
+        delay(601_000.milliseconds)
+        assertTrue(eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test
+    fun `a held back return whose timer ends before the return clock has caught up is armed again and still starts the download`() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val returnClock = kotlin.time.TestTimeSource()
+        val (pipeline, engine) = makeNetworkPipeline(network = network, timeSource = returnClock)
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "The Internet connection appears to be offline.")
+        pipeline.start(cellularSettings())
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { engine.prepareCount >= 2 })
+        val afterFirstReturn = engine.prepareCount
+
+        returnClock += 300.seconds
+        network.change(NetworkConditions.offline)
+        network.change(NetworkConditions.wifi)
+        delay(601_000.milliseconds)
+        assertEquals(afterFirstReturn, engine.prepareCount)
+
+        returnClock += 400.seconds
+        delay(301_000.milliseconds)
+        assertTrue(eventually { engine.prepareCount > afterFirstReturn })
+    }
+
+    @Test
     fun `a download that failed offline starts again when the connection comes back`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.offline)
         val (pipeline, _) = makeNetworkPipeline(network = network)
@@ -310,6 +398,52 @@ class CaptionPipelineDownloadNetworkTest {
     @Test
     fun `captions that stopped for want of the internet come back when it does, over cellular too - homeServerUnreachable`() = runTest {
         streamingReturnsWithConnection(EngineUnavailability.Kind.HomeServerUnreachable)
+    }
+
+    private suspend fun TestScope.streamingReturnsOnANetworkSwitch(kind: EngineUnavailability.Kind) {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val engine = FakeEngine(availability = EngineAvailability.unavailable(kind, "cut"))
+        val pipeline = directPipeline(engine, network)
+        pipeline.start(cellularSettings())
+        assertEquals(1, engine.prepareCount)
+
+        engine.availability = EngineAvailability.Available
+        network.change(NetworkConditions.wifi)
+        assertTrue(eventually { pipeline.phase.isListening })
+        assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to another network - noInternet`() = runTest {
+        streamingReturnsOnANetworkSwitch(EngineUnavailability.Kind.NoInternet)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to another network - homeServerUnreachable`() = runTest {
+        streamingReturnsOnANetworkSwitch(EngineUnavailability.Kind.HomeServerUnreachable)
+    }
+
+    private suspend fun TestScope.streamingReturnsOnACostlierSwitch(kind: EngineUnavailability.Kind) {
+        val network = FakeNetworkMonitor(NetworkConditions.wifi)
+        val engine = FakeEngine(availability = EngineAvailability.unavailable(kind, "cut"))
+        val pipeline = directPipeline(engine, network)
+        pipeline.start(cellularSettings())
+        assertEquals(1, engine.prepareCount)
+
+        engine.availability = EngineAvailability.Available
+        network.change(NetworkConditions.cellular)
+        assertTrue(eventually { pipeline.phase.isListening })
+        assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to a network that costs differently - noInternet`() = runTest {
+        streamingReturnsOnACostlierSwitch(EngineUnavailability.Kind.NoInternet)
+    }
+
+    @Test
+    fun `captions that stopped while connected come back when the phone moves to a network that costs differently - homeServerUnreachable`() = runTest {
+        streamingReturnsOnACostlierSwitch(EngineUnavailability.Kind.HomeServerUnreachable)
     }
 
     private suspend fun TestScope.connectionReturnsDuringCall(kind: EngineUnavailability.Kind) {

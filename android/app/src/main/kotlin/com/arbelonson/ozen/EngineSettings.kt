@@ -88,6 +88,7 @@ class EngineSettings(
     val pairingCodeHeld = MutableStateFlow(false)
 
     private val credentialWork = Mutex()
+    private val addressSaves = Mutex()
 
     private val keyCheckState = MutableStateFlow<CloudKeyCheck?>(null)
 
@@ -167,27 +168,43 @@ class EngineSettings(
         }
     }
 
-    /** Whether the address reached the disk. An unchanged address counts as saved unless the last write failed, then it is written again. */
-    fun saveHomeComputerAddress(draft: String): Boolean {
-        val stored = storeHomeComputerAddress(draft)
+    /**
+     * Whether the address reached the disk. An unchanged address counts as saved unless the last write failed, then it is written again.
+     * Off the main thread: it waits for the disk, as do the writes still on their way.
+     * One at a time, in the order asked, so a second press can't be overtaken by the first.
+     */
+    suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
+        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft) } }
         if (stored.changed && homeComputerIsTheEngine) restart()
-        return stored.written
+        stored.written
     }
 
     private class AddressStored(val written: Boolean, val changed: Boolean)
 
     private fun storeHomeComputerAddress(draft: String): AddressStored {
         val address = draft.trim()
+        // A switch or slider's change may still be on its way to the disk;
+        // the last write's answer is only known once it lands.
+        settings.waitForWrites()
         if (settings.current.value.homeServerAddress == address) {
             if (!settings.saveFailed.value) return AddressStored(written = true, changed = false)
-            settings.change {}
-            return AddressStored(written = !settings.saveFailed.value, changed = false)
+            return AddressStored(written = reachedDisk(settings.changeAndSave {}), changed = false)
         }
-        settings.change {
+        val saved = settings.changeAndSave {
             it.homeServerAddress = address
             it.homeServerCertificatePin = null
         }
-        return AddressStored(written = !settings.saveFailed.value, changed = true)
+        return AddressStored(written = reachedDisk(saved), changed = true)
+    }
+
+    // Its own save, or one another change made right after it: that one
+    // wrote all the settings, this address with them. The shared flag alone
+    // could be another change's failure after this save went through. That
+    // other change's write may still be on its way, so it is waited for.
+    private fun reachedDisk(saved: Boolean): Boolean {
+        if (saved) return true
+        settings.waitForWrites()
+        return !settings.saveFailed.value
     }
 
     fun hasPairingCode(): Boolean = pairingCodeHeld.value
@@ -258,21 +275,52 @@ class EngineSettings(
         return address && (codeSaved || codeDraft.isNotBlank())
     }
 
-    suspend fun testConnection(addressDraft: String): HomeServerCheck {
-        HomeServer.unsavedAddress(addressDraft, settings.current.value.homeServerAddress)?.let { saveHomeComputerAddress(it) }
+    /**
+     * What `storeHomeComputerEntries` kept: whether the typed code reached the disk, whether captions were started again,
+     * and whether the address is on the disk (false when the phone could not write it, so it would revert after a relaunch).
+     */
+    class EntriesStored(val codeStored: Boolean, val restarted: Boolean, val addressKept: Boolean = true)
+
+    private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String): EntriesStored =
+        withContext(NonCancellable) {
+            val address = HomeServer.unsavedAddress(addressDraft, settings.current.value.homeServerAddress)
+            // An address kept only in memory by a failed write is written again, not taken for saved.
+            // Off the main thread: it waits for the disk, as do the writes still on their way.
+            val addressStored = withContext(io) {
+                settings.waitForWrites()
+                when {
+                    address != null -> storeHomeComputerAddress(address)
+                    settings.saveFailed.value -> storeHomeComputerAddress(settings.current.value.homeServerAddress)
+                    else -> AddressStored(written = true, changed = false)
+                }
+            }
+            val addressChanged = addressStored.changed
+            val codeStored = storePairingCode(pairingCodeDraft)
+            // Both entries are stored before captions start again, once.
+            val restarted = (addressChanged || codeStored) && homeComputerIsTheEngine
+            if (restarted) restart()
+            EntriesStored(codeStored, restarted, addressStored.written)
+        }
+
+    /** Stores a typed code and address, restarts captions once for them, then tries the connection. */
+    suspend fun testConnection(addressDraft: String, pairingCodeDraft: String = "", onStored: (EntriesStored) -> Unit = {}): HomeServerCheck {
+        onStored(storeHomeComputerEntries(addressDraft, pairingCodeDraft))
         return checkHomeComputer()
     }
 
-    /** False when a typed key could not be stored, so Settings can stay open and say so instead of closing on it. */
-    suspend fun saveUnsavedEntries(cloudKeyDraft: String, addressDraft: String, pairingCodeDraft: String): Boolean {
-        withContext(NonCancellable) {
-            val address = HomeServer.unsavedAddress(addressDraft, settings.current.value.homeServerAddress)
-            val addressChanged = address != null && storeHomeComputerAddress(address).changed
-            val codeStored = storePairingCode(pairingCodeDraft)
-            // Both entries are stored before captions start again, once.
-            if ((addressChanged || codeStored) && homeComputerIsTheEngine) restart()
-        }
-        return cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
+    /** False when a typed key or the address could not be stored, so Settings can stay open and say so instead of closing on it. */
+    suspend fun saveUnsavedEntries(
+        cloudKeyDraft: String,
+        addressDraft: String,
+        pairingCodeDraft: String,
+        onStored: (EntriesStored) -> Unit = {},
+        onKeyKept: (Boolean) -> Unit = {},
+    ): Boolean {
+        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft)
+        onStored(stored)
+        val keyKept = cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
+        onKeyKept(keyKept)
+        return keyKept && stored.addressKept
     }
 
     companion object {

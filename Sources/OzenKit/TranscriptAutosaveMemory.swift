@@ -38,10 +38,13 @@ final class TranscriptFolderEdits: @unchecked Sendable {
 final class TranscriptAutosaveMemory: @unchecked Sendable {
     struct Remembered {
         let title: String?
+        let titleIsAutomatic: Bool
         let engine: TranscriptionEngineKind
         let modelVariant: String?
         let inputName: String?
         let languageCode: String?
+        let utcOffsetSeconds: Int?
+        let timeZoneIdentifier: String?
         let modifiedAt: Date
         let size: Int
         let version: (epoch: Int, count: Int)
@@ -86,10 +89,13 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
         let key = url.lastPathComponent
         let entry = Remembered(
             title: record.title,
+            titleIsAutomatic: record.titleIsAutomatic,
             engine: record.engine,
             modelVariant: record.modelVariant,
             inputName: record.inputName,
             languageCode: record.languageCode,
+            utcOffsetSeconds: record.utcOffsetSeconds,
+            timeZoneIdentifier: record.timeZoneIdentifier,
             modifiedAt: stamp.modifiedAt,
             size: stamp.size,
             version: edits.version(of: key)
@@ -153,5 +159,158 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
               let size = (attributes[.size] as? NSNumber)?.intValue
         else { return nil }
         return (modifiedAt, size)
+    }
+}
+
+/// The encoded lines of the conversation a store saved last, so its next
+/// autosave encodes only the lines that are new or changed.
+///
+/// Every twenty seconds the autosave encoded the whole conversation again:
+/// after three hours about a megabyte, a quarter of a second each time and
+/// growing with the talk, though only the last line or two had changed. Each
+/// line's encoding is kept with the line it was made from and used again only
+/// for a line equal to it in every field, its letters compared as stored (two
+/// spellings of "é" are equal strings but are written apart) and its numbers
+/// bit for bit (0 and -0 are equal but are written apart); any other line is
+/// encoded afresh. The lines are put into the conversation's own encoding
+/// where its empty list of lines is, so the file holds what encoding the whole
+/// conversation writes. A conversation whose details could hold that empty
+/// list twice is encoded whole, as before.
+final class TranscriptEncodedLines: @unchecked Sendable {
+    private static let emptyLines = Data(#""segments":[]"#.utf8)
+
+    private let lock = NSLock()
+    private var conversation: UUID?
+    private var lines: [UUID: (line: SavedSegment, data: Data)] = [:]
+    private var count = 0
+
+    /// Lines encoded so far, for tests.
+    var encodes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    /// Lets go of the lines of a deleted conversation (of whichever is held,
+    /// without an id), so its words don't stay in memory.
+    func forget(_ id: UUID? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard id == nil || conversation == id else { return }
+        conversation = nil
+        lines = [:]
+    }
+
+    func encode(_ record: TranscriptSessionRecord) throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        let encoder = JSONEncoder()
+        var shellRecord = record
+        shellRecord.segments = []
+        let shell = try encoder.encode(shellRecord)
+        guard !record.segments.isEmpty,
+              let found = shell.range(of: Self.emptyLines),
+              shell.range(of: Self.emptyLines, in: (found.lowerBound + 1)..<shell.endIndex) == nil
+        else {
+            conversation = nil
+            lines = [:]
+            count += record.segments.count
+            return try encoder.encode(record)
+        }
+        let known = conversation == record.id ? lines : [:]
+        var next: [UUID: (line: SavedSegment, data: Data)] = [:]
+        next.reserveCapacity(record.segments.count)
+        var parts: [Data] = []
+        parts.reserveCapacity(record.segments.count)
+        var size = shell.count + record.segments.count
+        for line in record.segments {
+            let data: Data
+            if let kept = known[line.id], Self.encodesSame(kept.line, line) {
+                data = kept.data
+            } else {
+                data = try encoder.encode(line)
+                count += 1
+            }
+            next[line.id] = (line, data)
+            parts.append(data)
+            size += data.count
+        }
+        conversation = record.id
+        lines = next
+        let split = found.upperBound - 1
+        var out = Data(capacity: size)
+        out.append(shell[shell.startIndex..<split])
+        for (index, part) in parts.enumerated() {
+            if index > 0 { out.append(UInt8(ascii: ",")) }
+            out.append(part)
+        }
+        out.append(shell[split..<shell.endIndex])
+        return out
+    }
+
+    private static func encodesSame(_ a: SavedSegment, _ b: SavedSegment) -> Bool {
+        a == b
+            && a.text.utf8.elementsEqual(b.text.utf8)
+            && sameLetters(a.speakerName, b.speakerName)
+            && sameLetters(a.scoredBy?.model, b.scoredBy?.model)
+            && sameLetters(a.languageCode, b.languageCode)
+            && a.startTimestamp.bitPattern == b.startTimestamp.bitPattern
+            && a.confidence?.bitPattern == b.confidence?.bitPattern
+    }
+
+    private static func sameLetters(_ a: String?, _ b: String?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): true
+        case let (a?, b?): a.utf8.elementsEqual(b.utf8)
+        default: false
+        }
+    }
+}
+
+/// The search form of each line of the conversation a store saved last, so
+/// its next rebuild of History's search text works out only the lines that
+/// are new or changed.
+///
+/// Every two minutes of captions, and when one ended, the whole conversation
+/// went through `normalizedForSearch` again: over a second at 20,000 lines on
+/// a laptop, growing with the talk, and any save or History read waiting its
+/// turn on the writer's queue waited for it too. A form is used again only
+/// for the same text stored the same way (two spellings of "é" are equal
+/// strings but are worked out apart); the form of a line of the conversation
+/// held is kept until the next save of it, and only the forms that save used
+/// are kept after it.
+final class TranscriptSearchLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var conversation: UUID?
+    private var forms: [String: (said: String, form: String)] = [:]
+
+    /// Lets go of the lines of a deleted conversation (of whichever is held,
+    /// without an id), so its words don't stay in memory.
+    func forget(_ id: UUID? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard id == nil || conversation == id else { return }
+        conversation = nil
+        forms = [:]
+    }
+
+    func searchableText(of record: TranscriptSessionRecord) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let known = conversation == record.id ? forms : [:]
+        var next: [String: (said: String, form: String)] = [:]
+        next.reserveCapacity(known.count + 1)
+        let text = TranscriptHistoryStore.searchableText(of: record) { said in
+            if let kept = next[said] ?? known[said], kept.said.utf8.elementsEqual(said.utf8) {
+                next[said] = kept
+                return kept.form
+            }
+            let form = TranscriptHistoryStore.normalizedForSearch(said)
+            if next[said] == nil { next[said] = (said, form) }
+            return form
+        }
+        conversation = record.id
+        forms = next
+        return text
     }
 }

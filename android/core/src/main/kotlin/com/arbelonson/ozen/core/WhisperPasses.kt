@@ -31,6 +31,7 @@ data class WhisperPassOptions(
     val firstTokenLogProbThreshold: Float = -1.5f,
     val noSpeechThreshold: Float = 0.6f,
     val fullWindow: Boolean = false,
+    val minFrames: Int = 0,
 ) {
     companion object {
         fun live(language: String) = WhisperPassOptions(language = language, isFinal = false)

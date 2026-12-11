@@ -52,6 +52,19 @@ struct DiagnosticsReportTests {
         #expect(answered.contains("built-in recognition: on device he-IL yes transcriber -"))
     }
 
+    @Test("crashes and hangs iOS reported are listed before the journal, and a dash when there are none")
+    func crashLinesListed() {
+        let report = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationsAllowed: true, modelState: .missing, tokenizerCached: false, crashLines: ["2026-12-01 10:00:00 | crash | app 57"])
+        let lines = report.text.components(separatedBy: "\n")
+        let header = "crashes and hangs reported by iOS, kept on this phone (oldest first):"
+        let at = lines.firstIndex(of: header)
+        #expect(at != nil)
+        #expect(lines[(at ?? 0) + 1] == "2026-12-01 10:00:00 | crash | app 57")
+        let none = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationsAllowed: nil, modelState: .verified, tokenizerCached: true, crashLines: [])
+        let noneLines = none.text.components(separatedBy: "\n")
+        #expect(noneLines[(noneLines.firstIndex(of: header) ?? 0) + 1] == "-")
+    }
+
     @Test("the caption screen's report is a line saying when the problem was marked, then that same report")
     func lineOnTop() {
         Localization.$override.withValue(.english) {

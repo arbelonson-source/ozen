@@ -10,6 +10,9 @@ struct NumberWordProfile: Decodable, Sendable {
     var numberClockLinks: Set<String> = []
     var numberClockArticles: Set<String> = []
     var clockUnits: Set<String> = []
+    var clockHourOnes: Set<String> = []
+    var clockMinuteOnes: Set<String> = []
+    var clockOneCues: Set<String> = []
     var clockUnitLinks: Set<String> = []
     var ambiguous: Set<String> = []
     var notACountBefore: Set<String> = []
@@ -20,12 +23,15 @@ struct NumberWordProfile: Decodable, Sendable {
     var repeatUnits: Set<String> = []
     var periods: Set<String> = []
     var idioms: Set<String> = []
+    var storyOpeners: Set<String> = []
+    var storyKeeps: Set<String> = []
     var units: Set<String> = []
     var adverbPeriods: Set<String> = []
     var clockNouns: Set<String> = []
     var clockOrdinals: Set<String> = []
     var plainWords: Set<String> = []
     var oneFollowsUnit = false
+    var clockStopsBeforeCapitalized = false
     private var foldsArabic = false
     private var attachedPrefixes: [String] = []
     private var known: Set<String> = []
@@ -47,6 +53,9 @@ struct NumberWordProfile: Decodable, Sendable {
         numberClockLinks = try set(.numberClockLinks)
         numberClockArticles = try set(.numberClockArticles)
         clockUnits = try set(.clockUnits)
+        clockHourOnes = try set(.clockHourOnes)
+        clockMinuteOnes = try set(.clockMinuteOnes)
+        clockOneCues = try set(.clockOneCues)
         clockUnitLinks = try set(.clockUnitLinks)
         ambiguous = try set(.ambiguous)
         notACountBefore = try set(.notACountBefore)
@@ -57,12 +66,15 @@ struct NumberWordProfile: Decodable, Sendable {
         repeatUnits = try set(.repeatUnits)
         periods = try set(.periods)
         idioms = try set(.idioms)
+        storyOpeners = try set(.storyOpeners)
+        storyKeeps = try set(.storyKeeps)
         units = try set(.units)
         adverbPeriods = try set(.adverbPeriods)
         clockNouns = try set(.clockNouns)
         clockOrdinals = try set(.clockOrdinals)
         plainWords = try set(.plainWords)
         oneFollowsUnit = try box.decodeIfPresent(Bool.self, forKey: .oneFollowsUnit) ?? false
+        clockStopsBeforeCapitalized = try box.decodeIfPresent(Bool.self, forKey: .clockStopsBeforeCapitalized) ?? false
         attachedPrefixes = (try box.decodeIfPresent([String].self, forKey: .attachedPrefixes) ?? []).map(ArabicLetters.fold)
         known = numbers.union(fractions).union(units).union(periods).union(adverbPeriods).union(clockNouns)
             .union(clockOrdinals).union(onceWords).union(ambiguous).union(notACountBefore).union(countsAfter).union(plainAlone)
@@ -87,9 +99,9 @@ struct NumberWordProfile: Decodable, Sendable {
     }
 
     private enum Key: String, CodingKey {
-        case numbers, scales, connectors, fractions, fractionLinks, clockLinks, numberClockLinks, numberClockArticles, clockUnits, clockUnitLinks, ambiguous, notACountBefore, countsAfter, plainAlone
-        case onceWords, repeatLinks, repeatUnits, periods, idioms, units
-        case adverbPeriods, clockNouns, clockOrdinals, plainWords, oneFollowsUnit, letterFolding, attachedPrefixes
+        case numbers, scales, connectors, fractions, fractionLinks, clockLinks, numberClockLinks, numberClockArticles, clockUnits, clockHourOnes, clockMinuteOnes, clockOneCues, clockUnitLinks, ambiguous, notACountBefore, countsAfter, plainAlone
+        case onceWords, repeatLinks, repeatUnits, periods, idioms, units, storyOpeners, storyKeeps
+        case adverbPeriods, clockNouns, clockOrdinals, plainWords, oneFollowsUnit, clockStopsBeforeCapitalized, letterFolding, attachedPrefixes
     }
 
     static func profile(for languageCode: String) -> NumberWordProfile? {
@@ -100,6 +112,18 @@ struct NumberWordProfile: Decodable, Sendable {
     }
 
     private static let byLanguage: [String: NumberWordProfile] = load()
+
+    /// Whether a word is a counting word in any language with a list. The
+    /// articles that are also the word for one ("un", "um", "ein") don't count:
+    /// said over and over they are a stutter, not a digit.
+    static func isCountingWordInAnyLanguage(_ word: String) -> Bool {
+        byLanguage.values.contains { profile in
+            let form = profile.normalize(word)
+            return profile.numbers.contains(form) && !articlesSaidAsOne.contains(form)
+        }
+    }
+
+    private static let articlesSaidAsOne: Set<String> = ["um", "uma", "un", "una", "une", "ein", "eine", "einen", "einem", "einer", "eines"]
 
     private static func load() -> [String: NumberWordProfile] {
         guard let url = Bundle.module.url(forResource: "NumberWords", withExtension: "json"),

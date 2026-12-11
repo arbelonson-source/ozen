@@ -17,6 +17,7 @@ struct DiagnosticsReport {
     let tokenizerCached: Bool
     /// `AppleSpeechEngine.onDeviceReport`, which waits on iOS; nil until it answers.
     var builtInRecognition: String? = nil
+    var crashLines: [String] = MetricKitDiagnostics.reportLines()
 
     /// The report as the caption screen sends it: "Ozen on this phone: a
     /// captions problem was marked at 14:02." above the report itself.
@@ -40,7 +41,7 @@ struct DiagnosticsReport {
         retry: \(viewModel.pipeline.scheduledRetry.map { "attempt \($0.attempt)" } ?? "-") interrupted: \(viewModel.isInterruptedBySystem) sound detection: \(viewModel.stats.soundDetectionRunning)
         sounds heard below the alert level: \(viewModel.pipeline.soundNearMisses.reportLine(utcOffsetSeconds: Self.utcOffsetSeconds) ?? "-")
         alerts: sounds \(viewModel.settings.soundAlerts.isEnabled) from \(viewModel.settings.soundAlerts.minimumImportance) muted \(viewModel.settings.soundAlerts.mutedIdentifiers.count) fainter \(viewModel.settings.soundAlerts.sensitiveIdentifiers.count) words on \(viewModel.settings.keywordAlerts.filter(\.isEnabled).count) of \(viewModel.settings.keywordAlerts.count) when away: \(viewModel.settings.notifyWhenInBackground) buzz on speech: \(viewModel.settings.hapticOnSpeechResume)
-        history: saving \(viewModel.settings.saveHistory) keep \(viewModel.settings.historyRetention) speakers saved \(viewModel.settings.speakerProfiles.count) separation \(String(format: "%.2f", viewModel.settings.speakerSimilarityThreshold)) display: size \(Int(viewModel.display.fontSize)) theme \(viewModel.display.theme.rawValue) awake \(viewModel.display.keepScreenAwake)
+        history: saving \(viewModel.settings.saveHistory) keep \(viewModel.settings.historyRetention) speakers saved \(viewModel.settings.speakerProfiles.count) separation \(String(format: "%.2f", viewModel.settings.speakerSimilarityThreshold)) display: size \(Int(viewModel.display.fontSize)) chosen \(viewModel.display.fontSizeChosen) theme \(viewModel.display.theme.rawValue) awake \(viewModel.display.keepScreenAwake)
         lock screen: setting \(viewModel.display.lockScreenCaptions) allowed by iOS: \(viewModel.lockScreenCaptionsAllowedBySystem) showing: \(viewModel.lockScreenCaptionsShowing) last refused: \(viewModel.lockScreenCaptionsLastStartFailure ?? "-")
         settings save error: \(viewModel.settingsSaveError ?? "-") history save error: \(viewModel.historySaveFailure ?? "-") notifications allowed: \(notificationsAllowed.map { $0 ? "yes" : "no" } ?? "not asked") notification error: \(AlertNotifier.shared.lastFailure ?? "-") haptics: \(AlertHapticPlayer.shared.supportsHaptics ? (AlertHapticPlayer.shared.lastFailure ?? "ok") : "unsupported") network: \(Self.describe(viewModel.pipeline.networkConditions)) cellular downloads: \(viewModel.allowCellularModelDownload)
         model state: \(String(describing: modelState)) tokenizer cached: \(tokenizerCached) vocabulary: \(viewModel.vocabulary.count)
@@ -50,6 +51,8 @@ struct DiagnosticsReport {
         device: \(UIDevice.current.model) \(DeviceModelTable.currentDeviceName) iOS \(UIDevice.current.systemVersion) app \(SettingsView.versionString) install expires: \(InstallExpiryStatus.shared.expiresAt.map { $0.formatted(inAppLanguage: .abbreviated, time: .shortened) } ?? "-")
         events (oldest first):
         \(eventLines)
+        crashes and hangs reported by iOS, kept on this phone (oldest first):
+        \(crashText)
         journal, previous runs included (oldest first):
         \(journalText)
         """
@@ -58,6 +61,10 @@ struct DiagnosticsReport {
     private var eventLines: String {
         let lines = viewModel.pipeline.eventLog.reportLines(utcOffsetAt: Self.utcOffset(at:))
         return lines.isEmpty ? "-" : lines.joined(separator: "\n")
+    }
+
+    private var crashText: String {
+        crashLines.isEmpty ? "-" : crashLines.joined(separator: "\n")
     }
 
     private var journalText: String {

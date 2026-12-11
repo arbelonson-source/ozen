@@ -38,10 +38,13 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     public struct FailureContext: Sendable, Equatable {
         public var engine: TranscriptionEngineKind?
         public var spokenLanguage: UILanguage
+        /// The address the person typed for the home computer, carried only for a computer that did not answer.
+        public var homeServerAddress: String?
 
-        public init(engine: TranscriptionEngineKind? = nil, spokenLanguage: UILanguage = .hebrew) {
+        public init(engine: TranscriptionEngineKind? = nil, spokenLanguage: UILanguage = .hebrew, homeServerAddress: String? = nil) {
             self.engine = engine
             self.spokenLanguage = spokenLanguage
+            self.homeServerAddress = homeServerAddress
         }
     }
 
@@ -60,6 +63,9 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         /// is told at once: change its words in place, with no sound, buzz or
         /// banner. The stop was already told; only the reason is brought up to date.
         case revise(AlertNotificationContent)
+        /// Like `revise`, but what she has to do changed, so the same notice
+        /// goes out again with its normal alert. At most once per stop.
+        case realert(AlertNotificationContent)
     }
 
     /// How long another app has to keep the microphone before she is told.
@@ -87,6 +93,9 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     private var postedAsSchedule = false
     /// The words of the notice that went out at once, to tell when a new cause needs other ones.
     private var postedContent: AlertNotificationContent?
+    /// What she was last told to do, and whether the one second alert of this stop is spent.
+    private var shownAction: Action?
+    private var realerted = false
     /// The stop she has been told about: by the notice, or by opening the
     /// app and seeing the status. Not told again until captions run, but a
     /// different cause is told by itself.
@@ -131,7 +140,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         soundAlertsNotWorking: Bool = false,
         soundsOnlyStopped: Bool = false,
         engine: TranscriptionEngineKind? = nil,
-        spokenLanguage: UILanguage = .hebrew
+        spokenLanguage: UILanguage = .hebrew,
+        homeServerAddress: String? = nil
     ) -> Cause? {
         if systemInterrupted {
             // A failure during the call is retried once the call gives the
@@ -144,7 +154,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         guard let failure = phase.failure, !retryScheduled else { return soundAlertsNotWorking ? .soundAlertsNotWorking : nil }
         // Starts by itself as soon as the phone is on Wi-Fi.
         if failure.engineUnavailability?.kind == .waitingForWiFi { return soundAlertsNotWorking ? .soundAlertsNotWorking : nil }
-        return .failed(failure, FailureContext(engine: engine, spokenLanguage: spokenLanguage))
+        let address = failure.engineUnavailability?.kind == .homeServerUnreachable ? homeServerAddress : nil
+        return .failed(failure, FailureContext(engine: engine, spokenLanguage: spokenLanguage, homeServerAddress: address))
     }
 
     /// What to do with the phone's notifications given the current `cause`.
@@ -184,12 +195,19 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             toldCause = cause
             guard content != shown else { return nil }
             postedContent = content
-            return .revise(content)
+            let action = Self.action(for: cause)
+            let changesWhatToDo = shownAction != action
+            shownAction = action
+            guard changesWhatToDo, !realerted else { return .revise(content) }
+            realerted = true
+            return .realert(content)
         }
         guard isEnabled, toldCause == nil else { return nil }
         let old = withdrawIfPosted(now: now)
         posted = true
         toldCause = cause
+        shownAction = Self.action(for: cause)
+        realerted = false
         let new: Update
         if cause == .otherAppHasMicrophone || cause == .soundAlertsNotWorking {
             postedAsSchedule = true
@@ -251,6 +269,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         }
         posted = false
         stoppedAt = nil
+        shownAction = nil
+        realerted = false
         return postedAsSchedule ? .cancelScheduled(identifier: Self.identifier) : .withdraw(identifier: Self.identifier)
     }
 
@@ -354,6 +374,11 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
                 )
             case (_, .noInternet?) where failure.engineUnavailability?.cloudTimedOut == true:
                 return tr("התמלול בענן לא זמין כרגע. פתחו את אוזן כדי להמשיך.", "Cloud transcription isn’t available right now. Open Ozen to continue.")
+            case (_, .noInternet?) where failure.engineUnavailability?.cloudSecureLinkFailed == true:
+                return tr(
+                    "אי אפשר ליצור חיבור מאובטח לשירות התמלול. ייתכן שהרשת דורשת התחברות או חוסמת אותו. פתחו את אוזן ונסו שוב, או עברו לרשת אחרת.",
+                    "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network."
+                )
             case (_, .noInternet?):
                 return tr(
                     "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",
@@ -366,12 +391,9 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             case (_, .homeServerUnreachable?) where HomeServer.languageNotCovered(failure.engineUnavailability):
                 return HomeServer.languageNotCoveredNoticeText()
             case (_, .homeServerUnreachable?) where HomeServer.answeredWrongly(failure.engineUnavailability):
-                return HomeServer.answeredWronglyText() + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
+                return HomeServer.answeredWronglyText(detail: failure.engineUnavailability?.detail) + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
             case (_, .homeServerUnreachable?):
-                return tr(
-                    "אין תשובה מהמחשב. בדקו שהוא דלוק, לא במצב שינה ומחובר לאינטרנט.",
-                    "No answer from the computer. Check that it’s on, awake (not asleep) and connected to the internet."
-                )
+                return HomeServer.unreachableText(address: context.homeServerAddress ?? "")
             case (_, .homeServerRejected?) where failure.engineUnavailability?.detail == HomeServer.pairingChanged:
                 return tr(
                     "הצימוד עם המחשב השתנה. פתחו את אוזן וסרקו שוב את קוד ה־QR שלו.",

@@ -102,9 +102,11 @@ struct CloudSpeechEngineTests {
         let (audio, input) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(http).stream(languageCode: "he", audio: audio)
         for chunk in speech(seconds: 1) + silence(seconds: 1) { input.yield(chunk) }
-        let started = ContinuousClock.now
+        // The audio ends only if no line came first. The test asks whether
+        // it had ended, not how long the line took: a busy machine stretched
+        // that past a 5 s bound with nothing wrong.
         let closer = Task {
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(30))
             input.finish()
         }
         var finished: String?
@@ -113,9 +115,10 @@ struct CloudSpeechEngineTests {
             break
         }
         closer.cancel()
+        let audioEndedFirst = (try? await closer.value) != nil
         input.finish()
         #expect(finished == "שלום לכולם")
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(!audioEndedFirst, "the line was finished by the end of the audio, not by the pause")
     }
 
     @Test("the audio sent is the sentence, not the silence around it")
@@ -482,7 +485,14 @@ struct CloudSpeechEngineTests {
         let tokens = engine(http).stream(languageCode: "he", audio: audio)
         for chunk in speech(seconds: 1) + silence(seconds: 1) { input.yield(chunk) }
         #expect(await eventually { http.transcriptionRequests.count == failedTries + 1 })
-        for chunk in speech(seconds: 1) + silence(seconds: 1) { input.yield(chunk) }
+        // Short enough that no live request can go out for it: even with the
+        // half second kept ahead of it and all but the end of its pause, it
+        // stays under livePassSeconds. With a whole second of speech, a busy
+        // machine could let the engine look while the pause was still coming
+        // in; that live request failed and counted as one of the four (14
+        // requests, not 15). The first sentence, with nothing kept ahead of
+        // it, is short enough already.
+        for chunk in speech(seconds: 0.5) + silence(seconds: 1) { input.yield(chunk) }
         input.finish()
         await #expect(throws: CloudSpeechError.offline) {
             for try await _ in tokens {}
@@ -527,6 +537,15 @@ struct CloudSpeechEngineTests {
         #expect(tokens.isEmpty)
     }
 
+    @Test("a names list set while a request is out leaves the line that request heard")
+    func namesSetDuringRequest() async throws {
+        let http = NamesDuringRequest(FakeCloudHTTP(answers: [.text("דנה, יוסי, מרים")]), names: ["דנה", "יוסי", "מרים"])
+        let engine = CloudSpeechEngine(http: http, failedSegmentPauseSeconds: 0.001, apiKey: { "sk-test" })
+        http.engine = engine
+        let tokens = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1))
+        #expect(tokens.map(\.text) == ["דנה, יוסי, מרים"])
+    }
+
     @Test("no key: nothing is sent and the screen asks for one")
     func noKey() async {
         let http = FakeCloudHTTP()
@@ -550,22 +569,26 @@ struct CloudSpeechEngineTests {
     }
 
     @Test("an old approval is not trusted: a check after the internet dropped really asks")
-    func approvalRunsOut() async throws {
+    func approvalRunsOut() async {
         let http = FakeCloudHTTP(keyChecks: [.status(200, "{}"), .offline])
-        let engine = CloudSpeechEngine(http: http, approvalSeconds: 0.05, apiKey: { "sk-test" })
+        let clock = TestClock()
+        let base = ContinuousClock.now
+        let engine = CloudSpeechEngine(http: http, approvalSeconds: 0.05, now: { base + .seconds(clock.now) }, apiKey: { "sk-test" })
         #expect(await engine.checkAvailability(languageCode: "he") == .available)
-        try await Task.sleep(for: .milliseconds(300))
+        clock.advance(0.3)
         #expect(await engine.checkAvailability(languageCode: "he").unavailability?.kind == .noInternet)
     }
 
     @Test("captions coming back from the cloud keep the approval fresh, so a restart right after doesn't ask again")
     func answeredRequestRenewsApproval() async throws {
         let http = FakeCloudHTTP(answers: [.text("A: שלום")], keyChecks: [.status(200, "{}"), .offline])
-        let engine = CloudSpeechEngine(http: http, failedSegmentPauseSeconds: 0.001, approvalSeconds: 1, apiKey: { "sk-test" })
+        let clock = TestClock()
+        let base = ContinuousClock.now
+        let engine = CloudSpeechEngine(http: http, failedSegmentPauseSeconds: 0.001, approvalSeconds: 1, now: { base + .seconds(clock.now) }, apiKey: { "sk-test" })
         #expect(await engine.checkAvailability(languageCode: "he") == .available)
-        try await Task.sleep(for: .milliseconds(700))
+        clock.advance(0.7)
         _ = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1))
-        try await Task.sleep(for: .milliseconds(500))
+        clock.advance(0.5)
         #expect(await engine.checkAvailability(languageCode: "he") == .available)
     }
 
@@ -665,5 +688,27 @@ struct CloudLanguageCoverTests {
             return
         }
         #expect(why.kind == .cloudKeyNeeded)
+    }
+}
+
+private final class NamesDuringRequest: CloudHTTP, @unchecked Sendable {
+    private let inner: FakeCloudHTTP
+    private let names: [String]
+    private let lock = NSLock()
+    private var target: CloudSpeechEngine?
+
+    init(_ inner: FakeCloudHTTP, names: [String]) {
+        self.inner = inner
+        self.names = names
+    }
+
+    var engine: CloudSpeechEngine? {
+        get { lock.withLock { target } }
+        set { lock.withLock { target = newValue } }
+    }
+
+    func send(_ request: CloudHTTPRequest) async throws -> CloudHTTPResponse {
+        if request.method == "POST" { await engine?.setVocabulary(names) }
+        return try await inner.send(request)
     }
 }

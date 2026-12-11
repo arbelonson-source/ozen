@@ -1,0 +1,220 @@
+package com.arbelonson.ozen
+
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.BatteryWarning
+import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SoundEventCatalog
+import com.arbelonson.ozen.core.TranscriptSegment
+import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.tr
+import java.util.UUID
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The caption screen at the phone's largest text (font size 2.0) and largest
+ * display size on a small phone (720 x 1280 at 360 dpi, 320 dp wide): turned
+ * sideways or in half a split screen, a line of captions still shows beside
+ * the buttons, and no word of a warning or of the pause button breaks in two.
+ * Chinese, which wraps between any two characters, keeps its normal size.
+ */
+@RunWith(AndroidJUnit4::class)
+class LargestTextCaptionScreenDeviceTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext.applicationContext as OzenApplication
+    private val before = app.settings.current.value.copy()
+    private var scale = "1.0"
+    private var autoRotate = "1"
+    private var startDensity = 0
+    private var startFontScale = 1f
+
+    @Before
+    fun keepTheButtonsUp() {
+        scale = shell("settings get system font_scale").trim().takeIf { it.toFloatOrNull() != null } ?: "1.0"
+        app.settings.change { it.display = it.display.copy(autoHideControls = false) }
+        autoRotate = shell("settings get system accelerometer_rotation").trim().takeIf { it == "0" || it == "1" } ?: "1"
+        startDensity = compose.activity.resources.configuration.densityDpi
+        startFontScale = compose.activity.resources.configuration.fontScale
+    }
+
+    @After
+    fun putTheScreenBack() {
+        compose.runOnUiThread { CaptionState.clear() }
+        app.settings.change {
+            it.display = before.display
+            it.appLanguage = before.appLanguage
+        }
+        shell("settings put system user_rotation 0")
+        shell("settings put system accelerometer_rotation $autoRotate")
+        shell("wm size reset")
+        shell("wm density reset")
+        shell("settings put system font_scale $scale")
+        shell("sync")
+        compose.waitUntil(15_000) { !shell("wm size").contains("Override") && !shell("wm density").contains("Override") }
+        compose.waitUntil(15_000) {
+            runCatching { compose.activity.resources.configuration.let { it.densityDpi == startDensity && it.fontScale == startFontScale } }.getOrDefault(false)
+        }
+    }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    private fun atTheLargestText(size: String, sideways: Boolean = false, language: AppLanguage = AppLanguage.English) {
+        app.settings.change { it.appLanguage = language }
+        shell("settings put system font_scale 2.0")
+        shell("wm size $size")
+        shell("wm density 360")
+        shell("settings put system accelerometer_rotation 0")
+        shell("settings put system user_rotation ${if (sideways) 1 else 0}")
+        compose.activityRule.scenario.recreate()
+        val (width, height) = size.split("x").map { it.toInt() }
+        val expected = if (sideways) height to width else width to height
+        compose.waitUntil(15_000) {
+            runCatching {
+                val configuration = compose.activity.resources.configuration
+                val window = compose.activity.windowManager.currentWindowMetrics.bounds
+                configuration.fontScale == 2f && configuration.densityDpi == 360 && window.width() == expected.first && window.height() == expected.second
+            }.getOrDefault(false)
+        }
+        compose.waitForIdle()
+    }
+
+    private val said = listOf(
+        "Good morning, the doctor will see you in a few minutes",
+        "Please bring the letter from the pharmacy",
+        "Yes",
+    )
+
+    private fun showCaptions() {
+        val start = System.currentTimeMillis() / 1_000.0 - 60
+        val lines = said.mapIndexed { index, text ->
+            TranscriptSegment(UUID.randomUUID(), text, isCommitted = true, startTimestamp = start + index * 8, lastUpdateTimestamp = start + index * 8 + 6)
+        }
+        compose.runOnUiThread {
+            CaptionState.clear()
+            CaptionState.show(PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = false, scheduledRetry = null, segments = lines, listeningStartedAt = start, languageCode = "en")
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    private fun wholly(node: SemanticsNode) = node.boundsInRoot.height > 0f && node.size.height - node.boundsInRoot.height < 1f && node.size.width - node.boundsInRoot.width < 1f
+
+    private fun assertTheNewestLineShowsAndEveryButtonCanBeReached(where: String) {
+        val newest = compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()
+        assertTrue("$where: the newest caption line is not wholly on screen beside the buttons: size ${newest.size}, shown ${newest.boundsInRoot}", wholly(newest))
+        val pause = compose.onNode(hasTestTag(STATUS_BUTTON))
+        for (button in listOf(hasContentDescription("Choose microphone"), hasText("Settings"), hasText("History"))) {
+            val node = compose.onNode(button)
+            if (!wholly(node.fetchSemanticsNode())) node.performScrollTo()
+            assertTrue("$where: a toolbar button is only partly on screen", wholly(node.fetchSemanticsNode()))
+        }
+        if (!wholly(pause.fetchSemanticsNode())) pause.performScrollTo()
+        assertTrue("$where: the pause button is only partly on screen", wholly(pause.fetchSemanticsNode()))
+    }
+
+    @Test
+    fun turnedSidewaysAtTheLargestTextACaptionLineStillShowsBesideTheButtons() {
+        atTheLargestText("720x1280", sideways = true)
+        showCaptions()
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("sideways")
+    }
+
+    @Test
+    fun inHalfASplitScreenAtTheLargestTextACaptionLineStillShowsBesideTheButtons() {
+        atTheLargestText("720x640")
+        showCaptions()
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("half a split screen")
+    }
+
+    private fun wordsBrokenIn(node: SemanticsNode): List<String> {
+        val layout = layoutOf(node) ?: return emptyList()
+        val text = layout.layoutInput.text.text
+        return (0 until layout.lineCount - 1).mapNotNull { line ->
+            val end = layout.getLineEnd(line)
+            val whole = end <= 0 || end >= text.length || text[end - 1].isWhitespace() || text[end].isWhitespace() || text[end - 1] in "-‐־/"
+            if (whole) null else text.substring(0, end).takeLastWhile { !it.isWhitespace() } + " | " + text.substring(end).takeWhile { !it.isWhitespace() }
+        }
+    }
+
+    private fun assertNoWordBreaksIn(language: AppLanguage, texts: List<String>) {
+        val unmeasured = ArrayList<String>()
+        val broken = texts.flatMap { text ->
+            val nodes = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()
+            if (nodes.none { layoutOf(it) != null }) unmeasured += text
+            nodes.flatMap(::wordsBrokenIn)
+        }
+        assertTrue("$language: no text layout to measure for $unmeasured", unmeasured.isEmpty())
+        assertTrue("$language: words broken in two at the largest text: $broken", broken.isEmpty())
+    }
+
+    @Test
+    fun warningTitlesAndThePauseButtonKeepWholeWordsAtTheLargestText() {
+        for (language in listOf(AppLanguage.German, AppLanguage.Russian, AppLanguage.Hebrew, AppLanguage.Arabic)) {
+            atTheLargestText("720x1280", language = language)
+            showCaptions()
+            compose.runOnUiThread {
+                CaptionState.sound(SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+                CaptionState.battery(BatteryWarning.Low(19))
+            }
+            compose.waitForIdle()
+            val smoke = SoundEventCatalog.event("smoke_detector")!!.name
+            val pause = tr("השהיית כתוביות", "Pause captions")
+            val battery = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(smoke), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertNoWordBreaksIn(language, listOf(smoke, pause, battery))
+            compose.runOnUiThread { CaptionState.clear() }
+        }
+    }
+
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult? {
+        val layouts = ArrayList<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        return layouts.firstOrNull()
+    }
+
+    @Test
+    fun longChineseWarningsAndThePauseButtonKeepTheirSizeAtTheLargestText() {
+        atTheLargestText("720x1280", language = AppLanguage.ChineseSimplified)
+        showCaptions()
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+            CaptionState.battery(BatteryWarning.Critical(9))
+        }
+        compose.waitForIdle()
+        val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("9"))
+        val detail = tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
+        val pause = tr("השהיית כתוביות", "Pause captions")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(detail), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val expected = mapOf(title to 16f, detail to 14f, pause to 16f)
+        var wrapped = false
+        for ((text, size) in expected) {
+            val layout = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().firstNotNullOfOrNull(::layoutOf)
+            assertTrue("no text layout for \"$text\"", layout != null)
+            wrapped = wrapped || layout!!.lineCount > 1
+            assertTrue("\"$text\" shrank to ${layout!!.layoutInput.style.fontSize} for no reason", layout.layoutInput.style.fontSize.value == size)
+        }
+        assertTrue("no Chinese text wrapped, so the test proves nothing", wrapped)
+    }
+}

@@ -43,12 +43,22 @@ public final class TranscriptHistoryWriter: Sendable {
     /// writer's queue once the save is done, with `lastFailure` already
     /// saying how it went.
     public func saveInBackground(_ record: TranscriptSessionRecord, finished: (@Sendable () -> Void)? = nil) {
+        saveInBackground(making: { record }, finished: finished)
+    }
+
+    /// `saveInBackground(_:finished:)` of a record `make` makes on the
+    /// writer's queue, in turn with the rest, so a long conversation's
+    /// record is not made on the thread that asks. `make` reads only what
+    /// can't change meanwhile.
+    public func saveInBackground(making make: @escaping @Sendable () -> TranscriptSessionRecord, finished: (@Sendable () -> Void)? = nil) {
         queue.async { [store, failure, lastWritten, pendingRenames, pendingSaves] in
+            let record = make()
             var saved = true
             if lastWritten.record != record {
                 saved = failure.capture { try store.save(record, throttleCaches: record.endedAt == nil) }
                 lastWritten.record = saved ? record : nil
                 pendingSaves.records[record.id] = saved ? nil : record
+                pendingRenames.dropTexts(of: record)
             }
             // Unchanged, this one wasn't written again, so nothing cleared
             // the error of a waiting one that has now gone through.
@@ -71,6 +81,7 @@ public final class TranscriptHistoryWriter: Sendable {
             let saved = failure.capture { try store.save(record, updateSearchCaches: false) }
             lastWritten.record = saved ? record : nil
             pendingSaves.records[record.id] = saved ? nil : record
+            pendingRenames.dropTexts(of: record)
             Self.catchUp(pendingSaves, other: record.id, pendingRenames, store: store, failure: failure)
         }
     }
@@ -82,36 +93,138 @@ public final class TranscriptHistoryWriter: Sendable {
     /// A version still waiting for room takes the name too: never written
     /// before, it had no file for the name to go into, and it was written
     /// later without one. False when the name was lost: the disk refused
-    /// it and no waiting version keeps it, so the screen must say so.
+    /// it, or the file is there but couldn't be read just now, and no
+    /// waiting version keeps it, so the screen must say so.
+    ///
+    /// A name that wrote nothing (the file couldn't be read just now, or
+    /// there is no such conversation) leaves `lastFailure` as it was: kept
+    /// as the last save's outcome, it took away the warning of a save that
+    /// really had failed.
     @discardableResult
     public func renameNow(id: UUID, title: String) -> Bool {
         queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
             lastWritten.record = nil
-            var kept = failure.capture { try store.rename(id: id, title: title) }
+            var read = false
+            var kept = failure.capture(counts: { _ in read }) { try store.rename(id: id, title: title) { read = true } }
             if var waiting = pendingSaves.records[id] {
                 let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 waiting.title = trimmed.isEmpty ? nil : trimmed
+                waiting.titleIsAutomatic = false
                 pendingSaves.records[id] = waiting
                 kept = true
             }
-            Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+            if read {
+                Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+            } else {
+                Self.catchUpAfterNothingWritten(pendingSaves, pendingRenames, store: store, failure: failure)
+            }
             return kept
+        }
+    }
+
+    /// A saved conversation as it will be saved, in order with the saves
+    /// already queued: its newer version still waiting for room (a phone
+    /// too full), with the name and source its save keeps from the file
+    /// (see `TranscriptHistoryStore.keepingSavedDetails(of:)`), or else its
+    /// file, with the line texts still waiting put in. History shows this: read from the file alone, a word fixed
+    /// while the phone was full kept its old words there though the fix
+    /// was called done, and the person fixed the same word again.
+    ///
+    /// Throws when there is no waiting version and the file is there but
+    /// can't be read just now (see `TranscriptHistoryStore.loadThrowing(id:)`);
+    /// nil when there is no such conversation, or its file is damaged for
+    /// good. Read as gone, the conversation open in History turned into
+    /// "Conversation not found" right after its fix sheet said to try again
+    /// in a moment.
+    public func loadNow(id: UUID) throws -> TranscriptSessionRecord? {
+        try queue.sync { [store, pendingRenames, pendingSaves] in
+            let waiting = pendingSaves.records[id].map { (try? store.keepingSavedDetails(of: $0)) ?? $0 }
+            guard var record = try waiting ?? store.loadThrowing(id: id) else { return nil }
+            for waiting in pendingRenames.texts where waiting.sessionID == id {
+                if let index = record.segments.firstIndex(where: { $0.id == waiting.segmentID }) {
+                    record.segments[index].text = waiting.text
+                }
+            }
+            return record
         }
     }
 
     public func replaceTextNow(sessionID: UUID, segmentID: UUID, text: String) {
         queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
             lastWritten.record = nil
-            let patched = failure.capture { try store.replaceText(segmentID: segmentID, inSession: sessionID, with: text) }
-            if var waiting = pendingSaves.records[sessionID],
-               let index = waiting.segments.firstIndex(where: { $0.id == segmentID }) {
-                waiting.segments[index].text = text
-                pendingSaves.records[sessionID] = waiting
-            } else if !patched {
-                pendingRenames.texts.removeAll { $0.sessionID == sessionID && $0.segmentID == segmentID }
-                pendingRenames.texts.append((sessionID, segmentID, text))
+            Self.write(text, sessionID: sessionID, segmentID: segmentID, store: store, failure: failure, renames: pendingRenames, saves: pendingSaves)
+        }
+    }
+
+    /// Fixes a word of a saved line in the words the line has when the
+    /// write happens, newest first: a text of it still waiting for room,
+    /// the waiting version of its conversation, then the file. History's
+    /// sheet keeps the words the line had when it opened, and writing those
+    /// back with the fix replaced newer ones. A waiting text is always the
+    /// newest: any later save of its conversation takes its place (see
+    /// `PendingRenames.dropTexts(of:)`). A fix that has to wait for room is
+    /// `.saved`: it is written once there is room. `.lineChanged`, with
+    /// nothing written, when the line is gone or no longer has the word, and
+    /// when the version of its conversation waiting for room no longer has
+    /// the line (a replay took it off the screen before the conversation
+    /// closed): the fix was written to the file and called saved, then that
+    /// version was written over it without the line. `.unreadable`, with
+    /// nothing written, when the file is there but can't be read just now:
+    /// it was read as no conversation, and History said the line changed or
+    /// was gone, though the same fix went through once it could be read.
+    @discardableResult
+    public func fixTextNow(sessionID: UUID, segmentID: UUID, with fix: WordFix) -> WordFixResult {
+        queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
+            if let version = pendingSaves.records[sessionID], !version.segments.contains(where: { $0.id == segmentID }) {
+                if Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure) {
+                    failure.clear()
+                }
+                return .lineChanged
             }
-            Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+            let waiting = pendingRenames.texts.last { $0.sessionID == sessionID && $0.segmentID == segmentID }?.text
+                ?? pendingSaves.records[sessionID]?.segments.first { $0.id == segmentID }?.text
+            let read: String?
+            do {
+                read = try waiting ?? store.loadThrowing(id: sessionID)?.segments.first { $0.id == segmentID }?.text
+            } catch {
+                return .unreadable
+            }
+            guard let now = read else { return .lineChanged }
+            let text = WordFixes.apply([fix], to: now)
+            guard text != now else { return .lineChanged }
+            lastWritten.record = nil
+            Self.write(text, sessionID: sessionID, segmentID: segmentID, store: store, failure: failure, renames: pendingRenames, saves: pendingSaves)
+            return .saved
+        }
+    }
+
+    /// A line's new text, on the file and on a waiting version of its
+    /// conversation; refused with neither, it waits for room by itself.
+    /// An older text of the line still waiting goes either way: once there
+    /// was room it was written after this one and brought the old words back.
+    ///
+    /// Words that wrote nothing (no such conversation or line, or the line
+    /// has them already) leave `lastFailure` as it was, as a star or a name
+    /// does. Kept as the last save's outcome, a fix on the caption screen of
+    /// a line its saved conversation doesn't have took away the warning of a
+    /// write that had really been refused, while the phone was still full.
+    private static func write(_ text: String, sessionID: UUID, segmentID: UUID, store: TranscriptHistoryStore, failure: FailureBox, renames: PendingRenames, saves: PendingSaves) {
+        var tried = false
+        let patched = failure.capture(counts: { _ in tried }) {
+            try store.replaceText(segmentID: segmentID, inSession: sessionID, with: text) { tried = true }
+        }
+        renames.texts.removeAll { $0.sessionID == sessionID && $0.segmentID == segmentID }
+        if var waiting = saves.records[sessionID],
+           let index = waiting.segments.firstIndex(where: { $0.id == segmentID }) {
+            waiting.segments[index].text = text
+            saves.records[sessionID] = waiting
+        } else if !patched {
+            renames.texts.append((sessionID, segmentID, text))
+        }
+        if tried {
+            catchUp(saves, other: nil, renames, store: store, failure: failure)
+        } else {
+            catchUpAfterNothingWritten(saves, renames, store: store, failure: failure)
         }
     }
 
@@ -180,6 +293,18 @@ public final class TranscriptHistoryWriter: Sendable {
         return saves.records.isEmpty && renames.list.isEmpty && renames.texts.isEmpty
     }
 
+    /// `catchUp` after a star or a name that wrote nothing. When something
+    /// waited for room and all of it is written now, there is room again,
+    /// and the error of the write that left it waiting is gone: kept, the
+    /// caption screen still said the phone was probably full until the next
+    /// save. With nothing waiting, an earlier error stays as it was.
+    private static func catchUpAfterNothingWritten(_ saves: PendingSaves, _ renames: PendingRenames, store: TranscriptHistoryStore, failure: FailureBox) {
+        let waited = !saves.records.isEmpty || !renames.list.isEmpty || !renames.texts.isEmpty
+        if catchUp(saves, other: nil, renames, store: store, failure: failure), waited {
+            failure.clear()
+        }
+    }
+
     /// The waiting renames, oldest first; one refused stops the rest.
     private static func runRenames(_ pending: PendingRenames, store: TranscriptHistoryStore) throws {
         while let next = pending.list.first {
@@ -194,26 +319,58 @@ public final class TranscriptHistoryWriter: Sendable {
     ///
     /// A newer version of the conversation still waiting for room takes the
     /// same state: starring only the older file on disk was undone when the
-    /// waiting one was written over it. The tap follows the file, which is
-    /// what History shows; a line only the waiting version has follows that.
-    /// A file the disk still refuses gives the waiting version the star when
+    /// waiting one was written over it. The tap follows the conversation as
+    /// History shows it (see `loadNow(id:)`): the waiting version when it
+    /// has the line, and the file then takes the waiting version's new
+    /// state. Toggled on its own, a file without the waiting version's star
+    /// got the star back when History offered to take it off. A file the
+    /// disk still refuses gives the waiting version the star when
     /// `keepingRefused` (the caption screen, whose star shows from memory and
     /// is saved once there is room). History passes false: the person is
     /// told the star didn't change, so it mustn't turn up once there is room,
-    /// or be undone by the tap that tries again.
+    /// or be undone by the tap that tries again. With `wanted`, the line
+    /// takes that state instead: the starred lines list shows the files'
+    /// stars, and its Remove the star, followed as a tap, put the star back
+    /// on a line the waiting version had none on. A line only the waiting
+    /// version has is not in the file, which then had nothing to refuse:
+    /// History's star was called saved while it only waited. Without
+    /// `keepingRefused` the waiting version is written first, and the star
+    /// is refused while that version still can't be.
+    ///
+    /// A star that wrote nothing (the file couldn't be read just now, or has
+    /// no such line) leaves `lastFailure` as it was: kept as the last save's
+    /// outcome, it took away the warning of a save that really had failed,
+    /// while the phone was still full.
     @discardableResult
-    public func toggleStarNow(sessionID: UUID, segmentID: UUID, keepingRefused: Bool = true) -> Bool? {
+    public func toggleStarNow(sessionID: UUID, segmentID: UUID, keepingRefused: Bool = true, to wanted: Bool? = nil) -> Bool? {
         queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
             lastWritten.record = nil
+            let starring = wanted ?? pendingSaves.records[sessionID]?.segments.first { $0.id == segmentID }.map { !$0.isStarred }
             var result: Bool?
-            let reached = failure.capture { result = try store.toggleStar(segmentID: segmentID, inSession: sessionID) }
+            let star = {
+                failure.capture(counts: { succeeded in !succeeded || result != nil }) {
+                    result = try store.toggleStar(segmentID: segmentID, inSession: sessionID, to: starring)
+                }
+            }
+            var reached = star()
+            if reached, result == nil, !keepingRefused,
+               pendingSaves.records[sessionID]?.segments.contains(where: { $0.id == segmentID }) == true {
+                Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+                guard pendingSaves.records[sessionID] == nil else { return nil }
+                reached = star()
+            }
+            let counted = !reached || result != nil
             if reached || keepingRefused, var waiting = pendingSaves.records[sessionID],
                let index = waiting.segments.firstIndex(where: { $0.id == segmentID }) {
-                waiting.segments[index].isStarred = result ?? !waiting.segments[index].isStarred
+                waiting.segments[index].isStarred = result ?? wanted ?? !waiting.segments[index].isStarred
                 pendingSaves.records[sessionID] = waiting
                 result = waiting.segments[index].isStarred
             }
-            Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+            if counted {
+                Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure)
+            } else {
+                Self.catchUpAfterNothingWritten(pendingSaves, pendingRenames, store: store, failure: failure)
+            }
             return result
         }
     }
@@ -288,9 +445,11 @@ private final class FailureBox: @unchecked Sendable {
     }
 
     /// Runs `work`, keeps its error (or that there was none), and returns
-    /// whether it succeeded.
+    /// whether it succeeded. When `counts`, asked once `work` is done with
+    /// whether it succeeded, says it only read, the error kept before stays
+    /// as it was.
     @discardableResult
-    func capture(_ work: () throws -> Any) -> Bool {
+    func capture(counts: (Bool) -> Bool = { _ in true }, _ work: () throws -> Any) -> Bool {
         let outcome: String?
         do {
             _ = try work()
@@ -298,9 +457,11 @@ private final class FailureBox: @unchecked Sendable {
         } catch {
             outcome = String(describing: error)
         }
-        lock.lock()
-        stored = outcome
-        lock.unlock()
+        if counts(outcome == nil) {
+            lock.lock()
+            stored = outcome
+            lock.unlock()
+        }
         return outcome == nil
     }
 }
@@ -311,6 +472,14 @@ private final class FailureBox: @unchecked Sendable {
 private final class PendingRenames: @unchecked Sendable {
     var list: [(from: String, to: String)] = []
     var texts: [(sessionID: UUID, segmentID: UUID, text: String)] = []
+
+    /// A save of a conversation, written or left waiting, is newer than any
+    /// text of its lines still waiting: that text was written after it once
+    /// there was room, and History's next fix read those older words.
+    func dropTexts(of record: TranscriptSessionRecord) {
+        let lines = Set(record.segments.map(\.id))
+        texts.removeAll { $0.sessionID == record.id && lines.contains($0.segmentID) }
+    }
 }
 
 /// Conversations the disk refused, waiting to be written. Only touched on

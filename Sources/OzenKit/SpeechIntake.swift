@@ -40,8 +40,8 @@ public final class SpeechIntake: @unchecked Sendable {
         }
     }
 
-    public func hasVoice(upTo end: Int) -> Bool? {
-        lock.withLock { evidence?.hasVoice(inFirst: end) }
+    public func hasVoice(upTo end: Int, countUnscoredSound: Bool = false) -> Bool? {
+        lock.withLock { evidence?.hasVoice(inFirst: end, countUnscoredSound: countUnscoredSound) }
     }
 
     public func voicedChunks(upTo end: Int) -> Int? {

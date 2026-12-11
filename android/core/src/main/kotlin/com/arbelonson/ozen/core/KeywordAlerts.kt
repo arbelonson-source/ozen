@@ -112,9 +112,20 @@ private fun isKeywordSymbol(codePoint: Int): Boolean = when (Character.getType(c
 private fun isKeywordVariationSelector(codePoint: Int): Boolean =
     codePoint in 0x180B..0x180D || codePoint == 0x180F || codePoint in 0xFE00..0xFE0F || codePoint in 0xE0100..0xE01EF
 
-private fun String.filteringScalars(keep: (Int) -> Boolean): String {
+/**
+ * This string with only the scalars [keep] takes. Inline and read in place,
+ * so no scalar is boxed on its way to [keep]: a line with a direction mark
+ * comes here whole at every word, and boxing each Hebrew letter made about
+ * 10 KB per word on a line of a hundred words.
+ */
+private inline fun String.filteringScalars(keep: (Int) -> Boolean): String {
     val result = StringBuilder(length)
-    codePoints().forEach { if (keep(it)) result.appendCodePoint(it) }
+    var index = 0
+    while (index < length) {
+        val codePoint = codePointAt(index)
+        if (keep(codePoint)) result.appendCodePoint(codePoint)
+        index += Character.charCount(codePoint)
+    }
     return result.toString()
 }
 
@@ -137,8 +148,11 @@ object HebrewText {
      * joined by a Maqaf is left for [separatingJoiners] to turn into a space
      * rather than silently vanishing and fusing the two halves together.
      */
-    fun stripNiqqud(text: String): String = text.filteringScalars {
-        !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt())
+    fun stripNiqqud(text: String): String {
+        // Most words have no vowel points, and each word of a line is
+        // looked at again at every word said: those are kept as they are.
+        if (text.none { it in '\u0591'..'\u05C7' }) return text
+        return text.filteringScalars { !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt()) }
     }
 
     /**
@@ -149,17 +163,35 @@ object HebrewText {
      * a different string, so her name at the start of a line never raised its
      * alert.
      */
-    internal val directionMarks: Set<Int> = setOf(
-        0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, 0x061C,
-    )
+    internal fun isDirectionMark(codePoint: Int): Boolean =
+        codePoint == 0x200E || codePoint == 0x200F || codePoint in 0x202A..0x202E || codePoint in 0x2066..0x2069 || codePoint == 0x061C
 
-    fun removingDirectionMarks(text: String): String {
-        if (text.codePoints().noneMatch { it in directionMarks }) return text
-        return text.filteringScalars { it !in directionMarks }
+    /**
+     * [text] without [isDirectionMark]s. Looked for one letter at a time,
+     * with no set lookup boxing every letter: each word of a live line
+     * brings the whole line here again.
+     */
+    fun removingDirectionMarks(text: String): String =
+        if (hasDirectionMark(text)) text.filteringScalars { !isDirectionMark(it) } else text
+
+    private fun hasDirectionMark(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (isDirectionMark(codePoint)) return true
+            index += Character.charCount(codePoint)
+        }
+        return false
     }
 
     /** Hyphen, Hebrew maqaf, hyphen variants, en and em dashes, slash. */
     internal val wordJoiners: Set<Int> = setOf('-'.code, 0x05BE, 0x2010, 0x2011, 0x2013, 0x2014, '/'.code)
+
+    /** Whether [codePoint] is one of [wordJoiners], without boxing it. */
+    internal fun isWordJoiner(codePoint: Int): Boolean = when (codePoint) {
+        '-'.code, 0x05BE, 0x2010, 0x2011, 0x2013, 0x2014, '/'.code -> true
+        else -> false
+    }
 
     /**
      * Turns characters that join two words into spaces, so a hyphenated
@@ -170,7 +202,7 @@ object HebrewText {
      */
     fun separatingJoiners(text: String): String {
         val result = StringBuilder(text.length)
-        text.codePoints().forEach { result.appendCodePoint(if (it in wordJoiners) ' '.code else it) }
+        text.codePoints().forEach { result.appendCodePoint(if (isWordJoiner(it)) ' '.code else it) }
         return result.toString()
     }
 
@@ -204,6 +236,23 @@ object HebrewText {
     }
 
     /**
+     * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza or madda as a plain alef,
+     * a hamza on waw or ya as the plain letter, the Turkish dotless i as i,
+     * [mergingEndings] also the alef maksura as ya and ta marbuta as ha. Shared by alert words and word fixes, as on the iPhone.
+     */
+    internal fun foldLetter(c: Char, mergingEndings: Boolean): Char = when {
+        c == 'أ' || c == 'إ' || c == 'آ' -> 'ا'
+        c == 'ؤ' -> 'و'
+        c == 'ئ' -> 'ي'
+        c == 'ı' -> 'i'
+        c == 'ى' && mergingEndings -> 'ي'
+        c == 'ة' && mergingEndings -> 'ه'
+        else -> c
+    }
+
+    internal fun foldingLetters(text: String, mergingEndings: Boolean): String = String(CharArray(text.length) { foldLetter(text[it], mergingEndings) })
+
+    /**
      * Drops accents, Arabic vowel marks and tatweel, and merges the Arabic
      * hamza-carrying alefs, alef maksura and ta marbuta with their plain
      * letters, so a name typed without them still matches the caption. The
@@ -220,14 +269,7 @@ object HebrewText {
                 else -> true
             }
             if (!keep) continue
-            out.append(
-                when (c) {
-                    'أ', 'إ', 'آ' -> 'ا'
-                    'ى' -> 'ي'
-                    'ة' -> 'ه'
-                    else -> c
-                },
-            )
+            out.append(foldLetter(c, mergingEndings = true))
             previous = c.code
         }
         return Normalizer.normalize(out, Normalizer.Form.NFC)
@@ -297,6 +339,48 @@ object HebrewText {
     fun words(text: String): List<String> = normalize(text).split(" ").filter { it.isNotEmpty() }
 
     /**
+     * How many [words] a line has, counted where it stands: the summary of a
+     * thousand-line lecture made a normalised copy of every line only to
+     * count them. Chinese is written without spaces, so each Han character is
+     * a word, and in a line with any, what is left between them counts only
+     * when it has a letter or a digit.
+     */
+    internal fun wordCount(text: String): Int {
+        var han = 0
+        var words = 0
+        var spelled = 0
+        var counted = false
+        var hasLetter = false
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            index += Character.charCount(codePoint)
+            val isHan = codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF || codePoint in 0x20000..0x323AF
+            if (isHan) han++
+            if (isHan || isWordJoiner(codePoint) || isKeywordWhitespace(codePoint)) {
+                counted = false
+                hasLetter = false
+            } else if (staysInAWord(codePoint)) {
+                if (!counted) words++
+                counted = true
+                if (!hasLetter && codePoint <= 0xFFFF && Character.isLetterOrDigit(codePoint)) {
+                    spelled++
+                    hasLetter = true
+                }
+            }
+        }
+        return if (han == 0) words else han + spelled
+    }
+
+    /** Whether [normalize] leaves anything of [codePoint] in a word. */
+    private fun staysInAWord(codePoint: Int): Boolean = when {
+        codePoint in 0x0300..0x036F || codePoint in 0x064B..0x065F || codePoint == 0x0670 || codePoint == 0x0640 -> false
+        codePoint in 0x0591..0x05C7 && Character.getType(codePoint) == Character.NON_SPACING_MARK.toInt() -> false
+        isDirectionMark(codePoint) || isKeywordVariationSelector(codePoint) -> false
+        else -> !isKeywordPunctuation(codePoint) && !isKeywordSymbol(codePoint) && Character.getType(codePoint) != Character.FORMAT.toInt()
+    }
+
+    /**
      * Hebrew attaches single-letter prepositions and conjunctions directly to
      * the following word with no space - vav ("and"), he ("the"), bet
      * ("in/with"), lamed ("to"), mem ("from"), shin ("that"), kaf ("as") - and
@@ -358,15 +442,34 @@ object HebrewText {
     )
 
     internal fun isArabicStem(stem: String): Boolean =
-        stem.codePointCount(0, stem.length) >= 3 && stem.codePoints().allMatch { it in 0x0620..0x064A || it in 0x0671..0x06D3 }
+        stem.codePointCount(0, stem.length) >= 3 && stem.allScalars { it in 0x0620..0x064A || it in 0x0671..0x06D3 }
+
+    /** Whether every scalar of this string passes [test], read in place rather than through a stream. */
+    private inline fun String.allScalars(test: (Int) -> Boolean): Boolean {
+        var index = 0
+        while (index < length) {
+            val codePoint = codePointAt(index)
+            if (!test(codePoint)) return false
+            index += Character.charCount(codePoint)
+        }
+        return true
+    }
+
+    /**
+     * Whether [word] is [prefix] glued onto [stem], compared in place: each
+     * word never read before is tried against every prefix for every saved
+     * word, and gluing them first made a string for each.
+     */
+    private fun isGlued(word: String, prefix: String, stem: String): Boolean =
+        word.length == prefix.length + stem.length && word.startsWith(prefix) && word.endsWith(stem)
 
     internal fun hasArabicPrefix(word: String, stem: String): Boolean {
         if (!isArabicStem(stem)) return false
-        if (arabicAttachedPrefixes.any { word == it + stem }) return true
-        if (stem !in arabicNamesThatAreWords && arabicArticlePrefixes.any { word == it + stem }) return true
+        if (arabicAttachedPrefixes.any { isGlued(word, it, stem) }) return true
+        if (stem !in arabicNamesThatAreWords && arabicArticlePrefixes.any { isGlued(word, it, stem) }) return true
         if (!stem.startsWith("ال")) return false
         val noun = stem.substring(2)
-        return isArabicStem(noun) && listOf("لل", "ولل", "فلل").any { word == it + noun }
+        return isArabicStem(noun) && listOf("لل", "ولل", "فلل").any { isGlued(word, it, noun) }
     }
 
     /**
@@ -377,7 +480,7 @@ object HebrewText {
     fun stripAttachedPrefix(word: String, stem: String): Boolean {
         if (word == stem) return true
         if (everydayWordsNotNames[stem]?.contains(word) == true) return false
-        if (attachedPrefixes.any { word == it + stem }) return true
+        if (attachedPrefixes.any { isGlued(word, it, stem) }) return true
         return hasArabicPrefix(word, stem) || hasAmharicPrefix(word, stem)
     }
 
@@ -398,7 +501,7 @@ object HebrewText {
     val amharicAttachedSuffixes: Set<String> = setOf("ን", "ም")
 
     internal fun hasAmharicPrefix(word: String, stem: String): Boolean {
-        if (graphemesOf(stem).size < 3 || !stem.codePoints().allMatch { it in 0x1200..0x137F || it in 0x2D80..0x2DDF || it in 0xAB00..0xAB2F }) return false
+        if (!stem.allScalars { it in 0x1200..0x137F || it in 0x2D80..0x2DDF || it in 0xAB00..0xAB2F } || graphemesOf(stem).size < 3) return false
         for (prefix in amharicAttachedPrefixes + "") {
             for (suffix in amharicAttachedSuffixes + "") {
                 if (prefix.isEmpty() && suffix.isEmpty()) continue
@@ -581,11 +684,20 @@ object HebrewText {
         "على" to setOf("علي"),
     )
 
-    internal fun containsHan(text: String): Boolean =
-        text.codePoints().anyMatch { it in 0x4E00..0x9FFF || it in 0x3400..0x4DBF || it in 0x20000..0x323AF }
+    internal fun containsHan(text: String): Boolean = containsScalar(text) { it in 0x4E00..0x9FFF || it in 0x3400..0x4DBF || it in 0x20000..0x323AF }
 
-    internal fun containsHebrew(text: String): Boolean =
-        text.codePoints().anyMatch { it in 0x0590..0x05FF || it in 0xFB1D..0xFB4F }
+    internal fun containsHebrew(text: String): Boolean = containsScalar(text) { it in 0x0590..0x05FF || it in 0xFB1D..0xFB4F }
+
+    /** Whether [text] has a scalar [matches] takes, asked without the stream of them that made 160 bytes each time. */
+    private inline fun containsScalar(text: String, matches: (Int) -> Boolean): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val scalar = text.codePointAt(index)
+            if (matches(scalar)) return true
+            index += Character.charCount(scalar)
+        }
+        return false
+    }
 
     /**
      * The app's own suggested everyday words, as said in each language it
@@ -662,12 +774,30 @@ object HebrewText {
      * A word with each final letter written as its ordinary form, the shape
      * it takes inside a longer word: "ben" + "tzion" joined is "bentzion",
      * with the nun in its ordinary form.
+     *
+     * Each saved name folds every new word, or pair of words, on a line, so
+     * a word whose characters are each one unit
+     * ([Graphemes.splitsAtEveryUnit]), as caption words almost always are,
+     * is folded a unit at a time: starting a character splitter for it made
+     * about a kilobyte a word.
      */
-    internal fun foldingFinalLetters(word: String): String =
-        graphemesOf(word).joinToString("") { finalLetters[it] ?: it }
+    internal fun foldingFinalLetters(word: String): String {
+        if (!Graphemes.splitsAtEveryUnit(word)) return graphemesOf(word).joinToString("") { finalLetters[it] ?: it }
+        var folded: CharArray? = null
+        for (index in word.indices) {
+            val letter = word[index]
+            if (letter !in '\u05DA'..'\u05E5') continue
+            val ordinary = finalLetters[Graphemes.unit(letter)] ?: continue
+            (folded ?: word.toCharArray().also { folded = it })[index] = ordinary[0]
+        }
+        return folded?.let { String(it) } ?: word
+    }
 
-    internal fun alternateForms(stem: String): Set<String> =
-        (affectionateVariants[stem] ?: emptySet()) + (otherForms[stem] ?: emptySet())
+    internal fun alternateForms(stem: String): Set<String> {
+        val affectionate = affectionateVariants[stem] ?: return otherForms[stem] ?: emptySet()
+        val other = otherForms[stem] ?: return affectionate
+        return affectionate + other
+    }
 
     /**
      * True if [normalizedWord] is a recognized affectionate form of [stem]:
@@ -709,6 +839,9 @@ object HebrewText {
  * between still does. A word said as an affectionate nickname or alternate
  * spelling of a phrase's word still matches; see
  * [HebrewText.isAffectionateVariant].
+ *
+ * Keeps the words it has read (see `CaptionWord`), so, like the pipeline
+ * that holds it, it is used from one thread at a time.
  */
 data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLanguage: String = "") {
     /**
@@ -720,70 +853,191 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
      * says the whole word; of the 16 names really said there, 15 buzzed on the
      * same pass as before and one 0.6 s later.
      */
-    fun matchesInLiveText(text: String): List<KeywordMatch> = matches(droppingCutOffWord(text))
+    fun matchesInLiveText(text: String): List<KeywordMatch> {
+        if (alerts.none { it.isEnabled }) return emptyList()
+        // The words before the stub are read where they are on the line.
+        val line = HebrewText.removingDirectionMarks(text)
+        return matching(line, if (endsInCutOffWord(line)) endBeforeCutOffWord(line) else line.length)
+    }
 
+    /**
+     * A saved phrase as matching reads it, worked out once rather than at
+     * every word of every line.
+     */
+    private class Plan(phrase: String) {
+        val words = HebrewText.phraseWords(phrase)
+        val isHan = HebrewText.containsHan(phrase)
+        val isInflectable = words.size == 1 && words[0] in HebrewText.inflectableOfferedWords
+        val variants = if (isInflectable) HebrewText.spellingVariants[words[0]] ?: emptySet() else emptySet()
+        val joined = HebrewText.foldingFinalLetters(words.joinToString(""))
+        val gluesPairs = words.size == 1 && graphemesOf(joined).size >= 4
+    }
+
+    /**
+     * One caption word, normalized once. A line still being written comes
+     * again at every word with all of its words so far, and working out
+     * every word again, for every alert, cost about a megabyte per word on a
+     * line of a hundred Hebrew words with one name saved; a cheap phone's
+     * garbage collector ran all the time someone talked without pausing.
+     * Everything kept here follows from the word itself (and the matcher's
+     * language), so keeping it changes no match.
+     */
+    private inner class CaptionWord(val raw: String) {
+        val normalized = HebrewText.normalizeCaptionWord(raw)
+        val trimmed = trimmingEdgePunctuation(raw)
+        private val readings = HashMap<String, Reading>(2)
+
+        fun readFor(phrase: String, plan: Plan): Reading = readings.getOrPut(phrase) { Reading(this, plan) }
+    }
+
+    /** A caption word as one saved phrase reads it: "l'Anne" is "Anne" for an alert on Anne. */
+    private inner class Reading(word: CaptionWord, private val plan: Plan) {
+        val raw: String
+        val normalized: String
+
+        init {
+            val rest = if (word.normalized in plan.words) null else HebrewText.withoutElidedWord(word.raw, captionLanguage)
+            raw = rest ?: word.raw
+            normalized = if (rest == null) word.normalized else HebrewText.normalizeCaptionWord(rest)
+        }
+
+        val isWholeForm: Boolean = when {
+            plan.isHan || plan.words.size != 1 -> false
+            plan.isInflectable -> normalized in plan.variants || HebrewText.isInflectedForm(normalized, plan.words[0])
+            else -> HebrewText.isNameCaseForm(normalized, plan.words[0]) || HebrewText.isLatinNameWithS(normalized, plan.words[0], captionLanguage)
+        }
+
+        val startsPhrase: Boolean = !plan.isHan && HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0])
+
+        val isJoinedPair: Boolean =
+            !plan.isHan && plan.words.size == 2 && HebrewText.stripAttachedPrefix(HebrewText.foldingFinalLetters(normalized), plan.joined)
+
+        private var continuing: Array<Boolean?>? = null
+
+        fun continuesPhrase(offset: Int): Boolean {
+            val known = continuing ?: arrayOfNulls<Boolean>(plan.words.size).also { continuing = it }
+            return known[offset] ?: HebrewText.isAffectionateVariant(raw, normalized, plan.words[offset]).also { known[offset] = it }
+        }
+
+        /**
+         * The next word this one was last glued to, as the string the answer
+         * follows from: holding that word's reading instead kept a chain of
+         * readings alive, word to word, past the words the matcher keeps.
+         */
+        private var gluedTo: String? = null
+        private var gluesName = false
+
+        fun gluesWith(next: Reading): Boolean {
+            if (gluedTo != next.normalized) {
+                gluesName = HebrewText.stripAttachedPrefix(HebrewText.foldingFinalLetters(normalized + next.normalized), plan.joined)
+                gluedTo = next.normalized
+            }
+            return gluesName
+        }
+    }
+
+    private val plans = HashMap<String, Plan>()
+    private val knownWords = HashMap<String, CaptionWord>()
+    private var lastCaption: List<CaptionWord> = emptyList()
+
+    private fun planFor(phrase: String): Plan {
+        plans[phrase]?.let { return it }
+        if (plans.size >= KNOWN_PHRASES) plans.clear()
+        return Plan(phrase).also { plans[phrase] = it }
+    }
+
+    /**
+     * The words of [text], split at spaces and word joiners, each the same
+     * object as the last call's word at that place when it reads the same,
+     * so the words a line already had cost nothing.
+     */
+    private fun captionWords(text: String, end: Int): List<CaptionWord> {
+        val words = ArrayList<CaptionWord>(lastCaption.size + 1)
+        var start = -1
+        var index = 0
+        while (index < end) {
+            val codePoint = text.codePointAt(index)
+            if (isBetweenWords(codePoint)) {
+                if (start >= 0) words.add(captionWord(text, start, index, words.size))
+                start = -1
+            } else if (start < 0) {
+                start = index
+            }
+            index += Character.charCount(codePoint)
+        }
+        if (start >= 0) words.add(captionWord(text, start, end, words.size))
+        lastCaption = words
+        return words
+    }
+
+    private fun captionWord(text: String, start: Int, end: Int, position: Int): CaptionWord {
+        val before = lastCaption.getOrNull(position)
+        if (before != null && before.raw.length == end - start && text.regionMatches(start, before.raw, 0, end - start)) return before
+        val raw = text.substring(start, end)
+        knownWords[raw]?.let { return it }
+        if (knownWords.size >= KNOWN_WORDS) knownWords.clear()
+        return CaptionWord(raw).also { knownWords[raw] = it }
+    }
+
+    /**
+     * The matches in [text]. Direction marks are invisible and no part of a
+     * word: one standing alone between the two halves of a split name was a
+     * word of its own, and "savta" written as "sav", a mark and "ta" stayed
+     * silent.
+     */
     fun matches(text: String): List<KeywordMatch> {
-        val captionRaw = splitOnKeywordWhitespace(HebrewText.separatingJoiners(text))
-        if (captionRaw.isEmpty()) return emptyList()
+        val line = HebrewText.removingDirectionMarks(text)
+        return matching(line, line.length)
+    }
+
+    /** The matches among the words of [text] before [end]. */
+    private fun matching(text: String, end: Int): List<KeywordMatch> {
+        if (alerts.none { it.isEnabled }) return emptyList()
         // Normalizing word-by-word (rather than normalizing the whole string
-        // and re-splitting) keeps this array the same length as `rawWords`, so
-        // a word's index always means the same thing on both sides even when a
-        // word is pure punctuation and normalizes to the empty string.
-        val captionNormalized = captionRaw.map { HebrewText.normalizeCaptionWord(it) }
-        val trimmedWords = captionRaw.map { trimmingEdgePunctuation(it) }
+        // and re-splitting) keeps one entry per caption word, so a word's
+        // index always means the same thing for its raw and normalized forms
+        // even when a word is pure punctuation and normalizes to the empty
+        // string.
+        val caption = captionWords(text, end)
+        if (caption.isEmpty()) return emptyList()
 
         val unordered = mutableListOf<Pair<KeywordMatch, Int>>()
         val repeatedInOneWord = HashSet<Int>()
         var sequence = 0
         for (alert in alerts) {
             if (!alert.isEnabled) continue
-            val phraseWords = HebrewText.phraseWords(alert.phrase)
+            val phrase = alert.phrase
+            val plan = planFor(phrase)
+            val phraseWords = plan.words
             // No skipping a line with fewer words than the phrase: a name
             // saved as two words can be the whole line written as one.
             if (phraseWords.isEmpty()) continue
-
             // "l'Anne" is the article and the name: for this alert the word
             // reads as the name, unless the saved phrase itself has the fused
-            // spelling (a name like "D'Arcy").
-            val rawWords = captionRaw.toMutableList()
-            val normalizedWords = captionNormalized.toMutableList()
-            for (index in rawWords.indices) {
-                if (normalizedWords[index] in phraseWords) continue
-                val rest = HebrewText.withoutElidedWord(rawWords[index], captionLanguage) ?: continue
-                rawWords[index] = rest
-                normalizedWords[index] = HebrewText.normalizeCaptionWord(rest)
-            }
+            // spelling (a name like "D'Arcy"). See `Reading`.
+            fun read(index: Int) = caption[index].readFor(phrase, plan)
 
             // Chinese captions have no spaces: a whole sentence is one
             // "word", so a saved word is looked for inside it.
-            if (HebrewText.containsHan(alert.phrase)) {
-                for ((text, wordIndex) in substringMatches(phraseWords.joinToString(" "), normalizedWords)) {
-                    unordered.add(KeywordMatch(alert.id, alert.phrase, text, wordIndex) to sequence)
+            if (plan.isHan) {
+                for ((text, wordIndex) in substringMatches(phraseWords.joinToString(" "), caption.indices.map { read(it).normalized })) {
+                    unordered.add(KeywordMatch(alert.id, phrase, text, wordIndex) to sequence)
                     repeatedInOneWord.add(sequence)
                     sequence += 1
                 }
                 continue
             }
 
-            if (phraseWords.size == 1 && phraseWords[0] in HebrewText.inflectableOfferedWords) {
-                val variants = HebrewText.spellingVariants[phraseWords[0]] ?: emptySet()
-                for (index in normalizedWords.indices) {
-                    if (normalizedWords[index] !in variants && !HebrewText.isInflectedForm(normalizedWords[index], phraseWords[0])) continue
-                    unordered.add(KeywordMatch(alert.id, alert.phrase, trimmedWords[index], index) to sequence)
-                    sequence += 1
-                }
-            } else if (phraseWords.size == 1) {
-                for (index in normalizedWords.indices) {
-                    if (!HebrewText.isNameCaseForm(normalizedWords[index], phraseWords[0]) &&
-                        !HebrewText.isLatinNameWithS(normalizedWords[index], phraseWords[0], captionLanguage)
-                    ) continue
-                    unordered.add(KeywordMatch(alert.id, alert.phrase, trimmedWords[index], index) to sequence)
+            if (phraseWords.size == 1) {
+                for (index in caption.indices) {
+                    if (!read(index).isWholeForm) continue
+                    unordered.add(KeywordMatch(alert.id, phrase, caption[index].trimmed, index) to sequence)
                     sequence += 1
                 }
             }
 
-            for (start in normalizedWords.indices) {
-                if (!HebrewText.stripAttachedPrefixOrVariant(rawWords[start], normalizedWords[start], phraseWords[0])) continue
+            for (start in caption.indices) {
+                if (!read(start).startsPhrase) continue
                 // A caption word that is pure punctuation ("," on its own,
                 // surrounded by spaces) normalizes to the empty string; a
                 // phrase's later words must still be found consecutively past
@@ -794,46 +1048,44 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                 var isFullMatch = true
                 for (offset in 1 until phraseWords.size) {
                     cursor += 1
-                    while (cursor < normalizedWords.size && normalizedWords[cursor].isEmpty()) cursor += 1
-                    if (cursor >= normalizedWords.size ||
-                        !HebrewText.isAffectionateVariant(rawWords[cursor], normalizedWords[cursor], phraseWords[offset])
-                    ) {
+                    while (cursor < caption.size && read(cursor).normalized.isEmpty()) cursor += 1
+                    if (cursor >= caption.size || !read(cursor).continuesPhrase(offset)) {
                         isFullMatch = false
                         break
                     }
                 }
                 if (!isFullMatch) continue
 
-                val matchedText = trimmedWords.subList(start, cursor + 1).filter { it.isNotEmpty() }.joinToString(" ")
-                unordered.add(KeywordMatch(alert.id, alert.phrase, matchedText, start) to sequence)
+                val matchedText = (start..cursor).map { caption[it].trimmed }.filter { it.isNotEmpty() }.joinToString(" ")
+                unordered.add(KeywordMatch(alert.id, phrase, matchedText, start) to sequence)
                 sequence += 1
             }
 
             // A two-part name is written both as one word and as two
             // ("bentzion", "ben tzion", "ben-tzion"): whichever way it was
             // saved, the caption may use the other.
-            val joinedPhrase = HebrewText.foldingFinalLetters(phraseWords.joinToString(""))
             if (phraseWords.size == 2) {
-                for (index in normalizedWords.indices) {
-                    if (!HebrewText.stripAttachedPrefix(HebrewText.foldingFinalLetters(normalizedWords[index]), joinedPhrase)) continue
-                    unordered.add(KeywordMatch(alert.id, alert.phrase, trimmedWords[index], index) to sequence)
+                for (index in caption.indices) {
+                    if (!read(index).isJoinedPair) continue
+                    unordered.add(KeywordMatch(alert.id, phrase, caption[index].trimmed, index) to sequence)
                     sequence += 1
                 }
-            } else if (phraseWords.size == 1 && graphemesOf(joinedPhrase).size >= 4) {
+            } else if (plan.gluesPairs) {
                 // A pair is glued only when neither word was the name by
                 // itself: "shel savta" (Grandma's) also glued into a
                 // she-le-savta prefix chain, so one mention was two matches,
                 // two notifications and two buzzes on a locked phone.
-                val alone = unordered.filter { it.first.alertID == alert.id }.map { it.first.wordIndex }.toSet()
-                for (index in 0 until normalizedWords.size - 1) {
+                val alone = unordered.filter { it.first.alertID == alert.id }.map { it.first.wordIndex }.toIntArray()
+                for (index in 0 until caption.size - 1) {
                     if (index in alone || index + 1 in alone) continue
-                    if (normalizedWords[index].isEmpty() || normalizedWords[index + 1].isEmpty()) continue
-                    if (normalizedWords[index] in HebrewText.wordsThatTakeNoName) continue
-                    if (normalizedWords[index + 1] in HebrewText.wordsThatNeverEndAName) continue
-                    val glued = HebrewText.foldingFinalLetters(normalizedWords[index] + normalizedWords[index + 1])
-                    if (!HebrewText.stripAttachedPrefix(glued, joinedPhrase)) continue
-                    val matchedText = trimmedWords[index] + " " + trimmedWords[index + 1]
-                    unordered.add(KeywordMatch(alert.id, alert.phrase, matchedText, index) to sequence)
+                    val word = read(index)
+                    val next = read(index + 1)
+                    if (word.normalized.isEmpty() || next.normalized.isEmpty()) continue
+                    if (word.normalized in HebrewText.wordsThatTakeNoName) continue
+                    if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
+                    if (!word.gluesWith(next)) continue
+                    val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
+                    unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1
                 }
             }
@@ -890,7 +1142,57 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             return hits
         }
 
+        /** Caption words kept between calls; a line holds far fewer, and the rest are worked out again. */
+        private const val KNOWN_WORDS = 512
+        private const val KNOWN_PHRASES = 64
+
+        /**
+         * Whether the last word of [text], as [droppingCutOffWord] splits it,
+         * ends in an ellipsis, read from the end of the line without
+         * splitting all of it.
+         */
+        private fun endsInCutOffWord(text: String): Boolean {
+            var index = text.length
+            var dots = 0
+            var inWord = false
+            while (index > 0) {
+                val codePoint = text.codePointBefore(index)
+                index -= Character.charCount(codePoint)
+                if (HebrewText.isDirectionMark(codePoint)) continue
+                if (isBetweenWords(codePoint)) {
+                    if (inWord) return false
+                    continue
+                }
+                inWord = true
+                if (codePoint == '…'.code) return dots == 0
+                if (codePoint != '.'.code) return false
+                dots += 1
+                if (dots == 3) return true
+            }
+            return false
+        }
+
+        private fun isBetweenWords(codePoint: Int) = isKeywordWhitespace(codePoint) || HebrewText.isWordJoiner(codePoint)
+
+        /**
+         * Where the words [droppingCutOffWord] keeps end in [text], a line
+         * with its direction marks taken out that [endsInCutOffWord]: the
+         * start of the last word it drops, found from the end of the line.
+         */
+        private fun endBeforeCutOffWord(text: String): Int {
+            var end = text.length
+            while (true) {
+                while (end > 0 && isBetweenWords(text.codePointBefore(end))) end -= Character.charCount(text.codePointBefore(end))
+                if (end == 0) return 0
+                var start = end
+                while (start > 0 && !isBetweenWords(text.codePointBefore(start))) start -= Character.charCount(text.codePointBefore(start))
+                if (HebrewText.normalize(text.substring(start, end)).isNotEmpty()) return start
+                end = start
+            }
+        }
+
         internal fun droppingCutOffWord(text: String): String {
+            if (!endsInCutOffWord(text)) return text
             val words = splitOnKeywordWhitespace(HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))).toMutableList()
             val last = words.lastOrNull() ?: return text
             if (!(last.endsWith("...") || last.endsWith("…"))) return text

@@ -58,6 +58,36 @@ class HomeServerEngineTest {
     )
 
     @Test
+    fun `what release the computer says it runs reaches the app at each hello, and an old one saying none too`() = runTest {
+        val stamped = """{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"""
+        for ((reply, expected) in listOf(stamped to "v0.4.130", READY to null)) {
+            val heard = mutableListOf<Pair<String, String?>>()
+            val engine = HomeServerEngine(
+                address = "10.0.0.5",
+                token = { "1234" },
+                connector = ScriptedConnector(socket(reply)),
+                timeSource = testScheduler.timeSource,
+                onRelease = { address, release -> heard.add(address to release) },
+            )
+            assertNull(engine.checkAvailability("he").unavailability)
+            assertEquals(listOf("10.0.0.5" to expected), heard)
+        }
+    }
+
+    @Test
+    fun `a computer that refuses the code says nothing about its release`() = runTest {
+        val heard = mutableListOf<String?>()
+        HomeServerEngine(
+            address = "10.0.0.5",
+            token = { "1234" },
+            connector = ScriptedConnector(socket("""{"type":"error","code":"unauthorized","detail":""}""")),
+            timeSource = testScheduler.timeSource,
+            onRelease = { _, release -> heard.add(release) },
+        ).checkAvailability("he")
+        assertTrue(heard.isEmpty())
+    }
+
+    @Test
     fun `a hello that never finishes sending (a computer gone to sleep mid-connect) gives up within the handshake wait, not the system's minute`() = runTest {
         val socket = socket(READY)
         socket.setHangsOnHello(true)
@@ -532,6 +562,35 @@ class HomeServerEngineTest {
         socket.drop()
         collected.job.join()
         assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, (collected.error as? EngineUnavailability)?.kind)
+        feed.finish()
+    }
+    @Test
+    fun `a computer that says why it closed after ready is told apart from one that cannot be reached, and is still retried`() = runTest {
+        for (code in listOf("transcription_failed", "models_unavailable")) {
+            val socket = socket(READY)
+            val feed = AudioFeed()
+            val heard = collecting(engineWith(socket).stream("he", feed.flow))
+            feed.add(listOf(FloatArray(1600) { 0.0005f }))
+            waitUntil(1.0) { socket.sentBytes > 0 }
+            socket.deliver("""{"type":"error","code":"$code","detail":""}""")
+            socket.drop()
+            heard.job.join()
+            val why = heard.error as? EngineUnavailability
+            assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, why?.kind, code)
+            assertTrue(HomeServer.answeredWrongly(why), "$code: ${why?.detail}")
+            assertTrue(why?.detail?.contains(code) == true, code)
+            feed.finish()
+        }
+    }
+
+    @Test
+    fun `a connection that closes with no word from the computer still counts as unreachable`() = runTest {
+        val socket = socket(READY)
+        val feed = AudioFeed()
+        val heard = collecting(engineWith(socket).stream("he", feed.flow))
+        socket.drop()
+        heard.job.join()
+        assertFalse(HomeServer.answeredWrongly(heard.error as? EngineUnavailability))
         feed.finish()
     }
 }

@@ -1,11 +1,14 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.floor
+import kotlin.reflect.KMutableProperty1
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -211,6 +214,13 @@ data class DisplayPreferences(
          * line itself.
          */
         fun savedLineSize(captionSize: Double, bodySize: Double): Double = maxOf(bodySize, captionSize * 0.7)
+
+        /**
+         * The room between two caption lines, as on the iPhone: six tenths of
+         * the caption size, never under 12. A fixed 12 ran the lines together
+         * at the largest sizes, where one line's end met the next one's start.
+         */
+        fun captionLineSpacing(captionSize: Double): Double = maxOf(12.0, captionSize * 0.6)
 
         fun fromJson(json: String): DisplayPreferences = fromElement(Json.parseToJsonElement(json))
 
@@ -481,7 +491,7 @@ class AppSettings(
         get() = WhisperModelCatalog.recommendedVariant(spokenLanguage)
 
     val runsWeakerModel: Boolean
-        get() = engine == TranscriptionEngineKind.WhisperKit && WhisperModelCatalog.recommendedImproves(whisperModelVariant, spokenLanguage)
+        get() = engine == TranscriptionEngineKind.WhisperKit && PhoneModelLanguage.anyModelWrites(spokenLanguage) && WhisperModelCatalog.recommendedImproves(whisperModelVariant, spokenLanguage)
 
     /**
      * Whether the caption screen should offer the recommended Whisper
@@ -833,29 +843,75 @@ class AppSettings(
  */
 class SettingsStore(private val file: File) {
     /**
+     * The settings this store handed out or was last given in place of a
+     * file it couldn't read, as JSON; null when the caller holds what the
+     * file holds.
+     */
+    private var standIn: JsonObject? = null
+
+    /**
+     * Whether the file is there but couldn't be read at the last [load], or
+     * at the last [save] that had to read it first: the settings in use then
+     * stand in for it, and the caption screen says so before anything is
+     * saved. A missing file (a first run) or a damaged one is not that. It
+     * stays so until a later [save] or [load] finds the file readable. The
+     * iPhone's store says the same.
+     */
+    @Volatile
+    var isUnreadable: Boolean = false
+        private set
+
+    /**
      * The saved settings, or the defaults when there are none or the file
      * can't be read as settings at all. A damaged file is moved aside
      * first (see [damagedCopy]): the next save would otherwise write
      * the defaults over the only copy of recorded voices, names and alert
      * words, which take real effort to make again.
+     *
+     * A file that is there but can't be read right now (a read error) isn't
+     * damaged and stays where it is: [unreadableStandIn] only stands in for
+     * it, and [save] never writes that over it.
      */
+    @Synchronized
     fun load(): AppSettings {
-        val data = try {
-            file.readBytes()
-        } catch (_: Exception) {
-            return AppSettings.default
+        standIn = null
+        keptNo.clear()
+        isUnreadable = false
+        val data = when (val read = read()) {
+            FileRead.Missing -> return AppSettings.default
+            is FileRead.Unreadable -> {
+                isUnreadable = true
+                standIn = settingsJson(unreadableStandIn())
+                return unreadableStandIn()
+            }
+            is FileRead.Bytes -> read.data
         }
-        try {
-            return AppSettings.fromJson(String(data, Charsets.UTF_8))
-        } catch (_: Exception) {
-        }
-        try {
-            damagedCopy.delete()
-            Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
-        }
+        decoded(data)?.let { return it }
+        setAside()
         return AppSettings.default
     }
+
+    /**
+     * What stands in for a file that is there but can't be read: the
+     * defaults, as for someone who has used the app (the file being there
+     * says so). The first-run guide doesn't take the place of the captions,
+     * and the caption screen makes no offer that rests on the defaults, such
+     * as the alert for a name the saved settings may well have. Saves
+     * compare against this stand-in, so neither answer reaches the file
+     * unless the person changes it. The iPhone's store does the same.
+     */
+    private fun unreadableStandIn(): AppSettings = AppSettings.default.apply {
+        standInAnswers.forEach { it.set(this, true) }
+    }
+
+    /** The answers [unreadableStandIn] gives in the file's place. */
+    private val standInAnswers = listOf(AppSettings::hasCompletedOnboarding, AppSettings::nameAlertOfferDismissed)
+
+    /**
+     * The stand-in's answers a caller took up in place of the file's no (see
+     * [saveTakingUp]): written as no while the caller's stay.
+     */
+    private val keptNo = mutableListOf<KMutableProperty1<AppSettings, Boolean>>()
 
     /**
      * Where a settings file that couldn't be read is kept, next to it:
@@ -869,11 +925,167 @@ class SettingsStore(private val file: File) {
      * Creates the folder first: on a fresh install the app's folder may
      * not exist yet, and without this the very first saves (finishing the
      * walkthrough, say) fail and are forgotten on relaunch.
+     *
+     * After a [load] that couldn't read the file, [settings] began as the
+     * stand-in, not as what the file holds, so the file is read again
+     * first. Still unreadable: nothing is written and this throws
+     * [SettingsFileUnreadableException]; the caller keeps its settings in
+     * memory and the next save tries again. Readable again: what changed
+     * in [settings] since the stand-in (or since the last such save) is
+     * added to the file's own settings, so neither the saved voices, names
+     * and alerts nor this session's changes are lost (see
+     * [mergedSettingsJson]). A caller that goes on holding only its own
+     * settings has later saves added to the file the same way; the app takes
+     * up the whole file instead, with [saveTakingUp]. The iPhone's store does
+     * the same.
      */
+    @Synchronized
     fun save(settings: AppSettings) {
-        val data = settings.toJson().toByteArray(Charsets.UTF_8)
-        PrivateFileWrites.write(file, data)
+        write(settings, takingUp = false)
     }
+
+    /**
+     * [save], for a caller that goes on with what this hands back. Once a save
+     * after a [load] that couldn't read the file reaches it, that is the
+     * file's own settings with this session's changes added, as if loaded
+     * now: the person's language, engine, voices and alert words come back
+     * without waiting for the next launch, and later saves are written as
+     * they are. The stand-in's answers the file says no to (the first-run
+     * guide finished, the name offer turned down) stay as [settings] has
+     * them, so the guide doesn't open over the captions, and the file keeps
+     * its no until the caller's answer changes. Any other time this hands
+     * back [settings]. The iPhone's store does the same.
+     */
+    @Synchronized
+    fun saveTakingUp(settings: AppSettings): AppSettings = write(settings, takingUp = true)
+
+    private fun write(settings: AppSettings, takingUp: Boolean): AppSettings {
+        val base = standIn
+        if (base == null) {
+            keptNo.retainAll { it.get(settings) }
+            val written = if (keptNo.isEmpty()) settings else settings.copy().apply { keptNo.forEach { it.set(this, false) } }
+            PrivateFileWrites.write(file, written.toJson().toByteArray(Charsets.UTF_8))
+            return settings
+        }
+        val mine = settingsJson(settings)
+        val read = read()
+        isUnreadable = read is FileRead.Unreadable
+        val written = when (read) {
+            FileRead.Missing -> mine
+            is FileRead.Unreadable -> throw SettingsFileUnreadableException(read.error)
+            is FileRead.Bytes -> {
+                val saved = decoded(read.data)
+                if (saved == null) {
+                    setAside()
+                    mine
+                } else {
+                    val merged = mergedSettingsJson(base, mine, settingsJson(saved)) ?: mine
+                    settingsJson(AppSettings.fromJson(merged.toString()))
+                }
+            }
+        }
+        PrivateFileWrites.write(file, written.toString().toByteArray(Charsets.UTF_8))
+        if (written == mine) {
+            standIn = null
+            return settings
+        }
+        if (!takingUp) {
+            standIn = mine
+            return settings
+        }
+        standIn = null
+        val held = AppSettings.fromJson(written.toString())
+        keptNo.clear()
+        keptNo += standInAnswers.filter { it.get(settings) && !it.get(held) }
+        keptNo.forEach { it.set(held, true) }
+        return held
+    }
+
+    private sealed interface FileRead {
+        object Missing : FileRead
+
+        class Unreadable(val error: Exception) : FileRead
+
+        class Bytes(val data: ByteArray) : FileRead
+    }
+
+    /**
+     * Only "no such file" counts as no settings yet; any other failure means a
+     * file may well be there. A plain file standing where one of its folders
+     * should be counts as none too: no file can be there then, and the read
+     * fails as "not a directory". The iPhone's store does the same.
+     */
+    private fun read(): FileRead = try {
+        FileRead.Bytes(Files.readAllBytes(file.toPath()))
+    } catch (_: NoSuchFileException) {
+        FileRead.Missing
+    } catch (error: Exception) {
+        if (liesUnderAPlainFile()) FileRead.Missing else FileRead.Unreadable(error)
+    }
+
+    private fun liesUnderAPlainFile(): Boolean =
+        generateSequence(file.absoluteFile.parentFile) { it.parentFile }.firstOrNull { it.exists() }?.isFile == true
+
+    private fun decoded(data: ByteArray): AppSettings? = try {
+        AppSettings.fromJson(String(data, Charsets.UTF_8))
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun setAside() {
+        try {
+            damagedCopy.delete()
+            Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
+ * Why a settings save wrote nothing: the saved file is there but can't be
+ * read, and writing would replace it with settings that never saw it.
+ */
+class SettingsFileUnreadableException(cause: Exception) :
+    IOException("The saved settings can't be read right now, so they were not written over", cause)
+
+private fun settingsJson(settings: AppSettings): JsonObject = Json.parseToJsonElement(settings.toJson()) as JsonObject
+
+/**
+ * [theirs] (the file) with the changes from [base] to [mine] (the caller's
+ * settings) added. A value [mine] didn't change keeps the file's; one it
+ * changed is [mine]'s. Lists (voices, names, word fixes, alerts, muted
+ * sounds) are merged by entry: entries [mine] added join the file's,
+ * entries it removed leave them, and the file's other entries stay. The
+ * iPhone merges by the same rules (`SettingsJSON` in AppSettings.swift).
+ * The names list (`vocabulary`) is newest first and cloud recognition reads
+ * its first 100, so names [mine] added go in front of the file's, and one added again moves
+ * to the front instead of staying where the file had it.
+ */
+private fun settingsListKey(item: JsonElement): String? = item.settingsString()?.let { VocabularyHints.dedupKey(it) }
+
+private fun mergedSettingsJson(
+    base: JsonElement?,
+    mine: JsonElement?,
+    theirs: JsonElement?,
+    addedFirst: Boolean = false,
+): JsonElement? {
+    if (mine == base) return theirs
+    if (base is JsonObject && mine is JsonObject && theirs is JsonObject) {
+        val fields = (base.keys + mine.keys + theirs.keys).mapNotNull { key ->
+            mergedSettingsJson(base[key], mine[key], theirs[key], key == "vocabulary")?.let { key to it }
+        }
+        return JsonObject(fields.toMap())
+    }
+    if (base is JsonArray && mine is JsonArray && theirs is JsonArray) {
+        val kept = theirs.filter { it in mine || it !in base }
+        if (addedFirst) {
+            val added = mine.filter { it !in base }
+            val addedKeys = added.mapNotNull { settingsListKey(it) }.toSet()
+            return JsonArray(added + kept.filter { settingsListKey(it).let { key -> key == null || key !in addedKeys } })
+        }
+        return JsonArray(kept + mine.filter { it !in base && it !in theirs })
+    }
+    return mine
 }
 
 private val settingsUuidPattern = Regex("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")

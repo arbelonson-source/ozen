@@ -18,18 +18,18 @@ import org.junit.runner.RunWith
 class SileroVoiceScorerDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun scores(samples: FloatArray): List<Float> {
+    private fun scores(samples: FloatArray, scored: Int = samples.size / VoiceEvidence.CHUNK_SAMPLES): List<Float> {
         val scorer = checkNotNull(SileroVoiceScorer.fromAssets(instrumentation.targetContext)) { "the bundled model didn't load" }
         val scores = ArrayList<Float>()
         scorer.use {
             val evidence = VoiceEvidence { input -> scorer.score(input)?.also { scores.add(it) } }
             evidence.append(samples)
         }
-        assertEquals(samples.size / VoiceEvidence.CHUNK_SAMPLES, scores.size)
+        assertEquals(scored, scores.size)
         return scores
     }
 
-    private fun voiced(samples: FloatArray) = scores(samples).count { it >= VoiceEvidence.VOICE_THRESHOLD }
+    private fun voiced(samples: FloatArray, scored: Int = samples.size / VoiceEvidence.CHUNK_SAMPLES) = scores(samples, scored).count { it >= VoiceEvidence.VOICE_THRESHOLD }
 
     private fun fixture(name: String): FloatArray {
         val bytes = instrumentation.context.assets.open(name).use { it.readBytes() }
@@ -79,6 +79,6 @@ class SileroVoiceScorerDeviceTest {
         val silence = FloatArray(16_384)
         assertEquals(0, voiced(hiss))
         assertEquals(0, voiced(hum))
-        assertEquals(0, voiced(silence))
+        assertEquals(0, voiced(silence, scored = 0))
     }
 }

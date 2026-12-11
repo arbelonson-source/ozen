@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +59,7 @@ import com.arbelonson.ozen.ui.SettingRow
 import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.TrailingValue
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** History's way in, shown only when some saved line has a star, as on the iPhone. */
 @Composable
@@ -85,30 +84,35 @@ internal fun StarredLinesRow(count: Int, onOpen: () -> Unit) {
  * conversation deleted there takes its lines off this list too.
  */
 @Composable
-internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertain: Boolean, emphasizeNumbers: Boolean, onClose: () -> Unit, languageCode: String) {
+internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertain: Boolean, emphasizeNumbers: Boolean, captionSize: Double, onClose: () -> Unit, languageCode: String) {
     var opened by rememberSaveable { mutableStateOf<Pair<UUID, UUID>?>(null) }
     // Kept while a line's conversation is open, so Back finds the list where
     // it was; the lines are still read again behind it.
     var lines by remember { mutableStateOf<List<StarredLine>?>(null) }
     val place = rememberLazyListState()
+    // A star refused after the phone turned is said here on the new screen.
+    val starScreen = rememberSaveable { UUID.randomUUID().toString() }
+    val refusedStars by HistoryStars.refused.collectAsState()
     val open = opened
     if (open != null) {
-        ConversationScreen(conversations, open.first, query = "", marksUncertain = marksUncertain, emphasizeNumbers = emphasizeNumbers, onClose = { opened = null }, line = open.second, languageCode = languageCode)
+        ConversationScreen(conversations, open.first, query = "", marksUncertain = marksUncertain, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onClose = { opened = null }, line = open.second, languageCode = languageCode)
         return
     }
     BackHandler(onBack = onClose)
     // Reads can finish out of order: only the newest is shown, or an older
-    // read would bring back a line whose star had just come off.
+    // read would bring back a line whose star had just come off. Each read
+    // waits its turn after the stars taken off before it, wherever they
+    // were asked: a removal still being saved as the list left the screen
+    // was read as still there when the list came back.
     var reads by remember { mutableIntStateOf(0) }
     suspend fun reload() {
         val read = ++reads
-        val found = withContext(Dispatchers.IO) { conversations.starredLines() }
+        val found = HistoryStars.read { conversations.starredLines() }
         if (read == reads) lines = found
     }
     // A line whose star is coming off can't be asked again before the list
     // is read back: the second ask would have put the star back.
     val removing = remember { mutableSetOf<UUID>() }
-    var starRefused by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { reload() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -145,19 +149,19 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
                     for (group in StarredConversation.grouping(shown)) {
                         val slots = SavedLine.slotsOf(group.lines.map { it.segment })
                         item(key = "conversation-${group.sessionID}") {
-                            StarredHeading(group.title, conversationHeading(group.startedAt, now = now))
+                            StarredHeading(group.title, conversationHeading(group.startedAt, now = now, utcOffsetSeconds = group.lines.firstOrNull()?.utcOffsetSeconds))
                         }
                         items(group.lines, key = { it.id.toString() }) { line ->
                             StarredLineView(
                                 SavedLine.of(line, markUncertain = marksUncertain, languageCode = languageCode, slots = slots),
                                 emphasizeNumbers,
+                                captionSize,
                                 onOpen = { opened = line.sessionID to line.id },
                                 onUnstar = {
                                     if (removing.add(line.id)) {
                                         lines = lines?.filterNot { it.id == line.id }
                                         scope.launch {
-                                            if (conversations.toggleStar(line.sessionID, line.id) == null) starRefused = true
-                                            else ScreenReader.said(context, tr("הסימון הוסר", "Star removed"))
+                                            if (HistoryStars.star(starScreen) { conversations.toggleStar(line.sessionID, line.id, to = false) } != null) ScreenReader.said(context, tr("הסימון הוסר", "Star removed"))
                                             reload()
                                             removing.remove(line.id)
                                         }
@@ -170,7 +174,7 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
             }
         }
     }
-    if (starRefused) StarNotChanged(onClose = { starRefused = false })
+    if (starScreen in refusedStars) StarNotChanged(onClose = { HistoryStars.seen(starScreen) })
 }
 
 /** A named conversation's heading says its name over its day and time, read as one heading, as on the iPhone. */
@@ -193,7 +197,7 @@ private fun StarredHeading(title: String?, day: String) {
 
 /** The star can come off from here too, as on the iPhone: only Copy was offered, and taking a star away meant finding the line inside its conversation. */
 @Composable
-private fun StarredLineView(line: SavedLine, emphasizeNumbers: Boolean, onOpen: () -> Unit, onUnstar: () -> Unit) {
+private fun StarredLineView(line: SavedLine, emphasizeNumbers: Boolean, captionSize: Double, onOpen: () -> Unit, onUnstar: () -> Unit) {
     val copy = tr("העתקה", "Copy")
     val unstar = tr("הסרת הסימון", "Remove the star")
     val context = LocalContext.current
@@ -206,7 +210,7 @@ private fun StarredLineView(line: SavedLine, emphasizeNumbers: Boolean, onOpen: 
                 .onHold { menu = true }
                 .clickable(role = Role.Button, onClick = onOpen)
                 .clearAndSetSemantics {
-                    contentDescription = line.spoken
+                    CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                     customActions = listOf(
                         CustomAccessibilityAction(copy) { copyLine(); true },
                         CustomAccessibilityAction(unstar) { onUnstar(); true },
@@ -224,9 +228,10 @@ private fun StarredLineView(line: SavedLine, emphasizeNumbers: Boolean, onOpen: 
                         line.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
                     }
+                    val words = savedLineStyle(captionSize)
                     Row {
-                        if (line.unsure) UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(captionText(line.text, emphasizeNumbers, numberColor = null, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = MaterialTheme.typography.bodyLarge)
+                        if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(captionText(line.text, emphasizeNumbers, numberColor = null, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                     }
                 }
             }

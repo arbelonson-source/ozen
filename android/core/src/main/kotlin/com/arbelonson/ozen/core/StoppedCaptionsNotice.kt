@@ -30,6 +30,8 @@ class StoppedCaptionsNotice {
             /** What the caption screen names the failure by: the engine in use and the language she speaks. */
             val engine: TranscriptionEngineKind? = null,
             val spokenLanguage: UILanguage = UILanguage.Hebrew,
+            /** The address she typed for the home computer, carried only for a computer that did not answer. */
+            val homeServerAddress: String? = null,
         ) : Cause()
 
         /** The call is over, but the microphone didn't come back. */
@@ -46,6 +48,9 @@ class StoppedCaptionsNotice {
 
         /** Sound alerts are on, but the classifier keeps failing. */
         data object SoundAlertsNotWorking : Cause()
+
+        /** Sound alerts are on, but the microphone sends only silence. */
+        data object SoundAlertsMicrophoneSilent : Cause()
     }
 
     sealed class Update {
@@ -68,6 +73,12 @@ class StoppedCaptionsNotice {
          * banner. The stop was already told; only the reason is brought up to date.
          */
         data class Revise(val content: AlertNotificationContent) : Update()
+
+        /**
+         * Like [Revise], but what she has to do changed, so the same notice
+         * goes out again with its normal alert. At most once per stop.
+         */
+        data class Realert(val content: AlertNotificationContent) : Update()
     }
 
     /** A notice is sitting in the notification shade. */
@@ -85,6 +96,13 @@ class StoppedCaptionsNotice {
      * different cause is told by itself.
      */
     private var toldCause: Cause? = null
+
+    /** What she was last told to do, and whether the one second alert of this stop is spent. */
+    private var shownAction: NoticeAction? = null
+    private var realerted = false
+
+    /** The words of the sound-alerts notice scheduled or delivered, to tell when the reason changes. */
+    private var scheduledContent: AlertNotificationContent? = null
 
     /** When the away notice for sound alerts was scheduled, while it waits. */
     private var soundAlertsScheduledAt: Double? = null
@@ -135,12 +153,16 @@ class StoppedCaptionsNotice {
             toldCause = null
             if (!isEnabled) return withdrawIfPosted(sweep = false, now = now)
         }
-        if (isEnabled && cause == Cause.SoundAlertsNotWorking && soundAlertsDelivered &&
+        if (isEnabled && isSoundAlertsDown(cause) && soundAlertsDelivered &&
             (soundAlertsRecoveredAt?.let { now - it <= SOUND_ALERTS_WINDOW_SECONDS } ?: true)
         ) {
             soundAlertsRecoveredAt = null
             toldCause = cause
-            return null
+            return reviseDelivered(cause)
+        }
+        if (isEnabled && isSoundAlertsDown(cause) && deliveredByNow(now)) {
+            toldCause = cause
+            return reviseDelivered(cause)
         }
         val shown = postedContent
         if (isEnabled && posted && !postedAsSchedule && !isDelayed(cause) && shown != null) {
@@ -148,17 +170,20 @@ class StoppedCaptionsNotice {
             toldCause = cause
             if (content == shown) return null
             postedContent = content
-            return Update.Revise(content)
+            return revision(cause, content)
         }
         if (!isEnabled || toldCause != null) return null
         val old = withdrawIfPosted(sweep = false, now = now)
         posted = true
         toldCause = cause
-        val new = if (cause == Cause.OtherAppHasMicrophone || cause == Cause.SoundAlertsNotWorking) {
+        shownAction = action(cause)
+        realerted = false
+        val new = if (cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)) {
             postedAsSchedule = true
             postedContent = null
-            val delay = if (cause == Cause.SoundAlertsNotWorking) soundAlertsDelayLeft(now) else OTHER_APP_DELAY_SECONDS
-            soundAlertsScheduledAt = if (cause == Cause.SoundAlertsNotWorking) now else null
+            val delay = if (isSoundAlertsDown(cause)) soundAlertsDelayLeft(now) else OTHER_APP_DELAY_SECONDS
+            scheduledContent = content(cause)
+            soundAlertsScheduledAt = if (isSoundAlertsDown(cause)) now else null
             soundAlertsScheduledDelay = delay
             Update.Schedule(content(cause), delay)
         } else {
@@ -176,7 +201,34 @@ class StoppedCaptionsNotice {
      */
     private fun sameStop(a: Cause, b: Cause): Boolean = if (isDelayed(a) || isDelayed(b)) a == b else true
 
-    private fun isDelayed(cause: Cause) = cause == Cause.OtherAppHasMicrophone || cause == Cause.SoundAlertsNotWorking
+    private fun isDelayed(cause: Cause) = cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)
+
+    private fun isSoundAlertsDown(cause: Cause) = cause == Cause.SoundAlertsNotWorking || cause == Cause.SoundAlertsMicrophoneSilent
+
+    /** The scheduled sound-alerts notice has been waiting its whole delay, so it is on the phone. */
+    private fun deliveredByNow(now: Double): Boolean {
+        if (!posted || !postedAsSchedule) return false
+        val since = soundAlertsScheduledAt ?: return false
+        return now - since >= soundAlertsScheduledDelay
+    }
+
+    /** A delivered sound-alerts notice whose reason changed gets the new words in place, quietly. */
+    private fun reviseDelivered(cause: Cause): Update? {
+        val content = content(cause)
+        if (content == scheduledContent) return null
+        scheduledContent = content
+        return revision(cause, content)
+    }
+
+    /** Quiet unless what she has to do changed and this stop has not alerted a second time yet. */
+    private fun revision(cause: Cause, content: AlertNotificationContent): Update {
+        val action = action(cause)
+        val changesWhatToDo = shownAction != action
+        shownAction = action
+        if (!changesWhatToDo || realerted) return Update.Revise(content)
+        realerted = true
+        return Update.Realert(content)
+    }
 
     /** The caller could not show the notice [update] returned, so it is tried again. */
     fun postFailed(now: Double = System.nanoTime() / 1e9) {
@@ -186,6 +238,8 @@ class StoppedCaptionsNotice {
         }
         posted = false
         toldCause = null
+        shownAction = null
+        realerted = false
     }
 
     /**
@@ -226,6 +280,8 @@ class StoppedCaptionsNotice {
         }
         val cancelling = posted && postedAsSchedule && !sweep
         posted = false
+        shownAction = null
+        realerted = false
         return if (cancelling) Update.Cancel(IDENTIFIER) else Update.Withdraw(IDENTIFIER)
     }
 
@@ -270,11 +326,15 @@ class StoppedCaptionsNotice {
             interruptedByCall: Boolean = false,
             soundsOnlyChosen: Boolean = false,
             soundAlertsNotWorking: Boolean = false,
+            soundAlertsMicrophoneSilent: Boolean = false,
             engine: TranscriptionEngineKind? = null,
             spokenLanguage: UILanguage = UILanguage.Hebrew,
+            homeServerAddress: String? = null,
         ): Cause? {
-            val stop = stopCause(phase, retryScheduled, systemInterrupted, callEndedDuringInterruption, soundsOnlyStopped, interruptedByCall, soundsOnlyChosen, engine, spokenLanguage)
-            if (stop == null && soundAlertsNotWorking && !systemInterrupted) return Cause.SoundAlertsNotWorking
+            val stop = stopCause(phase, retryScheduled, systemInterrupted, callEndedDuringInterruption, soundsOnlyStopped, interruptedByCall, soundsOnlyChosen, engine, spokenLanguage, homeServerAddress)
+            if (stop == null && soundAlertsNotWorking && !systemInterrupted) {
+                return if (soundAlertsMicrophoneSilent) Cause.SoundAlertsMicrophoneSilent else Cause.SoundAlertsNotWorking
+            }
             return stop
         }
 
@@ -288,6 +348,7 @@ class StoppedCaptionsNotice {
             soundsOnlyChosen: Boolean,
             engine: TranscriptionEngineKind?,
             spokenLanguage: UILanguage,
+            homeServerAddress: String?,
         ): Cause? {
             if (systemInterrupted) {
                 // A failure during the call is retried once the call gives the
@@ -301,14 +362,15 @@ class StoppedCaptionsNotice {
             if (failure == null || retryScheduled) return null
             // Starts by itself as soon as the phone is on Wi-Fi.
             if (failure.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi) return null
-            return Cause.Failed(failure, engine, spokenLanguage)
+            val address = homeServerAddress.takeIf { failure.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable }
+            return Cause.Failed(failure, engine, spokenLanguage, address)
         }
 
         internal fun content(cause: Cause): AlertNotificationContent = AlertNotificationContent(
             identifier = IDENTIFIER,
             title = when (cause) {
                 Cause.SoundAlertsStopped -> tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
-                Cause.SoundAlertsNotWorking -> soundAlertsNotWorkingTitle()
+                Cause.SoundAlertsNotWorking, Cause.SoundAlertsMicrophoneSilent -> soundAlertsNotWorkingTitle()
                 Cause.OtherAppHasMicrophone -> tr("הכתוביות מושהות", "Captions paused")
                 else -> tr("הכתוביות נעצרו", "Captions stopped")
             },
@@ -322,6 +384,11 @@ class StoppedCaptionsNotice {
         fun soundAlertsNotWorkingDetail(): String = tr(
             "הזיהוי של צלילים לא עובד כרגע, ולכן ייתכן שלא תקבלו התראה על צלצול בדלת, אזעקה או בכי של תינוק. אוזן ממשיכה לנסות.",
             "Ozen can’t recognize sounds right now, so you may miss a doorbell, an alarm or a baby crying. It keeps trying.",
+        )
+
+        fun soundAlertsMicrophoneSilentDetail(): String = tr(
+            "המיקרופון שולח רק שקט, ולכן ייתכן שלא תקבלו התראה על צלצול בדלת, אזעקה או בכי של תינוק. בדקו שהמיקרופון מחובר ושאפליקציה אחרת או הגדרות הטלפון לא חוסמות אותו. אוזן ממשיכה להאזין.",
+            "The microphone is sending only silence, so you may miss a doorbell, an alarm or a baby crying. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps listening.",
         )
 
         private fun openOzenToContinue(): String = tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
@@ -340,6 +407,7 @@ class StoppedCaptionsNotice {
                 EngineUnavailability.Kind.ModelDamaged -> sentence(DamagedModelNotice.text())
                 EngineUnavailability.Kind.ModelNotOnDevice -> titled(CaptionProblemText.modelNotOnDevice())
                 EngineUnavailability.Kind.ModelLoadFailed -> titled(CaptionProblemText.modelLoadFailed())
+                EngineUnavailability.Kind.NotEnoughMemory -> titled(CaptionProblemText.notEnoughMemory())
                 EngineUnavailability.Kind.TemporarilyUnavailable -> titled(CaptionProblemText.temporarilyUnavailable(cause.engine))
                 EngineUnavailability.Kind.Other, null -> titled(CaptionProblemText.unavailable(cause.engine))
                 else -> null
@@ -349,6 +417,7 @@ class StoppedCaptionsNotice {
 
         private fun body(cause: Cause): String = when (cause) {
             Cause.SoundAlertsNotWorking -> soundAlertsNotWorkingDetail()
+            Cause.SoundAlertsMicrophoneSilent -> soundAlertsMicrophoneSilentDetail()
             Cause.OtherAppHasMicrophone -> tr(
                 "אפליקציה אחרת משתמשת במיקרופון, ולכן הכתוביות וההתראות על צלילים מושהות. פתחו את אוזן כדי להחזיר אותן.",
                 "Another app is using the microphone, so captions and sound alerts are paused. Open Ozen to bring them back.",
@@ -395,6 +464,10 @@ class StoppedCaptionsNotice {
                         "התמלול בענן לא זמין כרגע. פתחו את אוזן כדי להמשיך.",
                         "Cloud transcription isn’t available right now. Open Ozen to continue.",
                     )
+                    why == EngineUnavailability.Kind.NoInternet && failure.engineUnavailability?.cloudSecureLinkFailed == true -> tr(
+                        "אי אפשר ליצור חיבור מאובטח לשירות התמלול. ייתכן שהרשת דורשת התחברות או חוסמת אותו. פתחו את אוזן ונסו שוב, או עברו לרשת אחרת.",
+                        "Ozen can’t make a secure connection to the cloud service. The network may need a sign-in or may be blocking it. Open Ozen and try again, or switch to another network.",
+                    )
                     why == EngineUnavailability.Kind.NoInternet -> tr(
                         "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",
                         "There’s no internet, and cloud transcription needs it. Open Ozen and try again, or ask whoever set up the phone to switch to the phone’s own speech recognition.",
@@ -406,11 +479,8 @@ class StoppedCaptionsNotice {
                     )
                     HomeServer.languageNotCovered(failure.engineUnavailability) -> HomeServer.languageNotCoveredNoticeText()
                     HomeServer.answeredWrongly(failure.engineUnavailability) ->
-                        HomeServer.answeredWronglyText() + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
-                    why == EngineUnavailability.Kind.HomeServerUnreachable -> tr(
-                        "אין תשובה מהמחשב. בדקו שהוא דלוק, לא במצב שינה ומחובר לאינטרנט.",
-                        "No answer from the computer. Check that it’s on, awake (not asleep) and connected to the internet.",
-                    )
+                        HomeServer.answeredWronglyText(failure.engineUnavailability?.detail) + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
+                    why == EngineUnavailability.Kind.HomeServerUnreachable -> HomeServer.unreachableText(cause.homeServerAddress.orEmpty())
                     why == EngineUnavailability.Kind.HomeServerRejected && failure.engineUnavailability?.detail == HomeServer.PAIRING_CHANGED -> tr(
                         "הצימוד עם המחשב השתנה. פתחו את אוזן וסרקו שוב את קוד ה־QR שלו.",
                         "The computer’s pairing changed. Open Ozen and scan its QR code again.",

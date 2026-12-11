@@ -24,6 +24,19 @@ class VoiceEvidenceTest {
     private fun quiet(count: Int) = FloatArray(count) { 0.01f }
 
     @Test
+    fun `the last unscored samples are scored only when asked, and silence there stays no voice`() {
+        var calls = 0
+        val evidence = VoiceEvidence { if (calls++ == 0) 0f else 0.9f }
+        evidence.append(FloatArray(chunk) { 0.2f })
+        evidence.append(FloatArray(100) { 0.2f })
+        assertEquals(false, evidence.hasVoice(chunk + 100))
+        assertEquals(true, evidence.hasVoice(chunk + 100, countUnscoredSound = true))
+        assertEquals(true, evidence.hasVoice(chunk + 100, countUnscoredSound = true))
+        assertEquals(2, calls)
+        assertEquals(false, evidence.hasVoice(chunk, countUnscoredSound = true))
+    }
+
+    @Test
     fun `noise only - no voice`() {
         val evidence = evidence(Recorder(listOf(0.1f, 0.2f, 0.3f)))
         evidence.append(quiet(chunk * 3))
@@ -136,5 +149,38 @@ class VoiceEvidenceTest {
             samples.copyOfRange(chunk, samples.size),
             recorder.inputs[1].copyOfRange(recorder.inputs[1].size - chunk, recorder.inputs[1].size),
         )
+    }
+
+    @Test
+    fun `a stretch too quiet to hold speech is not scored and counts as no voice`() {
+        val recorder = Recorder(emptyList())
+        val evidence = evidence(recorder)
+        evidence.append(FloatArray(chunk * 3))
+        assertEquals(0, recorder.inputs.size)
+        assertEquals(false, evidence.hasVoice(chunk * 3))
+        assertEquals(0, evidence.voicedChunks(chunk * 3))
+    }
+
+    @Test
+    fun `a quiet stretch does not stop the next sound from being scored with its own lead-in`() {
+        val recorder = Recorder(listOf(0.9f))
+        val evidence = evidence(recorder)
+        evidence.append(FloatArray(chunk))
+        evidence.append(quiet(chunk))
+        assertEquals(1, recorder.inputs.size)
+        assertEquals(true, evidence.hasVoice(chunk * 2))
+        assertEquals(VoiceEvidence.CONTEXT_SAMPLES + chunk, recorder.inputs[0].size)
+        assertEquals(0f, recorder.inputs[0][VoiceEvidence.CONTEXT_SAMPLES - 1])
+    }
+
+    @Test
+    fun `a short quiet burst in an otherwise silent window is still scored`() {
+        val recorder = Recorder(listOf(0.9f))
+        val evidence = evidence(recorder)
+        val window = FloatArray(chunk)
+        for (index in 700 until 1388) window[index] = 0.0012f
+        evidence.append(window)
+        assertEquals(1, recorder.inputs.size)
+        assertEquals(true, evidence.hasVoice(chunk))
     }
 }

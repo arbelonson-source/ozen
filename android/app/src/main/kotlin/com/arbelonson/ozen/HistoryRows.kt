@@ -1,7 +1,11 @@
 package com.arbelonson.ozen
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.ClockFormat
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.HistoryDays
 import com.arbelonson.ozen.core.HistoryRetention
@@ -14,14 +18,19 @@ import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.TranscriptFormats
+import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.tr
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.time.ZoneOffset
 import java.time.format.FormatStyle
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReferenceArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 data class ConversationRow(
     val id: UUID,
@@ -38,7 +47,7 @@ data class ConversationRow(
         fun of(summary: TranscriptSessionSummary, zone: ZoneId = ZoneId.systemDefault(), languageCode: String) = ConversationRow(
             id = summary.id,
             title = summary.title,
-            time = clockTime(summary.startedAt, zone),
+            time = clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone)),
             duration = summary.durationSeconds?.let { ConversationStats.minutesText(it) },
             speakers = summary.speakerNames.takeIf { it.isNotEmpty() }?.let { names ->
                 names.take(3).joinToString(", ") + if (names.size > 3) tr(" ועוד", " and more") else ""
@@ -73,9 +82,19 @@ data class SavedLine(
     val slot: Int? = null,
     /** The language the line is shown in, which its numbers are picked out by: its conversation's, not the setting's. */
     val languageCode: String = "he",
+    /** The words as said, without drawing marks: what [spoken] ends with, to say in its own language. */
+    val words: String = text,
 ) {
     companion object {
-        /** [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone. */
+        /**
+         * [markUncertain]: the caption screen's question mark, kept on saved lines as on the iPhone.
+         *
+         * Each line is prepared when it is first asked for, and kept: an hour's
+         * lecture has a thousand lines and the screen shows a handful, and
+         * preparing them all first kept the person waiting to read any. Find a
+         * line by its place in [record]'s segments, which is the same here,
+         * not by searching this list, which would prepare every line before it.
+         */
         fun of(
             record: TranscriptSessionRecord,
             zone: ZoneId = ZoneId.systemDefault(),
@@ -83,14 +102,15 @@ data class SavedLine(
             languageCode: String,
             slots: SpeakerColorSlots = slotsOf(record.segments),
         ): List<SavedLine> {
-            val language = record.languageCode(languageCode)
+            val here = ownZone(record.utcOffsetSeconds, zone, record.timeZoneId)
             val timed = CaptionLayout.timeMarkedLineIDs(record.segments)
-            return record.segments.mapIndexed { index, segment ->
+            return LinesPreparedWhenShown(record.segments) { index, segment ->
                 val previous = record.segments.getOrNull(index - 1)
+                val language = record.languageCode(segment, languageCode)
                 val offset = segment.startTimestamp - record.startedAt
                 val time = if (segment.id !in timed) null
                 else if (record.fromRecording) TranscriptFormats.clock(offset)
-                else clockTime(segment.startTimestamp, zone)
+                else clockTime(segment.startTimestamp, here)
                 val spokenTime = if (time != null && record.fromRecording) ConversationStats.spokenDuration(offset) else time
                 val unsure = markUncertain && CaptionConfidence.isUncertain(segment, record.engine, record.modelVariant)
                 val phones = PhoneNumbers.matches(segment.text)
@@ -109,7 +129,20 @@ data class SavedLine(
                     cluster = segment.speakerClusterID,
                     slot = slots.slot(segment.speakerClusterID, segment.speakerName),
                     languageCode = language,
+                    words = segment.text,
                 )
+            }
+        }
+
+        /**
+         * Prepares every line of [lines] not yet asked for, in order, while
+         * [keepGoing] says so: run off the main thread, so scrolling finds its
+         * lines ready.
+         */
+        fun prepareAhead(lines: List<SavedLine>, keepGoing: () -> Boolean) {
+            for (index in lines.indices) {
+                if (!keepGoing()) return
+                lines[index]
             }
         }
 
@@ -130,7 +163,7 @@ data class SavedLine(
         ): SavedLine {
             val segment = line.segment
             val language = line.languageCode(languageCode)
-            val time = clockTime(segment.startTimestamp, zone)
+            val time = clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
             val speaker = segment.speakerName?.takeUnless { it.isBlank() || TranscriptSessionSummary.isGenericLabel(it) }
             val unsure = markUncertain && line.isUncertain
             return SavedLine(
@@ -146,21 +179,55 @@ data class SavedLine(
                 cluster = segment.speakerClusterID,
                 slot = slots?.slot(segment.speakerClusterID, segment.speakerName),
                 languageCode = language,
+                words = segment.text,
             )
         }
     }
 }
 
+/** A conversation's lines, each prepared when first asked for and then kept; safe to read from two threads at once. */
+internal class LinesPreparedWhenShown(
+    private val segments: List<SavedSegment>,
+    private val prepare: (Int, SavedSegment) -> SavedLine,
+) : AbstractList<SavedLine>() {
+    private val prepared = AtomicReferenceArray<SavedLine>(segments.size)
+
+    override val size: Int get() = segments.size
+
+    val preparedCount: Int get() = (0 until prepared.length()).count { prepared.get(it) != null }
+
+    override fun get(index: Int): SavedLine {
+        prepared.get(index)?.let { return it }
+        val line = prepare(index, segments[index])
+        return if (prepared.compareAndSet(index, null, line)) line else prepared.get(index)
+    }
+}
+
+/**
+ * Reads a conversation that is already on screen again, off the main thread,
+ * and hands it back only once every one of its [lines] is prepared: swapped
+ * in with none, the lines in view were prepared again on the main thread, and
+ * the one still being captioned is read again every twenty seconds, so on a
+ * slow phone its later lines might never be ready.
+ */
+internal suspend fun <T : Any> readWithLinesPrepared(lines: (T) -> List<SavedLine>, read: () -> T?): T? =
+    withContext(Dispatchers.IO) { read()?.also { SavedLine.prepareAhead(lines(it)) { isActive } } }
+
+/** The zone a conversation's times are read in: the one it happened in, or the phone's when it was saved without one. */
+fun ownZone(utcOffsetSeconds: Int?, phone: ZoneId = ZoneId.systemDefault(), timeZoneId: String? = null): ZoneId =
+    timeZoneId?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        ?: utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) }
+        ?: phone
+
 fun clockTime(at: Double, zone: ZoneId = ZoneId.systemDefault()): String =
-    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-        .withLocale(Localization.locale)
+    ClockFormat.formatter(null, FormatStyle.SHORT, Localization.locale)
         .format(Instant.ofEpochMilli((at * 1_000).toLong()).atZone(zone))
 
 /** A conversation's day and the time it started, over its lines and over each group of starred lines, as on the iPhone. */
-fun conversationHeading(startedAt: Double, now: Double, zone: ZoneId = ZoneId.systemDefault()): String {
+fun conversationHeading(startedAt: Double, now: Double, zone: ZoneId = ZoneId.systemDefault(), utcOffsetSeconds: Int? = null): String {
     val offset = { at: Double -> zone.rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds }
-    val time = clockTime(startedAt, zone)
-    return TimeArticle.agreeing(tr("%1 בשעה %2", "%1 at %2", listOf(HistoryDays.title(startedAt, now, offset), time)), time)
+    val time = clockTime(startedAt, ownZone(utcOffsetSeconds, zone))
+    return TimeArticle.agreeing(tr("%1 בשעה %2", "%1 at %2", listOf(HistoryDays.title(startedAt, utcOffsetSeconds, now, offset), time)), time)
 }
 
 /** The time above talk that picked up after a break, as on the iPhone: with the day when the words before it were on another day. */
@@ -168,7 +235,7 @@ fun resumedTime(gap: QuietGap, zone: ZoneId = ZoneId.systemDefault()): String {
     val resumed = Instant.ofEpochMilli((gap.resumedAt * 1_000).toLong()).atZone(zone)
     val before = Instant.ofEpochMilli((gap.lastWordsAt * 1_000).toLong()).atZone(zone)
     if (resumed.toLocalDate() == before.toLocalDate()) return clockTime(gap.resumedAt, zone)
-    return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(Localization.locale).format(resumed)
+    return ClockFormat.formatter(FormatStyle.MEDIUM, FormatStyle.SHORT, Localization.locale).format(resumed)
 }
 
 object HistoryTexts {
@@ -257,8 +324,11 @@ class NumbersMentioned(val listed: List<SavedSegment>, val moreText: String?) {
     companion object {
         const val LISTED = 12
 
-        fun of(record: TranscriptSessionRecord, languageCode: String, decimalComma: Boolean = false): NumbersMentioned {
-            val numbered = record.segments.filter { NumberEmphasis.hasListableNumber(it.text, record.languageCode(languageCode), decimalComma) }
+        fun of(record: TranscriptSessionRecord, languageCode: String): NumbersMentioned {
+            val numbered = record.segments.filter {
+                val said = record.languageCode(it, languageCode)
+                NumberEmphasis.hasListableNumber(it.text, said, usesDecimalComma(said))
+            }
             val more = numbered.size - LISTED
             return NumbersMentioned(
                 listed = numbered.take(LISTED),
@@ -272,4 +342,120 @@ class NumbersMentioned(val listed: List<SavedSegment>, val moreText: String?) {
     }
 }
 
+/**
+ * The summary and the numbers over a saved conversation's lines. Every line
+ * is read for them, so the lines are shown first and these fill in: on a
+ * slow phone a lecture's lines waited seconds behind them.
+ */
+internal class ConversationExtras(val stats: ConversationStats?, val numbers: NumbersMentioned?) {
+    /** How many rows they add above the lines. */
+    val rows: Int get() = listOfNotNull(stats, numbers).size
+
+    companion object {
+        fun of(record: TranscriptSessionRecord, query: String, languageCode: String) = ConversationExtras(
+            stats = ConversationStats.compute(record).takeIf { it.totalWords > 0 },
+            numbers = if (query.isBlank()) NumbersMentioned.of(record, languageCode).takeIf { it.listed.isNotEmpty() } else null,
+        )
+    }
+}
+
+/** A conversation as its screen shows it: [extras] is null until the summary and the numbers are worked out. */
+internal class OpenConversation(
+    val record: TranscriptSessionRecord?,
+    val lines: List<SavedLine>,
+    matches: List<UUID>,
+    val starred: List<UUID>,
+    /** Who gets which colour, the same for the lines and the summary's bars. */
+    val slots: SpeakerColorSlots,
+    extras: ConversationExtras? = null,
+    matchesAreAll: Boolean = true,
+) {
+    var extras: ConversationExtras? by mutableStateOf(extras)
+
+    /** Every line a search found; until [findAllMatches] has run on a reading that began with only the first, just that one. */
+    var matches: List<UUID> by mutableStateOf(matches)
+        private set
+
+    var matchesAreAll: Boolean by mutableStateOf(matchesAreAll)
+        private set
+
+    fun findAllMatches(all: List<UUID>) {
+        matches = all
+        matchesAreAll = true
+    }
+
+    /** Where a line is among [lines], found without preparing any of them. */
+    fun indexOfLine(id: UUID?): Int = record?.segments?.indexOfFirst { it.id == id } ?: -1
+
+    /**
+     * The rows before the first line, which a jump is aimed past: the name,
+     * the summary and the numbers once they are in, the date, and the note
+     * that the conversation was cut short.
+     */
+    val headerItems: Int
+        get() = (if (record?.title != null) 1 else 0) + (extras?.rows ?: 0) + 1 + (if (record?.cutShort == true) 1 else 0)
+
+    companion object {
+        fun of(
+            record: TranscriptSessionRecord?,
+            query: String,
+            marksUncertain: Boolean,
+            languageCode: String,
+            withExtras: Boolean,
+            slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
+        ): OpenConversation {
+            val searching = record != null && query.isNotBlank()
+            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record!!, query) else null
+            return OpenConversation(
+                record = record,
+                lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
+                matches = when {
+                    !searching -> emptyList()
+                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record!!, query)
+                    else -> listOfNotNull(firstMatch)
+                },
+                starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
+                slots = slots,
+                extras = record?.takeIf { withExtras }?.let { ConversationExtras.of(it, query, languageCode) },
+                matchesAreAll = withExtras || !searching || firstMatch == null,
+            )
+        }
+    }
+}
+
+/** A row on screen: its key, where it is in the list, how far below the list's top it starts, and how tall it is. */
+internal data class RowOnScreen(val key: Any, val index: Int, val offset: Int, val height: Int = 0)
+
+/** Where to put the list: the row at its top, and how far past that row's start. */
+internal data class ListPlace(val index: Int, val offset: Int)
+
+/**
+ * Where the list must be put as [added] rows go in under the name and above
+ * the date, or null where it keeps its place by itself, which a list does for
+ * the row at its top. [untouched] since it opened, it shows them at its top,
+ * however late they are: the person is there, and they matter. Otherwise
+ * nothing being read moves: with the name at the top, the rows below it would
+ * be pushed down, so the first of those is held where it is instead. With the
+ * screen reader on the name ([focused]), the name is held, as scrolling it
+ * away would take the screen reader's place with it. [nameGone] when the
+ * same reading took the name away, so the rows below it are one higher.
+ */
+internal fun placeForExtras(added: Int, untouched: Boolean, focused: Any?, visible: List<RowOnScreen>, nameGone: Boolean = false): ListPlace? {
+    if (added == 0) return null
+    if (untouched) return ListPlace(0, 0)
+    if (focused == "name" || visible.firstOrNull()?.key != "name") return null
+    val below = visible.getOrNull(1) ?: return null
+    return ListPlace(below.index + added - (if (nameGone) 1 else 0), -below.offset)
+}
+
 data class ClearQuestion(val text: String, val keepsHistory: Boolean)
+
+/**
+ * What Delete in the question before clearing the captions can do once the
+ * question has closed: its answer says at once whether to ask again, but a
+ * save it promised is refused only after the phone has written it, and the
+ * question is then asked again through [askAgain].
+ */
+fun interface ClearAgain {
+    fun askAgain()
+}

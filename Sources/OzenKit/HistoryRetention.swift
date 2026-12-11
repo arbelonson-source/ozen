@@ -51,8 +51,9 @@ extension TranscriptSessionSummary {
     /// background), when its newest line began.
     public var lastActiveAt: TimeInterval { endedAt ?? lastLineAt ?? startedAt }
 
-    /// Starred lines or a name mean she wanted this one kept.
-    public var isKeptByChoice: Bool { starredCount > 0 || title != nil }
+    /// Starred lines or a name she gave mean she wanted this one kept; a
+    /// title the app made (a recording's file name) does not.
+    public var isKeptByChoice: Bool { starredCount > 0 || (title != nil && !titleIsAutomatic) }
 }
 
 extension TranscriptHistoryStore {

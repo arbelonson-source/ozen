@@ -45,14 +45,13 @@ public final class CAMPlusPlusSpeakerEmbedder: SpeakerEmbedding, @unchecked Send
     /// model that is there but won't load gives no voice prints, and so no
     /// speaker labels, until a later try loads it (see `ModelLoadRetry`).
     ///
-    /// Looks for `.mlmodelc`, not the `.mlpackage` the source tree and
-    /// `Package.swift` name: Xcode's own SPM integration compiles a
-    /// `resources: [.copy(...)]`-declared `.mlpackage` to `.mlmodelc` as
-    /// part of the build (CoreML gets this special handling regardless of
-    /// `.copy` vs `.process`), so that's what actually ends up in
-    /// `Bundle.module` — confirmed by CI, not assumed.
+    /// Looks for `.mlmodelc`: `Package.swift` declares the `.mlpackage` with
+    /// `.process`, so Xcode compiles it at build time. With `.copy`, Xcode 26
+    /// still compiled it, but Xcode 27.1 put the raw package in the app
+    /// (found on CI, 2026-11-29); `scripts/check-bundled-models.sh` fails
+    /// the build if that ever comes back.
     public init?(journal: SessionJournal? = nil, uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
-        guard let modelURL = Bundle.module.url(forResource: "CAMPlusPlus", withExtension: "mlmodelc") else {
+        guard let modelURL = BundledModel.locate("CAMPlusPlus") else {
             return nil
         }
         self.modelURL = modelURL

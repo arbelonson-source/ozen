@@ -7,9 +7,9 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.SpeakingRoute
+import com.arbelonson.ozen.core.SpeakingVolume
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.delay
@@ -32,9 +33,16 @@ object VoiceNotice {
         if (installed != null && installed.isEmpty()) listOfNotNull(missingFor(language, installed))
         else listOfNotNull(missingFor(language, installed), missingHebrew(installed))
 
+    fun unreadableText(): String = tr("אין קול שמקריא את הכתב הזה, ולכן אי אפשר להשמיע את הטקסט.", "No voice reads this writing, so the text can’t be played aloud.")
+
     fun openSettings(): String = tr("פתיחת הגדרות הטלפון", "Open phone settings")
 
-    fun silentMedia(mediaVolume: Int): String? = if (mediaVolume > 0) null else tr("עוצמת המדיה בטלפון על אפס, ולכן אף אחד לא ישמע את המשפטים.", "The phone’s media volume is at zero, so nobody will hear these phrases.")
+    fun silentMedia(mediaVolume: Int, maxVolume: Int): String? = SpeakingVolume.notice(mediaVolume, maxVolume)
+
+    fun silentMedia(audio: AudioManager): String? {
+        val stream = if (SpeakerChoice.chosen) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+        return silentMedia(audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream))
+    }
 
     fun turnUp(): String = tr("הגברת הקול", "Turn the volume up")
 
@@ -66,21 +74,30 @@ internal fun VoiceNotices(notices: List<String>) {
     TextButton(onClick = { openVoiceSettings(context) }) { Text(VoiceNotice.openSettings()) }
 }
 
+/** The phone's speech engine stays connected while a screen that speaks is open, so a reply is said at once. */
+@Composable
+internal fun HoldPhoneVoice(voice: PhoneVoice) {
+    DisposableEffect(voice) {
+        val letGo = voice.hold()
+        onDispose { letGo() }
+    }
+}
+
 @Composable
 internal fun MediaVolumeNotice() {
     val audio = LocalContext.current.getSystemService(AudioManager::class.java) ?: return
-    var volume by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    var notice by remember { mutableStateOf(VoiceNotice.silentMedia(audio)) }
     LaunchedEffect(audio) {
         while (true) {
-            volume = audio.getStreamVolume(if (SpeakerChoice.chosen) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC)
+            notice = VoiceNotice.silentMedia(audio)
             delay(1_000)
         }
     }
-    val notice = VoiceNotice.silentMedia(volume) ?: return
-    Text(notice, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val shown = notice ?: return
+    Text(shown, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     TextButton(onClick = {
         audio.adjustStreamVolume(if (SpeakerChoice.chosen) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-        volume = audio.getStreamVolume(if (SpeakerChoice.chosen) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC)
+        notice = VoiceNotice.silentMedia(audio)
     }) { Text(VoiceNotice.turnUp()) }
 }
 

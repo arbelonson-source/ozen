@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import OzenKit
@@ -32,7 +33,12 @@ public final class LiveCaptionViewModel {
     /// Why the last settings save failed, for the diagnostics screen; nil
     /// when the last save worked.
     public private(set) var settingsSaveError: String?
-    /// Whether the caption screen says saving is failing (a full phone).
+    /// Whether the caption screen says saving is failing (a full phone, or
+    /// settings that can't be read right now). The second is said from
+    /// launch on, before anything is saved: the captions then run on the
+    /// standard settings, maybe in another language or with another engine
+    /// than the person chose, and nothing else would explain why. Its text
+    /// doesn't send anyone off to free space (`SettingsStore.isUnreadable`).
     public private(set) var savingTrouble = SavingTroubleNotice()
     #if DEBUG
     /// A screenshot fixture's full phone: every save counts as failed, so
@@ -84,6 +90,30 @@ public final class LiveCaptionViewModel {
     /// Siri request (or nothing at all) for the launch again, restarting
     /// captions paused by hand or ignoring "stop".
     @ObservationIgnored private var hasHandledLaunch = false
+    /// The lighter model offered because iOS ended the app last time while
+    /// it loaded the one in use, most likely for lack of memory. Captions
+    /// then wait for her choice instead of loading it again by themselves,
+    /// which would end the app again at every launch. Kept with the model
+    /// it was made for: with another one picked meanwhile, the card goes
+    /// away rather than "switching" back from the new pick. Held on disk
+    /// until it is answered: iOS may end the app while the card waits, and
+    /// the next launch would otherwise load that model again by itself.
+    private var modelLoadCrash: (running: String, lighter: String)? {
+        didSet {
+            if let modelLoadCrash {
+                modelLoadingMarker.hold(modelLoadCrash.running)
+            } else {
+                modelLoadingMarker.release()
+            }
+        }
+    }
+    public var modelLoadCrashOffer: String? {
+        guard let modelLoadCrash, settings.engine == .whisperKit,
+              modelLoadCrash.running == settings.whisperModelVariant
+        else { return nil }
+        return modelLoadCrash.lighter
+    }
+    @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -102,6 +132,10 @@ public final class LiveCaptionViewModel {
     /// Whether the app is on screen; alerts become notifications when not.
     public private(set) var isAppActive = true
     private var backgroundAlerts = BackgroundAlertPolicy()
+    /// What the phone's speech model reads before each live preview: the
+    /// engine runs off the main thread, so the answer is kept here (see
+    /// `LivePreviews`).
+    @ObservationIgnored private let previewDemand: PreviewDemandBox
     private let postNotification: ((AlertNotificationContent) -> Void)?
     /// Removes a delivered notification by its identifier.
     private let withdrawNotification: ((String) -> Void)?
@@ -128,6 +162,47 @@ public final class LiveCaptionViewModel {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
     }
 
+    /// Which home computers last said they run an Ozen older than this app needs.
+    public private(set) var homeServerUpdate = HomeServerUpdateNotice()
+
+    public func homeServerAnswered(address: String, release: String?) {
+        homeServerUpdate.heard(address: address, release: release)
+    }
+
+    public var homeServerOutOfDate: Bool {
+        homeServerUpdate.isOutOfDate(address: settings.homeServerAddress)
+    }
+
+    public var showsHomeServerUpdateBanner: Bool {
+        homeServerUpdate.showsBanner(engine: settings.engine, address: settings.homeServerAddress)
+    }
+
+    public func claimHomeServerUpdateAnnouncement(behindSettings: Bool = false) -> Bool {
+        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress, behindSettings: behindSettings)
+    }
+
+    public func dismissHomeServerUpdate() {
+        homeServerUpdate.dismiss(address: settings.homeServerAddress)
+    }
+
+    @ObservationIgnored private var soundAlertsWarning = ProblemAnnouncement()
+    @ObservationIgnored private var awayAlertsWarning = ProblemAnnouncement()
+
+    /// True once per problem: a banner shown again for the same ongoing
+    /// problem is not read out again, one that clears and returns is.
+    public func claimSoundAlertsWarningAnnouncement() -> Bool {
+        soundAlertsWarning.claim(present: pipeline.soundAlertsNotWorking)
+    }
+
+    public func claimAwayAlertsWarningAnnouncement() -> Bool {
+        awayAlertsWarning.claim(present: awayAlertsBlocked)
+    }
+
+    private func observeWarnings() {
+        soundAlertsWarning.observe(present: pipeline.soundAlertsNotWorking)
+        awayAlertsWarning.observe(present: awayAlertsBlocked)
+    }
+
     /// Looks again at whether iOS shows Ozen's notifications.
     public func refreshNotificationsAllowed() {
         guard let notificationsAllowed else { return }
@@ -137,6 +212,7 @@ public final class LiveCaptionViewModel {
             let blocked = await notificationsAllowed() != true
             guard generation == notificationsRefreshGeneration else { return }
             notificationsBlocked = blocked
+            observeWarnings()
         }
     }
     /// Tells her when captions stop while the phone is put away.
@@ -229,7 +305,14 @@ public final class LiveCaptionViewModel {
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
     public convenience init(settingsStore: SettingsStore) {
+        // Made here, on the main thread, so it reads whether the app
+        // started in the background (see InferencePlacementPlan).
+        let backgroundState = AppBackgroundState.shared
+        let loadingMarker = WhisperModelStore().loadingMarker
+        backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
+        let previewDemand = PreviewDemandBox()
+        let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = SessionJournal(fileURL: support.appendingPathComponent("ozen-journal.log"))
         let pipeline = CaptionPipeline(
@@ -237,7 +320,7 @@ public final class LiveCaptionViewModel {
             engineFactory: { settings in
                 switch settings.engine {
                 case .whisperKit:
-                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant)
+                    return WhisperKitEngine(modelVariant: settings.whisperModelVariant, previewDemand: previewDemand, backgroundState: backgroundState)
                 case .appleSpeech:
                     return AppleSpeechEngine(allowServerFallback: settings.allowServerFallbackForAppleSpeech)
                 case .cloud:
@@ -254,7 +337,8 @@ public final class LiveCaptionViewModel {
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
-                        certificatePin: settings.homeServerCertificatePin
+                        certificatePin: settings.homeServerCertificatePin,
+                        onRelease: { heardRelease.yield(($0, $1)) }
                     )
                 }
             },
@@ -289,9 +373,16 @@ public final class LiveCaptionViewModel {
             journal: journal,
             problemAudio: ProblemAudioStore(directory: support.appendingPathComponent("problem-audio", isDirectory: true)),
             listeningRecorder: ListeningRecords.makeRecorder(),
-            awaySoundStore: UserDefaultsAwaySoundStore()
+            awaySoundStore: UserDefaultsAwaySoundStore(),
+            previewDemand: previewDemand,
+            modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
+        Task { @MainActor [weak self] in
+            for await (address, release) in releases {
+                self?.homeServerAnswered(address: address, release: release)
+            }
+        }
     }
 
     /// Test wiring: any pipeline (typically one built on fakes).
@@ -315,8 +406,12 @@ public final class LiveCaptionViewModel {
         journal: SessionJournal? = nil,
         problemAudio: ProblemAudioStore? = nil,
         listeningRecorder: ListeningRecorder? = nil,
-        awaySoundStore: (any AwaySoundRecordStore)? = nil
+        awaySoundStore: (any AwaySoundRecordStore)? = nil,
+        previewDemand: PreviewDemandBox = PreviewDemandBox(),
+        modelLoadingMarker: ModelLoadingMarker = WhisperModelStore().loadingMarker
     ) {
+        self.modelLoadingMarker = modelLoadingMarker
+        self.previewDemand = previewDemand
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
         self.awaySoundStore = awaySoundStore
@@ -345,6 +440,14 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
+        // A check saved before the memory was kept would otherwise go on
+        // recommending a model a 3 GB iPad can't hold until it is redone.
+        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
+            settings.deviceModelCheck = filled
+            persist()
+        }
+        refreshPreviewDemand()
+        refreshSavingTrouble()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
         backgroundAlerts.quietHours = settings.quietHours
         for profile in settings.speakerProfiles {
@@ -407,7 +510,7 @@ public final class LiveCaptionViewModel {
                         phase: self.pipeline.phase,
                         interruptedByCall: self.isInterruptedBySystem,
                         pausedForSpeech: self.captionsHeldForSpeech,
-                        captionSize: self.settings.display.fontSize,
+                        captionSize: self.display.fontSize,
                         recoveringByItself: self.pipeline.isRecoveringByItself,
                         largePhoneText: UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
                     )
@@ -470,6 +573,12 @@ public final class LiveCaptionViewModel {
         journal?.append(text, at: Date().timeIntervalSince1970)
     }
 
+    /// A delete the phone refused: the person sees a plain line, and the
+    /// system's own wording goes to the journal for a sent report.
+    public func noteDeleteFailure(_ error: Error) {
+        note("delete failed: \(error.localizedDescription)")
+    }
+
     private static var deviceStateText: String {
         let process = ProcessInfo.processInfo
         let memory = DeviceMemory.footprintBytes().map { " memory \($0 / StorageSpaceGate.bytesPerMegabyte)MB" } ?? ""
@@ -512,7 +621,11 @@ public final class LiveCaptionViewModel {
             held: held,
             device: Self.deviceStateText,
             utcOffsetSeconds: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now)),
-            includeCaptions: settings.saveHistory
+            includeCaptions: settings.saveHistory,
+            conversationID: historySessionID,
+            conversationOf: { segment in
+                self.pipeline.segments.firstIndex { $0.id == segment.id }.flatMap { self.conversationID(holdingLineAt: $0) }
+            }
         )
         problemKeptCaptions = settings.saveHistory
         for line in lines {
@@ -551,6 +664,8 @@ public final class LiveCaptionViewModel {
             if !isActive { journal?.flush() }
         }
         isAppActive = isActive
+        pipeline.watched = isActive
+        refreshPreviewDemand()
         let now = Date().timeIntervalSince1970
         if isActive {
             keywordsNotifiedWhileAway.removeAll()
@@ -716,6 +831,7 @@ public final class LiveCaptionViewModel {
     /// Posts or withdraws the "captions stopped" notification to match what
     /// the pipeline is doing now (see `StoppedCaptionsNotice`).
     private func checkCaptionsStillRunning() {
+        observeWarnings()
         if !BatteryAdvisor.watches(pipeline.phase, soundsOnly: pipeline.soundsOnlyShown) { batteryCleared() }
         let cause = StoppedCaptionsNotice.cause(
             phase: pipeline.phase,
@@ -727,7 +843,8 @@ public final class LiveCaptionViewModel {
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
             engine: pipeline.activeEngineKind,
-            spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage
+            spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
+            homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
         if let update = stoppedCaptions.update(for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground, soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun) {
             apply(update)
@@ -750,6 +867,8 @@ public final class LiveCaptionViewModel {
             apply(new)
         case .revise(let content):
             postNotification?(StoppedCaptionsNotice.revised(content, since: stoppedCaptions.stoppedAt).quietly())
+        case .realert(let content):
+            postNotification?(StoppedCaptionsNotice.revised(content, since: stoppedCaptions.stoppedAt))
         }
     }
 
@@ -836,6 +955,7 @@ public final class LiveCaptionViewModel {
         set {
             settings.notifyWhenInBackground = newValue
             backgroundAlerts.isEnabled = newValue
+            observeWarnings()
             persist()
         }
     }
@@ -1009,6 +1129,7 @@ public final class LiveCaptionViewModel {
     /// starts them again, as on the first run: the caption screen coming
     /// back counts as a first appearance.
     public func showOnboardingAgain() {
+        captionsHeldForRecording = false
         if pipeline.phase != .idle {
             speechPause.userTookControl()
             pipeline.stop()
@@ -1044,12 +1165,22 @@ public final class LiveCaptionViewModel {
     }
 
     public func launch(pending: AppAction?) async {
+        if let lighter = takeModelLoadCrash() {
+            modelLoadCrash = (settings.whisperModelVariant, lighter)
+            switch pending {
+            case .speak(let text): reportSpeak(speak(text))
+            case .showBigText: isShowingBigText = true
+            case .startCaptions, .stopCaptions, nil: break
+            }
+            return
+        }
         switch pending {
         case .stopCaptions:
             return
         case .speak(let text):
-            reportSpeak(speak(text))
-            await waitUntilSpeechEnds()
+            let spoken = speak(text)
+            reportSpeak(spoken)
+            if spoken { await waitUntilSpeechEnds() }
             await start()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.
@@ -1070,7 +1201,7 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+        try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -1085,6 +1216,8 @@ public final class LiveCaptionViewModel {
     public func perform(_ action: AppAction) async {
         switch action {
         case .startCaptions:
+            captionsHeldForRecording = false
+            modelLoadCrash = nil
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
             // phone's own sentence. A phone that has gone quiet without
@@ -1100,6 +1233,7 @@ public final class LiveCaptionViewModel {
             }
             historySessionDidChangePhase()
         case .stopCaptions:
+            captionsHeldForRecording = false
             speechPause.userTookControl()
             await saveFitMeasurementIfReady()
             pipeline.stop()
@@ -1114,7 +1248,23 @@ public final class LiveCaptionViewModel {
 
     // MARK: - Lifecycle
 
+    /// Read once per run, and only for a load of the model in use: a
+    /// recording transcribed with another model leaves its own note.
+    private func takeModelLoadCrash() -> String? {
+        let current = settings.whisperModelVariant
+        guard modelLoadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
+        let check = DeviceModelTable.check(measurement: DeviceModelAdvisor.timingToKeep(from: settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName))
+        return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
+    }
+
+    public func acceptModelLoadCrashOffer() async {
+        guard let lighter = modelLoadCrashOffer else { return }
+        await setWhisperModel(lighter)
+        await start()
+    }
+
     public func start() async {
+        modelLoadCrash = nil
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }
@@ -1175,7 +1325,8 @@ public final class LiveCaptionViewModel {
 
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
-    public func listenForSoundsOnly() async {
+    public func listenForSoundsOnly(forRecording: Bool = false) async {
+        if !forRecording { captionsHeldForRecording = false }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
         await pipeline.listenForSoundsOnly()
@@ -1184,7 +1335,8 @@ public final class LiveCaptionViewModel {
         checkCaptionsStillRunning()
     }
 
-    public func togglePause() async {
+    public func togglePause(forRecording: Bool = false) async {
+        if !forRecording { captionsHeldForRecording = false }
         speechPause.userTookControl()
         if pipeline.phase == .paused {
             await pipeline.resume(settings: settings)
@@ -1200,15 +1352,23 @@ public final class LiveCaptionViewModel {
     /// Marks a line as important, or unmarks it, and saves right away so
     /// the mark isn't lost if the app is closed before the next autosave.
     public func toggleStar(_ segment: TranscriptSegment) {
-        if starredSegmentIDs.remove(segment.id) == nil {
+        setStar(segment, to: !starredSegmentIDs.contains(segment.id))
+    }
+
+    /// Gives a line `starring` and saves it right away, also when it has
+    /// that state already, so its file follows the screen.
+    private func setStar(_ segment: TranscriptSegment, to starring: Bool) {
+        if starring {
             starredSegmentIDs.insert(segment.id)
+        } else {
+            starredSegmentIDs.remove(segment.id)
         }
         if let index = pipeline.segments.firstIndex(where: { $0.id == segment.id }),
            index < historySegmentOffset,
            let closed = closedHistorySessions.last(where: { $0.lines.contains(index) }) {
             if settings.saveHistory {
                 saveClosed(closed)
-            } else if let starred = historyWriter.toggleStarNow(sessionID: closed.id, segmentID: segment.id) {
+            } else if let starred = historyWriter.toggleStarNow(sessionID: closed.id, segmentID: segment.id, to: starring) {
                 // Saving is off, but this conversation was saved before and
                 // nothing rewrites it now: its file takes the star itself.
                 // Before, the star showed nowhere in History and a second
@@ -1234,7 +1394,9 @@ public final class LiveCaptionViewModel {
             modelVariant: session.modelVariant,
             inputName: session.inputName,
             starred: starredSegmentIDs,
-            languageCode: session.languageCode
+            languageCode: session.languageCode,
+            utcOffsetSeconds: HistoryDays.localOffset(at: session.startedAt),
+            timeZoneIdentifier: TimeZone.current.identifier
         )
         saveInBackground(record)
     }
@@ -1361,6 +1523,7 @@ public final class LiveCaptionViewModel {
 
     public func setWhisperModel(_ variant: String) async {
         guard settings.whisperModelVariant != variant else { return }
+        modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
            DeviceModelAdvisor.warns(about: DeviceModelAdvisor.fit(of: chosen, on: check)) {
@@ -1445,6 +1608,8 @@ public final class LiveCaptionViewModel {
         public var addressChanged = false
         public var codeSaved = false
         public var codeFailed = false
+        /// The phone could not write the address: it would revert after a relaunch.
+        public var addressFailed = false
         public var needsRestart: Bool { addressChanged || codeSaved }
     }
 
@@ -1454,7 +1619,12 @@ public final class LiveCaptionViewModel {
     public func storeHomeServerEntries(address: String?, code: String) -> HomeServerEntriesStored {
         var stored = HomeServerEntriesStored()
         if let address {
-            stored.addressChanged = storeHomeServerAddress(address).changed
+            let result = storeHomeServerAddress(address)
+            stored.addressChanged = result.changed
+            stored.addressFailed = !result.written
+        } else if settingsSaveError != nil {
+            // An address kept only in memory by a failed write is written again, not taken for saved.
+            stored.addressFailed = !storeHomeServerAddress(settings.homeServerAddress).written
         }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -1471,6 +1641,17 @@ public final class LiveCaptionViewModel {
         if stored.needsRestart, settings.engine == .homeServer {
             await restartIfRunning()
         }
+    }
+
+    /// "Test connection" after `storeHomeServerEntries`: captions start
+    /// again once for what was stored, then the connection is tried.
+    public func restartThenCheckHomeServer(
+        _ stored: HomeServerEntriesStored,
+        check: (() async -> HomeServerCheck)? = nil
+    ) async -> HomeServerCheck {
+        await restartForHomeServerEntries(stored)
+        if let check { return await check() }
+        return await checkHomeServer()
     }
 
     /// A pairing link from a home computer's QR code, waiting for someone
@@ -1516,7 +1697,14 @@ public final class LiveCaptionViewModel {
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
+        adoptFittingBackupSelection()
         persist()
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
+            status: backupModelStatus,
+            wantedVariant: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        )
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1551,18 +1739,26 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { HomeServerCodeStore.read() },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
-            certificatePin: settings.homeServerCertificatePin
+            certificatePin: settings.homeServerCertificatePin,
+            onRelease: { answered.yield(($0, $1)) }
         )
         let clock = ContinuousClock()
         let start = clock.now
         let availability = await engine.checkAvailability(languageCode: settings.languageCode)
         let elapsed = start.duration(to: clock.now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Taken in before returning: Settings says "out of date" along
+        // with the result it is about to speak.
+        answered.finish()
+        for await (address, release) in releases {
+            homeServerAnswered(address: address, release: release)
+        }
         return HomeServerCheck(availability: availability, seconds: seconds)
     }
 
@@ -1573,6 +1769,11 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    /// Set when a new pairing leaves the phone without its own model and
+    /// one could be downloaded now: the app asks once whether to fetch it.
+    public var backupOfferedAfterPairing = false
+    /// Set when the offered download could not start any more (the network or room changed while the offer was open).
+    public var backupOfferRefused = false
     /// The model that download is fetching: another can be picked in
     /// Models meanwhile, and the progress must stay on the right row.
     public private(set) var backupModelVariant: String?
@@ -1582,22 +1783,38 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    private func adoptFittingBackupSelection() {
+        guard let fitting = BackupModel.selectionForBackup(
+            selected: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        ), fitting != settings.whisperModelVariant else { return }
+        settings.whisperModelVariant = fitting
+    }
+
+    public var backupModelOption: WhisperModelOption? {
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+    }
+
+    public var backupOfferMegabytes: Int {
+        let size = backupModelOption?.sizeMB ?? 0
+        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+    }
+
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
-        let variant = settings.whisperModelVariant
-        let option = WhisperModelCatalog.option(for: variant)
+        guard let option = backupModelOption else { return .notNeeded }
+        let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
             installed: WhisperModelStore().isInstalled(variant),
-            sizeMegabytes: option?.sizeMB ?? 0,
+            sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
-            shortfallMegabytes: option.flatMap {
-                StorageSpaceGate.shortfallMegabytes(
-                    downloadMegabytes: $0.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
-                    availableBytes: DeviceStorage.availableBytes()
-                )
-            },
+            shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
+                availableBytes: DeviceStorage.availableBytes()
+            ),
             network: pipeline.networkConditions,
             allowCellular: settings.allowCellularModelDownload
         )
@@ -1609,9 +1826,13 @@ public final class LiveCaptionViewModel {
     ///
     /// `overCellular`: this one download goes over cellular data, which the
     /// backup row asks about first; the setting for every model stays as it is.
-    public func downloadBackupModel(overCellular: Bool = false) {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return }
-        let variant = settings.whisperModelVariant
+    @discardableResult
+    public func downloadBackupModel(overCellular: Bool = false) -> Bool {
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
+        if variant != settings.whisperModelVariant {
+            adoptFittingBackupSelection()
+            persist()
+        }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0
@@ -1638,6 +1859,7 @@ public final class LiveCaptionViewModel {
             }
             backupModelChecks += 1
         }
+        return true
     }
 
     /// The home server's pairing code was saved or removed in Settings.
@@ -1658,6 +1880,8 @@ public final class LiveCaptionViewModel {
     }
 
     private func restartIfRunning() async {
+        takenUpRestart?.cancel()
+        takenUpRestart = nil
         switch pipeline.phase {
         case .idle:
             return
@@ -1672,10 +1896,28 @@ public final class LiveCaptionViewModel {
 
     // MARK: - Display & behaviour (no restart needed)
 
-    public var display: DisplayPreferences {
-        get { settings.display }
+    /// The phone's body text size in points (iOS Settings → Accessibility →
+    /// Display & Text Size → Larger Text), which the caption size follows
+    /// until one is chosen. The caption screen keeps it up to date.
+    public var phoneBodySize: Double {
+        get { bodySize }
         set {
-            settings.display = newValue
+            guard newValue != bodySize else { return }
+            bodySize = newValue
+            refreshLockScreen()
+        }
+    }
+    private var bodySize = Double(UIFont.preferredFont(forTextStyle: .body).pointSize)
+
+    /// The display settings as drawn: `fontSize` is the size on screen, the
+    /// one chosen or the one following the phone's text size. A different
+    /// size written here is the person's choice from then on (see
+    /// `DisplayPreferences.saving(_:drawnAt:)`).
+    public var display: DisplayPreferences {
+        get { settings.display.drawn(bodySize: phoneBodySize) }
+        set {
+            settings.display = settings.display.saving(newValue, drawnAt: phoneBodySize)
+            refreshPreviewDemand()
             schedulePersist()
             refreshLockScreen()
         }
@@ -1880,7 +2122,7 @@ public final class LiveCaptionViewModel {
     /// switched back on instead of being listed twice.
     public func addKeywordAlert(phrase: String) {
         let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard AlertSuggestions.canBeFound(trimmed) else { return }
         if let listed = listedKeywordAlert(matching: trimmed) {
             if !listed.isEnabled { setKeywordAlert(id: listed.id, enabled: true) }
             return
@@ -1894,6 +2136,15 @@ public final class LiveCaptionViewModel {
         let typed = HebrewText.normalize(phrase)
         guard !typed.isEmpty else { return nil }
         return settings.keywordAlerts.first { HebrewText.normalize($0.phrase) == typed }
+    }
+
+    /// A recording is being turned into text and captions were let go for
+    /// it; they come back by themselves when it ends.
+    public var captionsHeldForRecording = false
+
+    /// Sound alerts are on but not listening meanwhile.
+    public var soundAlertsPausedForRecording: Bool {
+        settings.soundAlerts.isEnabled && !pipeline.isListeningForSoundsOnly
     }
 
     /// Captions are paused only while the phone says something aloud, and
@@ -2006,7 +2257,16 @@ public final class LiveCaptionViewModel {
 
     private func keywordAlertsChanged() {
         pipeline.setKeywordAlerts(settings.keywordAlerts)
+        refreshPreviewDemand()
         persist()
+    }
+
+    private func refreshPreviewDemand() {
+        previewDemand.current = PreviewDemand(
+            appInFront: isAppActive,
+            lockScreenCaptions: settings.display.lockScreenCaptions,
+            alertWordsSet: settings.keywordAlerts.contains { $0.isEnabled }
+        )
     }
 
     // MARK: - Sound alerts
@@ -2079,6 +2339,7 @@ public final class LiveCaptionViewModel {
     public var wordFixes: [WordFix] { settings.wordFixes }
 
     public func addWordFix(_ fix: WordFix) {
+        guard FixWordForm.refusal(fix, to: settings.wordFixes) == nil else { return }
         let cleaned = WordFixes.adding(fix, to: settings.wordFixes)
         guard cleaned != settings.wordFixes else { return }
         settings.wordFixes = cleaned
@@ -2102,28 +2363,39 @@ public final class LiveCaptionViewModel {
     /// tell VoiceOver it was.
     @discardableResult
     public func applyWordFix(_ fix: WordFix, always: Bool, toLine segment: TranscriptSegment) -> Bool {
-        applyWordFix(fix, always: always, lineID: segment.id, text: segment.text, sessionID: nil)
+        applyWordFix(fix, always: always, lineID: segment.id, sessionID: nil) == .saved
     }
 
+    /// History's sheet keeps the words the line had when it opened, so the
+    /// fix goes to the line as it is now: on the caption screen, where a
+    /// line being heard again is left alone, or else in its saved
+    /// conversation. Only a fix that changed the line is kept, as on
+    /// Android: otherwise the sheet says the fix was not saved. So is a fix
+    /// of a line of the conversation being captioned that is no longer on
+    /// screen (a replay heard that speech again and took the line off):
+    /// every save of that conversation is written from the lines on screen,
+    /// and the next one dropped a fix written to its file alone, with the
+    /// line. The result says which: a conversation whose file couldn't be
+    /// read just now is `.unreadable`, and the sheet says to try again (see
+    /// `TranscriptHistoryWriter.fixTextNow`).
     @discardableResult
-    public func applyWordFix(_ fix: WordFix, always: Bool, lineID: UUID, text current: String, sessionID: UUID?) -> Bool {
-        guard let fixed = WordFixes.normalized([fix]).first else { return false }
-        let before = pipeline.segments.last { $0.id == lineID }?.text
-        let live = pipeline.correctWord(inSegment: lineID, with: fixed)
-        let text = live ?? WordFixes.apply([fixed], to: current)
-        if let live, live != before { correctedLine(lineID, text: live) }
-        if let sessionID, text != current {
-            historyWriter.replaceTextNow(sessionID: sessionID, segmentID: lineID, text: text)
+    public func applyWordFix(_ fix: WordFix, always: Bool, lineID: UUID, sessionID: UUID?) -> WordFixResult {
+        guard let fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
+        defer { refreshSavingTrouble() }
+        if pipeline.segments.contains(where: { $0.id == lineID }) {
+            guard let text = pipeline.correctWord(inSegment: lineID, with: fixed) else { return .lineChanged }
+            correctedLine(lineID, text: text)
+            if let sessionID {
+                historyWriter.replaceTextNow(sessionID: sessionID, segmentID: lineID, text: text)
+            }
+        } else {
+            guard let sessionID, sessionID != historySessionID else { return .lineChanged }
+            let saved = historyWriter.fixTextNow(sessionID: sessionID, segmentID: lineID, with: fixed)
+            guard saved == .saved else { return saved }
         }
-        refreshSavingTrouble()
-        let changed = (live.map { $0 != before } ?? false) || (sessionID != nil && text != current)
-        // Kept only with the line it fixed, as on Android: the sheet now
-        // says the fix was not saved, and it must not be kept for next time.
-        if changed {
-            addVocabularyTerm(fixed.written)
-            if always { addWordFix(fixed) }
-        }
-        return changed
+        addVocabularyTerm(fixed.written)
+        if always { addWordFix(fixed) }
+        return .saved
     }
 
     private func correctedLine(_ id: UUID, text: String) {
@@ -2187,9 +2459,19 @@ public final class LiveCaptionViewModel {
     /// What the phone says for "ask them to repeat that" on a caption line.
     public static var repeatRequest: String { tr("סליחה, אפשר לחזור על זה?", "Sorry, could you say that again?") }
 
+    /// Reads the phone's media volume; replaced in tests.
+    @ObservationIgnored public var outputVolume: () -> Float? = { AVAudioSession.sharedInstance().outputVolume }
+
+    /// Said on the caption screen when the phrase was spoken into a phone whose media volume is off or very low.
+    public private(set) var repeatNotHeard: String?
+
+    public func dismissRepeatNotHeard() {
+        repeatNotHeard = nil
+    }
+
     /// Asks the room to say that again, aloud, straight from a caption line.
     public func askToRepeat() {
-        speak(Self.repeatRequest)
+        repeatNotHeard = speak(Self.repeatRequest) ? outputVolume().flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil
     }
 
     public func stopSpeaking() {
@@ -2220,7 +2502,7 @@ public final class LiveCaptionViewModel {
     private func speakingDidChange(_ speaking: Bool) {
         guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
@@ -2306,11 +2588,18 @@ public final class LiveCaptionViewModel {
     }
 
     public func enroll(name: String, seconds: Double, onProgress: @MainActor (Double) -> Void) async -> Bool {
-        let samples = await pipeline.captureEnrollmentSamples(seconds: seconds, onProgress: onProgress)
-        // Stopped midway: the part recorded isn't kept as her voice.
-        guard !Task.isCancelled else { return false }
+        var heardItAll = false
+        let samples = await pipeline.captureEnrollmentSamples(seconds: seconds) { fraction in
+            heardItAll = fraction >= 1
+            onProgress(fraction)
+        }
+        // Stopped midway: the part recorded isn't kept as the voice. Once
+        // the whole of it is in, closing the screen keeps it, as on
+        // Android: Cancel while the voiceprint was being made threw away
+        // a finished recording.
+        guard heardItAll || !Task.isCancelled else { return false }
         guard let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples),
-              !Task.isCancelled
+              heardItAll || !Task.isCancelled
         else { return false }
         return save(name: name, embedding: embedding)
     }
@@ -2375,6 +2664,10 @@ public final class LiveCaptionViewModel {
         let oldName = segment.speakerClusterID.flatMap { id in
             pipeline.speakerClusters.first(where: { $0.id == id })?.name
         }
+        // Another saved person typed in another case, or saved with spaces
+        // around the name, is that person under the name as saved, as a
+        // rename in Settings is.
+        let name = SavedPersonMerge.destination(renaming: oldName, to: name, savedNames: settings.speakerProfiles.map(\.name))
         // A name another saved person already has is not a misspelling:
         // the phone took this voice for the wrong person. Renaming would
         // hand all of that person's prints to this name, and they would
@@ -2405,8 +2698,10 @@ public final class LiveCaptionViewModel {
     /// apart is also Noa and Noam, Dana and Dani, Tal and Gal, so the sheet
     /// asks which was meant. Nil when Save only names this voice.
     public func savedPersonRenamed(byNaming segment: TranscriptSegment, as name: String) -> String? {
-        guard let oldName = segment.speakerClusterID.flatMap({ id in pipeline.speakerClusters.first(where: { $0.id == id })?.name }),
-              oldName != name,
+        guard let oldName = segment.speakerClusterID.flatMap({ id in pipeline.speakerClusters.first(where: { $0.id == id })?.name }) else { return nil }
+        let name = SavedPersonMerge.destination(renaming: oldName, to: name, savedNames: settings.speakerProfiles.map(\.name))
+        guard oldName != name,
+              SavedPersonMerge.asksBeforeRenaming(from: oldName, to: name),
               pipeline.isRespelling(name, ofLine: segment),
               !settings.speakerProfiles.contains(where: { $0.name == name }),
               settings.speakerProfiles.contains(where: { $0.name == oldName })
@@ -2443,12 +2738,19 @@ public final class LiveCaptionViewModel {
     /// Renames the person `id` belongs to: every saved voice print with
     /// that name, like the labels on screen.
     public func renameProfile(id: UUID, to newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = settings.speakerProfiles.firstIndex(where: { $0.id == id }),
-              settings.speakerProfiles[index].name != trimmed
-        else { return }
-        renamePerson(from: settings.speakerProfiles[index].name, to: trimmed)
+        guard let index = settings.speakerProfiles.firstIndex(where: { $0.id == id }) else { return }
+        let oldName = settings.speakerProfiles[index].name
+        let destination = SavedPersonMerge.destination(renaming: oldName, to: newName, savedNames: settings.speakerProfiles.map(\.name))
+        guard !destination.isEmpty, oldName != destination else { return }
+        renamePerson(from: oldName, to: destination)
+    }
+
+    /// The other saved person `newName` already belongs to, in the
+    /// spelling they are saved under: renaming onto it joins two people
+    /// into one, which the screen asks about first.
+    public func mergeTarget(id: UUID, renamingTo newName: String) -> String? {
+        guard let old = settings.speakerProfiles.first(where: { $0.id == id })?.name else { return nil }
+        return SavedPersonMerge.target(renaming: old, to: newName, savedNames: settings.speakerProfiles.map(\.name))
     }
 
     private func renamePerson(from oldName: String, to newName: String) {
@@ -2537,10 +2839,12 @@ public final class LiveCaptionViewModel {
     }
 
     public func persistHistory(ended: Bool, endedAt: TimeInterval? = nil, inBackground: Bool = false) {
+        guard settings.saveHistory else { return }
+        let lines = pipeline.segments
+        let offset = min(historySegmentOffset, lines.count)
         // After a conversation break the next conversation starts at its
         // first line, not at the moment the break was noticed.
-        guard settings.saveHistory,
-              let startedAt = historyConversationStart
+        guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: lines[offset...].first?.startTimestamp)
         else { return }
         // A save after captions stopped (going to the background, a star,
         // a name, Clear, a start that failed) keeps the end the stop wrote.
@@ -2555,23 +2859,41 @@ public final class LiveCaptionViewModel {
         } else {
             end = kept
         }
-        let record = TranscriptSessionRecord.make(
-            from: currentHistorySegments,
-            speakerName: { [pipeline] in pipeline.displayName(for: $0) },
-            id: historySessionID,
-            startedAt: startedAt,
-            endedAt: end,
-            engine: transcribingSettings.engine,
-            modelVariant: transcribingSettings.modelDescription,
-            inputName: selectedInput?.portName,
-            starred: starredSegmentIDs,
-            languageCode: spokenLanguageCode
-        )
+        // What the record is made of is read here; the record itself is
+        // made from it later, on the writer's queue for an autosave. Made
+        // here, a whole day's lines held up the captions every twenty
+        // seconds on a slower phone.
+        let names = pipeline.speakerNames()
+        let id = historySessionID
+        let using = transcribingSettings
+        let engine = using.engine
+        let model = using.modelDescription
+        let input = selectedInput?.portName
+        let starred = starredSegmentIDs
+        let language = spokenLanguageCode
+        let utcOffset = HistoryDays.localOffset(at: startedAt)
+        let zone = TimeZone.current.identifier
+        let record: @Sendable () -> TranscriptSessionRecord = {
+            TranscriptSessionRecord.make(
+                from: offset == 0 ? lines : Array(lines[offset...]),
+                speakerName: { names($0) },
+                id: id,
+                startedAt: startedAt,
+                endedAt: end,
+                engine: engine,
+                modelVariant: model,
+                inputName: input,
+                starred: starred,
+                languageCode: language,
+                utcOffsetSeconds: utcOffset,
+                timeZoneIdentifier: zone
+            )
+        }
         defer { deleteExpiredHistoryIfDue() }
         if inBackground {
-            saveInBackground(record)
+            saveInBackground(making: record)
         } else {
-            historyWriter.saveNow(record)
+            historyWriter.saveNow(record())
             refreshSavingTrouble()
         }
     }
@@ -2579,7 +2901,11 @@ public final class LiveCaptionViewModel {
     /// Saves without holding up the captions, and has the saving-failed
     /// banner reflect this save as soon as it lands, not at the next one.
     private func saveInBackground(_ record: TranscriptSessionRecord) {
-        historyWriter.saveInBackground(record) { [weak self] in
+        saveInBackground(making: { record })
+    }
+
+    private func saveInBackground(making record: @escaping @Sendable () -> TranscriptSessionRecord) {
+        historyWriter.saveInBackground(making: record) { [weak self] in
             Task { @MainActor [weak self] in self?.refreshSavingTrouble() }
         }
     }
@@ -2593,17 +2919,41 @@ public final class LiveCaptionViewModel {
     /// did. Read when a screen draws; it isn't observed.
     public var historySaveFailure: String? { historyWriter.lastFailure }
 
+    /// Reads a saved conversation as History shows it, from any thread: as
+    /// it will be saved, with what still waits for room on a full phone
+    /// (see `TranscriptHistoryWriter.loadNow(id:)`). Throws when its file is
+    /// there but can't be read just now, so History keeps what it shows, or,
+    /// opening it, says so and reads it again; nil when the conversation is
+    /// gone.
+    public var savedConversation: @Sendable (UUID) throws -> TranscriptSessionRecord? {
+        let writer = historyWriter
+        return { try writer.loadNow(id: $0) }
+    }
+
     /// Stars or unstars a line of a saved conversation. A line still on
     /// the caption screen goes through `toggleStar`, whose starred set the
     /// next autosave writes; one gone from the screen is changed on disk.
-    /// False when the star could not be saved and stayed as it was.
+    /// False when the star could not be saved and stayed as it was, and for
+    /// a line of the conversation being captioned that is no longer on
+    /// screen (a replay heard that speech again and took the line off):
+    /// the next autosave, written from the lines on screen, dropped a star
+    /// written to its file alone, with the line.
+    ///
+    /// `wanted`, when given, is the state the line takes, on screen or not;
+    /// a line on screen that has it already is still saved, so its file
+    /// follows. The starred lines list shows the stars of the files, which a
+    /// version waiting for room or the caption screen can differ from (a
+    /// star taken off there while the phone was full), and its Remove the
+    /// star, as a tap, put the star back on such a line.
     @discardableResult
-    public func toggleStarInHistory(sessionID: UUID, segmentID: UUID) -> Bool {
+    public func toggleStarInHistory(sessionID: UUID, segmentID: UUID, to wanted: Bool? = nil) -> Bool {
         defer { refreshSavingTrouble() }
         guard let segment = pipeline.segments.first(where: { $0.id == segmentID }) else {
-            return historyWriter.toggleStarNow(sessionID: sessionID, segmentID: segmentID, keepingRefused: false) != nil
+            guard sessionID != historySessionID else { return false }
+            return historyWriter.toggleStarNow(sessionID: sessionID, segmentID: segmentID, keepingRefused: false, to: wanted) != nil
         }
-        toggleStar(segment)
+        let had = starredSegmentIDs.contains(segmentID)
+        setStar(segment, to: wanted ?? !had)
         // The opened conversation reads its file straight back: before
         // the queued save landed, the star looked untouched and a
         // second tap took it off.
@@ -2614,7 +2964,7 @@ public final class LiveCaptionViewModel {
         // line goes back to the star History shows, and is saved that way,
         // so neither the save left waiting nor a second tap brings back a
         // star the person was told didn't change.
-        toggleStar(segment)
+        setStar(segment, to: had)
         historyWriter.waitUntilIdle()
         return false
     }
@@ -2646,7 +2996,8 @@ public final class LiveCaptionViewModel {
         var next = savingTrouble
         next.update(
             settingsFailed: settingsFailed,
-            historyFailed: settings.saveHistory && historySaveFailure != nil
+            historyFailed: settings.saveHistory && historySaveFailure != nil,
+            settingsUnreadable: settingsStore.isUnreadable
         )
         // Only a real change redraws the caption screen.
         if next != savingTrouble { savingTrouble = next }
@@ -2660,7 +3011,13 @@ public final class LiveCaptionViewModel {
         // Disk first: if the delete fails, the conversation on screen keeps
         // saving to the record that is still there. Nothing can queue an
         // autosave in between, since this runs on the main actor.
+        let summaries = historyStore.listSummaries()
+        let summary = summaries.first { $0.id == id }
         try historyWriter.deleteNow(id: id)
+        if let summary {
+            let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
+            journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
+        }
         ExportScratchFolder.standard.clear()
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
@@ -2677,7 +3034,12 @@ public final class LiveCaptionViewModel {
     /// caption screen can open it; nil when saving is off or failing (it
     /// might never have reached the disk) or that conversation was deleted.
     public func savedConversationID(holdingLineAt index: Int) -> UUID? {
-        guard settings.saveHistory, historySaveFailure == nil, pipeline.segments.indices.contains(index) else { return nil }
+        guard settings.saveHistory, historySaveFailure == nil else { return nil }
+        return conversationID(holdingLineAt: index)
+    }
+
+    private func conversationID(holdingLineAt index: Int) -> UUID? {
+        guard pipeline.segments.indices.contains(index) else { return nil }
         if index >= historySegmentOffset { return historySessionID }
         return closedHistorySessions.last(where: { $0.lines.contains(index) })?.id
     }
@@ -2800,10 +3162,12 @@ public final class LiveCaptionViewModel {
     private func persist() -> Bool {
         pendingPersistTask?.cancel()
         pendingPersistTask = nil
+        refreshPreviewDemand()
         var written = true
         do {
-            try settingsStore.save(settings)
+            let held = try settingsStore.saveTakingUp(settings)
             if settingsSaveError != nil { settingsSaveError = nil }
+            if held != settings { takeUp(held) }
         } catch {
             settingsSaveError = String(describing: error)
             written = false
@@ -2811,6 +3175,32 @@ public final class LiveCaptionViewModel {
         refreshSavingTrouble()
         return written
     }
+
+    /// The saved settings came back with this session's changes once their
+    /// file, which couldn't be read at launch, could be read again
+    /// (`SettingsStore.saveTakingUp`). As at launch, the away alerts, the
+    /// saved voices, the sound alerts (paused or not) and the app's language
+    /// follow them, and running captions start again on the person's own
+    /// language and engine, unless the change being saved restarts them
+    /// anyway.
+    private func takeUp(_ held: AppSettings) {
+        let before = settings
+        settings = held
+        refreshPreviewDemand()
+        backgroundAlerts.isEnabled = settings.notifyWhenInBackground
+        backgroundAlerts.quietHours = settings.quietHours
+        observeWarnings()
+        pipeline.settingsTakenUp(settings, replacing: before)
+        if settings.appLanguage != before.appLanguage { applyAppLanguage() }
+        refreshLockScreen()
+        takenUpRestart = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.takenUpRestart = nil
+            await self.restartIfRunning()
+        }
+    }
+
+    @ObservationIgnored private var takenUpRestart: Task<Void, Never>?
 
     /// Coalesces rapid-fire settings changes into one write instead of
     /// many: a Slider fires its binding's setter at every step while
@@ -2839,6 +3229,7 @@ public final class LiveCaptionViewModel {
     /// is written now, not lost with the app.
     public func handleMemoryWarning(footprintBytes: Int64?) {
         pipeline.handleMemoryWarning(footprintBytes: footprintBytes, pausedForSpeech: speechPause.isHoldingCaptions && !isInterruptedBySystem)
+        URLCache.shared.removeAllCachedResponses()
         persistHistory(ended: false)
     }
 }

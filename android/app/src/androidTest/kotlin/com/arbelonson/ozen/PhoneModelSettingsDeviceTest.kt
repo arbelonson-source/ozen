@@ -2,6 +2,9 @@ package com.arbelonson.ozen
 
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -130,6 +133,21 @@ class PhoneModelSettingsDeviceTest {
     }
 
     @Test
+    fun aLanguageNoPhoneModelWritesIsSaidInWordsTalkBackReadsAndNothingIsRecommended() {
+        app.settings.change { it.languageCode = "am" }
+        openSection()
+        compose.onNodeWithTag("phone-model-language-note").performScrollTo().assertIsDisplayed()
+            .assert(hasText("Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."))
+        assertTrue(compose.onAllNodesWithText("Recommended").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasContentDescription("Accuracy 0 out of 5"))
+        app.settings.change { it.languageCode = "hi" }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("phone-model-language-note").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasText("This model can’t write Hindi well yet. For Hindi captions, use your home computer or the cloud."))
+    }
+
+    @Test
     fun testingThePhoneShowsProgressSavesTheSpeedAndRatesEveryModel() {
         openSection()
         compose.onNodeWithTag("phone-test").performScrollTo().performClick()
@@ -156,13 +174,16 @@ class PhoneModelSettingsDeviceTest {
             openSection()
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().performClick()
             compose.waitUntil(5_000) { app.settings.current.value.phoneModelFile == "ggml-small-q5_1.bin" }
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_90)
-            compose.waitForIdle()
+            compose.turnTheScreen(sideways = true)
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().assertIsSelected()
             assertNotNull(app.settings.current.value.phoneModelFile)
         } finally {
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_0)
             shell("settings put system font_scale 1.0")
+            try {
+                compose.waitForTheSystemRebuildAt(1f)
+            } finally {
+                compose.turnTheScreen(sideways = false)
+            }
         }
     }
 

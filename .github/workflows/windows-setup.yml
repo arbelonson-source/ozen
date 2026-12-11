@@ -1,0 +1,415 @@
+name: Windows setup
+
+on:
+  pull_request:
+    paths:
+      - server/setup-windows.ps1
+      - server/requirements.txt
+      - server/pairing.py
+      - server/lan_tls.py
+      - server/link_status.py
+      - server/download_models.py
+      - server/wait_ready.py
+      - server/Ozen-Home-Setup.cmd
+      - .github/workflows/release.yml
+      - .github/workflows/windows-setup.yml
+  workflow_dispatch:
+
+concurrency:
+  group: windows-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Home-computer setup on Windows (no card, no model download)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: The real package list still resolves
+        shell: powershell
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --dry-run -r server\requirements.txt nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+          if ($LASTEXITCODE -ne 0) { throw 'requirements.txt does not resolve' }
+      - name: Analyze the scripts
+        shell: powershell
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -Repository PSGallery
+          $found = Invoke-ScriptAnalyzer -Path server\setup-windows.ps1 -Severity Error
+          $found | Format-List
+          if ($found) { throw 'PSScriptAnalyzer reports errors' }
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\server\setup-windows.ps1", [ref]$null, [ref]$parseErrors)
+          if ($parseErrors) { $parseErrors | Format-List; throw 'setup-windows.ps1 does not parse' }
+      - name: Put a fake nvidia-smi first on PATH
+        shell: powershell
+        run: |
+          $stub = Join-Path $env:RUNNER_TEMP 'fake-smi'
+          New-Item -ItemType Directory $stub | Out-Null
+          @(
+            '@echo off'
+            'if "%OZEN_STUB_NO_CARD%"=="1" exit /b 9'
+            'echo %* | findstr /c:"compute_cap" >nul'
+            'if errorlevel 1 goto name'
+            'echo %OZEN_STUB_CAP%'
+            'exit /b 0'
+            ':name'
+            'echo %OZEN_STUB_NAME%, %OZEN_STUB_MIB%'
+            'exit /b 0'
+          ) | Set-Content -Encoding ascii (Join-Path $stub 'nvidia-smi.cmd')
+          $stub | Out-File -Append -Encoding ascii $env:GITHUB_PATH
+      - name: Run the setup for each kind of computer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OZEN_SETUP_DRY_RUN = '1'
+          $env:OZEN_SETUP_LOG = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $script = (Resolve-Path server\setup-windows.ps1).Path
+          $failures = @()
+
+          function Run([string]$label, [string]$dir) {
+              $ErrorActionPreference = 'Continue'
+              Write-Host "=== $label"
+              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet -Dir $dir 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              Write-Host $out
+              [pscustomobject]@{ Code = $code; Out = $out }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+
+          # A big card: both models.
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $big = 'C:\ozen-ci-big'
+          $r = Run 'RTX 2080 Ti, 11 GB' $big
+          $r0 = $r
+          Expect ($r.Code -eq 0) 'big card: setup exits 0'
+          foreach ($f in 'run.cmd', 'VERSION', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+              Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
+          }
+          Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
+          Expect ((Test-Path (Join-Path $big 'setup-windows.ps1')) -and ((Get-FileHash (Join-Path $big 'setup-windows.ps1')).Hash -eq (Get-FileHash $script).Hash)) 'big card: a copy of setup-windows.ps1 is kept in the install folder for the uninstall'
+          $run = Get-Content -Raw (Join-Path $big 'run.cmd')
+          Expect ($run -match 'ozen_server\.py"\s+--final-model ivrit-ai/whisper-large-v3-ct2') 'big card: run.cmd uses the accurate model'
+          Expect ($run -match 'HF_HOME=') 'big card: run.cmd sets HF_HOME'
+          Expect ($run -match '--log-file "[^"]*server\.log" >> "[^"]*server\.err" 2>&1') 'big card: run.cmd writes server.log'
+          Expect ($r.Out -match 'DRY RUN: nothing was installed') 'big card: says it is a dry run'
+          Expect ($r.Out -match 'Set up in ') 'big card: prints where it set up'
+          Expect ($r.Out -match 'Pairing code: \S+') 'big card: prints the pairing code'
+          Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the phone'
+          Expect ($null -ne (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorAction SilentlyContinue)) 'big card: firewall rule for the encrypted link'
+          Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk')) 'big card: pairing shortcut'
+          $code1 = Get-Content -Raw (Join-Path $big 'pairing-code')
+          Expect (Test-Path $env:OZEN_SETUP_LOG) 'big card: setup.log was written'
+          $log = Get-Content -Raw $env:OZEN_SETUP_LOG
+          Expect ($log -match 'Step 8 of 8') 'big card: setup.log has the steps'
+          $dl = $r0.Out.IndexOf('DRY RUN: the speech model is not downloaded')
+          $wt = $r0.Out.IndexOf('DRY RUN: the server is not started and not waited for')
+          $pc = $r0.Out.IndexOf('Pairing code:')
+          Expect (($dl -ge 0) -and ($wt -gt $dl) -and ($pc -gt $wt)) 'big card: order is model download, server wait, pairing code'
+          Expect ($log.Contains('DRY RUN: the server is not started and not waited for')) 'big card: setup.log has the wait step'
+          Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
+
+          $r = Run 'Second run keeps the pairing code' $big
+          Expect ($r.Code -eq 0) 'second run: exits 0'
+          Expect ((Get-Content -Raw (Join-Path $big 'pairing-code')) -eq $code1) 'second run: pairing code unchanged'
+
+          # A 6 GB card: the fast model only.
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '7.5'
+          $small = 'C:\ozen-ci-small'
+          $r = Run 'RTX 2060, 6 GB' $small
+          Expect ($r.Code -eq 0) 'small card: setup exits 0'
+          $run = Get-Content -Raw (Join-Path $small 'run.cmd')
+          Expect ($run -notmatch 'final-model') 'small card: run.cmd has no accurate model'
+
+          # Computers that must be turned away before anything is installed.
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce GTX 1060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '6.1'
+          $r = Run 'GTX 1060 (too old)' 'C:\ozen-ci-old'
+          Expect ($r.Code -eq 1) 'old card: exits 1'
+          Expect ($r.Out -match 'too old') 'old card: says it is too old'
+          Expect (-not (Test-Path 'C:\ozen-ci-old')) 'old card: installs nothing'
+
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce GTX 1650'; $env:OZEN_STUB_MIB = '4096'; $env:OZEN_STUB_CAP = '7.5'
+          $r = Run '4 GB card (too small)' 'C:\ozen-ci-tiny'
+          Expect ($r.Code -eq 1) 'tiny card: exits 1'
+          Expect ($r.Out -match 'too small') 'tiny card: says it is too small'
+          Expect (-not (Test-Path 'C:\ozen-ci-tiny')) 'tiny card: installs nothing'
+
+          $env:OZEN_STUB_NO_CARD = '1'
+          $r = Run 'No card at all' 'C:\ozen-ci-none'
+          Expect ($r.Code -eq 1) 'no card: exits 1'
+          Expect ($r.Out -match 'no NVIDIA graphics card') 'no card: says so'
+          Expect (-not (Test-Path 'C:\ozen-ci-none')) 'no card: installs nothing'
+
+          $goodLog = $env:OZEN_SETUP_LOG
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $env:OZEN_SETUP_LOG = 'Q:\no-such-drive\setup.log'
+          $r = Run 'A log that cannot be written' 'C:\ozen-ci-log'
+          Expect ($r.Code -eq 0) 'unwritable log: setup still exits 0'
+          Expect ($r.Out -match 'Could not save the setup log') 'unwritable log: says the log could not be saved'
+          Expect (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'ozen-setup.log')) 'unwritable log: a fallback log was written'
+          $env:OZEN_SETUP_LOG = $goodLog
+
+          $zipLine = (Select-String -Path .github\workflows\release.yml -Pattern 'zip -q \.\./ozen-home-server\.zip' | Select-Object -First 1).Line
+          $zipFiles = ($zipLine -replace '^.*ozen-home-server\.zip\s+', '' -replace '\)\s*$', '') -split '\s+' | Where-Object { $_ }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'unpacked-zip'
+          New-Item -ItemType Directory $unpacked | Out-Null
+          foreach ($f in $zipFiles) {
+              if ($f -eq 'VERSION') { Set-Content -Encoding ascii (Join-Path $unpacked $f) 'v0.0.0' }
+              else { Copy-Item (Join-Path 'server' $f) $unpacked }
+          }
+          $env:OZEN_SETUP_LOG = $goodLog
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $unpacked 'setup-windows.ps1') -Quiet -Dir 'C:\ozen-ci-zip' 2>&1 | Out-String
+          Write-Host $out
+          Expect ($LASTEXITCODE -eq 0) 'the files release.yml zips are enough: setup run from the unpacked folder exits 0'
+          Expect (Test-Path 'C:\ozen-ci-zip\wait_ready.py') 'unpacked zip: setup copied wait_ready.py'
+          Expect ((Get-Content 'C:\ozen-ci-zip\VERSION') -eq 'v0.0.0') 'unpacked zip: setup copied the release it came from'
+          Expect (Test-Path 'C:\ozen-ci-zip\download_models.py') 'unpacked zip: setup copied download_models.py'
+
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+          exit 0
+      - name: Uninstall removes what setup created, and only that
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OZEN_SETUP_DRY_RUN = '1'
+          $env:OZEN_SETUP_LOG = Join-Path $env:RUNNER_TEMP 'uninstall.log'
+          $env:OZEN_STUB_NO_CARD = '0'
+          $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
+          $script = (Resolve-Path server\setup-windows.ps1).Path
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ozen - pair a phone.lnk'
+          $failures = @()
+
+          function Run([string]$label, [string[]]$arguments, [string]$from = $script) {
+              $ErrorActionPreference = 'Continue'
+              Write-Host "=== $label"
+              $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $from -Quiet @arguments 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              Write-Host $out
+              [pscustomobject]@{ Code = $code; Out = $out }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+          function RuleCount { (@('Ozen server', 'Ozen server (encrypted)') | Where-Object { Get-NetFirewallRule -DisplayName $_ -ErrorAction SilentlyContinue } | Measure-Object).Count }
+
+          $dir = 'C:\ozen-ci-un'
+          $r = Run 'setup before uninstall' @('-Dir', $dir)
+          Expect ($r.Code -eq 0) 'setup exits 0'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'setup made the folder, two firewall rules and the shortcut'
+
+          $r = Run 'uninstall without -Yes (nobody to answer)' @('-Dir', $dir, '-Uninstall')
+          Expect ($r.Code -eq 0) 'no answer: exits 0'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'no answer: nothing was removed'
+
+          $r = Run 'uninstall asked about a different folder' @('-Dir', 'C:\ozen-ci-elsewhere', '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'other folder: exits 0'
+          Expect ($r.Out -match 'nothing to remove') 'other folder: says there is nothing to remove'
+          Expect ((Test-Path $dir) -and (RuleCount) -eq 2 -and (Test-Path $shortcut)) 'other folder: the install in the first folder keeps its rules and shortcut'
+
+          New-Item -ItemType Directory (Join-Path $dir 'hf\hub\models--ivrit-ai--x') | Out-Null
+          Set-Content (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob') 'model'
+          $r = Run 'uninstall -Yes keeps the models (run from the copy in the install folder)' @('-Dir', $dir, '-Uninstall', '-Yes') (Join-Path $dir 'setup-windows.ps1')
+          Expect ($r.Code -eq 0) 'uninstall: exits 0'
+          Expect ($r.Out -match 'Removed:') 'uninstall: says what was removed'
+          Expect ($r.Out -match 'Left alone:') 'uninstall: says what was left alone'
+          Expect ($r.Out -match '-RemoveModels') 'uninstall: says how to remove the models'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-RemoveModels -Dir 'C:\\ozen-ci-un'") 'uninstall: the hint for the models names the folder'
+          Expect ((RuleCount) -eq 0) 'uninstall: both firewall rules are gone'
+          Expect (-not (Test-Path $shortcut)) 'uninstall: the pairing shortcut is gone'
+          Expect (-not (Test-Path (Join-Path $dir 'run.cmd')) -and -not (Test-Path (Join-Path $dir 'venv')) -and -not (Test-Path (Join-Path $dir 'pairing-code'))) 'uninstall: the install files are gone'
+          Expect (Test-Path (Join-Path $dir 'hf\hub\models--ivrit-ai--x\blob')) 'uninstall: the models are kept'
+          Expect (Test-Path (Join-Path $dir 'setup-windows.ps1')) 'uninstall: the script stays beside the kept models, so -RemoveModels can run later'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-File 'C:\\ozen-ci-un\\setup-windows\.ps1'") 'uninstall: the hint for the models names the script in the folder'
+
+          $r = Run 'uninstall again' @('-Dir', $dir, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'second run: exits 0'
+          Expect (Test-Path (Join-Path $dir 'hf')) 'second run: the models are still kept'
+          Expect (Test-Path (Join-Path $dir '.ozen-install')) 'second run: the marker of the models-only folder is kept'
+
+          $r = Run 'uninstall -RemoveModels (run from the script kept beside the models)' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels') (Join-Path $dir 'setup-windows.ps1')
+          Expect ($r.Code -eq 0) 'remove models: exits 0'
+          Expect (-not (Test-Path $dir)) 'remove models: the folder is gone'
+          $r = Run 'uninstall once more' @('-Dir', $dir, '-Uninstall', '-Yes', '-RemoveModels')
+          Expect ($r.Code -eq 0) 'third run: exits 0'
+          Expect ($r.Out -match 'nothing to remove') 'third run: says there is nothing to remove'
+
+          $r = Run 'setup, then uninstall with no models' @('-Dir', $dir)
+          Expect ($r.Code -eq 0) 'setup again: exits 0'
+          $r = Run 'uninstall' @('-Dir', $dir, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'plain uninstall: exits 0'
+          Expect (-not (Test-Path $dir) -and (RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'plain uninstall: folder, rules and shortcut are gone'
+
+          $bareHf = 'C:\ozen-ci-barehf'
+          New-Item -ItemType Directory (Join-Path $bareHf 'hf\hub\models--someone--else') | Out-Null
+          Set-Content (Join-Path $bareHf 'hf\hub\models--someone--else\blob') 'model'
+          $r = Run 'a folder with only an hf folder is not Ozen' @('-Dir', $bareHf, '-Uninstall', '-Yes', '-RemoveModels')
+          Expect ($r.Code -eq 1) 'bare hf: exits 1'
+          Expect (Test-Path (Join-Path $bareHf 'hf\hub\models--someone--else\blob')) 'bare hf: nothing was removed'
+
+          $venvOnly = 'C:\ozen-ci-venv'
+          New-Item -ItemType Directory (Join-Path $venvOnly 'venv\Scripts') | Out-Null
+          Set-Content (Join-Path $venvOnly 'app.py') 'print(1)'
+          $r = Run 'a folder that only has a venv is not Ozen' @('-Dir', $venvOnly, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 1) 'venv only: exits 1'
+          Expect ((Test-Path (Join-Path $venvOnly 'app.py')) -and (Test-Path (Join-Path $venvOnly 'venv\Scripts'))) 'venv only: nothing was removed'
+
+          $literal = 'C:\ozen-ci-w[1]'
+          $lookalike = 'C:\ozen-ci-w1'
+          [IO.Directory]::CreateDirectory($literal) | Out-Null
+          [IO.File]::WriteAllText("$literal\run.cmd", '@echo off')
+          [IO.Directory]::CreateDirectory($lookalike) | Out-Null
+          [IO.File]::WriteAllText("$lookalike\worker.py", 'import time; time.sleep(600)')
+          $worker = Start-Process python -ArgumentList "$lookalike\worker.py" -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $r = Run 'a folder name with brackets' @('-Dir', $literal, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'brackets: exits 0'
+          Expect (-not [IO.Directory]::Exists($literal)) 'brackets: the folder with brackets is gone'
+          Expect (-not $worker.HasExited) 'brackets: the other folder''s program was not stopped'
+          Expect ([IO.File]::Exists("$lookalike\worker.py")) 'brackets: the other folder is untouched'
+          Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
+
+          $custom = 'C:\ozen-ci-custom'
+          $r = Run 'setup in a custom folder' @('-Dir', $custom)
+          Expect ($r.Code -eq 0) 'custom folder: setup exits 0'
+          Expect ((Test-Path (Join-Path $custom 'setup-windows.ps1')) -and (Test-Path $shortcut)) 'custom folder: the script and the shortcut are there'
+          $r = Run 'uninstall from the custom folder copy, no -Dir' @('-Uninstall', '-Yes') (Join-Path $custom 'setup-windows.ps1')
+          Expect ($r.Code -eq 0) 'custom folder: uninstall without -Dir exits 0'
+          Expect (-not (Test-Path $custom)) 'custom folder: uninstall without -Dir removed the folder the script sits in'
+          Expect ((RuleCount) -eq 0 -and -not (Test-Path $shortcut)) 'custom folder: its rules and shortcut are gone'
+
+          $older = 'C:\ozen-ci-older'
+          $r = Run 'setup for an older install' @('-Dir', $older)
+          Expect ($r.Code -eq 0) 'older install: setup exits 0'
+          Remove-Item (Join-Path $older 'setup-windows.ps1') -Force
+          New-Item -ItemType Directory (Join-Path $older 'hf\hub\models--ivrit-ai--x') | Out-Null
+          Set-Content (Join-Path $older 'hf\hub\models--ivrit-ai--x\blob') 'model'
+          $r = Run 'uninstall an older install (no script in its folder) from the setup files, keeping models' @('-Dir', $older, '-Uninstall', '-Yes')
+          Expect ($r.Code -eq 0) 'older install: uninstall exits 0'
+          Expect (Test-Path (Join-Path $older 'setup-windows.ps1')) 'older install: the uninstall script is copied beside the kept models'
+          Expect ((Get-Content (Join-Path $older '.ozen-install') -Raw) -match 'uninstall script') 'older install: the marker names the script that is there'
+          Expect ($r.Out.Replace("`r`n", ' ') -match "-File 'C:\\ozen-ci-older\\setup-windows\.ps1'") 'older install: the hint names a script that exists'
+          $r = Run 'older install: remove the models with the copied script' @('-Dir', $older, '-Uninstall', '-Yes', '-RemoveModels') (Join-Path $older 'setup-windows.ps1')
+          Expect (-not (Test-Path $older)) 'older install: the copied script removes the rest'
+
+          $stranger = 'C:\ozen-ci-stranger'
+          New-Item -ItemType Directory $stranger | Out-Null
+          Set-Content (Join-Path $stranger 'notes.txt') 'precious'
+          foreach ($bad in 'C:\', 'C:\Windows', 'C:\Users', $env:USERPROFILE, $env:RUNNER_TEMP, $stranger) {
+              $r = Run "refuse $bad" @('-Dir', $bad, '-Uninstall', '-Yes', '-RemoveModels')
+              Expect ($r.Code -eq 1) "refused: $bad exits 1"
+              Expect ($r.Out -match 'Refusing to remove') "refused: $bad says so"
+          }
+          Expect ((Test-Path (Join-Path $stranger 'notes.txt')) -and (Test-Path 'C:\Windows\System32') -and (Test-Path $env:USERPROFILE)) 'refused: nothing outside the install folder was touched'
+
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+          exit 0
+      - name: The away-from-home check counts only a Funnel that reaches this server's port
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path server\setup-windows.ps1).Path, [ref]$null, [ref]$null)
+          $def = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'FunnelIsOn' }, $true) | Select-Object -First 1
+          if (-not $def) { throw 'setup-windows.ps1 has no FunnelIsOn function' }
+          Invoke-Expression $def.Extent.Text
+          $Dir = (Resolve-Path server).Path
+          $venvPython = (Get-Command python).Source
+          python -m pip install --quiet "qrcode>=7,<9" cryptography
+          $fake = Join-Path $env:RUNNER_TEMP 'fake-programfiles'
+          New-Item -ItemType Directory (Join-Path $fake 'Tailscale') | Out-Null
+          Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $fake 'Tailscale\tailscale.exe') -TypeDefinition @'
+          using System;
+          using System.IO;
+          public static class Fake {
+              public static int Main(string[] a) {
+                  if (a.Length > 0 && a[0] == "status") { Console.Write("{\"Self\":{\"DNSName\":\"desktop.tail0example.ts.net.\"}}"); return 0; }
+                  Console.Write(File.ReadAllText(Environment.GetEnvironmentVariable("OZEN_STUB_FUNNEL")));
+                  return 0;
+              }
+          }
+          '@
+          $env:Path = (Join-Path $fake 'Tailscale') + ';' + $env:Path
+          $failures = @()
+          $head = 'https://desktop.tail0example.ts.net (Funnel on)'
+          function Check([string]$label, [string]$status, [int]$port, [bool]$expected) {
+              $file = Join-Path $env:RUNNER_TEMP 'funnel-status.txt'
+              [IO.File]::WriteAllText($file, $status)
+              $env:OZEN_STUB_FUNNEL = $file
+              $script:ServerPort = $port
+              $on = [bool](FunnelIsOn)
+              if ($on -eq $expected) { Write-Host "ok: $label" } else { Write-Host "FAIL: $label (counted as on: $on)"; $script:failures += $label }
+          }
+          Check 'Funnel to this port at the root counts' "$head`n|-- / proxy http://127.0.0.1:8765`n" 8765 $true
+          Check 'the configured port is used, not 8765' "$head`n|-- / proxy http://127.0.0.1:9000`n" 9000 $true
+          Check 'Funnel on for another port, none for this one' "$head`n|-- / proxy http://127.0.0.1:3000`n" 8765 $false
+          Check 'Funnel on for another address, this port only on a tailnet-only address' ("$head`n|-- / proxy http://127.0.0.1:3000`n`nhttps://desktop.tail0example.ts.net:8443 (tailnet only)`n|-- / proxy http://127.0.0.1:8765`n") 8765 $false
+          Check 'Funnel on for another entry, this port on a different entry reached only on a path' ("$head`n|-- / proxy http://127.0.0.1:3000`n`nhttps://desktop.tail0example.ts.net:8443 (Funnel on)`n|-- /ozen proxy http://127.0.0.1:8765`n") 8765 $false
+          Check 'the default port does not count when another is configured' "$head`n|-- / proxy http://127.0.0.1:8765`n" 9000 $false
+          Check 'no Funnel at all' "No serve config`n" 8765 $false
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+          exit 0
+      - name: The launcher file stays a plain batch file
+        shell: powershell
+        run: |
+          $text = Get-Content -Raw server\Ozen-Home-Setup.cmd
+          if ($text -notmatch 'setup-windows\.ps1') { throw 'launcher no longer runs setup-windows.ps1' }
+          if ($text -notmatch 'OZEN_SETUP_LOG') { throw 'launcher no longer honours OZEN_SETUP_LOG' }
+          if ($text -notmatch "`r`n") { Write-Warning 'launcher has LF line endings' }
+      - name: The launcher refuses a zip that does not match its stamped hash
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'launcher-test'
+          New-Item -ItemType Directory $work | Out-Null
+          $src = Join-Path $work 'src'
+          New-Item -ItemType Directory $src | Out-Null
+          Set-Content -Encoding ascii (Join-Path $src 'setup-windows.ps1') "Set-Content (Join-Path `$env:TEMP 'ozen-launcher-ran.txt') 'ran'"
+          $zip = Join-Path $work 'ozen-home-server.zip'
+          Compress-Archive (Join-Path $src 'setup-windows.ps1') $zip
+          $good = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          $ran = Join-Path $env:TEMP 'ozen-launcher-ran.txt'
+          $failures = @()
+          function Launch([string]$name, [string]$hash) {
+              $text = (Get-Content -Raw server\Ozen-Home-Setup.cmd) -replace 'set "OZEN_RELEASE_TAG="', 'set "OZEN_RELEASE_TAG=v0.0.0"' -replace 'set "OZEN_ZIP_SHA256="', "set `"OZEN_ZIP_SHA256=$hash`""
+              $cmd = Join-Path $work "$name.cmd"
+              [IO.File]::WriteAllText($cmd, $text, [Text.Encoding]::ASCII)
+              Remove-Item $ran -ErrorAction SilentlyContinue
+              $env:OZEN_SETUP_LOG = Join-Path $work "$name.log"
+              $env:OZEN_TEST_ZIP = $zip
+              $ErrorActionPreference = 'Continue'
+              $out = & cmd /c "`"$cmd`" < nul" 2>&1 | Out-String
+              $ErrorActionPreference = 'Stop'
+              Write-Host "=== $name`n$out"
+              [pscustomobject]@{ Out = $out; Ran = (Test-Path $ran); Log = (Get-Content -Raw $env:OZEN_SETUP_LOG -ErrorAction SilentlyContinue) }
+          }
+          function Expect([bool]$ok, [string]$what) {
+              if ($ok) { Write-Host "ok: $what" } else { Write-Host "FAIL: $what"; $script:failures += $what }
+          }
+          $r = Launch 'right-hash' $good
+          Expect $r.Ran 'right hash: the setup ran'
+          $r = Launch 'wrong-hash' ('0' * 64)
+          Expect (-not $r.Ran) 'wrong hash: the setup did not run'
+          Expect ($r.Log -match 'not the ones published for this version') 'wrong hash: the log says why in plain words'
+          Expect ($r.Out -match 'Setting up did not finish') 'wrong hash: the window says setting up did not finish'
+          $r = Launch 'unstamped' ''
+          Expect $r.Ran 'no hash stamped (repository copy): the setup still runs'
+          if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }
+      - name: The pinned Python installer hash matches the real installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = Get-Content -Raw server\setup-windows.ps1
+          if ($text -notmatch "\`$pythonInstallerSha256 = '([0-9A-F]{64})'") { throw 'no pinned Python installer hash in setup-windows.ps1' }
+          $pinned = $Matches[1]
+          if ($text -notmatch "Download '(https://www\.python\.org/ftp/python/[^']+\.exe)' \`$installer") { throw 'Python installer download line not found' }
+          $file = Join-Path $env:RUNNER_TEMP 'python-installer.exe'
+          Invoke-WebRequest -UseBasicParsing $Matches[1] -OutFile $file
+          $got = (Get-FileHash -Algorithm SHA256 $file).Hash
+          if ($got -ne $pinned) { throw "pinned hash $pinned is not the downloaded installer's hash $got" }

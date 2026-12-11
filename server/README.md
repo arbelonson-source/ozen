@@ -7,7 +7,11 @@ is downloaded (Settings → Home computer → "Download a backup to the
 phone"), captions carry on from the phone by themselves when this server
 can't be reached. Without it they wait, and start again within about 15
 seconds of the server answering; the phone's sound alerts keep listening
-meanwhile.
+meanwhile. With Ozen out of sight or the screen off, the phone asks
+less often after two minutes, up to every five minutes, and asks at once
+when it joins a network or Ozen is back on screen. On an iPhone with
+sound alerts off, iOS may pause Ozen once it is out of sight, and then it
+asks again only when Ozen is opened.
 
 Measured on an RTX 2080 Ti: the first words of a line appear about a quarter
 of a second behind the speaker, and the finished line is on the phone about
@@ -66,20 +70,34 @@ the first time) keeps starting it that way without asking again. The log is
 
 ### Removing it
 
-In PowerShell as administrator:
+In PowerShell as administrator (the setup keeps a copy of its script in the
+install folder; a computer set up with an older version has none there, so run
+`setup-windows.ps1` from the setup files folder with `-Uninstall -Dir C:\ozen`
+instead of `Ozen-Home-Setup.cmd`, which stops before copying it when the
+graphics card is missing, too old, or too small; for a folder you gave with
+`-Dir`, run the `setup-windows.ps1` in that folder, which removes the install it
+sits in):
 
 ```
-Unregister-ScheduledTask -TaskName 'Ozen server' -Confirm:$false
-Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -like '*C:\ozen\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Remove-NetFirewallRule -DisplayName 'Ozen server'
-Remove-NetFirewallRule -DisplayName 'Ozen server (encrypted)'
-Remove-Item -Recurse -Force C:\ozen
+powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
 
-Then delete "Ozen - pair a phone" from the Start menu, and uninstall
-Tailscale from Settings → Apps if it was only there for Ozen. On the phone,
-Settings → Home computer → delete the code; captions go back to the phone's
-own model.
+It lists what it will remove and asks first (add `-Yes` to skip the question).
+It stops and removes the startup task, removes the two firewall rules (`Ozen
+server` and `Ozen server (encrypted)`), the Start menu shortcut "Ozen - pair a
+phone" and the install folder (`C:\ozen`, or the folder you gave with `-Dir`).
+It refuses any folder that is not an Ozen install, and touches nothing else.
+Running it again is safe: it says there is nothing left to remove.
+
+The speech models (in `C:\ozen\hf`, usually several GB) are kept, together with
+the uninstall script so the models can be removed later, and the
+message says how much space they take and the exact command to remove them too (add
+`-RemoveModels`; if you used another folder, also `-Dir` with it). A folder is only removed if it holds
+Ozen's `run.cmd` or `ozen_server.py`.
+Tailscale is left installed, because other programs may use it: to remove it,
+run `tailscale funnel reset`, then uninstall Tailscale in Settings, Apps. On the
+phone, Settings → Home computer → delete the code; captions go back to the
+phone's own model.
 
 ## Running it on Linux
 
@@ -102,6 +120,9 @@ on Windows): the fast model keeps writing the live words and the full one
 writes each finished line. On a 2080 Ti that cut mistakes by about 15% with a
 TV loud in the room or the speaker across it, for about 0.4 s more per
 finished line.
+If the full model fails on its own (the card runs short of memory for it),
+the fast model writes the finished lines until it works again, and the log
+says so once.
 
 A line in which a voice detector hears almost no voice (under 5% of it, and
 less than a fifth of a second in all) is skipped before the model sees it:
@@ -126,7 +147,7 @@ a computer that also runs games or other models, `--unload-after 15` loads
 them only when a phone connects and frees the card after 15 minutes with no
 phone connected. The phone hears back at once, and the first words come a
 few seconds late while the models load. Testing the connection from the
-phone starts the loading too. If the card is too full to load them even in
+phone or sending it a report loads nothing. If the card is too full to load them even in
 `int8_float16`, that phone uses its own model for the session, and the next
 one tries again.
 
@@ -137,6 +158,11 @@ downloaded from Hugging Face the first time such a phone connects (about
 1.6 GB), loads only while such a phone is connected, and leaves the card
 after `--unload-after` minutes without one, or 10 when that isn't set.
 `--general-model ""` turns it off, and every phone gets the Hebrew models.
+Don't count on it for Amharic: in plain whisper.cpp this same model scored a 197%
+word error rate on Amharic, which counts the wrong words it added as well as the
+ones it got wrong (`docs/android-wer-fleurs-languages.md`), and nobody has
+measured the home computer on Amharic. For Amharic captions use a cloud service
+that takes Amharic (see `docs/cloud-services.md`).
 
 Each connection is logged with what it was for (`check` when the phone only
 tests that the server is there, `captions` when it streams, `report` when it
@@ -182,6 +208,44 @@ sudo loginctl enable-linger "$USER"
 The last line starts it at boot, before anyone signs in. Its log:
 `journalctl --user -u ozen-server`.
 
+### Removing it on Linux
+
+```
+bash setup.sh --uninstall
+```
+
+It lists what it will remove and asks first (add `--yes` to skip the question):
+the systemd user service (stopped, disabled, its file deleted) and the install
+folder (`~/ozen-server`, or the one in `OZEN_HOME`). It refuses a folder that
+is not an Ozen install, such as your home folder, and touches nothing else.
+Running it again is safe.
+
+The speech models in the Hugging Face cache (`~/.cache/huggingface/hub`) are
+kept, because other programs may use them; the message says how many GB they
+take. Add `--remove-models` to delete the ones Ozen downloaded; the uninstall reads the cache setting (`HF_HOME`,
+`HF_HUB_CACHE`) from `run.sh`, and if you changed it since setup, give the same setting again. A cache inside the
+install folder is kept too (only the rest of the folder is removed) unless you add `--remove-models`. The start-at-boot
+setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
+added yourself are also left alone.
+
+## The log file
+
+When the server is started by `run.cmd` (Windows) or by `setup.sh` without
+`--service` (Linux), it writes `server.log` itself, with `--log-file`. At 5 MB
+the file rolls over: `server.log` becomes `server.log.1`, that becomes
+`server.log.2`, and the oldest is deleted, so at most about 15 MB are used,
+on every platform and whenever the server runs. Lines hold times, addresses,
+counts and errors, never caption text or audio. A second file, `server.err`,
+catches only what the program prints outside the log (a crash message). At
+5 MB it is kept as `server.err.1` and started again: on Windows each time the
+server starts, on Linux each time `run.sh` restarts it. When the graphics card
+keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
+minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
+left as it is. On Linux the log files are readable by your account only; on
+Windows they keep the install folder's permissions.
+The systemd service does not use `--log-file`: its log stays in the journal
+(`journalctl --user -u ozen-server`), so no line is written twice.
+
 ## Pairing the phone
 
 Both setup scripts end by making `pairing.html` next to the server: a QR code
@@ -202,7 +266,9 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
 - **Encrypted at home:** the pairing code for a home address also carries
   the fingerprint of a certificate this computer makes for itself (kept in
   `lan-cert.pem` and `lan-key.pem` next to the pairing code; never delete
-  them, or every phone has to be paired again). The phone then connects to
+  them, or every phone has to be paired again; if one of them is damaged, for
+  example by a power cut just after they were made, Ozen makes a new pair, says
+  so in its log, and the phones ask for the QR code again). The phone then connects to
   port 8766 over TLS and accepts only that certificate, so the sound, the
   code and the names list can't be read on the Wi-Fi. On Linux with a
   firewall, let port 8766 in the same way as 8765 (`--tls-port 0` turns the
@@ -218,9 +284,60 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
   WSL's port shows up on Windows' own localhost), then enter
   `wss://<computer>.<tailnet>.ts.net` in the phone. The
   `https://<computer>.<tailnet>.ts.net` that the funnel command prints works
-  too; the app turns it into `wss://`. Only someone with the pairing code
+  too; the app turns it into `wss://`. Or run `python pairing.py` again:
+  while a Funnel reaches port 8765 at its root (or a server started with
+  `--port`, given to `pairing.py` the same way) the QR code carries that
+  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
   an hour.
+
+## Security notes
+
+What this computer exposes, and why:
+
+- **Two ports, on every network address of the computer** (`--host` defaults to
+  `0.0.0.0`): 8765, plain `ws://`, and 8766, `wss://` with the computer's own
+  certificate, which the phone pins. Nothing else listens: no web page, no
+  admin port, no file access. The Windows firewall rules are for private
+  networks only, and Linux setup adds no rule.
+- **The plain port is open on the home network too.** A phone that was paired
+  by typing the address in, or before the encrypted port existed, sends the
+  code and the sound over it unencrypted; the QR code always prefers 8766 for a
+  home address. Someone on the same Wi-Fi who can see the traffic could read
+  that. To close both ports to the home network, first move every phone to the
+  Funnel address: turn Funnel on, make a new QR code with `pairing.py` and scan
+  it again on every phone, because a phone paired with a home-network code
+  keeps that address. Only then run the server with `--host 127.0.0.1`, which
+  Tailscale Funnel still reaches from this computer itself.
+- **Tailscale Funnel**, when the setup turns it on, makes port 8765 reachable
+  from the internet with a real certificate (`wss://`, the Funnel ends the
+  encryption). Only that one port is exposed, and only with the pairing code.
+- **Before the code is proven nothing happens**: no model is loaded, nothing is
+  transcribed, and a connection that says nothing is dropped after 10 s. At most
+  1024 connections wait for a hello at once; a message is at most 4 MB.
+- **The pairing code** is 96 random bits (`secrets.token_urlsafe(12)`), kept in
+  `pairing-code` readable by this account only, and compared in constant time.
+  It does not expire: change it by deleting `pairing-code`, running the setup
+  again, and scanning the new QR code on every phone. What stops guessing is
+  the code's length. Wrong codes are answered one a second in total, and while
+  32 are waiting, further wrong ones are dropped with no reply and no log line.
+  The right code is checked at once and never refused or slowed because of
+  other people's guesses.
+- **At most 16 sessions** run at once; a 17th paired phone is told "busy" and
+  captions by itself. Audio waiting for the graphics card is capped at two
+  minutes (the oldest is dropped), and a phone that stops sending still has to
+  answer the server's ping every 20 s or is disconnected.
+- **What is written down:** the log (`server.log`, or `journalctl --user -u
+  ozen-server`) holds the time, the phone's address, the app name (80
+  characters at most), counts and errors, never caption text, sound or the
+  pairing code. The setup log leaves the code out too. Only when a person
+  sends a diagnostics report from the phone does the server save it, as
+  `reports/<time>.txt` (this account only, newest 50 kept, cut at 1,000,000
+  characters each, so a UTF-8 file can be larger than 1 MB); it can hold lines of conversation, so delete that folder when it is no longer
+  needed. `pairing.html` holds the code: keep it private.
+- **The log's size:** the Windows start script moves `server.log` aside once it
+  is over 5 MB, but only when the server starts. A server that runs for months
+  can grow it past that; delete it now and then, or restart the server.
 
 ## Checking it
 

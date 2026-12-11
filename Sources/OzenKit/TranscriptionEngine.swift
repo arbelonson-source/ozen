@@ -51,10 +51,22 @@ public struct TranscriptToken: Sendable, Equatable {
     /// audio behind this text, when the phone's own Whisper scored it (see
     /// `WhisperResultFilter.isUnvoicedPhrase`). Nil means nothing counted.
     public var voicedChunks: Int?
+    /// Where the speech behind this text begins, in samples counted from the
+    /// first sample the engine was given on this stream (as
+    /// `setDecodeProgress` counts), when the engine can say. The replay's
+    /// grace uses it: words that begin after it are live speech. Nil means
+    /// nothing is said, and the words count as before the grace.
+    public var speechStartSample: Int?
+    /// Where the audio this text was read from ends, counted as
+    /// `speechStartSample` is. With both, a line that appears late takes
+    /// the voice heard in its own audio.
+    public var speechEndSample: Int?
     /// Set by the pipeline, which knows which engine and model are running.
     public var scoredBy: CaptionConfidence.Scorer? = nil
     /// A final for a line the lost connection cut short: shown as it stands, but not finished.
     public var isCutOff = false
+    /// Set by the pipeline: the spoken language the engine was listening in.
+    public var languageCode: String? = nil
 
     public init(
         utteranceID: UUID,
@@ -66,6 +78,8 @@ public struct TranscriptToken: Sendable, Equatable {
         startsNewSpeakerTurn: Bool = false,
         uncertainWords: [String] = [],
         voicedChunks: Int? = nil,
+        speechStartSample: Int? = nil,
+        speechEndSample: Int? = nil,
         isCutOff: Bool = false
     ) {
         self.utteranceID = utteranceID
@@ -77,6 +91,8 @@ public struct TranscriptToken: Sendable, Equatable {
         self.startsNewSpeakerTurn = startsNewSpeakerTurn
         self.uncertainWords = uncertainWords
         self.voicedChunks = voicedChunks
+        self.speechStartSample = speechStartSample
+        self.speechEndSample = speechEndSample
         self.isCutOff = isCutOff
     }
 }
@@ -292,6 +308,15 @@ public protocol TranscriptionEngine: Sendable {
     /// can act on the position only after it has handled all of them.
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async
 
+    /// Whether this engine says when its stream is connected (`setConnectionReport`).
+    var reportsConnection: Bool { get }
+
+    /// How the engine says its stream is open and the service is ready for
+    /// audio, before any caption arrives (a connected stream can stay silent
+    /// for as long as nobody speaks). Set before every `stream`; nil clears it.
+    /// Engines that report nothing ignore it.
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async
+
     /// What the engine knows about how its work has gone (how long passes
     /// take, how much it threw away), for the journal when a problem is
     /// marked. Nil from engines that keep no such count.
@@ -316,6 +341,10 @@ public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
 
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {}
+
+    var reportsConnection: Bool { false }
+
+    func setConnectionReport(_ report: (@Sendable () -> Void)?) async {}
 
     func setVocabulary(_ terms: [String]) async {}
 

@@ -47,7 +47,7 @@ internal fun pluralCategory(n: Int, language: UILanguage): PluralCategory {
  * and dual for one and two).
  */
 internal fun countedPhrase(n: Int, word: String, omitNumeral: Boolean): String =
-    if (omitNumeral) word else "$n $word"
+    if (omitNumeral) word else "${NumberText.numeral(n)} $word"
 
 /**
  * Whether [language] folds the count into the word itself for

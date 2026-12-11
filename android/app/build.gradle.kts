@@ -27,6 +27,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared")
+                if (providers.gradleProperty("ozenCcache").isPresent) {
+                    arguments += listOf("-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+                }
             }
         }
     }
@@ -72,6 +75,7 @@ android {
     sourceSets {
         getByName("androidTest") {
             assets.srcDir("../../Tests/OzenPlatformTests/Fixtures")
+            assets.srcDir("../../scripts/model-release/clips")
         }
     }
 
@@ -102,14 +106,22 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
+    implementation(libs.androidx.window)
     implementation(libs.litert)
+    constraints {
+        implementation(libs.androidx.fragment) {
+            because("LiteRT 2 reaches fragment 1.1.0 through Play services, and lint refuses activity results below 1.3.0")
+        }
+    }
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.window.testing)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4.accessibility)
 }
 
 tasks.withType<Test> {

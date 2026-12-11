@@ -9,25 +9,32 @@ struct WarningCard: View {
     var spoken: String?
     let closeIdentifier: String
     let onClose: () -> Void
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            HStack(spacing: 12) {
+        BannerFrame {
+            iconLayout {
                 Image(systemName: systemImage)
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.headline)
+                    BannerTitle(title)
                     Text(detail)
                         .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
                         .opacity(BannerPalette.subtitleOpacity)
                 }
-                Spacer(minLength: 0)
+                .multilineTextAlignment(.leading)
             }
-            .padding(.leading, 16)
-            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken ?? "\(title). \(detail)")
+            .accessibilityIdentifier("\(closeIdentifier)Text")
+        } close: {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.headline)

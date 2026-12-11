@@ -13,10 +13,10 @@ object ImportantWords {
         return alerts.firstOrNull { HebrewText.normalize(it.phrase) == typed }
     }
 
-    fun adding(phrase: String, alerts: List<KeywordAlert>): List<KeywordAlert> {
+    fun adding(phrase: String, alerts: List<KeywordAlert>, id: UUID = UUID.randomUUID()): List<KeywordAlert> {
         val trimmed = phrase.trim()
-        if (trimmed.isEmpty()) return alerts
-        val listed = listed(trimmed, alerts) ?: return alerts + KeywordAlert(phrase = trimmed)
+        if (!AlertSuggestions.canBeFound(trimmed)) return alerts
+        val listed = listed(trimmed, alerts) ?: return alerts + KeywordAlert(id = id, phrase = trimmed)
         return if (listed.isEnabled) alerts else switched(listed.id, true, alerts)
     }
 

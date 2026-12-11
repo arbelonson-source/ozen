@@ -100,16 +100,43 @@ public final class SessionJournal: @unchecked Sendable {
     /// Takes out every kept line `shouldRemove` picks, whether still
     /// buffered or on disk; the rest stay, in order.
     public func removeEntries(where shouldRemove: (String) -> Bool) {
+        remove { _, text in shouldRemove(text) }
+    }
+
+    /// A deleted conversation takes the caption lines marked problems
+    /// kept of it. A block whose header names the conversation is tied by
+    /// that identity, whatever the clock says. An older block, with no id,
+    /// is tied by the moment it was marked, inside the conversation's
+    /// start up to where the next saved conversation starts (`nextStartedAt`,
+    /// in the journal's hundredths, so a mark in that same hundredth stays),
+    /// or with no end when none follows or it is still running: the saved
+    /// end time may be only the newest caption's, and a mark in the quiet
+    /// after it is still this conversation's. Events, headers and stats stay.
+    public func removeCaptionLines(of summary: TranscriptSessionSummary, running: Bool, nextStartedAt: TimeInterval? = nil) {
+        let window = summary.journalWindow(running: running, nextStartedAt: nextStartedAt)
+        var blockConversation: UUID?
+        remove { at, text in
+            if ProblemSnapshot.isHeader(text) {
+                blockConversation = ProblemSnapshot.conversationID(inHeader: text)
+                return false
+            }
+            guard ProblemSnapshot.isCaptionLine(text) else { return false }
+            if let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation { return owner == summary.id }
+            return at >= window.start && window.end.map { at < $0 } ?? true
+        }
+    }
+
+    private func remove(where shouldRemove: (TimeInterval, String) -> Bool) {
         Self.queue.sync {
             Self.flush(fileURL)
+            let entries = Self.read(fileURL)
+            let kept = entries.filter { !shouldRemove($0.at, $0.text) }
             if let pending = Self.pendingLines[fileURL] {
                 Self.pendingLines[fileURL] = pending.filter { line in
-                    guard let tab = line.firstIndex(of: "\t") else { return true }
-                    return !shouldRemove(String(line[line.index(after: tab)...].dropLast()))
+                    guard let tab = line.firstIndex(of: "\t"), let at = TimeInterval(line[..<tab]) else { return true }
+                    return !shouldRemove(at, String(line[line.index(after: tab)...].dropLast()))
                 }
             }
-            let entries = Self.read(fileURL)
-            let kept = entries.filter { !shouldRemove($0.text) }
             guard kept.count < entries.count else { return }
             let text = kept.map { "\(String(format: "%.2f", $0.at))\t\($0.text)\n" }.joined()
             try? Data(text.utf8).write(to: fileURL, options: .privateFile)
@@ -126,9 +153,26 @@ public final class SessionJournal: @unchecked Sendable {
     /// of lines, and today's offset put those from before a daylight-saving
     /// change an hour off.
     public func reportLines(utcOffsetAt offset: (TimeInterval) -> Int) -> [String] {
-        entries().map { entry in
+        Self.format(entries(), utcOffsetAt: offset)
+    }
+
+    /// What a report for whoever helps her carries: every line the journal
+    /// has, but caption rows only from the newest marked problem, the ones
+    /// the screen said were saved. Rows of older problems, whose
+    /// conversations may have been deleted since, stay on the phone.
+    public func helperReportLines(utcOffsetAt offset: (TimeInterval) -> Int) -> [String] {
+        let all = entries()
+        let newestMarked = all.lastIndex { $0.text.hasPrefix(ProblemSnapshot.headerPrefix) }
+        let kept = all.enumerated().filter { index, entry in
+            newestMarked.map { index > $0 } == true || !ProblemSnapshot.isCaptionLine(entry.text)
+        }.map(\.element)
+        return Self.format(kept, utcOffsetAt: offset)
+    }
+
+    private static func format(_ entries: [Entry], utcOffsetAt offset: (TimeInterval) -> Int) -> [String] {
+        entries.map { entry in
             let seconds = offset(entry.at)
-            return "\(Self.formattedDay(entry.at, utcOffsetSeconds: seconds)) \(TranscriptHistoryStore.formattedClockTime(entry.at, utcOffsetSeconds: seconds)) \(entry.text)"
+            return "\(formattedDay(entry.at, utcOffsetSeconds: seconds)) \(TranscriptHistoryStore.formattedClockTime(entry.at, utcOffsetSeconds: seconds)) \(entry.text)"
         }
     }
 

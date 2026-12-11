@@ -101,7 +101,9 @@ struct PhasePresentation {
         soundsOnly: Bool = false,
         builtInOffered: Bool = false,
         modelGettingReady: Bool = false,
-        modelJustReady: Bool = false
+        modelJustReady: Bool = false,
+        pausedForRecording: Bool = false,
+        soundAlertsPaused: Bool = false
     ) {
         // Only captions the call interrupted come back when it ends: ones
         // she paused or stopped herself stay that way, and saying they
@@ -123,6 +125,23 @@ struct PhasePresentation {
                 systemImage: "phone.fill",
                 tint: .orange,
                 action: .resume
+            )
+            return
+        }
+
+        if pausedForRecording, !interruptedBySystem, !pausedForSpeech, phase == .paused || phase == .idle {
+            // Said as on Android: captions stopped because a recording is
+            // being turned into text, and come back by themselves. A tap
+            // does nothing: resuming would load the live speech model beside
+            // the transcription's, which can run the phone out of memory.
+            self.init(
+                title: soundAlertsPaused
+                    ? tr("הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
+                    : tr("הכתוביות מושהות בזמן שהקלטה הופכת לטקסט", "Captions are paused while a recording is turned into text"),
+                detail: tr("הן יחזרו לבד כשהיא תסתיים", "They come back when it’s done"),
+                systemImage: "pause.circle.fill",
+                tint: .orange,
+                action: .none
             )
             return
         }
@@ -189,6 +208,9 @@ struct PhasePresentation {
                 ? tr("בזיהוי הדיבור המובנה בטלפון, בזמן שהמודל בהכנה · הקישו כדי להשהות", "With the phone’s built-in recognition while the model gets ready · Tap to pause")
                 : tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
             self.init(title: tr("מאזינה", "Listening"), detail: detail, systemImage: "waveform", tint: .green, action: .pause)
+
+        case .listening where coveringForCloud && engine == .homeServer && coveredEngine == .cloud:
+            self.init(title: tr("מאזינה", "Listening"), detail: tr("אין חיבור לענן, ממשיכים עם המחשב בבית · הקישו כדי להשהות", "Can’t reach the cloud, so the home computer carries on · Tap to pause"), systemImage: "waveform", tint: .green, action: .pause)
 
         case .listening where coveringForCloud:
             // Still captioning, so still green: the words keep coming, only
@@ -420,6 +442,14 @@ struct PhasePresentation {
             )
         case .noInternet where engineFailure?.cloudTimedOut == true:
             self.init(title: CaptionProblemText.temporarilyUnavailable(engine: engine), detail: tr("הקישו כדי לנסות שוב", "Tap to try again"), systemImage: "clock", tint: .orange, action: .retry)
+        case .noInternet where engineFailure?.cloudSecureLinkFailed == true:
+            self.init(
+                title: tr("אי אפשר ליצור חיבור מאובטח", "Can’t make a secure connection"),
+                detail: tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"),
+                systemImage: "lock.slash",
+                tint: .orange,
+                action: .retry
+            )
         case .noInternet:
             self.init(
                 title: tr("אין חיבור לאינטרנט", "No internet connection"),
@@ -446,7 +476,7 @@ struct PhasePresentation {
             )
         case .homeServerUnreachable where HomeServer.answeredWrongly(engineFailure):
             self.init(
-                title: HomeServer.answeredWronglyText(),
+                title: HomeServer.answeredWronglyText(detail: engineFailure?.detail),
                 detail: tr("הקישו כדי לנסות שוב", "Tap to try again"),
                 systemImage: "desktopcomputer.trianglebadge.exclamationmark",
                 tint: .orange,

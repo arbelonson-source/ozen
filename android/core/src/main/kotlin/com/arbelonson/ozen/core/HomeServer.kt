@@ -58,6 +58,7 @@ object HomeServer {
      */
     const val UNSUPPORTED_LANGUAGE = "the computer's model cannot caption this language"
     const val ANSWERED_WRONGLY_PREFIX = "the computer answered, but not as expected: "
+    const val SECURE_MISMATCH_PREFIX = ANSWERED_WRONGLY_PREFIX + "secure connection: "
     const val END = """{"type":"end"}"""
 
     /**
@@ -212,6 +213,20 @@ object HomeServer {
         tr("המחשב בבית לא יכול לתמלל את השפה הזאת.", "The home computer can’t caption this language.") + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
 
     /**
+     * A connection that was reset, broken or closed while the secure handshake ran (Wi-Fi drop,
+     * computer asleep, server restarting) is not evidence of a mismatch. The type decides
+     * (SocketException, EOFException); the system's TLS library also reports such drops as a bare
+     * SSLException whose only clue is the text, so the text of those is checked too. A certificate
+     * problem anywhere in the chain keeps it a mismatch.
+     */
+    private fun droppedMidway(chain: List<Throwable>): Boolean {
+        if (chain.any { it is java.security.cert.CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException }) return false
+        if (chain.any { it is java.net.SocketException || it is java.io.EOFException }) return true
+        val markers = listOf("connection reset", "broken pipe", "connection abort", "i/o error during system call", "shut down incorrectly")
+        return chain.any { error -> error.message?.lowercase()?.let { text -> markers.any { it in text } } == true }
+    }
+
+    /**
      * What the caption screen says while the phone carries on by itself because the computer cannot
      * caption the language; null for any other cause.
      */
@@ -225,8 +240,29 @@ object HomeServer {
     }
 
     /** What the caption screen, the cover line and the notice say about a computer that answered wrongly. */
-    fun answeredWronglyText(): String =
-        tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
+    fun answeredWronglyText(detail: String? = null): String =
+        if (detail != null && detail.startsWith(SECURE_MISMATCH_PREFIX)) secureMismatchText() else tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
+
+    /** The computer answered, but the secure connection did not match or something else answers on its port: it is on, so checking the power would send her the wrong way. */
+    fun secureMismatchText(): String =
+        tr(
+            "המחשב ענה, אבל החיבור המאובטח לא תאם, או שמשהו אחר עונה בפורט הזה. בדקו את מספר הפורט בהגדרות המחשב בבית, או סרקו שוב את קוד ה־QR שלו.",
+            "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again.",
+        )
+
+    /**
+     * What a connection error means for the home computer: a failed secure handshake, a reply that
+     * is not a WebSocket answer, or an HTTP refusal of the upgrade all mean something answered on
+     * that port, so the computer is on. Anything else (no route, refused, timed out, name not
+     * found) stays "unreachable".
+     */
+    fun connectionFailure(error: Throwable, prefix: String = ""): EngineUnavailability {
+        val chain = generateSequence(error) { it.cause }.toList()
+        val timedOut = chain.any { it is java.net.SocketTimeoutException || it is java.net.ConnectException || it is java.net.UnknownHostException }
+        val answered = chain.any { it is SocketRefused || it is NotAWebSocketAnswer } ||
+            (!timedOut && !droppedMidway(chain) && chain.any { it is javax.net.ssl.SSLException })
+        return EngineUnavailability.homeServerUnreachable(if (answered) "$SECURE_MISMATCH_PREFIX$error" else "$prefix$error")
+    }
 
     /**
      * What the caption screen says while the phone carries on by itself because the address never
@@ -238,7 +274,7 @@ object HomeServer {
         return when {
             detail == NO_ADDRESS -> rejectionTitle(NO_ADDRESS) + " · " + pause
             detail == NEEDS_ENCRYPTION -> plainAddressRefusedText() + " · " + pause
-            detail != null && detail.startsWith(ANSWERED_WRONGLY_PREFIX) -> answeredWronglyText() + " · " + pause
+            detail != null && detail.startsWith(ANSWERED_WRONGLY_PREFIX) -> answeredWronglyText(detail) + " · " + pause
             else -> null
         }
     }
@@ -438,6 +474,30 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
     val computerName: String
         get() = HomeServer.url(address)?.let { hostOf(it) } ?: address
 
+    val isOutsideHome: Boolean
+        get() {
+            val host = HomeServer.url(address)?.let { hostOf(it) } ?: ""
+            return host.isEmpty() || host.contains('%') || !HomeServer.isPrivate(host)
+        }
+
+    fun confirmationText(language: UILanguage = Localization.language): String =
+        if (isOutsideHome) {
+            val shown = if (language.isRightToLeft) "\u2066$address\u2069" else address
+            tr(
+                "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
+                "This computer is not on your home network: the sound of your conversations would go over the internet to %1. Only connect if you set this computer up yourself.",
+                listOf(shown),
+                language,
+            )
+        } else {
+            tr(
+                "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
+                "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
+                listOf(computerName),
+                language,
+            )
+        }
+
     val url: URI
         get() = URI(
             "$SCHEME://pair?address=${queryEncoded(address)}&code=${queryEncoded(code)}" + (pin?.let { "&pin=${queryEncoded(it)}" } ?: ""),
@@ -542,6 +602,8 @@ sealed class HomeServerCheck {
 
     data object AnsweredWrongly : HomeServerCheck()
 
+    data object SecureMismatch : HomeServerCheck()
+
     data object LanguageNotCovered : HomeServerCheck()
 
     companion object {
@@ -558,7 +620,11 @@ sealed class HomeServerCheck {
                     HomeServer.NO_ADDRESS -> NotSetUp
                     HomeServer.NEEDS_ENCRYPTION -> NeedsEncryptedAddress
                     HomeServer.UNSUPPORTED_LANGUAGE -> LanguageNotCovered
-                    else -> if (availability.why.detail.startsWith(HomeServer.ANSWERED_WRONGLY_PREFIX)) AnsweredWrongly else Unreachable
+                    else -> when {
+                        availability.why.detail.startsWith(HomeServer.SECURE_MISMATCH_PREFIX) -> SecureMismatch
+                        availability.why.detail.startsWith(HomeServer.ANSWERED_WRONGLY_PREFIX) -> AnsweredWrongly
+                        else -> Unreachable
+                    }
                 }
                 else -> Unreachable
             }
@@ -570,7 +636,7 @@ sealed class HomeServerCheck {
 }
 
 sealed class HomeServerMessage {
-    data class Ready(val model: String) : HomeServerMessage()
+    data class Ready(val model: String, val release: String? = null) : HomeServerMessage()
 
     data class Refused(val code: String, val detail: String) : HomeServerMessage()
 
@@ -595,7 +661,7 @@ sealed class HomeServerMessage {
             } ?: return null
             val type = text(root["type"]) ?: return null
             return when (type) {
-                "ready" -> Ready(text(root["model"]) ?: "")
+                "ready" -> Ready(text(root["model"]) ?: "", text(root["server"]))
                 "error" -> Refused(text(root["code"]) ?: "", text(root["detail"]) ?: "")
                 "report_saved" -> ReportSaved(text(root["name"]) ?: "")
                 "text" -> {
@@ -664,6 +730,9 @@ data class SocketClosed(val code: Int, val reason: String) : Exception("closed w
  */
 data class SocketRefused(val status: Int) : Exception("refused with $status")
 
+/** What a socket throws when the far end's answer to the request to open it is not a WebSocket answer. */
+class NotAWebSocketAnswer(message: String) : java.io.IOException(message)
+
 /**
  * One open connection to the server. The real one is supplied by the
  * app; tests script a fake. Every call suspends and ends early when the
@@ -679,6 +748,8 @@ interface HomeServerSocket {
      * [SocketClosed] when the other side gave a code.
      */
     suspend fun receive(): String
+
+    val framesWaiting: Boolean get() = false
 
     /**
      * Returns when the server answers a ping; throws if the connection

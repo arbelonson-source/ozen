@@ -39,6 +39,10 @@ struct HomeServerBackupRow: View {
                 Label(Self.message(status) ?? "", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.orange))
             }
+            if let offered = viewModel.backupModelOption, status != .notNeeded,
+               let languageNote = PhoneModelLanguage.note(for: offered.variant, language: viewModel.settings.spokenLanguage) {
+                note(languageNote)
+            }
         }
         .accessibilityIdentifier("homeServerBackupRow")
         .confirmationDialog(tr("להוריד את המודל בחבילת הגלישה?", "Download the model over cellular data?"), isPresented: $confirmingCellular, titleVisibility: .visible) {
@@ -47,7 +51,7 @@ struct HomeServerBackupRow: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(tr("גודל המודל הוא בערך %1. הורדה בחבילת הגלישה עלולה לעלות כסף או לגמור את נפח הגלישה.", "The model is about %1. Over cellular data this can cost money or use up your data plan.", args: ["\(PhasePresentation.sizeText(megabytes: WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)?.sizeMB ?? 0))"]))
+            Text(tr("גודל המודל הוא בערך %1. הורדה בחבילת הגלישה עלולה לעלות כסף או לגמור את נפח הגלישה.", "The model is about %1. Over cellular data this can cost money or use up your data plan.", args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupModelOption?.sizeMB ?? 0))"]))
         }
         .onChange(of: status) { previous, now in
             guard BackupModel.announces(now, after: previous), let text = Self.message(now) else { return }
@@ -55,7 +59,7 @@ struct HomeServerBackupRow: View {
         }
     }
 
-    private static func message(_ status: BackupModelStatus) -> String? {
+    static func message(_ status: BackupModelStatus) -> String? {
         switch status {
         case .notNeeded, .missing:
             return nil

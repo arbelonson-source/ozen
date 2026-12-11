@@ -45,6 +45,16 @@ public struct EmbeddingClusterer: Sendable {
     public var namedSpeakerMargin: Float = 0.25
     /// A doubtful window waiting for the next one to agree with it.
     private var doubtful: [Float]?
+    /// Whether the last `assign` counted its window with the nearest voice
+    /// only as a doubtful guess (no voice matched it well, and it was not
+    /// clearly a new one). The pipeline uses it to start looking for a
+    /// change of speaker at that window.
+    public private(set) var lastWindowDoubtful = false
+    /// Whether the last `assign` opened a speaker because two doubtful
+    /// windows in a row agreed, not because one window matched nobody at
+    /// all (a cough or a door can do that alone).
+    public private(set) var lastWindowOpenedByPair = false
+    public private(set) var lastWindowOpened = false
     private var nextID = 0
     /// Numbers currently shown as "Speaker N" somewhere on screen (active or
     /// retired, since a retired cluster's past lines keep their label). A
@@ -78,6 +88,9 @@ public struct EmbeddingClusterer: Sendable {
     /// enough. Returns the cluster id.
     @discardableResult
     public mutating func assign(embedding: [Float]) -> Int {
+        lastWindowDoubtful = false
+        lastWindowOpenedByPair = false
+        lastWindowOpened = false
         let id = match(embedding: Self.direction(of: embedding))
         windowsHeard += 1
         lastHeard[id] = windowsHeard
@@ -132,12 +145,14 @@ public struct EmbeddingClusterer: Sendable {
            held.count == embedding.count,
            cosineSimilarity(held, embedding) >= similarityThreshold {
             doubtful = nil
+            lastWindowOpenedByPair = true
             let merged = zip(held, embedding).map { ($0 + $1) / 2 }
             return openCluster(with: merged, name: nil, sampleCount: 2)
         }
         // Otherwise it is most likely the nearest voice on a bad window. It
         // is left out of that voice's average so it can't drag it away.
         doubtful = embedding
+        lastWindowDoubtful = true
         return clusters[bestIndex].id
     }
 
@@ -245,6 +260,25 @@ public struct EmbeddingClusterer: Sendable {
         return cluster.name ?? Self.genericName(number: cluster.number)
     }
 
+    /// `displayName(forClusterID:)` as every voice is named at this moment,
+    /// to be read on another thread while voices are named and heard here.
+    public func displayNames() -> @Sendable (Int?) -> String {
+        var generic: [Int: String] = [:]
+        var names: [Int: String] = [:]
+        func label(_ cluster: SpeakerCluster) -> String {
+            if let name = cluster.name { return name }
+            if let known = generic[cluster.number] { return known }
+            let name = Self.genericName(number: cluster.number)
+            generic[cluster.number] = name
+            return name
+        }
+        for cluster in retired { names[cluster.id] = label(cluster) }
+        for cluster in clusters.reversed() { names[cluster.id] = label(cluster) }
+        let unknown = Self.unknownSpeakerName
+        let fixed = names
+        return { id in id.flatMap { fixed[$0] } ?? unknown }
+    }
+
     /// A saved profile was renamed: every cluster showing the old name
     /// shows the new one from now on.
     public mutating func renameClusters(named oldName: String, to newName: String) {
@@ -287,6 +321,7 @@ public struct EmbeddingClusterer: Sendable {
     private mutating func openCluster(with embedding: [Float], name: String?, sampleCount: Int = 1) -> Int {
         let id = nextID
         nextID += 1
+        lastWindowOpened = true
         var cluster = SpeakerCluster(id: id, centroid: embedding, sampleCount: sampleCount, name: name)
         if name == nil {
             cluster.number = assignNumber()

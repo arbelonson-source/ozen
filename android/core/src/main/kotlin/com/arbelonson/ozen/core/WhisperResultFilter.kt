@@ -256,10 +256,33 @@ class WhisperResultFilter(
      * [echo] drops segments that are just the vocabulary prompt read back (see
      * [PromptEchoDetector]).
      */
-    fun acceptedText(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null): String {
-        val joined = accepted(segments, echo)
+    fun acceptedText(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null): String = textOf(accepted(segments, echo))
+
+    /**
+     * What one pass of the phone's engine shows: [accepted] and the
+     * [acceptedText] made of them, or nothing at all when that text is a
+     * lone phrase heard in too little voice ([isUnvoicedPhrase]). Each
+     * segment is checked once for both, where asking for the two
+     * separately checks them twice; on a 40-word line a check is about
+     * half a megabyte and, on a cheap phone, one to two milliseconds.
+     */
+    fun passText(segments: List<WhisperSegmentSummary>, voicedChunks: Int?, echo: PromptEchoDetector? = null): PassText {
+        val kept = accepted(segments, echo)
+        val text = textOf(kept)
+        return if (isUnvoicedPhrase(text, voicedChunks, echo)) PassText.nothing else PassText(kept, text)
+    }
+
+    /** See [passText]. */
+    class PassText(val segments: List<WhisperSegmentSummary>, val text: String) {
+        companion object {
+            val nothing = PassText(emptyList(), "")
+        }
+    }
+
+    private fun textOf(accepted: List<WhisperSegmentSummary>): String {
+        val joined = accepted
             .map { segment ->
-                val text = trimmingWhisperWhitespace(stripSpecialTokens(segment.text))
+                val text = withoutNotes(trimmingWhisperWhitespace(stripSpecialTokens(segment.text)))
                 if (segment.compressionRatio > compressionRatioThreshold) repeatedSentence(text) ?: text else text
             }
             .filter { it.isNotEmpty() }
@@ -362,20 +385,43 @@ class WhisperResultFilter(
         return tuned
     }
 
+    /**
+     * "[Música]", "[音乐]", "(掌声)": Whisper writes a sound as a note in
+     * brackets, in whatever language it hears. Real speech never comes in
+     * square brackets, so any note there goes, alone or inside a line
+     * ("[Music] Hello there" keeps "Hello there"); digits stay, so "[10:30]"
+     * is kept. Round brackets also hold real words ("(I think)", "(HSBC)"),
+     * so a part in them goes only when it is a known sound or outro, or when
+     * the whole line is one bracketed part (a segment that is nothing but
+     * "(...)" is a tag, as in [isBracketed]).
+     */
+    internal fun withoutNotes(text: String): String {
+        if (text.none { it == '[' || it == '(' || it == '\uFF08' }) return text
+        if (wholeRoundNote.matches(text.trim())) return ""
+        var cleaned = squareNote.replace(text, "")
+        cleaned = roundNote.replace(cleaned) { match ->
+            val inner = normalize(match.groupValues[1])
+            if (inner in knownHallucinations || inner in ambiguousHallucinations) "" else match.value
+        }
+        return multipleSpaces.replace(cleaned, " ").trim()
+    }
+
     fun accepts(segment: WhisperSegmentSummary): Boolean {
-        val text = trimmingWhisperWhitespace(stripSpecialTokens(segment.text))
+        val text = withoutNotes(trimmingWhisperWhitespace(stripSpecialTokens(segment.text)))
         if (text.isEmpty()) return false
         // A lone "...", "-" or a music note is a well-known Whisper
         // hallucination on a quiet or noisy window that doesn't trip the
         // noSpeech/logprob thresholds together; normalize() already strips
         // exactly punctuation and symbols, so an empty result means no real
         // word survived.
-        if (normalize(text).isEmpty()) return false
+        val normalized = normalize(text)
+        if (normalized.isEmpty()) return false
         // "toda raba toda raba": a decoding loop over a known phrase is judged
         // as the phrase itself.
         val once = collapsingRepeats(text, maxRepeats = 1)
-        if (isKnownHallucination(text) || isKnownHallucination(once)) return false
-        if (normalize(once) in ambiguousHallucinations &&
+        val normalizedOnce = if (once == text) normalized else normalize(once)
+        if (isKnownHallucination(text, normalized) || isKnownHallucination(once, normalizedOnce)) return false
+        if (normalizedOnce in ambiguousHallucinations &&
             (isBracketed(text) || segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold)
         ) {
             return false
@@ -384,18 +430,39 @@ class WhisperResultFilter(
         // the model was also unsure of its tokens; a confident transcript in a
         // window the VAD thought was quiet is kept.
         if (segment.noSpeechProb > noSpeechThreshold && segment.avgLogprob < logprobThreshold) return false
+        // A sentence that merely opens like a credit ("Subtitles by default
+        // are off") is kept when the model was sure of it; an unsure one is
+        // the made-up credit it so often writes on quiet.
+        if ((segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold) &&
+            sequenceOf({ text }, { once }, { repeatedSentence(text) ?: text }).any {
+                it().let { line -> isCreditLine(line, normalize(line), anyRemainder = true) }
+            }
+        ) {
+            return false
+        }
         if (segment.compressionRatio > compressionRatioThreshold) {
             // Two or three copies of a sentence measured 2.5 to 3.6; the loops
             // Whisper wrote on household noise 11 to 25.
             if (segment.compressionRatio > 2 * compressionRatioThreshold) return false
+            // "Come on, come on, come on, come on, let's go!" (a phrase said
+            // over for emphasis, with at least two real words outside it, from
+            // a model that was sure) is kept below, cut to three.
             // "di di di di!" (enough!) and nothing else: the phone's engine
             // scores repetition over its token numbers, where a word said four
             // or five times on its own already measures 2.5 to 3.3 (the
             // computer, over the letters, 1.2 to 1.7), and the pass came back
             // empty. Kept, it is cut to three like any repeat; a longer phrase
             // over again, or "toda toda toda...", is still a loop.
-            val word = normalize(once)
+            val word = normalizedOnce
             if (once != text && word.split(" ").count { it.isNotEmpty() } <= 2 && word !in ambiguousHallucinations) return true
+            val beside = wordsBesideEmphasis(text)
+            if (beside != null && beside >= 2 &&
+                segment.noSpeechProb <= ambiguousNoSpeechThreshold &&
+                segment.avgLogprob >= ambiguousLogprobThreshold &&
+                !isKnownHallucination(collapsingRepeats(text))
+            ) {
+                return true
+            }
             val sentence = repeatedSentence(text)
             if (sentence == null || isKnownHallucination(sentence)) return false
         }
@@ -406,8 +473,9 @@ class WhisperResultFilter(
      * Case-, punctuation- and bracket-insensitive lookup, so "[toda raba]",
      * "toda raba." and "toda raba!" all match one entry.
      */
-    fun isKnownHallucination(text: String): Boolean {
-        val normalized = normalize(text)
+    fun isKnownHallucination(text: String): Boolean = isKnownHallucination(text, normalize(text))
+
+    private fun isKnownHallucination(text: String, normalized: String): Boolean {
         if (normalized in knownHallucinations) return true
         return isCreditLine(text, normalized)
     }
@@ -418,12 +486,15 @@ class WhisperResultFilter(
      * separator (the normalizer already turned ":" into nothing) or a name.
      * Whole words only, so "ktuviotayim" or "targumim" never match.
      */
-    internal fun isCreditLine(raw: String, normalized: String): Boolean {
+    internal fun isCreditLine(raw: String, normalized: String, anyRemainder: Boolean = false): Boolean {
+        if (isUnspacedCreditLine(normalized)) return true
         val words = normalized.split(" ").filter { it.isNotEmpty() }
         if (words.isEmpty() || words.size > maximumCreditLineWords) return false
+        val rawWords = raw.split(whisperSpaces).filter { normalize(it).isNotEmpty() }
         val byPhrase = hallucinatedCreditPrefixes.any { prefix ->
             val prefixWords = prefix.split(" ").filter { it.isNotEmpty() }
-            words.size >= prefixWords.size && words.take(prefixWords.size) == prefixWords
+            words.size >= prefixWords.size && words.take(prefixWords.size) == prefixWords &&
+                (anyRemainder || looksLikeCredit(rawWords.drop(prefixWords.size)))
         }
         if (byPhrase) return true
 
@@ -431,18 +502,29 @@ class WhisperResultFilter(
         // other checks, but with the colon and dash this one needs.
         val unmarked = HebrewText.stripNiqqud(raw).codePoints().toArray()
             .filter { Character.getType(it) != Character.FORMAT.toInt() }
-        val opening = trimmingWhisperScalars(String(unmarked.toIntArray(), 0, unmarked.size)) {
+        val cased = trimmingWhisperScalars(String(unmarked.toIntArray(), 0, unmarked.size)) {
             isWhisperSpaceOrNewline(it) || (it <= 0xFFFF && it.toChar() in "[](){}<>\"'״-–—")
-        }.lowercase(Locale.ROOT)
-        val openingGraphemes = graphemesOfWhisper(opening)
+        }
+        val opening = cased.lowercase(Locale.ROOT)
+        val casedGraphemes = graphemesOfWhisper(cased)
         return hallucinatedCreditLabels.any { label ->
             if (!opening.startsWith(label)) return@any false
-            val afterLabel = openingGraphemes.drop(graphemesOfWhisper(label).size)
+            val afterLabel = casedGraphemes.drop(graphemesOfWhisper(label).size)
                 .dropWhile { it.codePointAt(0).let(::isWhisperWhitespace) }
-            if (afterLabel.firstOrNull() == ":") return@any true
             val separator = afterLabel.firstOrNull() ?: return@any false
+            val remainder = { afterLabel.drop(1).joinToString("").split(whisperSpaces).filter { normalize(it).isNotEmpty() } }
+            if (separator == ":") return@any anyRemainder || looksLikeCredit(remainder())
             if (separator !in creditLabelDashes) return@any false
-            words.size <= maximumDashCreditLineWords
+            words.size <= maximumDashCreditLineWords && (anyRemainder || looksLikeCredit(remainder()))
+        }
+    }
+
+    /** Chinese and Japanese have no spaces, so a credit prefix there is matched by characters, on a line short enough to be a credit. */
+    internal fun isUnspacedCreditLine(normalized: String): Boolean {
+        val compact = normalized.filter { !it.isWhitespace() }
+        if (compact.isEmpty() || compact.codePointCount(0, compact.length) > maximumUnspacedCreditLineCharacters) return false
+        return hallucinatedCreditPrefixes.any { prefix ->
+            ' ' !in prefix && prefix.codePoints().anyMatch(::isUnspacedScript) && compact.startsWith(prefix)
         }
     }
 
@@ -547,19 +629,47 @@ class WhisperResultFilter(
          *
          * Text with nothing to collapse comes back exactly as it was.
          */
-        fun collapsingRepeats(text: String, maxRepeats: Int = 3, maxPhraseWords: Int = 4, maxNumberRepeats: Int = 10): String {
+        fun collapsingRepeats(text: String, maxRepeats: Int = 3, maxPhraseWords: Int = 4, maxNumberRepeats: Int = 10): String =
+            collapse(text, maxRepeats, maxPhraseWords, maxNumberRepeats, Int.MAX_VALUE).text
+
+        /**
+         * The words of [text] outside every phrase said three or more times
+         * back to back, once each phrase is cut to one copy: "Come on, come
+         * on, come on, come on, let's go!" leaves 2 ("let's go"); null when
+         * no phrase is said that often.
+         */
+        internal fun wordsBesideEmphasis(text: String): Int? {
+            val result = collapse(text, 1, 4, 10, 3)
+            return if (result.emphasized > 0) result.words - result.emphasized else null
+        }
+
+        private class Collapsed(val text: String, val words: Int, val emphasized: Int)
+
+        private fun collapse(text: String, maxRepeats: Int, maxPhraseWords: Int, maxNumberRepeats: Int, emphasisFrom: Int): Collapsed {
             var words = splitOnWhisperWhitespace(text)
-            if (maxRepeats < 1 || words.size <= maxRepeats) return text
-            val numberLimit = if (maxRepeats > 1) maxOf(maxRepeats, maxNumberRepeats) else maxRepeats
             var changed = false
+            if (maxRepeats >= 1 && emphasisFrom == Int.MAX_VALUE) {
+                words = words.map { word ->
+                    val shortened = collapsingUnspacedRuns(word, maxRepeats, maxNumberRepeats)
+                    if (shortened != null) changed = true
+                    shortened ?: word
+                }
+            }
+            var emphasis = List(words.size) { false }
+            if (maxRepeats < 1 || words.size <= maxRepeats) {
+                return Collapsed(if (changed) words.joinToString(" ") else text, words.count { normalize(it).isNotEmpty() }, 0)
+            }
+            val numberLimit = if (maxRepeats > 1) maxOf(maxRepeats, maxNumberRepeats) else maxRepeats
             for (phraseLength in 1..maxPhraseWords) {
                 val keys = words.map { normalize(it) }
                 val result = mutableListOf<String>()
+                val resultEmphasis = mutableListOf<Boolean>()
                 var index = 0
                 while (index < words.size) {
                     val phraseEnd = index + phraseLength
                     if (phraseEnd > words.size || keys.subList(index, phraseEnd).all { it.isEmpty() }) {
                         result.add(words[index])
+                        resultEmphasis.add(emphasis[index])
                         index += 1
                         continue
                     }
@@ -575,27 +685,105 @@ class WhisperResultFilter(
                         result.addAll(words.subList(index, index + (limit - 1) * phraseLength))
                         val lastStart = index + (repeats - 1) * phraseLength
                         result.addAll(words.subList(lastStart, lastStart + phraseLength))
+                        repeat(limit * phraseLength) { resultEmphasis.add(repeats >= emphasisFrom) }
                         index += repeats * phraseLength
                         changed = true
                     } else {
                         result.add(words[index])
+                        resultEmphasis.add(emphasis[index])
                         index += 1
                     }
                 }
                 words = result
+                emphasis = resultEmphasis
             }
-            return if (changed) words.joinToString(" ") else text
+            val spoken = words.indices.filter { normalize(words[it]).isNotEmpty() }
+            return Collapsed(if (changed) words.joinToString(" ") else text, spoken.size, spoken.count { emphasis[it] })
         }
+
+        /**
+         * A loop in a script written without spaces ("好的好的好的好的好的好的",
+         * "はいはいはいはいはい") has no words to split on, so [collapse] looks inside
+         * each word for a unit of one to eight characters said back to back more
+         * than [maxRepeats] times and cuts it to that many, like the spaced
+         * path. A unit may carry CJK or full-width punctuation ("好的，"), but
+         * needs at least one character of such a script; the last copy may lack
+         * its trailing punctuation ("好的，好的，好的，好的"). A single character
+         * is cut only past six copies, because "谢谢谢谢" and "哈哈哈" are
+         * ordinary speech. Numerals may repeat up to [maxNumberRepeats] times,
+         * like spoken digits. Null when nothing is cut.
+         */
+        private fun collapsingUnspacedRuns(word: String, maxRepeats: Int, maxNumberRepeats: Int): String? {
+            val points = word.codePoints().toArray()
+            if (points.size <= maxRepeats || points.none(::isRunScript)) return null
+            var current = points.toList()
+            var changed = false
+            for (unit in 1..8) {
+                val result = ArrayList<Int>()
+                var index = 0
+                while (index < current.size) {
+                    val end = index + unit
+                    if (end > current.size ||
+                        !current.subList(index, end).all { isRunScript(it) || isRunPunctuation(it) } ||
+                        current.subList(index, end).none(::isRunScript) ||
+                        (unit > 1 && current.subList(index, end).toSet().size == 1)
+                    ) {
+                        result.add(current[index])
+                        index += 1
+                        continue
+                    }
+                    val chunk = current.subList(index, end).toList()
+                    var repeats = 1
+                    while (index + (repeats + 1) * unit <= current.size &&
+                        current.subList(index + repeats * unit, index + (repeats + 1) * unit) == chunk
+                    ) {
+                        repeats += 1
+                    }
+                    val core = chunk.dropLastWhile { !isRunScript(it) }
+                    val tailStart = index + repeats * unit
+                    val hasTail = core.size < unit && tailStart + core.size <= current.size &&
+                        current.subList(tailStart, tailStart + core.size) == core
+                    val copies = repeats + if (hasTail) 1 else 0
+                    var limit = if (unit == 1) maxOf(maxRepeats, 6) else maxRepeats
+                    if (maxRepeats > 1 && chunk.filter(::isRunScript).all(::isUnspacedNumeral)) limit = maxOf(limit, maxNumberRepeats)
+                    if (copies > limit) {
+                        repeat(if (hasTail) limit - 1 else limit) { result.addAll(chunk) }
+                        if (hasTail) result.addAll(core)
+                        index = tailStart + if (hasTail) core.size else 0
+                        changed = true
+                    } else {
+                        result.add(current[index])
+                        index += 1
+                    }
+                }
+                current = result
+            }
+            if (!changed) return null
+            return String(current.toIntArray(), 0, current.size)
+        }
+
+        private fun isRunPunctuation(value: Int): Boolean = value in 0x3000..0x303F || value in 0xFF01..0xFF0F ||
+            value in 0xFF1A..0xFF20 || value in 0xFF5B..0xFF65 || value == 0x2026
+
+        private fun isRunScript(value: Int): Boolean = value in 0x3400..0x4DBF || value in 0x4E00..0x9FFF ||
+            value in 0xF900..0xFAFF || value in 0x20000..0x2FA1F || value in 0x30000..0x3134F ||
+            value in 0x3041..0x309F || value in 0x30A0..0x30FF || value in 0x31F0..0x31FF || value in 0xFF66..0xFF9F ||
+            value in 0x1100..0x11FF || value in 0x3130..0x318F || value in 0xAC00..0xD7AF ||
+            value in 0x0E01..0x0EFF || value in 0x1000..0x109F || value in 0x1780..0x17FF
+
+        private fun isUnspacedNumeral(value: Int): Boolean = "零〇一二三四五六七八九十百千万萬亿億两兩".any { it.code == value }
 
         /**
          * Whether a word, already through [normalize], is a number: written in
          * digits (in any script; [normalize] turns the hyphen in "5-5" into a
-         * space, so spaces are allowed) or a Hebrew counting word, with or
-         * without prefixes attached.
+         * space, so spaces are allowed) or a counting word: Hebrew, with or
+         * without prefixes attached, or one from any language with a word list (there is no
+         * language to go by here).
          */
         private fun isSpokenNumber(key: String): Boolean {
             if (key.isEmpty()) return false
-            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) } || NumberEmphasis.isNumberWord(key)
+            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) } || NumberEmphasis.isNumberWord(key) ||
+                key.split(' ').all { NumberWordProfile.isCountingWordInAnyLanguage(it) }
         }
 
         private fun isNumberCodePoint(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
@@ -685,12 +873,82 @@ class WhisperResultFilter(
             return (2 * previous[b.size]).toDouble() / (a.size + b.size).toDouble()
         }
 
+        internal const val maximumUnspacedCreditLineCharacters = 24
+        private val squareNote = Regex("\\[[\\p{L}\\p{M} _-]*\\]")
+        private val wholeRoundNote = Regex("^[(\\uFF08][^()\\uFF08\\uFF09]*[)\\uFF09][.!\\u3002\\uFF01]*$")
+        private val roundNote = Regex("[(\\uFF08]([^()\\uFF08\\uFF09]*)[)\\uFF09]")
+        private val multipleSpaces = Regex("\\s{2,}")
+
+        internal fun isUnspacedScript(codePoint: Int): Boolean =
+            codePoint in 0x3040..0x30FF || codePoint in 0x3400..0x9FFF || codePoint in 0xF900..0xFAFF || codePoint in 0x0E00..0x0E7F
+
         /** Bracketed or parenthesised labels such as a sound tag: nobody's speech comes out in brackets. */
         internal fun isBracketed(text: String): Boolean {
             val graphemes = graphemesOfWhisper(text)
             val first = graphemes.firstOrNull() ?: return false
             val last = graphemes.last()
             return (first == "[" && last == "]") || (first == "(" && last == ")")
+        }
+
+        private val whisperSpaces = Regex("[\\p{Z}\\s\\u0085]+")
+
+        internal val nameConnectors: Set<String> = setOf(
+            "and", "&", "de", "del", "la", "van", "von", "der", "den", "di", "da", "el", "al", "bin", "y", "e", "du", "des", "le", "ten", "ter",
+        )
+
+        internal val leadingArticles: Set<String> = setOf("the", "la", "le", "les", "el", "los", "las", "die", "der", "das")
+
+        internal val communityWords: Set<String> = setOf(
+            "community", "comunidad", "comunidade", "communauté", "gemeinschaft", "сообщество", "спільнота",
+        )
+
+        private fun isPunctuationOrSymbol(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
+            Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION, Character.END_PUNCTUATION,
+            Character.INITIAL_QUOTE_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION, Character.OTHER_PUNCTUATION,
+            Character.MATH_SYMBOL, Character.CURRENCY_SYMBOL, Character.MODIFIER_SYMBOL, Character.OTHER_SYMBOL -> true
+            else -> false
+        }
+
+        private fun isAddress(word: String): Boolean {
+            val lower = word.lowercase(Locale.ROOT)
+            if ('@' in word || lower.startsWith("www.") || lower.startsWith("http")) return true
+            return word.indices.any {
+                word[it] == '.' && it > 0 && it < word.length - 1 &&
+                    Character.isLetter(word.codePointBefore(it)) && Character.isLetter(word.codePointAt(it + 1))
+            }
+        }
+
+        /**
+         * What follows a credit opening decides whether it is a credit or a
+         * person talking about captions ("Subtitles by default are off",
+         * "Subtitles: on or off?"). A credit names someone or something: a
+         * capitalised name, an address ("amara.org", "@name"), or "the
+         * community", with nothing but such words in the line. Words in a script without letter case (Hebrew, Arabic,
+         * Chinese, Hindi...) show no such difference, so they count as a name
+         * and a line there is dropped as before, as is a bare year. Nothing
+         * after the opening ("Subtitles by") is a credit too.
+         */
+        internal fun looksLikeCredit(remainder: List<String>): Boolean {
+            val words = remainder.map { raw ->
+                val word = run {
+                    val cps = raw.codePoints().toArray().toList()
+                    val start = cps.indexOfFirst { !isPunctuationOrSymbol(it) }
+                    val end = cps.indexOfLast { !isPunctuationOrSymbol(it) }
+                    if (start < 0) "" else String(cps.subList(start, end + 1).toIntArray(), 0, end - start + 1)
+                }
+                raw to word
+            }.filter { it.second.isNotEmpty() }
+            if (words.isEmpty()) return true
+            return words.withIndex().all { (index, pair) ->
+                val (raw, word) = pair
+                val plain = normalize(word)
+                if (isAddress(raw) || plain in communityWords) return@all true
+                if (index == 0 && plain in leadingArticles) return@all true
+                if (plain in nameConnectors) return@all true
+                val letter = word.codePoints().toArray().firstOrNull { Character.isLetter(it) }
+                    ?: return@all word.codePoints().toArray().any { Character.isDigit(it) }
+                !Character.isLowerCase(letter)
+            }
         }
 
         /**
@@ -721,6 +979,30 @@ class WhisperResultFilter(
                 index += 1
             }
             return result.toString()
+        }
+
+        /**
+         * The words of [normalize]`(text)`, read from the front one at a
+         * time, each normalized by itself. Normalizing never looks past a
+         * space or a word joiner (a capital sigma's final form looks no
+         * further than its own word), so these are the same words; a caller
+         * that needs only the first few no longer normalizes a whole line
+         * that comes again at every word.
+         */
+        internal fun normalizedWords(text: String): Iterator<String> = iterator {
+            var start = -1
+            var index = 0
+            while (index < text.length) {
+                val codePoint = text.codePointAt(index)
+                if (isWhisperWhitespace(codePoint) || HebrewText.isWordJoiner(codePoint)) {
+                    if (start >= 0) normalize(text.substring(start, index)).let { if (it.isNotEmpty()) yield(it) }
+                    start = -1
+                } else if (start < 0) {
+                    start = index
+                }
+                index += Character.charCount(codePoint)
+            }
+            if (start >= 0) normalize(text.substring(start)).let { if (it.isNotEmpty()) yield(it) }
         }
 
         internal fun normalize(text: String): String {

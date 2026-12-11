@@ -4,10 +4,12 @@ import errno
 import gc
 import json
 import logging
+import logging.handlers
 import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -362,6 +364,154 @@ class Restart(unittest.TestCase):
             S.os._exit, S.logging.shutdown = real_exit, real_shutdown
         self.assertEqual(exits, [])
         self.assertEqual(t.failures, 0)
+    def finished_line_card(self, final_model):
+        class Live:
+            def transcribe(self, audio, **kw):
+                return [types.SimpleNamespace(text=" שלום לכולם", no_speech_prob=0.01, avg_logprob=-0.1,
+                                              compression_ratio=1.2)], None
+
+        t = S.Transcriber.__new__(S.Transcriber)
+        t.model, t.final_model = Live(), final_model
+        t.beam, t.context, t.speech_gate = 5, 0, 0.0
+        t.failures, t.failures_before_exit, t.model_ran = 0, 3, False
+        return t
+
+    def test_a_finished_line_model_out_of_memory_has_its_lines_finished_by_the_live_model_without_a_restart(self):
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        exits, finished = [], []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(5):
+                await t.transcribe(speech, "he", None, False)
+                finished.append((await t.transcribe(speech, "he", None, True))[0])
+
+        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            asyncio.run(evening())
+        self.assertEqual(exits, [])
+        self.assertEqual(finished, ["שלום לכולם"] * 5)
+        self.assertEqual(sum("live model" in line for line in logged.output), 1, logged.output)
+
+    def test_a_finished_line_model_that_keeps_failing_restarts_the_server_after_ten_lines(self):
+        failures = []
+
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                failures.append(1)
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        exits = []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(12):
+                await t.transcribe(speech, "he", None, False)
+                await t.transcribe(speech, "he", None, True)
+
+        with mock.patch.object(S.os, "_exit", lambda code: exits.append((code, len(failures)))), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log):
+            asyncio.run(evening())
+        # The first restart comes on the tenth failing finished line, not before.
+        self.assertEqual(exits[:1], [(3, 10)])
+
+    def test_what_the_failed_finished_line_pass_held_is_let_go_before_the_live_model_runs(self):
+        # On a nearly full card the failed pass's frames keep its encoder
+        # output there, and the live model then fails for want of room.
+        class EncoderOutput:
+            pass
+
+        held, alive_at_retry = [], []
+
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                output = EncoderOutput()
+                held.append(weakref.ref(output))
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+        live = t.model.transcribe
+
+        def watching(audio, **kw):
+            alive_at_retry.append(held[-1]() is not None)
+            return live(audio, **kw)
+
+        t.model.transcribe = watching
+
+        async def line():
+            t.lock = asyncio.Lock()
+            await t.transcribe(np.full(1600, 0.1, dtype=np.float32), "he", None, True)
+
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(line())
+        self.assertEqual(alive_at_retry, [False])
+
+    def test_a_finished_line_model_that_works_again_finishes_the_next_line_itself(self):
+        class FullOnce:
+            passes = 0
+
+            def transcribe(self, audio, **kw):
+                self.passes += 1
+                if self.passes == 1:
+                    raise RuntimeError("CUDA failed with error out of memory")
+                return [types.SimpleNamespace(text=" שלום לכולם וגם לך", no_speech_prob=0.01, avg_logprob=-0.1,
+                                              compression_ratio=1.2)], None
+
+        t = self.finished_line_card(FullOnce())
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            return [(await t.transcribe(speech, "he", None, True))[0] for _ in range(2)]
+
+        with self.assertLogs(S.log, "INFO") as logged:
+            finished = asyncio.run(evening())
+        self.assertEqual(finished, ["שלום לכולם", "שלום לכולם וגם לך"])
+        self.assertTrue(any("works again" in line for line in logged.output), logged.output)
+
+    def test_a_card_that_fails_the_live_model_too_still_restarts_after_three_lines(self):
+        t = self.finished_line_card(BrokenGPU())
+        t.model = BrokenGPU()
+        exits, after = [], []
+        speech = np.full(1600, 0.1, dtype=np.float32)
+
+        async def evening():
+            t.lock = asyncio.Lock()
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    await t.transcribe(speech, "he", None, True)
+                after.append(list(exits))
+
+        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None), \
+                self.assertLogs(S.log, "WARNING"):
+            asyncio.run(evening())
+        self.assertEqual(after, [[], [], [3]])
+
+    def test_the_warm_up_still_fails_when_the_finished_line_model_does_not_fit_so_a_smaller_load_is_tried(self):
+        class FullCard:
+            def transcribe(self, audio, **kw):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        t = self.finished_line_card(FullCard())
+
+        async def warm():
+            t.lock = asyncio.Lock()
+            await t.transcribe(np.zeros(S.RATE, dtype=np.float32), "he", None, True, gate=False, fall_back=False)
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(warm())
+        with open(S.__file__, encoding="utf-8") as f:
+            source = f.read()
+        start = source.index("    async def load(compute_type):")
+        warm_up = source[start:source.index("return transcriber", start)]
+        self.assertIn('"he", None, True, gate=False, fall_back=False)', warm_up)
 
 
 class HungUpMidPass(unittest.TestCase):
@@ -400,6 +550,294 @@ class HungUpMidPass(unittest.TestCase):
 
         asyncio.run(scenario())
         self.assertEqual(state["peak"], 1, "two passes were on the card at once")
+
+
+class StuckPass(unittest.TestCase):
+    def machine(self, run, floor=0.2, factor=1.0):
+        t = S.Transcriber.__new__(S.Transcriber)
+        t.speech_gate, t.beam, t.context = 0.0, 5, False
+        t.failures, t.failures_before_exit, t.model_ran = 0, 3, False
+        t.pass_floor_seconds, t.pass_audio_factor = floor, factor
+        t.warmed = frozenset({True, False})
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        t.hang_marker = os.path.join(folder, "last-hang-restart")
+        t.exits = []
+        t.restart_process = lambda: t.exits.append(3)
+        t._run = run
+        return t
+
+    def ask(self, t, audio, release=None):
+        async def scenario():
+            t.lock = asyncio.Lock()
+            task = asyncio.ensure_future(t.transcribe(audio, "he", None, True))
+            try:
+                return await asyncio.wait_for(asyncio.shield(task), 3)
+            finally:
+                if release:
+                    release.set()
+                await asyncio.wait({task})
+        return asyncio.run(scenario())
+
+    def test_a_pass_that_hangs_past_the_limit_restarts_the_server_once(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with self.assertLogs(S.log, "CRITICAL"):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [3])
+
+    def test_a_phone_hanging_up_during_a_stuck_pass_still_restarts_the_server(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            task = asyncio.ensure_future(t.transcribe(np.zeros(1600, dtype=np.float32), "he", None, True))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            try:
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 3)
+            finally:
+                release.set()
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            asyncio.run(scenario())
+        self.assertEqual(t.exits, [3])
+
+    def test_a_normal_pass_under_the_limit_does_not_restart_the_server(self):
+        t = self.machine(lambda *a: ("hello", None, []))
+        self.assertEqual(self.ask(t, np.zeros(1600, dtype=np.float32))[0], "hello")
+        self.assertEqual(t.exits, [])
+
+    def test_a_slow_pass_on_long_audio_within_its_allowance_does_not_restart_the_server(self):
+        def slow(*a):
+            time.sleep(0.5)
+            return "long", None, []
+        t = self.machine(slow, floor=0.1, factor=0.5)
+        self.assertEqual(self.ask(t, np.zeros(S.RATE * 4, dtype=np.float32))[0], "long")
+        self.assertEqual(t.exits, [])
+
+    def test_a_finished_line_with_three_slow_attempts_is_not_restarted(self):
+        def three_attempts(*a):
+            time.sleep(0.5)
+            return "slow but working", None, []
+        t = self.machine(three_attempts, floor=0.2, factor=0.0)
+        self.assertEqual(self.ask(t, np.zeros(1600, dtype=np.float32))[0], "slow but working")
+        self.assertEqual(t.exits, [])
+
+    def test_a_live_pass_gets_one_attempt_of_allowance_not_three(self):
+        t = self.machine(lambda *a: ("", None, []), floor=60.0, factor=4.0)
+        self.assertEqual(t.pass_allowance(1, True), 180.0)
+        self.assertEqual(t.pass_allowance(1, False), 60.0)
+        self.assertEqual(t.pass_allowance(30, True), 360.0)
+
+    def test_a_processor_gets_thirty_times_the_audio_per_attempt(self):
+        t = self.machine(lambda *a: ("", None, []), floor=60.0, factor=4.0)
+        t.device = "cpu"
+        t.cpu_pass_audio_factor = 30.0
+        self.assertEqual(t.pass_allowance(30, True), 3 * 900.0)
+        self.assertEqual(t.pass_allowance(30, False), 900.0)
+        t.device = "cuda"
+        self.assertEqual(t.pass_allowance(30, True), 360.0)
+
+    def test_an_automatic_or_numbered_device_is_judged_by_whether_it_is_a_graphics_card(self):
+        t = self.machine(lambda *a: ("", None, []), floor=60.0, factor=4.0)
+        t.cpu_pass_audio_factor = 30.0
+        for device, expected in (("auto", 900.0), ("cpu", 900.0), ("cuda", 120.0), ("cuda:1", 120.0)):
+            t.device = device
+            self.assertEqual(t.pass_allowance(30, False), expected, device)
+
+    def test_the_first_pass_of_each_kind_is_not_cut_by_the_short_floor(self):
+        def ran(*a):
+            t.model_ran = True
+            return "", None, []
+        t = self.machine(ran)
+        t.warmed = frozenset()
+        self.assertEqual(t.pass_allowance(1, False), 600.0)
+        self.assertEqual(t.pass_allowance(1, True), 1800.0)
+        self.ask(t, np.zeros(1600, dtype=np.float32))
+        self.assertEqual(t.warmed, frozenset({True}))
+        self.assertEqual(t.pass_allowance(1, False), 600.0)
+
+    def test_a_phone_hanging_up_during_a_second_hang_still_ends_cancelled(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time() - 120))
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            task = asyncio.ensure_future(t.transcribe(np.zeros(1600, dtype=np.float32), "he", None, True))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            try:
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 3)
+            finally:
+                release.set()
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            asyncio.run(scenario())
+        self.assertEqual(t.exits, [])
+
+    def test_a_pass_the_voice_gate_dropped_does_not_count_as_the_first_pass(self):
+        t = self.machine(lambda *a: ("", None, []))
+        t.warmed = frozenset()
+        self.ask(t, np.zeros(1600, dtype=np.float32))
+        self.assertEqual(t.warmed, frozenset())
+        self.assertEqual(t.pass_allowance(1, True), 1800.0)
+
+    def test_a_hang_writes_the_time_so_the_next_hang_can_tell(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with self.assertLogs(S.log, "CRITICAL"):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertLess(abs(time.time() - float(open(t.hang_marker).read())), 5)
+
+    def test_a_second_hang_within_ten_minutes_fails_the_pass_instead_of_restarting(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time() - 120))
+        with self.assertLogs(S.log, "CRITICAL") as logged, self.assertRaises(S.PassTooSlow):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [])
+        self.assertEqual(t.failures, 0)
+        self.assertIn("NOT restarting", logged.output[0])
+
+    def test_a_hang_over_ten_minutes_after_the_last_restart_restarts_again(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time() - 700))
+        with self.assertLogs(S.log, "CRITICAL"):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [3])
+
+    def test_an_unreadable_marker_does_not_stop_a_restart(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write("not a time")
+        with self.assertLogs(S.log, "CRITICAL"):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [3])
+
+    def stuck_machine(self, release, entered):
+        guard = threading.Lock()
+        def run(*a):
+            with guard:
+                entered["now"] += 1
+                entered["peak"] = max(entered["peak"], entered["now"])
+            try:
+                if entered["calls"] == 0:
+                    entered["calls"] = 1
+                    release.wait(2)
+                return "ok", None, []
+            finally:
+                with guard:
+                    entered["now"] -= 1
+        t = self.machine(run, floor=0.1, factor=0.0)
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time()))
+        return t
+
+    def test_while_a_pass_is_stuck_later_passes_fail_fast_and_never_enter_the_model(self):
+        release = threading.Event()
+        entered = {"now": 0, "peak": 0, "calls": 0}
+        t = self.stuck_machine(release, entered)
+        audio = np.zeros(1600, dtype=np.float32)
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            with self.assertRaises(S.PassTooSlow):
+                await t.transcribe(audio, "he", None, True)
+            for _ in range(3):
+                with self.assertRaises(S.PassTooSlow):
+                    await asyncio.wait_for(t.transcribe(audio, "he", None, False), 0.2)
+            release.set()
+            await asyncio.sleep(0.2)
+            return await t.transcribe(audio, "he", None, True)
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            self.assertEqual(asyncio.run(scenario())[0], "ok")
+        self.assertEqual(entered["peak"], 1)
+        self.assertEqual(entered["calls"], 1)
+        self.assertEqual(t.exits, [])
+
+    def test_a_pass_waiting_for_the_lock_when_another_gets_stuck_fails_instead_of_running(self):
+        release = threading.Event()
+        entered = {"now": 0, "peak": 0, "calls": 0}
+        t = self.stuck_machine(release, entered)
+        audio = np.zeros(1600, dtype=np.float32)
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            first = asyncio.ensure_future(t.transcribe(audio, "he", None, True))
+            await asyncio.sleep(0.05)
+            second = asyncio.ensure_future(t.transcribe(audio, "he", None, True))
+            results = await asyncio.gather(first, second, return_exceptions=True)
+            release.set()
+            return results
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            results = asyncio.run(scenario())
+        self.assertTrue(all(isinstance(r, S.PassTooSlow) for r in results))
+        self.assertEqual(entered["peak"], 1)
+
+    def test_a_pass_still_stuck_after_the_pause_restarts_the_server(self):
+        release = threading.Event()
+        entered = {"now": 0, "peak": 0, "calls": 0}
+        t = self.stuck_machine(release, entered)
+        t.restart_pause_seconds = 0.6
+        audio = np.zeros(1600, dtype=np.float32)
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            with self.assertRaises(S.PassTooSlow):
+                await t.transcribe(audio, "he", None, True)
+            before = list(t.exits)
+            await asyncio.sleep(0.6)
+            release.set()
+            return before
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            before = asyncio.run(scenario())
+        self.assertEqual(before, [])
+        self.assertEqual(t.exits, [3])
+
+    def test_a_pass_that_finishes_before_the_pause_ends_does_not_restart_the_server(self):
+        release = threading.Event()
+        entered = {"now": 0, "peak": 0, "calls": 0}
+        t = self.stuck_machine(release, entered)
+        t.restart_pause_seconds = 0.6
+        audio = np.zeros(1600, dtype=np.float32)
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            with self.assertRaises(S.PassTooSlow):
+                await t.transcribe(audio, "he", None, True)
+            release.set()
+            await asyncio.sleep(0.8)
+
+        with self.assertLogs(S.log, "CRITICAL"):
+            asyncio.run(scenario())
+        self.assertEqual(t.exits, [])
+
+    def test_a_marker_from_the_future_counts_as_recent_only_within_one_pause(self):
+        t = self.machine(lambda *a: ("", None, []))
+        for ahead, expected in ((100, True), (-100, True), (700, False), (-700, False)):
+            with open(t.hang_marker, "w") as marker:
+                marker.write(str(time.time() + ahead))
+            self.assertEqual(t.restarted_for_a_hang_lately(), expected, ahead)
+
+    def test_the_real_restart_exits_with_code_3(self):
+        t = S.Transcriber.__new__(S.Transcriber)
+        exits = []
+        with mock.patch.object(S.os, "_exit", exits.append), mock.patch.object(S.logging, "shutdown", lambda: None):
+            t.restart_process()
+        self.assertEqual(exits, [3])
 
 
 class PassResult(unittest.TestCase):
@@ -668,6 +1106,147 @@ class DigitalSilence(unittest.TestCase):
         self.assertTrue(detector.is_speech(0.05 * np.sin(np.arange(1024) * 0.3)))
 
 
+def silero_by_level(audio, options=None):
+    """Silero as it behaves on very quiet speech: it hears the words the
+    energy detector puts under its floor."""
+    stamps = []
+    for at in range(0, len(audio), 160):
+        if np.max(np.abs(audio[at:at + 160])) < 0.0007:
+            continue
+        end = min(at + 160, len(audio))
+        if stamps and at - stamps[-1]["end"] < S.RATE // 10:
+            stamps[-1]["end"] = end
+        else:
+            stamps.append({"start": at, "end": end})
+    return stamps
+
+
+class QuietEndOfASentence(unittest.TestCase):
+    """The end of a sentence said more softly than the energy detector
+    hears (FLEURS he-34 and he-32 lost their last words this way)."""
+
+    LOUD, SOFT, NOTHING = 0.3, 0.0012, 0.0
+
+    def play(self, stretches, step_seconds=0.02, silero=silero_by_level, live_seconds=0.01):
+        gpu = WindowGPU(live_seconds)
+        session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+
+        async def feed():
+            worker = asyncio.create_task(session.run())
+            step = int(0.1 * S.RATE) * 2
+            for seconds, level in stretches:
+                chunk = pcm(seconds, level)
+                for i in range(0, len(chunk), step):
+                    session.add_audio(chunk[i:i + step])
+                    await asyncio.sleep(step_seconds)
+            session.finished = True
+            session.changed.set()
+            await asyncio.wait_for(worker, 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", silero):
+            asyncio.run(feed())
+        frames = [json.loads(m) for m in session.ws.sent]
+        return [f["end_s"] for f in frames if f["final"]], [n / S.RATE for n, final in gpu.passes if final]
+
+    def test_soft_words_after_a_comma_are_in_the_line_with_the_words_before_it(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 3.9, delta=0.06)
+
+    def test_soft_words_the_stop_came_right_after_are_in_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.5, self.SOFT)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.6, delta=0.06)
+
+    def test_loud_words_after_soft_ones_do_not_write_any_of_them_twice(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.0, self.LOUD), (1.2, self.SOFT), (1.0, self.LOUD),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 4.1, delta=0.06)
+        # One window from the half second of lead-in on, so nothing in it twice.
+        self.assertEqual(len(lengths), 1, lengths)
+        self.assertAlmostEqual(lengths[0], ends[0] - (0.6 - S.Session.leading_keep), delta=0.05)
+
+    def test_a_voice_the_detector_never_hears_again_does_not_hold_the_line_open(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (9.0, self.SOFT)], step_seconds=0.01)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.1 + S.Session.quiet_voice_most + S.Session.trailing_pad, delta=0.1)
+
+    def test_a_soft_voice_after_a_real_pause_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.0, self.NOTHING), (1.0, self.SOFT),
+                                   (1.6, self.NOTHING)])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+    def test_a_pause_a_slow_pass_left_waiting_still_ends_the_line_after_its_soft_tail(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (0.3, self.SOFT), (1.0, self.NOTHING),
+                                   (1.5, self.LOUD), (1.6, self.NOTHING)], step_seconds=0.1, live_seconds=1.5)
+        self.assertEqual(len(ends), 2, ends)
+        self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
+
+    def test_a_real_pause_between_two_sentences_waiting_together_is_not_bridged(self):
+        session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+        # The first sentence ends just inside a detector reading, which rounds
+        # its end 40 ms later; the second starts too softly for the detector.
+        end_of_first = 48 * S.DETECTOR_BLOCK + 50
+        session.add_audio(pcm(0.6, self.NOTHING) + pcm(end_of_first / S.RATE - 0.6, self.LOUD)
+                          + pcm(S.Session.pause + 0.03, self.NOTHING) + pcm(0.4, self.SOFT) + pcm(1.5, self.LOUD)
+                          + pcm(1.6, self.NOTHING))
+        session.finished = True
+
+        with mock.patch.object(S, "get_speech_timestamps", silero_by_level):
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        ends = [f["end_s"] for f in map(json.loads, session.ws.sent) if f["final"]]
+        self.assertEqual(len(ends), 2, ends)
+        self.assertLess(ends[0], end_of_first / S.RATE + S.Session.pause, ends)
+
+    def test_the_server_keeps_answering_while_silero_looks_for_the_end_of_the_voice(self):
+        checking, answered = threading.Event(), threading.Event()
+        waits = []
+
+        def slow_silero(audio, options=None):
+            checking.set()
+            waits.append(answered.wait(2))
+            return silero_by_level(audio)
+
+        async def another_phone():
+            other = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            while not checking.is_set():
+                await asyncio.sleep(0.01)
+            other.add_audio(pcm(0.1, self.LOUD))
+            answered.set()
+
+        async def both():
+            session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+            session.add_audio(pcm(1.5, self.LOUD) + pcm(1.0, self.NOTHING))
+            session.finished = True
+            await asyncio.wait_for(asyncio.gather(session.run(), another_phone()), 10)
+
+        with mock.patch.object(S, "get_speech_timestamps", slow_silero):
+            asyncio.run(both())
+        self.assertTrue(waits and all(waits), waits)
+
+    def test_silero_reads_only_the_end_of_a_long_line(self):
+        heard = []
+
+        def counting(audio, options=None):
+            heard.append(len(audio) / S.RATE)
+            return silero_by_level(audio)
+
+        ends, lengths = self.play([(12.0, self.LOUD), (1.0, self.SOFT), (1.6, self.NOTHING)], step_seconds=0.005,
+                                  silero=counting)
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 13.3, delta=0.06)
+        self.assertTrue(heard)
+        self.assertLessEqual(max(heard), S.Session.quiet_lead + S.Session.quiet_voice_most + 0.1, heard)
+
+    def test_a_noise_silero_hears_no_voice_in_does_not_stretch_the_line(self):
+        ends, lengths = self.play([(0.6, self.NOTHING), (1.5, self.LOUD), (1.5, self.SOFT), (1.6, self.NOTHING)],
+                                  silero=lambda audio, options=None: [])
+        self.assertEqual(len(ends), 1, ends)
+        self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+
 def tone(amplitude, count=1024):
     return amplitude * np.sin(np.arange(count) * 0.3)
 
@@ -675,6 +1254,34 @@ def tone(amplitude, count=1024):
 def swift_source(*parts):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Sources", *parts), encoding="utf-8") as f:
         return f.read()
+
+
+class ServerRelease(unittest.TestCase):
+    def test_a_stamped_install_reports_its_release_and_any_other_dev(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(S.link_status.server_release(folder), "dev")
+            stamp = os.path.join(folder, "VERSION")
+            for written, expected in (("v0.4.130\n", "v0.4.130"), ("v0.4.130-3-g1a2b3c4\r\n", "v0.4.130-3-g1a2b3c4"),
+                                      ("\ufeffv0.4.131\n", "v0.4.131"), ("\n", "dev"), ("x" * 500, "x" * 64)):
+                with open(stamp, "w", encoding="utf-8") as f:
+                    f.write(written)
+                self.assertEqual(S.link_status.server_release(folder), expected, written[:20])
+            with open(stamp, "wb") as f:
+                f.write(b"\xff\xfe\x00")
+            self.assertEqual(S.link_status.server_release(folder), "dev")
+
+    def test_a_server_run_from_the_repository_is_dev(self):
+        self.assertEqual(S.SERVER_RELEASE, "dev")
+
+    def test_both_phones_need_the_same_release(self):
+        swift = swift_source("OzenKit", "HomeServerUpdate.swift")
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android", "core", "src", "main", "kotlin",
+                               "com", "arbelonson", "ozen", "core", "HomeServerUpdate.kt"), encoding="utf-8") as f:
+            kotlin = f.read()
+        needed = r'OLDEST_CURRENT = "(v[0-9.]+)"|oldestCurrent = "(v[0-9.]+)"'
+        self.assertEqual([next(filter(None, m)) for m in re.findall(needed, swift)],
+                         [next(filter(None, m)) for m in re.findall(needed, kotlin)])
+        self.assertEqual(len(re.findall(needed, swift)), 1)
 
 
 class CutLikeThePhone(unittest.TestCase):
@@ -1810,7 +2417,7 @@ class OnDemand(unittest.TestCase):
             return LoadedGPU()
 
         models = self.models(load=slow_load)
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"}, [json.dumps({"type": "end"})])
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"}, [json.dumps({"type": "end"})])
 
         async def connect():
             await asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5)
@@ -1825,6 +2432,41 @@ class OnDemand(unittest.TestCase):
         self.assertEqual(json.loads(ws.sent[0])["model"], "turbo")
         self.assertEqual(loaded, [1])
         self.assertEqual(models.connections, 0)
+
+    def test_a_phone_that_only_checks_or_sends_a_report_leaves_the_card_alone(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+            self.assertEqual(json.loads(ws.sent[0]), {"type": "ready", "model": "turbo", "version": S.PROTOCOL_VERSION, "server": S.SERVER_RELEASE})
+            self.assertEqual((self.loads, models._loading, models.connections), ([], None, 0), purpose)
+        self.assertEqual(json.loads(ws.sent[1])["type"], "report_saved")
+
+    def test_ready_says_which_release_the_computer_runs(self):
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"}, [])
+        with mock.patch.object(S, "SERVER_RELEASE", "v0.4.130"), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, self.models(), "example-code-123", 1.0), 5))
+        self.assertEqual(json.loads(ws.sent[0])["server"], "v0.4.130")
+
+    def test_a_phone_that_only_checks_or_sends_a_report_builds_no_audio_cleaner(self):
+        models = self.models()
+        for purpose, messages in (("check", []), ("report", [json.dumps({"type": "report", "text": "a"})])):
+            built = []
+            ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+            with tempfile.TemporaryDirectory() as reports, mock.patch.object(S, "REPORTS_DIR", reports), \
+                    self.assertLogs(S.log, "INFO"):
+                asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0, lambda: built.append(1)), 5))
+            self.assertEqual(json.loads(ws.sent[0])["type"], "ready", purpose)
+            self.assertEqual(built, [], purpose)
+
+    def test_a_captions_phone_still_gets_an_audio_cleaner(self):
+        built = []
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, self.models(), "example-code-123", 1.0, lambda: built.append(1)), 5))
+        self.assertEqual(built, [1])
 
     def test_the_stand_in_offers_everything_a_session_reads_from_the_models(self):
         with open(S.__file__, encoding="utf-8") as f:
@@ -1929,6 +2571,185 @@ class PromptBudget(unittest.TestCase):
         session = S.Session(Socket(), SlowGPU(0.1), "he", [], live_interval=0.3)
         self.assertIsNone(session.prompt())
         self.assertIsNone(session.hotwords())
+
+
+class LogFileRotation(unittest.TestCase):
+    def setUp(self):
+        self.root = logging.getLogger()
+        self.saved = self.root.level, list(self.root.handlers)
+        self.library_level = logging.getLogger("faster_whisper").level
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "server.log")
+
+    def tearDown(self):
+        for handler in list(self.root.handlers):
+            if handler not in self.saved[1]:
+                self.root.removeHandler(handler)
+                handler.close()
+        for handler in self.saved[1]:
+            if handler not in self.root.handlers:
+                self.root.addHandler(handler)
+        self.root.setLevel(self.saved[0])
+        logging.getLogger("faster_whisper").setLevel(self.library_level)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_the_log_file_rolls_over_by_size_and_keeps_a_bounded_number_of_files(self):
+        S.setup_logging(self.path, max_bytes=2000, backups=2)
+        for number in range(400):
+            S.log.info("line %d with some padding to fill the file up", number)
+        names = sorted(os.listdir(self.dir))
+        self.assertEqual(names, ["server.log", "server.log.1", "server.log.2"])
+        for name in names:
+            self.assertLessEqual(os.path.getsize(os.path.join(self.dir, name)), 2200)
+        with open(self.path) as f:
+            self.assertIn("line 399", f.read())
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps the folder's own permissions")
+    def test_every_log_file_stays_readable_by_the_owner_only_after_rolling_over(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        with open(self.path, "w"):
+            pass
+        os.chmod(self.path, 0o644)
+        S.setup_logging(self.path, max_bytes=200, backups=2)
+        for number in range(40):
+            S.log.info("line %d with some padding to fill the file up", number)
+        modes = {name: os.stat(os.path.join(self.dir, name)).st_mode & 0o777 for name in os.listdir(self.dir)}
+        self.assertEqual(modes, {"server.log": 0o600, "server.log.1": 0o600, "server.log.2": 0o600})
+
+    def test_without_a_log_file_nothing_is_written_to_disk(self):
+        S.setup_logging()
+        S.log.info("hello")
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(any(isinstance(h, logging.handlers.RotatingFileHandler) for h in self.root.handlers))
+
+    def test_a_log_file_replaces_the_console_handler_so_lines_are_not_doubled(self):
+        for handler in list(self.root.handlers):
+            self.root.removeHandler(handler)
+        self.root.addHandler(logging.StreamHandler())
+        S.setup_logging(self.path)
+        kinds = [type(h) for h in self.root.handlers]
+        self.assertEqual(kinds, [S.OwnerOnlyRotatingFileHandler])
+
+    def test_the_default_size_is_about_five_megabytes_and_three_files(self):
+        S.setup_logging(self.path)
+        handler = next(h for h in self.root.handlers if isinstance(h, logging.handlers.RotatingFileHandler))
+        self.assertEqual((handler.maxBytes, handler.backupCount), (5_000_000, 2))
+
+    def log_calls_with_transcript_text(self, source):
+        import ast
+        risky = {"text", "line", "transcript", "caption", "captions", "words", "segments", "reply", "final",
+                 "partial"}
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "log":
+                parts = [n for arg in node.args + [k.value for k in node.keywords] for n in ast.walk(arg)]
+                names = {n.id for n in parts if isinstance(n, ast.Name)}
+                names |= {n.attr for n in parts if isinstance(n, ast.Attribute)}
+                names |= {n.slice.value for n in parts
+                          if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)}
+                if names & risky:
+                    found.append((node.lineno, sorted(names & risky, key=str)))
+        return found
+
+    def test_the_servers_own_log_calls_never_format_transcript_text(self):
+        with open(S.__file__, encoding="utf-8") as f:
+            self.assertEqual(self.log_calls_with_transcript_text(f.read()), [])
+
+    def test_the_transcript_check_sees_every_way_of_putting_text_in_a_log_line(self):
+        for call in ['log.info(f"{transcript}")', 'log.info("%s" % text)', 'log.info("{}".format(caption))',
+                     'log.info(text)', 'log.info("heard " + line)', 'log.info("%s", result.text)',
+                     'log.info("%s", reply["segments"])']:
+            self.assertTrue(self.log_calls_with_transcript_text(call), call)
+        self.assertEqual(self.log_calls_with_transcript_text('log.info("session from %s", peer)'), [])
+
+
+class LaunchScripts(unittest.TestCase):
+    def script(self, name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+            return f.read()
+
+    def run_loop(self, runs, err_bytes=0, more_stubs=None):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        body = self.script("setup.sh").split('cat > "$home_dir/run.sh" <<RUN\n')[1].split("\nRUN\n")[0]
+        env = dict(os.environ, home_dir=home, defaults="", cache_exports="", cpu="1")
+        generated = subprocess.run(["bash", "-c", "cat <<RUN\n" + body + "\nRUN\n"], env=env, check=True,
+                                   capture_output=True, text=True).stdout
+        stubs = {
+            "date": '#!/bin/sh\ncat clock\n',
+            "sleep": '#!/bin/sh\necho "$1" >> delays\n',
+            "venv/bin/python": '#!/bin/sh\nread -r lasted status < runs\nsed -i 1d runs\n'
+                               'echo $(($(cat clock) + lasted)) > clock\nexit "$status"\n',
+        }
+        stubs.update(more_stubs or {})
+        os.makedirs(os.path.join(home, "venv", "bin"))
+        for name, text in stubs.items():
+            path = os.path.join(home, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+        files = {"run.sh": generated, "clock": "1000\n", "pairing-code": "x\n",
+                 "runs": "".join(f"{lasted} {status}\n" for lasted, status in runs), "server.err": "e" * err_bytes}
+        for name, text in files.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+        with open(os.path.join(home, "server.err"), "a") as err:
+            done = subprocess.run(["bash", os.path.join(home, "run.sh")], stderr=err, timeout=60,
+                                  env=dict(os.environ, PATH=home + os.pathsep + os.environ["PATH"]))
+        return home, done.returncode
+
+    def read(self, home, name):
+        with open(os.path.join(home, name)) as f:
+            return f.read()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_restarts_wait_longer_each_time_up_to_five_minutes_and_start_over_after_a_long_run(self):
+        home, status = self.run_loop([(1, 3)] * 8 + [(700, 4), (1, 3), (1, 0)])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.read(home, "delays").split(),
+                         ["5", "10", "20", "40", "80", "160", "300", "300", "5", "10"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_restart_loop_rolls_server_err_over_in_place(self):
+        home, _ = self.run_loop([(1, 3), (1, 3), (1, 0)], err_bytes=5_000_001)
+        self.assertEqual(os.path.getsize(os.path.join(home, "server.err.1")), 5_000_001)
+        err = self.read(home, "server.err")
+        self.assertLess(len(err), 1000)
+        self.assertEqual(err.count("starting it again"), 2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_server_err_is_kept_when_it_cannot_be_copied(self):
+        home, status = self.run_loop([(1, 3), (1, 0)], err_bytes=5_000_001,
+                                     more_stubs={"cp": "#!/bin/sh\nexit 1\n"})
+        self.assertEqual(status, 0)
+        self.assertGreater(os.path.getsize(os.path.join(home, "server.err")), 5_000_001)
+        self.assertIn("starting it again", self.read(home, "server.err"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "setup.sh is the Linux setup")
+    def test_a_failed_start_shows_the_end_of_both_log_files(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        function = re.search(r"^show_log_tails\(\) \{.*?^\}", self.script("setup.sh"), re.M | re.S).group(0)
+
+        def shown():
+            return subprocess.run(["bash", "-c", function + '\nshow_log_tails "$1"', "bash", home], check=True,
+                                  capture_output=True, text=True).stderr
+
+        with open(os.path.join(home, "server.log"), "w") as f:
+            f.write("a logged line\n")
+        open(os.path.join(home, "server.err"), "w").close()
+        self.assertIn("a logged line", shown())
+        self.assertNotIn("server.err", shown())
+        with open(os.path.join(home, "server.err"), "w") as f:
+            f.write("ModuleNotFoundError: numpy\n")
+        self.assertIn("a logged line", shown())
+        self.assertIn("ModuleNotFoundError: numpy", shown())
+
+    def test_the_windows_setup_shows_server_err_after_a_failed_start(self):
+        shown = self.script("setup-windows.ps1").split("The last lines of its log:")[1].split("exit 1")[0]
+        self.assertIn("server.err", shown)
+        self.assertRegex(shown, r"Get-Content \$serverErr -Tail 15")
 
 
 class Logging(unittest.TestCase):
@@ -2228,7 +3049,7 @@ class HandshakeLeaks(unittest.TestCase):
             return LoadedGPU()
 
         models = S.OnDemandTranscriber(slow, "turbo", 5, 600, clock=lambda: clock[0])
-        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "check"},
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": "captions"},
                          [json.dumps({"type": "end"})])
 
         async def scenario():
@@ -2271,6 +3092,66 @@ class HandshakeLeaks(unittest.TestCase):
                          [*speech_frames(1.5), json.dumps({"type": "end"})])
         self.run_handle(ws, models)
         self.assertEqual(models.connections, 0)
+
+    def test_models_that_fail_to_load_say_so_before_the_connection_closes(self):
+        def broken():
+            raise RuntimeError("card full")
+
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"},
+                         [*speech_frames(1.5), 0.6])
+        self.run_handle(ws, self.models(load=broken))
+        errors = [json.loads(text) for text in ws.sent if json.loads(text)["type"] == "error"]
+        self.assertEqual([e["code"] for e in errors], ["models_unavailable"])
+        self.assertEqual(ws.closed, (1011, "transcription failed"))
+
+
+class SlowFirstLoad(unittest.TestCase):
+    """A first start or first download can take longer than the 35 s of
+    speech a phone waits for any answer before it gives up on the computer:
+    while the models load, a captions session hears "ready" again now and
+    then, a frame both phones read as a sign of life and otherwise ignore."""
+
+    def run_loading(self, purpose, messages, load_seconds=0.45):
+        release = threading.Event()
+
+        def slow():
+            release.wait(load_seconds)
+            return LoadedGPU()
+
+        models = S.OnDemandTranscriber(slow, "turbo", 5, 600)
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123", "purpose": purpose}, messages)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(S, "REPORTS_DIR", folder), \
+                mock.patch.object(S, "STILL_LOADING_EVERY", 0.1), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+        return [json.loads(text)["type"] for text in ws.sent]
+
+    def test_a_captions_session_hears_ready_again_while_the_models_load_and_not_after(self):
+        types_sent = self.run_loading("captions", [*speech_frames(1.5), 1.0, json.dumps({"type": "end"})])
+        first_text = types_sent.index("text")
+        self.assertGreaterEqual(types_sent[:first_text].count("ready"), 3, types_sent)
+        self.assertNotIn("ready", types_sent[first_text:], types_sent)
+
+    def test_a_load_longer_than_the_computer_can_hold_speech_for_stops_saying_ready(self):
+        # The computer holds 120 s of speech and drops the oldest after that,
+        # so a phone must be left to give up before then.
+        with mock.patch.object(S, "PHONE_GIVES_UP_AFTER", S.Session.max_backlog - 0.35):
+            types_sent = self.run_loading("captions", [1.5, json.dumps({"type": "end"})], load_seconds=1.2)
+        self.assertIn(types_sent.count("ready"), range(2, 6), types_sent)
+
+    def test_a_report_still_gets_report_saved_as_its_first_answer_after_ready(self):
+        types_sent = self.run_loading("report", [0.3, json.dumps({"type": "report", "text": "the diagnostics"}),
+                                                 0.3, json.dumps({"type": "end"})])
+        self.assertEqual(types_sent[:2], ["ready", "report_saved"], types_sent)
+        self.assertEqual(types_sent.count("ready"), 1, types_sent)
+
+    def test_models_already_in_memory_send_ready_once(self):
+        models = S.OnDemandTranscriber(LoadedGPU, "turbo", 5, 600)
+        models._loaded = LoadedGPU()
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, [*speech_frames(1.5), 0.5,
+                                                                          json.dumps({"type": "end"})])
+        with mock.patch.object(S, "STILL_LOADING_EVERY", 0.1), self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0), 5))
+        self.assertEqual([json.loads(text)["type"] for text in ws.sent].count("ready"), 1)
 
 
 class OtherLanguages(unittest.TestCase):
@@ -2407,6 +3288,102 @@ class SessionAfterHello(unittest.TestCase):
             asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(fails=True), "example-code-123", 0.3), 5))
         self.assertEqual(ws.closed, (1011, "transcription failed"))
         self.assertTrue(any("CUDA error" in line for line in logged.output), logged.output)
+
+    def test_a_pass_that_fails_says_why_before_it_closes(self):
+        hello = {"type": "hello", "token": "example-code-123"}
+        ws = PhoneSocket(hello, [*speech_frames(1.5), 0.6])
+        with self.assertLogs(S.log, "ERROR"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(fails=True), "example-code-123", 0.3), 5))
+        errors = [json.loads(text) for text in ws.sent if json.loads(text)["type"] == "error"]
+        self.assertEqual([e["code"] for e in errors], ["transcription_failed"])
+        self.assertEqual(ws.closed, (1011, "transcription failed"))
+
+    def test_a_report_that_was_written_is_saved_even_when_an_old_one_cannot_be_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for n in range(50):
+                with open(os.path.join(folder, f"20200101-0000{n:02d}.txt"), "w") as f:
+                    f.write("old")
+            with mock.patch.object(S, "REPORTS_DIR", folder), \
+                    mock.patch.object(S.os, "remove", side_effect=PermissionError("held open")):
+                name = S.save_report("the diagnostics", "app")
+            self.assertTrue(os.path.exists(os.path.join(folder, name)))
+
+    def test_a_report_the_disk_has_no_room_for_is_answered_leaves_no_empty_file_and_captions_go_on(self):
+        class FullDisk:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def write(self, text):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def full_open(*args, **kwargs):
+            return FullDisk(open(*args, **kwargs))
+
+        hello = {"type": "hello", "token": "example-code-123"}
+        ws = PhoneSocket(hello, [json.dumps({"type": "report", "text": "the diagnostics"}), *speech_frames(1.5),
+                                 json.dumps({"type": "end"})])
+        with tempfile.TemporaryDirectory() as folder:
+            reports = os.path.join(folder, "reports")
+            with mock.patch.object(S, "REPORTS_DIR", reports), mock.patch.object(S, "open", full_open, create=True), \
+                    self.assertLogs(S.log, "INFO") as logged:
+                asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+            left = os.listdir(reports)
+        frames = [json.loads(text) for text in ws.sent]
+        self.assertEqual([f["type"] for f in frames[:2]], ["ready", "error"], frames)
+        self.assertEqual(frames[1]["code"], "report_not_saved")
+        self.assertNotIn("report_saved", [f["type"] for f in frames])
+        self.assertEqual(left, [])
+        self.assertEqual([f["text"] for f in frames if f["type"] == "text" and f["final"]], ["שלום"])
+        self.assertIsNone(ws.closed)
+        self.assertTrue(any("No space left" in line for line in logged.output), logged.output)
+
+
+class OddNamesFromThePhone(unittest.TestCase):
+    """A name cut mid-emoji or absurdly long must not end the session."""
+
+    class Strict(NamesGPU):
+        @staticmethod
+        def count_tokens(text):
+            return len(text.encode())
+
+    def run_session(self, hello_names, update=None):
+        hello = {"type": "hello", "token": "example-code-123", "vocabulary": hello_names}
+        messages = [json.dumps({"type": "vocabulary", "terms": update})] if update is not None else []
+        ws, gpu = PhoneSocket(hello, [*messages, *speech_frames(1.5), json.dumps({"type": "end"})]), self.Strict()
+        with self.assertLogs(S.log, "INFO") as logged:
+            asyncio.run(asyncio.wait_for(S.handle(ws, gpu, "example-code-123", 1.0), 5))
+        frames = [json.loads(text) for text in ws.sent]
+        self.assertEqual(frames[0]["type"], "ready")
+        self.assertFalse(any(f["type"] == "error" for f in frames), frames)
+        self.assertIsNone(ws.closed)
+        self.assertFalse(any("ended with" in line or "failed" in line for line in logged.output), logged.output)
+        self.assertEqual([f["text"] for f in frames if f["type"] == "text" and f["final"]], ["שלום"])
+        return gpu
+
+    def test_a_name_with_half_an_emoji_at_hello_does_not_end_the_session(self):
+        gpu = self.run_session(["a\ud83d", "Dana"])
+        self.assertEqual(gpu.hotwords[-1], "a, Dana")
+
+    def test_a_name_with_half_an_emoji_in_an_update_does_not_end_the_session(self):
+        gpu = self.run_session([], ["a\ud83d", "Dana"])
+        self.assertEqual(gpu.hotwords[-1], "a, Dana")
+
+    def test_a_huge_name_is_cut_at_hello_and_in_an_update(self):
+        for gpu in (self.run_session(["x" * 100000, "Dana"]), self.run_session([], ["x" * 100000, "Dana"])):
+            for hot in gpu.hotwords:
+                self.assertLessEqual(max(len(t) for t in (hot or "").split(", ")), 64)
+
+    def test_names_are_cleaned_once_where_they_arrive(self):
+        self.assertEqual(S.clean_vocabulary([" Dana ", "Dana", "", "  ", "Yo\x00ssi", "a\ud83d", 7, "😀 ok", "z" * 500]),
+                         ["Dana", "Yossi", "a", "7", "😀 ok", "z" * 64])
+        self.assertEqual(len(S.clean_vocabulary([f"n{i}" for i in range(300)])), 200)
+        self.assertEqual(S.clean_vocabulary("not a list"), [])
 
 
 class BadFramesFromPairedPhone(unittest.TestCase):
@@ -2653,6 +3630,15 @@ class EncryptedLinkCannotOpen(unittest.TestCase):
             with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
                 self.assertIn("Phones paired to it can't connect", f.read())
 
+    def test_certificate_files_that_cannot_be_read_leave_the_plain_port_working(self):
+        with tempfile.TemporaryDirectory() as folder:
+            damaged = mock.Mock(side_effect=ValueError("Unable to load PEM file"))
+            with self.assertLogs(S.log, "ERROR") as logged:
+                self.listen(folder, context=damaged)
+            self.assertIn("The plain port still works", logged.output[0])
+            with open(os.path.join(folder, "encrypted-link-problem.txt"), encoding="utf-8") as f:
+                self.assertIn("Unable to load PEM file", f.read())
+
     def test_an_encrypted_link_that_opens_clears_an_old_problem(self):
         with tempfile.TemporaryDirectory() as folder:
             problem = os.path.join(folder, "encrypted-link-problem.txt")
@@ -2663,6 +3649,294 @@ class EncryptedLinkCannotOpen(unittest.TestCase):
             serve.return_value.__aexit__ = mock.AsyncMock(return_value=False)
             self.listen(folder, serve=serve)
             self.assertFalse(os.path.exists(problem))
+
+
+class Backlog(unittest.TestCase):
+    def session(self, gpu=None):
+        return S.Session(Socket(), gpu or SlowGPU(0.05), "he", [], live_interval=0.3)
+
+    def seconds(self, n):
+        return int(n * S.RATE)
+
+    def pile(self, session, length, speech_end, pauses):
+        session.buf = np.arange(self.seconds(length), dtype=np.float32)
+        session.last_speech_end = self.seconds(speech_end)
+        session.pauses = [self.seconds(p) for p in pauses]
+        session.samples_at_last_pass = self.seconds(length)
+        session.speech_end_at_last_pass = self.seconds(speech_end)
+
+    def test_a_backlog_over_the_limit_is_cut_to_the_newest_audio_with_every_index_moved(self):
+        session = self.session()
+        self.pile(session, 130, 125, [50, 110, 120])
+        with self.assertLogs(S.log, "WARNING") as logged:
+            skipped = session.skip_backlog()
+        self.assertEqual(skipped, self.seconds(100))
+        self.assertEqual(len(session.buf), self.seconds(30))
+        self.assertEqual(session.buf[0], self.seconds(100))
+        self.assertIsNone(session.buf.base)
+        self.assertEqual(session.offset, self.seconds(100))
+        self.assertEqual(session.last_speech_end, self.seconds(25))
+        self.assertEqual(session.pauses, [self.seconds(10), self.seconds(20)])
+        self.assertEqual((session.samples_at_last_pass, session.speech_end_at_last_pass), (0, None))
+        self.assertIn("100", logged.output[0])
+
+    def test_speech_that_ended_in_the_skipped_part_is_forgotten(self):
+        session = self.session()
+        self.pile(session, 130, 50, [20])
+        with self.assertLogs(S.log, "WARNING"):
+            session.skip_backlog()
+        self.assertIsNone(session.last_speech_end)
+        self.assertEqual(session.pauses, [])
+
+    def test_a_backlog_under_the_limit_changes_nothing(self):
+        session = self.session()
+        self.pile(session, 100, 95, [50])
+        before = session.buf.copy()
+        self.assertEqual(session.skip_backlog(), 0)
+        self.assertTrue(np.array_equal(session.buf, before))
+        self.assertEqual((session.offset, session.last_speech_end, session.pauses), (0, self.seconds(95), [self.seconds(50)]))
+        self.assertEqual(session.samples_at_last_pass, self.seconds(100))
+
+    def test_the_next_pass_reads_the_newest_audio_and_says_where_it_is(self):
+        windows = []
+
+        class Recording(SlowGPU):
+            async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
+                windows.append((float(np.abs(audio).max()), len(audio)))
+                return await super().transcribe(audio, language, prompt, final, hotwords, gate, beam)
+
+        session = self.session(Recording(0.05))
+        loud = np.concatenate([0.1 * np.sin(np.arange(self.seconds(110)) * 0.05),
+                               0.4 * np.sin(np.arange(self.seconds(20)) * 0.05)])
+        session.add_audio((loud * 32767).astype("<i2").tobytes())
+        session.finished = True
+
+        async def go():
+            await asyncio.wait_for(session.run(), 10)
+
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(go())
+        self.assertGreater(windows[0][0], 0.35, windows)
+        first = json.loads(session.ws.sent[0])
+        self.assertGreaterEqual(first["end_s"], 100)
+        self.assertLessEqual(sum(n for _, n in windows), self.seconds(30))
+
+
+class Goodbye(unittest.TestCase):
+    class Phone:
+        def __init__(self, hang=False):
+            self.closed, self.hang = None, hang
+
+        async def close(self, code=1000, reason=""):
+            self.closed = (code, reason)
+            if self.hang:
+                await asyncio.Future()
+
+    def args(self):
+        return types.SimpleNamespace(host="127.0.0.1", port=1, tls_port=0, cert_dir="", live_interval=1.0)
+
+    def run_serve(self, phones, hang=False, handler_error=None):
+        handlers, exits = {}, []
+
+        class Serve:
+            def __init__(self, connection, *a, **kw):
+                self.connection = connection
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        async def waiting(ws, *a, **kw):
+            await asyncio.Future()
+
+        async def scenario():
+            loop = asyncio.get_running_loop()
+            real = loop.add_signal_handler
+            if handler_error:
+                loop.add_signal_handler = mock.Mock(side_effect=handler_error)
+            else:
+                loop.add_signal_handler = lambda sig, cb, *a: handlers.setdefault(sig, cb)
+            created = []
+
+            class Recording(Serve):
+                def __init__(self, *a, **kw):
+                    super().__init__(*a, **kw)
+                    created.append(self)
+
+            with mock.patch.object(S.websockets, "serve", Recording, create=True), \
+                    mock.patch.object(S, "handle", waiting), \
+                    mock.patch.object(S.os, "_exit", exits.append), \
+                    mock.patch.object(S.logging, "shutdown", lambda: None), \
+                    mock.patch.object(S, "GOODBYE_SECONDS", 0.3):
+                task = asyncio.ensure_future(S.serve(self.args(), types.SimpleNamespace(name="m", unload_after=1), "t", None))
+                await asyncio.sleep(0.05)
+                running = [asyncio.ensure_future(created[0].connection(p)) for p in phones]
+                await asyncio.sleep(0.05)
+                if handler_error is None:
+                    handlers[S.signal.SIGTERM]()
+                await asyncio.wait_for(task, 3)
+                for r in running:
+                    r.cancel()
+            loop.add_signal_handler = real
+
+        asyncio.run(scenario())
+        return handlers, exits
+
+    def test_stopping_the_service_closes_every_open_phone_with_going_away_and_exits_zero(self):
+        phones = [self.Phone(), self.Phone()]
+        with self.assertLogs(S.log, "INFO"):
+            handlers, exits = self.run_serve(phones)
+        self.assertEqual([p.closed[0] for p in phones], [1001, 1001])
+        self.assertEqual(exits, [0])
+        self.assertEqual(set(handlers), {S.signal.SIGTERM, S.signal.SIGINT})
+
+    def test_a_phone_that_never_answers_the_close_does_not_hold_up_the_exit(self):
+        phones = [self.Phone(hang=True), self.Phone()]
+        with self.assertLogs(S.log, "INFO"):
+            _, exits = self.run_serve(phones)
+        self.assertEqual(exits, [0])
+        self.assertEqual(phones[1].closed[0], 1001)
+
+    def test_where_signal_handlers_are_not_supported_serving_still_starts(self):
+        with self.assertRaises(asyncio.TimeoutError):
+            self.run_serve([], handler_error=NotImplementedError())
+
+
+class CleanedOffTheLoop(unittest.TestCase):
+    def test_the_cleaner_runs_off_the_event_loop_and_chunks_keep_their_order(self):
+        calls, main = [], threading.get_ident()
+
+        class Cleaner:
+            def process(self, chunk):
+                calls.append((round(float(chunk[0]) * 32768), threading.get_ident()))
+                time.sleep(0.1)
+                return chunk
+
+        frames = [np.full(1600, level, dtype="<i2").tobytes() for level in (1000, 2000, 3000)]
+        ws = PhoneSocket({"type": "hello", "token": "example-code-123"}, frames + [json.dumps({"type": "end"})])
+        ticks = []
+
+        async def scenario():
+            async def tick():
+                while True:
+                    ticks.append(1)
+                    await asyncio.sleep(0.01)
+
+            ticker = asyncio.ensure_future(tick())
+            models = SlowGPU(0.05)
+            models.name, models.beam = "m", 5
+            await asyncio.wait_for(S.handle(ws, models, "example-code-123", 1.0, lambda: Cleaner()), 10)
+            ticker.cancel()
+
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(scenario())
+        self.assertEqual([level for level, _ in calls], [1000, 2000, 3000])
+        self.assertTrue(all(thread != main for _, thread in calls), calls)
+        self.assertGreater(len(ticks), 15)
+
+
+class GuessingTheCode(unittest.TestCase):
+    code = "example-code-123"
+
+    def guess(self, wrong):
+        return HelloSocket(json.dumps({"type": "hello", "token": self.code + str(wrong)}))
+
+    def flood(self, count):
+        sockets = [self.guess(i) for i in range(count)]
+
+        async def run():
+            await asyncio.gather(*(S.handle(ws, None, self.code, 1.0) for ws in sockets))
+
+        started = time.monotonic()
+        with mock.patch.object(S, "wrong_code_slot", 0.0), self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+        return sockets, logged.output, time.monotonic() - started
+
+    def test_wrong_codes_are_answered_one_at_a_time_however_many_arrive_together(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.1):
+            sockets, _, seconds = self.flood(6)
+        self.assertGreaterEqual(seconds, 0.45)
+        self.assertTrue(all("unauthorized" in ws.sent[0] for ws in sockets))
+
+    def test_a_flood_of_wrong_codes_fills_the_log_with_a_bounded_number_of_lines(self):
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 0.05):
+            sockets, lines, _ = self.flood(S.MAX_QUEUED_WRONG_CODES * 4)
+        refused = [line for line in lines if "refused" in line]
+        self.assertLessEqual(len(refused), S.MAX_QUEUED_WRONG_CODES + 1)
+        answered = [ws.sent for ws in sockets if ws.sent]
+        self.assertEqual(len(answered), len(refused))
+        self.assertTrue(all("unauthorized" in sent[0] for sent in answered))
+
+    def test_the_right_code_is_not_slowed_down_by_wrong_ones_before_it(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+
+        with mock.patch.object(S, "WRONG_CODE_DELAY", 5.0), \
+                mock.patch.object(S, "wrong_code_slot", time.monotonic() + 10.0), \
+                self.assertLogs(S.log, "WARNING"):
+            started = time.monotonic()
+            asyncio.run(run())
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIn("unsupported_language", right.sent[0])
+
+    def test_the_right_code_is_accepted_while_the_wrong_code_queue_is_full(self):
+        right = HelloSocket(json.dumps({"type": "hello", "token": self.code, "language": "xx"}))
+        wrong = self.guess(1)
+
+        async def run():
+            await S.handle(right, None, self.code, 1.0)
+            await asyncio.wait_for(S.handle(wrong, None, self.code, 1.0), 1.0)
+
+        with mock.patch.object(S, "wrong_code_slot", time.monotonic() + 1000.0), self.assertLogs(S.log, "WARNING"):
+            asyncio.run(run())
+        self.assertIn("unsupported_language", right.sent[0])
+        self.assertEqual(wrong.sent, [])
+
+
+class SessionLimit(unittest.TestCase):
+    def hello(self):
+        return PhoneSocket({"type": "hello", "token": "example-code-123"}, [json.dumps({"type": "end"})])
+
+    def test_a_paired_phone_past_the_limit_is_told_the_computer_is_busy_and_no_session_starts(self):
+        ws = self.hello()
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "Session") as session, self.assertLogs(S.log, "WARNING"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual([json.loads(t)["code"] for t in ws.sent], ["busy"])
+        session.assert_not_called()
+
+    def test_a_flood_of_busy_refusals_adds_a_bounded_number_of_log_lines_with_a_count(self):
+        sockets = [self.hello() for _ in range(50)]
+
+        async def run():
+            for ws in sockets:
+                await S.handle(ws, NamesGPU(), "example-code-123", 1.0)
+
+        with mock.patch.object(S, "open_sessions", S.MAX_SESSIONS), \
+                mock.patch.object(S, "busy_logged_at", None), \
+                mock.patch.object(S, "busy_refused", 0), \
+                self.assertLogs(S.log, "WARNING") as logged:
+            S.log.warning("start")
+            asyncio.run(run())
+            self.assertLessEqual(len(logged.output), 3)
+            clock = time.monotonic() + S.BUSY_LOG_EVERY + 1
+            with mock.patch.object(S.time, "monotonic", lambda: clock):
+                asyncio.run(S.handle(self.hello(), NamesGPU(), "example-code-123", 1.0))
+        self.assertTrue(all(json.loads(ws.sent[0])["code"] == "busy" for ws in sockets))
+        self.assertIn("50", logged.output[-1])
+
+    def test_a_session_that_ends_gives_its_place_back(self):
+        before = S.open_sessions
+        ws = self.hello()
+        with self.assertLogs(S.log, "INFO"):
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertEqual(S.open_sessions, before)
+        self.assertEqual(json.loads(ws.sent[0])["type"], "ready")
 
 
 if __name__ == "__main__":

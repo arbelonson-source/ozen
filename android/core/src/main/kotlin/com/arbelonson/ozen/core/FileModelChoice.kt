@@ -3,7 +3,7 @@ package com.arbelonson.ozen.core
 object FileModelChoice {
     fun downloaded(language: UILanguage, installed: Set<String>): List<PhoneModel> {
         val here = PhoneModelCatalog.offered(language).filter { it.file in installed }
-        return here.sortedByDescending { it.quality(language) }
+        return here.sortedByDescending { it.rank(language) }
     }
 
     fun pick(language: UILanguage, installed: Set<String>, totalMemoryBytes: Long? = null): PhoneModel? {
@@ -12,5 +12,6 @@ object FileModelChoice {
         return here.firstOrNull { it.comfortableRamBytes <= totalMemoryBytes } ?: here.minByOrNull { it.bytes }
     }
 
-    fun toDownload(language: UILanguage): PhoneModel = PhoneModelCatalog.recommended(language)
+    fun toDownload(language: UILanguage, measuredGflops: Double? = null, totalMemoryBytes: Long? = null): PhoneModel =
+        PhoneModelEstimate.recommend(language, measuredGflops, totalMemoryBytes)
 }

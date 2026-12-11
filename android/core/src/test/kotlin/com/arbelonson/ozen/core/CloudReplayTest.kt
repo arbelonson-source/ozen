@@ -85,4 +85,19 @@ class CloudReplayTest {
 
         assertEquals(320_000 + 1_600, rig.phone.samplesSeen.size)
     }
+
+    @Test
+    fun `a line that ended before the replay window is not taken off the start of a new one`() = runTest {
+        val rig = rig()
+        rig.captions.start(cloudSettings())
+        rig.said(0.1, 0f)
+        rig.cloud.emit(line("hello there"))
+        assertTrue(eventually { rig.captions.segments.size == 1 })
+        rig.said(40.0, 0.2f)
+        rig.fail(EngineUnavailability.Kind.NoInternet)
+        assertTrue(eventually { rig.phone.samplesSeen.size >= 320_000 })
+        rig.phone.emit(line("hello there now"))
+        assertTrue(eventually { rig.captions.segments.size == 2 })
+        assertEquals("hello there now", rig.captions.segments.last().text)
+    }
 }

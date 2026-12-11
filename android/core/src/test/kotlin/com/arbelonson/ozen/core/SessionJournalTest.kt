@@ -235,4 +235,210 @@ class SessionJournalTest {
         assertEquals(listOf("not on disk yet"), journal.entries().map { it.text }, "entries() must flush and see it right away regardless of the buffering delay")
         assertNotNull(file.takeIf { it.exists() })
     }
+
+    private fun markProblem(journal: SessionJournal, words: List<String>, at: Double) {
+        val segments = words.map {
+            TranscriptSegment(id = UUID.randomUUID(), text = it, isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 60.0)
+        }
+        snapshotLines(segments).forEach { journal.append(it, at) }
+        journal.append("  sound saved: problem.wav", at)
+    }
+
+    @Test
+    fun `the helper's lines carry the caption rows of the newest marked problem and none of an older one`() {
+        val journal = SessionJournal(temporaryFile())
+        journal.append("listening", 1_800_000_000.0)
+        markProblem(journal, listOf("older words alpha", "older words beta"), 1_800_000_010.0)
+        journal.append("microphone stopped delivering audio", 1_800_000_020.0)
+        markProblem(journal, listOf("newer words gamma", "newer words delta", "newer words epsilon"), 1_800_000_030.0)
+
+        val lines = journal.helperReportLines { 0 }
+
+        assertEquals(3, lines.count { it.contains("  line (") })
+        assertTrue(lines.any { it.contains("newer words gamma") })
+        assertTrue(lines.any { it.contains("newer words epsilon") })
+        assertFalse(lines.any { it.contains("older words") })
+        assertEquals(2, lines.count { it.contains("PROBLEM MARKED") })
+        assertTrue(lines.any { it.endsWith("microphone stopped delivering audio") })
+        assertTrue(lines.any { it.endsWith("listening") })
+    }
+
+    @Test
+    fun `with one marked problem the helper's lines are the journal's lines`() {
+        val journal = SessionJournal(temporaryFile())
+        journal.append("listening", 1_800_000_000.0)
+        markProblem(journal, listOf("only words one", "only words two"), 1_800_000_010.0)
+        journal.append("stopped", 1_800_000_020.0)
+
+        assertEquals(journal.reportLines { 0 }, journal.helperReportLines { 0 })
+    }
+
+    @Test
+    fun `caption rows left with no marked problem above them stay out of the helper's lines`() {
+        val journal = SessionJournal(temporaryFile())
+        journal.append("  line (final, sure -, 10:00:00): orphan words", 1_800_000_000.0)
+        journal.append("listening", 1_800_000_010.0)
+
+        assertEquals(1, journal.helperReportLines { 0 }.size)
+        assertFalse(journal.helperReportLines { 0 }.joinToString().contains("orphan"))
+    }
+
+    private fun markedJournal(file: File = temporaryFile()): SessionJournal {
+        val journal = SessionJournal(file)
+        fun mark(words: String, at: Double) {
+            val segments = listOf(TranscriptSegment(id = UUID.randomUUID(), text = words, isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 60.0))
+            snapshotLines(segments).forEach { journal.append(it, at) }
+        }
+        journal.append("listening", 1_000.0)
+        mark("words of the first", 1_100.0)
+        mark("more of the first", 1_900.0)
+        journal.append("stopped", 2_000.0)
+        journal.append("listening", 3_000.0)
+        mark("words of the second", 3_100.0)
+        journal.append("stopped", 4_000.0)
+        return journal
+    }
+
+    private fun summary(start: Double, end: Double?, lastLineAt: Double? = null) =
+        TranscriptSessionSummary(id = UUID.randomUUID(), startedAt = start, endedAt = end, segmentCount = 1, preview = "", engine = TranscriptionEngineKind.WhisperKit, lastLineAt = lastLineAt)
+
+    @Test
+    fun `deleting a conversation takes out the caption lines marked inside it, and only those`() {
+        val journal = markedJournal()
+        val before = journal.entries()
+
+        journal.removeCaptionLines(summary(1_000.0, 2_000.0), running = false, nextStartedAt = 3_000.0)
+
+        val kept = journal.entries()
+        assertFalse(kept.any { it.text.contains("of the first") })
+        assertEquals(1, kept.count { it.text.contains("of the second") })
+        assertEquals(before.filter { !ProblemSnapshot.isCaptionLine(it.text) }, kept.filter { !ProblemSnapshot.isCaptionLine(it.text) })
+        assertEquals(3, kept.count { it.text.startsWith("PROBLEM MARKED") })
+        assertEquals(before.size - 2, kept.size)
+    }
+
+    @Test
+    fun `deleting a conversation nothing was marked in changes nothing`() {
+        val journal = markedJournal()
+        val before = journal.entries()
+
+        journal.removeCaptionLines(summary(5_000.0, 6_000.0), running = false)
+
+        assertEquals(before, journal.entries())
+    }
+
+    @Test
+    fun `a conversation with no end time runs up to the next one, and a running one has no end`() {
+        val cutShort = markedJournal()
+        cutShort.removeCaptionLines(summary(1_000.0, null, lastLineAt = 1_900.0), running = false, nextStartedAt = 3_000.0)
+        assertFalse(cutShort.entries().any { it.text.contains("of the first") })
+        assertTrue(cutShort.entries().any { it.text.contains("of the second") })
+
+        val running = markedJournal()
+        running.removeCaptionLines(summary(3_000.0, null), running = true)
+        assertTrue(running.entries().any { it.text.contains("of the first") })
+        assertFalse(running.entries().any { it.text.contains("of the second") })
+    }
+
+    @Test
+    fun `a conversation that listening resumed in before its summary was saved again still takes the lines marked after its old end`() {
+        val journal = markedJournal()
+        journal.removeCaptionLines(summary(3_000.0, 3_050.0), running = true)
+        assertFalse(journal.entries().any { it.text.contains("of the second") })
+        assertTrue(journal.entries().any { it.text.contains("of the first") })
+    }
+
+    private fun mark(journal: SessionJournal, words: String, at: Double, conversation: UUID?, microphone: String? = null) {
+        val segment = TranscriptSegment(id = UUID.randomUUID(), text = words, isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 60.0)
+        val input = microphone?.let { AudioInputDescriptor(uid = "u", portName = it, portType = AudioPortType.BuiltInMic) }
+        ProblemSnapshot.lines(AppSettings.default, null, input, PipelineStats(), listOf(segment), "-", 0, conversationId = conversation)
+            .forEach { journal.append(it, at) }
+    }
+
+    @Test
+    fun `a problem marked in the quiet after the last caption, before the conversation closed, goes with its conversation`() {
+        val journal = SessionJournal(temporaryFile())
+        val first = summary(1_000.0, 1_500.0)
+        mark(journal, "said before the quiet", 1_900.0, first.id)
+        mark(journal, "said in another", 1_950.0, UUID.randomUUID(), microphone = "mic conversation ${first.id}")
+
+        journal.removeCaptionLines(first, running = false)
+
+        assertFalse(journal.entries().any { it.text.contains("said before the quiet") })
+        assertTrue(journal.entries().any { it.text.contains("said in another") })
+    }
+
+    @Test
+    fun `an interrupted conversation's window stops where the next one starts, and a block naming the next one is never touched`() {
+        val journal = SessionJournal(temporaryFile())
+        val interrupted = summary(1_000.0, null, lastLineAt = 1_900.0)
+        mark(journal, "old block of the interrupted", 1_920.0, null)
+        mark(journal, "old block of the new", 1_960.0, null)
+        mark(journal, "named block of the new", 1_940.0, UUID.randomUUID())
+
+        journal.removeCaptionLines(interrupted, running = false, nextStartedAt = 1_950.0)
+
+        val kept = journal.entries().joinToString("\n") { it.text }
+        assertFalse(kept.contains("old block of the interrupted"))
+        assertTrue(kept.contains("old block of the new"))
+        assertTrue(kept.contains("named block of the new"))
+    }
+
+    @Test
+    fun `the conversation named in a header is read back, and a header without one reads as none`() {
+        val id = UUID.randomUUID()
+        val named = ProblemSnapshot.lines(AppSettings.default, null, null, PipelineStats(), emptyList(), "-", 0, conversationId = id)[0]
+        val plain = ProblemSnapshot.lines(AppSettings.default, null, null, PipelineStats(), emptyList(), "-", 0)[0]
+        assertEquals(id, ProblemSnapshot.conversationId(named))
+        assertEquals(null, ProblemSnapshot.conversationId(plain))
+        assertTrue(named.startsWith("PROBLEM MARKED: engine "))
+    }
+
+    @Test
+    fun `an older block marked in the quiet after the saved end goes too, while one at the hundredth the next conversation starts in stays`() {
+        val journal = SessionJournal(temporaryFile())
+        val first = summary(1_000.004, 1_500.0)
+        mark(journal, "at the very start", 1_000.004, null)
+        mark(journal, "in the quiet", 1_800.0, null)
+        mark(journal, "in the next hundredth", 1_950.0049, null)
+        mark(journal, "inside the next", 1_951.0, null)
+
+        journal.removeCaptionLines(first, running = false, nextStartedAt = 1_950.004)
+
+        val kept = journal.entries().joinToString("\n") { it.text }
+        assertFalse(kept.contains("at the very start"))
+        assertFalse(kept.contains("in the quiet"))
+        assertTrue(kept.contains("in the next hundredth"))
+        assertTrue(kept.contains("inside the next"))
+    }
+
+    @Test
+    fun `an older block marked after the saved end of the newest conversation goes with it`() {
+        val journal = SessionJournal(temporaryFile())
+        mark(journal, "after the saved end", 1_800.0, null)
+
+        journal.removeCaptionLines(summary(1_000.0, 1_500.0), running = false)
+
+        assertFalse(journal.entries().any { it.text.contains("after the saved end") })
+    }
+
+    @Test
+    fun `a problem marked after a break, while the screen still shows the earlier conversation, leaves each line with its own conversation`() {
+        val journal = SessionJournal(temporaryFile())
+        val earlier = summary(1_000.0, 1_500.0)
+        val later = summary(2_000.0, null)
+        val old = TranscriptSegment(id = UUID.randomUUID(), text = "said in the earlier", isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 60.0)
+        val new = TranscriptSegment(id = UUID.randomUUID(), text = "said in the later", isCommitted = true, startTimestamp = 0.0, lastUpdateTimestamp = 60.0)
+        ProblemSnapshot.lines(AppSettings.default, null, null, PipelineStats(), listOf(old, new), "-", 0, conversationId = later.id, conversationOf = { if (it.id == old.id) earlier.id else later.id })
+            .forEach { journal.append(it, 2_100.0) }
+        assertEquals(2, journal.entries().count { ProblemSnapshot.isCaptionLine(it.text) })
+
+        journal.removeCaptionLines(earlier, running = false, nextStartedAt = 2_000.0)
+
+        val kept = journal.entries().joinToString("\n") { it.text }
+        assertFalse(kept.contains("said in the earlier"))
+        assertTrue(kept.contains("said in the later"))
+        journal.removeCaptionLines(later, running = true)
+        assertFalse(journal.entries().any { it.text.contains("said in the later") })
+    }
 }

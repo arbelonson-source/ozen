@@ -17,10 +17,10 @@ private actor ScriptedSocket: HomeServerSocket {
     var hangsOnHello = false
     private var helloSends: [CheckedContinuation<Void, Error>] = []
     private(set) var pings = 0
-    private(set) var firstPingAt: ContinuousClock.Instant?
     private var pingWaiters: [CheckedContinuation<Void, Error>] = []
     private var queue: [String] = []
     private var waiters: [CheckedContinuation<String, Error>] = []
+    private var changeWaiters: [(id: UUID, check: @Sendable (isolated ScriptedSocket) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(helloReply: String?, afterEnd: [String] = []) {
         self.helloReply = helloReply
@@ -31,8 +31,44 @@ private actor ScriptedSocket: HomeServerSocket {
         if waiters.isEmpty { queue.append(frame) } else { waiters.removeFirst().resume(returning: frame) }
     }
 
+    func until(_ check: @escaping @Sendable (isolated ScriptedSocket) -> Bool) async {
+        let ends: @Sendable (isolated ScriptedSocket) -> Bool = { check($0) || $0.isClosed }
+        if ends(self) { return }
+        let id = UUID()
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(60))
+            self.giveUpWaiting(id)
+        }
+        defer { watchdog.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { changeWaiters.append((id, ends, continuation)) }
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id) }
+        }
+    }
+
+    private func giveUpWaiting(_ id: UUID) {
+        guard changeWaiters.contains(where: { $0.id == id }) else { return }
+        Issue.record("the scripted socket never reached the state the test waits for")
+        stopWaiting(id)
+    }
+
+    private func stopWaiting(_ id: UUID) {
+        guard let index = changeWaiters.firstIndex(where: { $0.id == id }) else { return }
+        changeWaiters.remove(at: index).continuation.resume()
+    }
+
+    private func changed() {
+        let due = changeWaiters.filter { $0.check(self) }
+        changeWaiters.removeAll { $0.check(self) }
+        due.forEach { $0.continuation.resume() }
+    }
+
     func drop() {
         isClosed = true
+        defer { changed() }
         let pending = waiters
         waiters = []
         pending.forEach { $0.resume(throwing: Closed()) }
@@ -47,7 +83,6 @@ private actor ScriptedSocket: HomeServerSocket {
     func ping() async throws {
         if isClosed { throw Closed() }
         pings += 1
-        if firstPingAt == nil { firstPingAt = .now }
         if answersPings { return }
         try await withCheckedThrowingContinuation { pingWaiters.append($0) }
     }
@@ -68,6 +103,7 @@ private actor ScriptedSocket: HomeServerSocket {
             }
         }
         sentTexts.append(text)
+        defer { changed() }
         if text.contains(#""type":"hello""#), let helloReply { deliver(helloReply) }
         if text.contains(#""type":"report""#), let reportReply { deliver(reportReply) }
         if text == HomeServer.end {
@@ -79,6 +115,7 @@ private actor ScriptedSocket: HomeServerSocket {
     func send(data: Data) async throws {
         if isClosed { throw Closed() }
         sentBytes += data.count
+        changed()
     }
 
     func receive() async throws -> String {
@@ -100,14 +137,115 @@ private struct Connector: HomeServerConnecting {
     }
 }
 
+@MainActor
+private final class Answer {
+    private(set) var value: EngineAvailability?
+    func set(_ answer: EngineAvailability) { value = answer }
+}
+
 private let ready = #"{"type":"ready","model":"ivrit","version":1}"#
+private let answeredSeconds: Double = 30
+private let unansweredSeconds: Double = 1
+
+private struct HeardRelease: Equatable {
+    let address: String
+    let release: String?
+}
+
+private final class HeardReleases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [HeardRelease] = []
+
+    func add(_ address: String, _ release: String?) {
+        lock.withLock { list.append(HeardRelease(address: address, release: release)) }
+    }
+
+    var all: [HeardRelease] { lock.withLock { list } }
+}
 
 private func text(_ utterance: Int, _ words: String, final: Bool) -> String {
     #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#
 }
 
-private func engine(_ socket: ScriptedSocket?, address: String = "10.0.0.5", token: String? = "1234", beam: Int? = nil, handshakeSeconds: Double = 1) -> HomeServerEngine {
+/// A server that answers is never waited out, so a long handshake limit
+/// costs nothing; with every test starting at once, one second ran out
+/// before the scripted answer (CI, one core, two cores). A test of a server
+/// that never answers passes `unansweredSeconds`, so it isn't kept waiting.
+private func engine(_ socket: ScriptedSocket?, address: String = "10.0.0.5", token: String? = "1234", beam: Int? = nil, handshakeSeconds: Double = answeredSeconds) -> HomeServerEngine {
     HomeServerEngine(address: address, token: { token }, connector: Connector(socket: socket), handshakeSeconds: handshakeSeconds, client: "Ozen 36, iOS 18.2", beam: beam)
+}
+
+/// The engine's clock for its approval and its ping checks, which moves
+/// only when the test moves it: however late a busy machine runs the
+/// engine or the test, a check is due at the moment set for it and an
+/// answer that came back before the test moved on is never late.
+private final class SteppedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private let start = ContinuousClock.now
+    private var elapsed = Duration.zero
+    private var sleepers: [UUID: (until: Duration, wake: CheckedContinuation<Void, Never>)] = [:]
+
+    var now: ContinuousClock.Instant { lock.withLock { start + elapsed } }
+    var time: Duration { lock.withLock { elapsed } }
+    private var nextWake: Duration? { lock.withLock { sleepers.values.map(\.until).min() } }
+
+    func sleep(_ duration: Duration) async throws {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
+                let waiting = lock.withLock {
+                    guard !Task.isCancelled, duration > .zero else { return false }
+                    sleepers[id] = (elapsed + duration, wake)
+                    return true
+                }
+                if !waiting { wake.resume() }
+            }
+        } onCancel: {
+            lock.withLock { sleepers.removeValue(forKey: id) }?.wake.resume()
+        }
+        try Task.checkCancellation()
+    }
+
+    func advance(by duration: Duration) {
+        let woken = lock.withLock {
+            elapsed += duration
+            let due = sleepers.filter { $0.value.until <= elapsed }
+            for id in due.keys { sleepers[id] = nil }
+            return due.values.map(\.wake)
+        }
+        woken.forEach { $0.resume() }
+    }
+
+    /// Once the engine waits for its next check and `ready` holds, moves
+    /// time on to that check and says true; says false, leaving time where
+    /// it is, once `stop` holds instead, or after a minute of neither.
+    func step(until stop: () async -> Bool, when ready: () async -> Bool = { true }) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
+            if await stop() { return false }
+            if let wake = nextWake, await ready() {
+                advance(by: wake - time)
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        Issue.record("within a minute the engine neither came to wait, ready, for its next check nor stopped")
+        return false
+    }
+}
+
+private final class ProbingClock: @unchecked Sendable {
+    var time: TimeInterval = 1_000
+    var probe: (@MainActor () -> Void)?
+
+    func read() -> TimeInterval {
+        if let probe {
+            self.probe = nil
+            MainActor.assumeIsolated { probe() }
+            self.probe = probe
+        }
+        return time
+    }
 }
 
 @Suite("Home server")
@@ -119,7 +257,7 @@ struct HomeServerEngineTests {
         let launcher = try String(contentsOf: root.appendingPathComponent("server").appendingPathComponent(HomeServer.setupFileName), encoding: .utf8)
         #expect(HomeServer.setupDownload.lastPathComponent == HomeServer.setupFileName)
         #expect(HomeServer.setupDownload.absoluteString == "https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd")
-        #expect(release.contains("cp server/\(HomeServer.setupFileName) ."))
+        #expect(release.contains("bash scripts/stamp-home-setup.sh server/\(HomeServer.setupFileName) \"$TAG\" ozen-home-server.zip \(HomeServer.setupFileName)"))
         #expect(release.contains("gh release create \"$TAG\" Ozen.ipa ozen-home-server.zip \(HomeServer.setupFileName)"))
         #expect(release.contains("zip -q ../ozen-home-server.zip") && release.contains("setup-windows.ps1"))
         #expect(launcher.contains("/releases/latest/download/ozen-home-server.zip"))
@@ -132,26 +270,55 @@ struct HomeServerEngineTests {
         #expect(setup.unicodeScalars.allSatisfy { $0.isASCII })
     }
 
+    @Test("what release the computer says it runs reaches the app at each hello, and an old one saying none too")
+    func releaseReported() async {
+        for (reply, expected) in [(#"{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"#, "v0.4.130" as String?), (ready, nil)] {
+            let heard = HeardReleases()
+            let engine = HomeServerEngine(
+                address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: ScriptedSocket(helloReply: reply)),
+                handshakeSeconds: answeredSeconds, onRelease: { heard.add($0, $1) }
+            )
+            #expect(await engine.checkAvailability(languageCode: "he") == .available)
+            #expect(heard.all == [HeardRelease(address: "10.0.0.5", release: expected)])
+        }
+    }
+
+    @Test("a computer that refuses the code says nothing about its release")
+    func refusedReportsNothing() async {
+        let heard = HeardReleases()
+        let engine = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" },
+            connector: Connector(socket: ScriptedSocket(helloReply: #"{"type":"error","code":"unauthorized","detail":""}"#)),
+            handshakeSeconds: answeredSeconds, onRelease: { heard.add($0, $1) }
+        )
+        _ = await engine.checkAvailability(languageCode: "he")
+        #expect(heard.all.isEmpty)
+    }
+
     @Test("a hello that never finishes sending (a computer gone to sleep mid-connect) gives up within the handshake wait, not the system's minute")
+    @MainActor
     func helloSendIsTimed() async {
         let socket = ScriptedSocket(helloReply: ready)
         await socket.setHangsOnHello(true)
-        let started = ContinuousClock.now
-        let answer = await withTaskGroup(of: EngineAvailability?.self) { group in
-            group.addTask { await engine(socket).checkAvailability(languageCode: "he") }
-            // Far above the 1 s handshake wait and far below the system's
-            // minute: a CI simulator running every suite at once once held
-            // the 1 s timer back for over 5 s.
-            group.addTask {
-                try? await Task.sleep(for: .seconds(30))
-                return nil
+        let waits = ManualTicks()
+        let server = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket),
+            handshakeSeconds: unansweredSeconds,
+            handshakeSleep: {
+                await waits.sleep($0 / .seconds(1))
+                try Task.checkCancellation()
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-        #expect(answer?.unavailability?.kind == .homeServerUnreachable)
-        #expect(started.duration(to: .now) < .seconds(20))
+        )
+        let answered = Answer()
+        let check = Task { await answered.set(server.checkAvailability(languageCode: "he")) }
+        #expect(await eventually { waits.sleepers == 1 })
+        #expect(waits.asked == [unansweredSeconds])
+        #expect(answered.value == nil)
+        waits.releaseOldest()
+        #expect(await eventually { answered.value != nil })
+        #expect(answered.value?.unavailability?.kind == .homeServerUnreachable)
+        await socket.drop()
+        await check.value
     }
 
     @Test("an address without a scheme gets ws and the default port; a given port or wss is kept; nonsense is refused")
@@ -334,7 +501,7 @@ struct HomeServerEngineTests {
         #expect(HomeServerCheck(availability: ok, seconds: 0.0424) == .connected(milliseconds: 42))
         let refused = await engine(ScriptedSocket(helloReply: #"{"type":"error","code":"unauthorized","detail":""}"#)).checkAvailability(languageCode: "he")
         #expect(HomeServerCheck(availability: refused, seconds: 0.1) == .codeRefused)
-        let silent = await engine(ScriptedSocket(helloReply: nil)).checkAvailability(languageCode: "he")
+        let silent = await engine(ScriptedSocket(helloReply: nil), handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he")
         #expect(HomeServerCheck(availability: silent, seconds: 0.3) == .unreachable)
         let noCode = await engine(ScriptedSocket(helloReply: ready), token: nil).checkAvailability(languageCode: "he")
         #expect(HomeServerCheck(availability: noCode, seconds: 0) == .notSetUp)
@@ -386,7 +553,7 @@ struct HomeServerEngineTests {
         let reply = #"{"type":"error","code":"unsupported_language","detail":""}"#
         let availability = await engine(ScriptedSocket(helloReply: reply)).checkAvailability(languageCode: "xx")
         #expect(HomeServerCheck(availability: availability, seconds: 0.1) == .languageNotCovered)
-        let silent = await engine(ScriptedSocket(helloReply: nil)).checkAvailability(languageCode: "he")
+        let silent = await engine(ScriptedSocket(helloReply: nil), handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he")
         #expect(HomeServerCheck(availability: silent, seconds: 0.3) == .unreachable)
     }
 
@@ -426,7 +593,7 @@ struct HomeServerEngineTests {
             let failure = PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: availability.unavailability)
             #expect(CloudCover.phoneSettings(replacing: chosen, after: failure)?.engine == .whisperKit, "\(reply)")
         }
-        let silent = await engine(ScriptedSocket(helloReply: nil)).checkAvailability(languageCode: "he")
+        let silent = await engine(ScriptedSocket(helloReply: nil), handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he")
         #expect(!HomeServer.answeredWrongly(silent.unavailability))
         #expect(!HomeServer.answeredWrongly(await engine(nil).checkAvailability(languageCode: "he").unavailability))
         let refused = await engine(ScriptedSocket(helloReply: #"{"type":"error","code":"unauthorized","detail":""}"#)).checkAvailability(languageCode: "he")
@@ -445,7 +612,7 @@ struct HomeServerEngineTests {
         var chosen = AppSettings.default
         chosen.engine = .homeServer
         #expect(CloudCover.phoneSettings(replacing: chosen, after: failure)?.engine == .whisperKit)
-        #expect(!HomeServer.languageNotCovered(await engine(ScriptedSocket(helloReply: nil)).checkAvailability(languageCode: "he").unavailability))
+        #expect(!HomeServer.languageNotCovered(await engine(ScriptedSocket(helloReply: nil), handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he").unavailability))
     }
 
     @Test("a connection that stops answering pings is given up on within seconds, even in silence; one that answers is kept")
@@ -453,24 +620,41 @@ struct HomeServerEngineTests {
         func run(answering: Bool) async throws -> (Error?, Int) {
             let socket = ScriptedSocket(helloReply: ready)
             await socket.setAnswersPings(answering)
-            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: 1, pingSeconds: 0.05, pongSeconds: 1)
+            // Pinged every 0.05 s and given 1 s to answer, by a clock that
+            // moves only when the test moves it, so a ping answered at once
+            // can't be taken for a lost one however late a busy machine
+            // hands the answer back (it was given 1 s of real time).
+            let clock = SteppedClock()
+            let server = HomeServerEngine(
+                address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds,
+                pingSeconds: 0.05, pongSeconds: 1, now: { clock.now }, heartbeatSleep: { try await clock.sleep($0) }
+            )
             let (audio, feed) = AsyncStream<[Float]>.makeStream()
             let tokens = server.stream(languageCode: "he", audio: audio)
-            let quiet = [Float](repeating: 0.0005, count: 1600)
-            let feeding = Task {
-                for _ in 0..<120 {
-                    feed.yield(quiet)
-                    try? await Task.sleep(for: .milliseconds(25))
+            let ended = Task { () -> Error? in
+                do {
+                    for try await _ in tokens {}
+                    return nil
+                } catch {
+                    return error
                 }
-                feed.finish()
             }
-            defer { feeding.cancel() }
-            do {
-                for try await _ in tokens {}
-                return (nil, await socket.pings)
-            } catch {
-                return (error, await socket.pings)
+            // Three seconds of quiet sound, a twentieth of a second with
+            // each check. Time moves on only once the engine has taken in
+            // the answer to its last ping (the computer answers at once),
+            // or, from the silent computer, once the first ping has reached
+            // it.
+            let quiet = [Float](repeating: 0.0005, count: 800)
+            while clock.time < .seconds(3) {
+                feed.yield(quiet)
+                let stepped = await clock.step(until: { await socket.isClosed }, when: {
+                    if answering { return await !server.pingOutstanding }
+                    return await socket.pings > 0 || clock.time == .zero
+                })
+                guard stepped else { break }
             }
+            feed.finish()
+            return (await ended.value, await socket.pings)
         }
         let (dead, deadPings) = try await run(answering: false)
         #expect((dead as? EngineUnavailability)?.kind == .homeServerUnreachable)
@@ -486,20 +670,37 @@ struct HomeServerEngineTests {
         let socket = ScriptedSocket(helloReply: ready)
         await socket.setAnswersPings(false)
         // A ping every 2 s, overdue after 2.05 s: given up 2.05 s after the
-        // ping, where waiting for the next ping's turn made it 4 s. Timed
-        // from the ping: with every test starting at once, a test run can
-        // hold everything up for most of a second (CI, 4 cores).
-        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: 1, pingSeconds: 2, pongSeconds: 2.05)
+        // ping, where waiting for the next ping's turn made it 4 s. Timed by
+        // a clock that moves only when the test moves it: in real time a
+        // busy machine woke the engine, or let the test look, a second and
+        // more late (CI, 4 cores).
+        let clock = SteppedClock()
+        let server = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds,
+            pingSeconds: 2, pongSeconds: 2.05, now: { clock.now }, heartbeatSleep: { try await clock.sleep($0) }
+        )
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         defer { feed.finish() }
-        do {
-            for try await _ in server.stream(languageCode: "he", audio: audio) {}
-            Issue.record("the connection was kept")
-        } catch {
-            #expect((error as? EngineUnavailability)?.kind == .homeServerUnreachable)
+        let ended = Task { () -> Error? in
+            do {
+                for try await _ in server.stream(languageCode: "he", audio: audio) {}
+                return nil
+            } catch {
+                return error
+            }
         }
-        let waited = try #require(await socket.firstPingAt).duration(to: .now)
-        #expect(waited >= .seconds(1) && waited < .seconds(3.3), "\(waited)")
+        // The first check sends the ping; time moves on only once it is out.
+        #expect(await clock.step(until: { await socket.isClosed }))
+        let pingedAt = clock.time
+        while clock.time < .seconds(60) {
+            guard await clock.step(until: { await socket.isClosed }, when: { await socket.pings == 1 }) else { break }
+        }
+        let error = await ended.value
+        if error == nil { Issue.record("the connection was kept") }
+        #expect((error as? EngineUnavailability)?.kind == .homeServerUnreachable)
+        #expect(await socket.isClosed)
+        let waited = clock.time - pingedAt
+        #expect(waited >= .seconds(2.05) && waited < .seconds(3.3), "\(waited)")
     }
 
     @Test("a pairing link that lost its slashes on the way is still recognised as one, so the phone can say it's damaged")
@@ -575,10 +776,10 @@ struct HomeServerEngineTests {
         #expect([UInt8](HomeServer.pcm16([-2])) == [0x01, 0x80])
     }
 
-    @Test("a server that stays connected but never answers speech is given up on, so the phone's own model can take over; silence alone never is")
+    @Test("a server that stays connected but never answers speech is given up on, so the phone's own model can take over; silence alone never is", .timeLimit(.minutes(1)))
     func stuckServerIsDropped() async throws {
         func run(_ chunk: [Float], replyEvery: Int?, socket: ScriptedSocket = ScriptedSocket(helloReply: ready), reply: @escaping (Int) -> String = { text($0, "", final: true) }) async throws -> Error? {
-            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: 1, stallSeconds: 2)
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
             let (audio, feed) = AsyncStream<[Float]>.makeStream()
             let tokens = server.stream(languageCode: "he", audio: audio)
             let quiet = [Float](repeating: 0.0005, count: 1600)
@@ -586,11 +787,7 @@ struct HomeServerEngineTests {
             for index in 0..<40 {
                 feed.yield(chunk)
                 if let every = replyEvery, index % every == 0 {
-                    var waited = 0
-                    while await socket.sentBytes < (10 + index + 1) * 3200, waited < 500 {
-                        try await Task.sleep(for: .milliseconds(2))
-                        waited += 1
-                    }
+                    await socket.until { $0.sentBytes >= (10 + index + 1) * 3200 }
                     await socket.deliver(reply(index))
                 }
             }
@@ -620,19 +817,65 @@ struct HomeServerEngineTests {
         #expect((garbage as? EngineUnavailability)?.kind == .homeServerUnreachable)
     }
 
+    @Test("a computer that says why it closed after ready is told apart from one that cannot be reached, and is still retried")
+    func closeReasonIsNamed() async {
+        for code in ["transcription_failed", "models_unavailable"] {
+            let socket = ScriptedSocket(helloReply: ready)
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds)
+            let (audio, feed) = AsyncStream<[Float]>.makeStream()
+            let tokens = server.stream(languageCode: "he", audio: audio)
+            let reading = Task { () -> Error? in
+                do {
+                    for try await _ in tokens {}
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            feed.yield([Float](repeating: 0.0005, count: 1600))
+            await socket.until { $0.sentBytes > 0 }
+            await socket.deliver(#"{"type":"error","code":"\#(code)","detail":""}"#)
+            await socket.drop()
+            let why = await reading.value as? EngineUnavailability
+            feed.finish()
+            #expect(why?.kind == .homeServerUnreachable, "\(code)")
+            #expect(HomeServer.answeredWrongly(why), "\(code): \(String(describing: why))")
+            #expect(why?.detail.contains(code) == true, "\(code)")
+        }
+    }
+
+    @Test("a connection that closes with no word from the computer still counts as unreachable")
+    func silentCloseStaysUnreachable() async {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = server.stream(languageCode: "he", audio: audio)
+        let reading = Task { () -> Error? in
+            do {
+                for try await _ in tokens {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        await socket.drop()
+        let why = await reading.value as? EngineUnavailability
+        feed.finish()
+        #expect(why?.kind == .homeServerUnreachable)
+        #expect(!HomeServer.answeredWrongly(why))
+    }
+
     @Test("a diagnostics report goes to the server, which says it kept it; a server that doesn't answer is a failure")
     func sendsReport() async {
         let saving = ScriptedSocket(helloReply: ready)
         await saving.setReportReply(#"{"type":"report_saved","name":"20260926-2100.txt"}"#)
-        // A server that answers is never waited out, so a long limit costs
-        // nothing here; one second ran out before the scripted answer on a
-        // busy CI runner (and on one core), and the report was never sent.
-        #expect(await engine(saving, handshakeSeconds: 30).sendReport("levels -40 dB", languageCode: "he"))
+        #expect(await engine(saving).sendReport("levels -40 dB", languageCode: "he"))
         let sent = await saving.sentTexts
         #expect(sent.first?.contains(#""purpose":"report""#) == true)
         #expect(sent.contains(HomeServer.report("levels -40 dB")))
 
-        #expect(await engine(ScriptedSocket(helloReply: ready)).sendReport("x", languageCode: "he") == false)
+        #expect(await engine(ScriptedSocket(helloReply: ready), handshakeSeconds: unansweredSeconds).sendReport("x", languageCode: "he") == false)
         #expect(await engine(ScriptedSocket(helloReply: ready), token: nil).sendReport("x", languageCode: "he") == false)
     }
 
@@ -649,18 +892,14 @@ struct HomeServerEngineTests {
         #expect(!hello.contains("beam"))
     }
 
-    @Test("a name added while captions stream reaches the server at once, as a vocabulary frame")
+    @Test("a name added while captions stream reaches the server at once, as a vocabulary frame", .timeLimit(.minutes(1)))
     func vocabularyMidStream() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let server = engine(socket)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = server.stream(languageCode: "he", audio: audio)
         feed.yield([0.1])
-        var waited = 0
-        while await socket.sentBytes == 0, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.sentBytes > 0 }
         await server.setVocabulary(["Ruti"])
         #expect(await socket.sentTexts.last == HomeServer.vocabularyUpdate(["Ruti"]))
         #expect(HomeServer.vocabularyUpdate(["Ruti"]) == #"{"terms":["Ruti"],"type":"vocabulary"}"#)
@@ -675,20 +914,12 @@ struct HomeServerEngineTests {
         await server.setVocabulary(["Avi"])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = server.stream(languageCode: "he", audio: audio)
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         #expect(await socket.sentTexts.first?.contains("Avi") == true)
         await server.setVocabulary(["Avi", "Ruti"])
         await socket.deliver(ready)
         feed.yield([0.1])
-        waited = 0
-        while await !socket.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])), waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])) }
         #expect(await socket.sentTexts.contains(HomeServer.vocabularyUpdate(["Avi", "Ruti"])))
         feed.finish()
         for try await _ in tokens {}
@@ -712,11 +943,18 @@ struct HomeServerEngineTests {
     @Test("an approval is trusted for a quick restart, but a start long after the computer was last heard checks it again")
     func staleApprovalCheckedAgain() async throws {
         let socket = ScriptedSocket(helloReply: ready)
-        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: 1, approvalSeconds: 0.3)
+        // A clock the test moves: in real time a busy machine let more than
+        // the 0.3 s pass between the first check and the quick restart.
+        let clock = SteppedClock()
+        let server = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds,
+            approvalSeconds: 0.3, now: { clock.now }
+        )
         #expect(await server.checkAvailability(languageCode: "he") == .available)
         #expect(await socket.isClosed)
+        clock.advance(by: .milliseconds(200))
         #expect(await server.checkAvailability(languageCode: "he") == .available)
-        try await Task.sleep(for: .milliseconds(400))
+        clock.advance(by: .milliseconds(200))
         #expect(await server.checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
     }
 
@@ -727,23 +965,19 @@ struct HomeServerEngineTests {
         #expect(await engine(ScriptedSocket(helloReply: ready), token: nil).checkAvailability(languageCode: "he").unavailability?.kind == .homeServerRejected)
 
         let silent = ScriptedSocket(helloReply: nil)
-        #expect(await engine(silent).checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
+        #expect(await engine(silent, handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
         #expect(await silent.isClosed)
         #expect(await engine(nil).checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
         #expect(await engine(ScriptedSocket(helloReply: ready), address: "http://x").checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
     }
 
-    @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly")
+    @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly", .timeLimit(.minutes(1)))
     func streams() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(1, "", final: true)])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
 
         await socket.deliver(text(0, "shalom", final: false))
         let live = try #require(try await iterator.next())
@@ -774,11 +1008,7 @@ struct HomeServerEngineTests {
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         // Past 200 finished lines the oldest are forgotten, to keep the
         // memory small; the latest hundred are still recognized.
         for number in 0...200 {
@@ -843,18 +1073,14 @@ struct HomeServerEngineTests {
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0, avgLogprob: 0, compressionRatio: 1)])
     }
 
-    @Test("the server's text gets the phone's own checks: the names list read back, a TV sign-off and a thanks the model barely heard are dropped, real words stay")
+    @Test("the server's text gets the phone's own checks: the names list read back, a TV sign-off and a thanks the model barely heard are dropped, real words stay", .timeLimit(.minutes(1)))
     func serverTextIsFiltered() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let server = engine(socket)
         await server.setVocabulary(["רותי", "אבי", "דני"])
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         var iterator = server.stream(languageCode: "he", audio: audio).makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "רותי, אבי, דני.", final: true))
         await socket.deliver(text(1, "תודה שצפיתם", final: true))
         await socket.deliver(#"{"type":"text","utterance":2,"text":"תודה","final":true,"segments":[{"text":"תודה","no_speech":0.5,"logprob":-0.95,"compression":1.0}]}"#)
@@ -869,7 +1095,7 @@ struct HomeServerEngineTests {
         #expect(try await iterator.next() == nil)
     }
 
-    @Test("stopping captions mid-sentence closes the connection, even though the server never hangs up")
+    @Test("stopping captions mid-sentence closes the connection, even though the server never hangs up", .timeLimit(.minutes(1)))
     func stoppingCloses() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
@@ -878,17 +1104,9 @@ struct HomeServerEngineTests {
             for try await _ in tokens {}
         }
         feed.yield([0.1])
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         listening.cancel()
-        waited = 0
-        while await !socket.isClosed, waited < 200 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { $0.isClosed }
         #expect(await socket.isClosed)
         feed.finish()
     }
@@ -907,17 +1125,13 @@ struct HomeServerEngineTests {
         feed.finish()
     }
 
-    @Test("a line the connection cut before its final ends with the cut mark; a finished line is left alone")
+    @Test("a line the connection cut before its final ends with the cut mark; a finished line is left alone", .timeLimit(.minutes(1)))
     func droppedLineMarked() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "shalom savta", final: true))
         _ = try #require(try await iterator.next())
         await socket.deliver(text(1, "tavi li et ha", final: false))
@@ -936,17 +1150,13 @@ struct HomeServerEngineTests {
         feed.finish()
     }
 
-    @Test("after the end, a line whose final never came ends with the cut mark")
+    @Test("after the end, a line whose final never came ends with the cut mark", .timeLimit(.minutes(1)))
     func lineWithoutFinalAfterEndMarked() async throws {
         let socket = ScriptedSocket(helloReply: ready)
         let (audio, feed) = AsyncStream<[Float]>.makeStream()
         let tokens = engine(socket).stream(languageCode: "he", audio: audio)
         var iterator = tokens.makeAsyncIterator()
-        var waited = 0
-        while await socket.sentTexts.isEmpty, waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
-            waited += 1
-        }
+        await socket.until { !$0.sentTexts.isEmpty }
         await socket.deliver(text(0, "ma nishma", final: false))
         let live = try #require(try await iterator.next())
         feed.finish()
@@ -992,8 +1202,10 @@ struct HomeServerCoverTests {
                 audio: FakeAudioCapturer(),
                 engineFactory: { $0.engine == .homeServer ? server : phone },
                 embedder: FakeEmbedder(),
-                recovery: .disabled
+                recovery: .disabled,
+                audioWatchdog: .disabled
             )
+            defer { captions.stop() }
             await captions.start(settings: serverSettings)
             #expect(await eventually { captions.phase == .listening }, "\(kind)")
             #expect(captions.isCoveringForCloud)
@@ -1009,8 +1221,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : FakeEngine(kind: .whisperKit) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening })
         #expect(captions.coverDetail == HomeServer.pairingChanged)
@@ -1024,8 +1238,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
@@ -1039,7 +1255,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { _ in FakeEngine(kind: .homeServer) },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         #expect(HomeServerEngine.defaultApprovalSeconds < captions.homeServerRecheckSeconds)
     }
@@ -1052,8 +1269,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -1075,8 +1294,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1099,8 +1320,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1120,8 +1343,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1141,7 +1366,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         var settings = serverSettings
         settings.soundAlerts.isEnabled = true
@@ -1165,8 +1391,10 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1186,8 +1414,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         #expect(captions.homeServerWaitSeconds * 4 <= captions.homeServerRecheckSeconds)
         captions.homeServerRecheckSeconds = 1000
         captions.homeServerWaitSeconds = 0.05
@@ -1215,7 +1445,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 1000
         captions.homeServerWaitSeconds = 0.05
@@ -1229,6 +1460,7 @@ struct HomeServerCoverTests {
     @Test("while captions wait for the computer a smoke alarm still alerts, and captions take the microphone back once it answers")
     func soundsWhileWaiting() async {
         let (captions, server, _, audio, detector) = await waitingCaptions()
+        defer { captions.stop() }
         #expect(await eventually { captions.stats.soundDetectionRunning })
         // What keeps the app's battery warnings on while captions are down.
         #expect(captions.isListeningForSoundsOnly)
@@ -1259,7 +1491,8 @@ struct HomeServerCoverTests {
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [1000], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.scheduledRetry != nil && captions.stats.soundDetectionRunning })
@@ -1271,6 +1504,7 @@ struct HomeServerCoverTests {
     @Test("with sound alerts off, the microphone stays off while captions wait for the computer")
     func noSoundsNoMicrophoneWhileWaiting() async {
         let (captions, _, _, audio, _) = await waitingCaptions(soundAlerts: false)
+        defer { captions.stop() }
         try? await Task.sleep(for: .milliseconds(100))
         #expect(!captions.stats.soundDetectionRunning)
         #expect(!audio.calls.contains("startCapture"))
@@ -1279,6 +1513,7 @@ struct HomeServerCoverTests {
     @Test("a phone call during the wait takes the microphone from sound alerts, and they listen again after it")
     func callDuringTheWait() async {
         let (captions, _, _, audio, _) = await waitingCaptions()
+        defer { captions.stop() }
         #expect(await eventually { captions.stats.soundDetectionRunning })
         captions.systemInterruptionChanged(active: true)
         #expect(!captions.stats.soundDetectionRunning)
@@ -1290,6 +1525,7 @@ struct HomeServerCoverTests {
     @Test("a voice sample recorded during the wait has the microphone to itself, and sound alerts listen again after it", .timeLimit(.minutes(1)))
     func voiceSampleDuringTheWait() async {
         let (captions, _, _, audio, _) = await waitingCaptions()
+        defer { captions.stop() }
         #expect(await eventually { captions.stats.soundDetectionRunning })
         let startsBefore = audio.calls.filter { $0 == "startCapture" }.count
         let recording = Task { @MainActor in await captions.captureEnrollmentSamples(seconds: 0.5) }
@@ -1304,6 +1540,7 @@ struct HomeServerCoverTests {
     @Test("a backup that takes over during the wait gets the microphone from sound alerts, never with two captures open")
     func backupTakesTheMicrophoneFromSounds() async {
         let (captions, _, phone, audio, detector) = await waitingCaptions()
+        defer { captions.stop() }
         #expect(await eventually { captions.stats.soundDetectionRunning })
         phone.pendingDownload = nil
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
@@ -1325,8 +1562,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1357,8 +1596,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1384,8 +1625,10 @@ struct HomeServerCoverTests {
                 return settings.whisperModelVariant == "second-pick" ? secondPick : firstPick
             },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1408,8 +1651,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1431,8 +1676,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1457,8 +1704,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1484,8 +1733,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1510,8 +1761,10 @@ struct HomeServerCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1539,8 +1792,10 @@ struct HomeServerCoverTests {
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.2], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.2], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 60
         captions.homeServerWaitSeconds = 60
         await captions.start(settings: serverSettings)
@@ -1576,8 +1831,10 @@ struct HomeServerCoverTests {
                 return phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1609,8 +1866,10 @@ struct HomeServerCoverTests {
                 return phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         captions.setWhisperModelVariant("small")
@@ -1629,8 +1888,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [])
+            recovery: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []),
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         await captions.start(settings: serverSettings)
@@ -1649,8 +1910,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.3
         captions.homeServerWaitSeconds = 0.3
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -1672,12 +1935,16 @@ struct HomeServerCoverTests {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
         let phone = FakeEngine(kind: .whisperKit)
+        let clock = TestClock()
         let captions = CaptionPipeline(
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.now }
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 1
@@ -1686,21 +1953,182 @@ struct HomeServerCoverTests {
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         let quiet = [Float](repeating: 0.0002, count: 800)
         let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
-        for _ in 0..<5 {
+        // The pipeline's clock moves only between words that have been
+        // heard, so a stalled machine cannot open a gap that counts as quiet.
+        func talk() async -> Bool {
+            let chunks = captions.stats.audioChunksReceived
+            let speech = captions.stats.speechChunks
             audio.push(quiet)
             audio.push(voice)
-            try await Task.sleep(for: .milliseconds(10))
+            return await eventually { captions.stats.audioChunksReceived >= chunks + 2 && captions.stats.speechChunks > speech }
+        }
+        for _ in 0..<5 {
+            #expect(await talk())
         }
         server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
-        let talkUntil = ContinuousClock.now + .milliseconds(800)
-        while ContinuousClock.now < talkUntil {
+        // Three seconds of talk in all, longer than the quiet asked for.
+        for _ in 0..<5 {
+            clock.advance(0.6)
+            #expect(await talk())
+            // The checks run one after the other: a second one starting
+            // means one was decided after these words were heard.
+            let asked = server.prepareCount
+            #expect(await eventually { server.prepareCount >= asked + 2 || captions.activeEngineKind != .whisperKit })
+            #expect(captions.activeEngineKind == .whisperKit)
+        }
+        clock.advance(2)
+        #expect(await eventually { captions.activeEngineKind == .homeServer })
+    }
+
+    @Test("the switch back waits while a slow voice analysis leaves the talk unheard")
+    func waitsWhileVoiceAnalysisRuns() async throws {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = TestClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.now }
+        )
+        defer { captions.stop() }
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 0.05
+        captions.homeServerWaitSeconds = 0.05
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        server.availability = .unavailable(.homeServerUnreachable, "asleep")
+        server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        for _ in 0..<20 {
             audio.push(quiet)
             audio.push(voice)
-            try await Task.sleep(for: .milliseconds(20))
         }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        // The talk goes on, but nothing hears it until the analysis ends.
+        for _ in 0..<5 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        clock.advance(5)
+        server.availability = .available
+        let asked = server.prepareCount
+        #expect(await eventually { server.prepareCount >= asked + 3 || captions.activeEngineKind != .whisperKit })
         #expect(captions.activeEngineKind == .whisperKit)
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
+        clock.advance(2)
         #expect(await eventually { captions.activeEngineKind == .homeServer })
+    }
+
+    @Test("talk queued behind a voice analysis counts as unheard until it has been read")
+    func queuedTalkIsNotSilence() async {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = ProbingClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.read() }
+        )
+        defer { captions.stop() }
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 1000
+        captions.homeServerWaitSeconds = 1000
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        for _ in 0..<20 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        for _ in 0..<5 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        clock.time += 5
+        var allowed: [Bool] = []
+        clock.probe = { allowed.append(captions.canSwitchBack(answeredChecks: 0)) }
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
+        clock.probe = nil
+        #expect(!allowed.isEmpty)
+        #expect(!allowed.contains(true))
+        clock.time += 2
+        #expect(captions.canSwitchBack(answeredChecks: 0))
+    }
+
+    @Test("talk delivered before a voice analysis began counts as unheard until it has been read")
+    func talkDeliveredBeforeAnalysisIsNotSilence() async {
+        let audio = FakeAudioCapturer()
+        let server = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        let embedder = GatedEmbedder()
+        let clock = ProbingClock()
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { $0.engine == .homeServer ? server : phone },
+            embedder: embedder,
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.read() }
+        )
+        defer { captions.stop() }
+        defer {
+            for _ in 0..<20 { embedder.release() }
+        }
+        captions.homeServerRecheckSeconds = 1000
+        captions.homeServerWaitSeconds = 1000
+        captions.homeServerSwitchBackQuietSeconds = 1
+        captions.switchBackAfterAnsweredChecks = 1000
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        let quiet = [Float](repeating: 0.0002, count: 800)
+        let voice = (0..<800).map { Float(sin(Double($0) * 0.3) * 0.2) }
+        var held = false
+        clock.probe = {
+            guard !held else { return }
+            held = true
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        for _ in 0..<20 {
+            audio.push(quiet)
+            audio.push(voice)
+        }
+        #expect(await eventually { embedder.callsStarted == 1 })
+        clock.time += 5
+        var allowed: [Bool] = []
+        clock.probe = { allowed.append(captions.canSwitchBack(answeredChecks: 0)) }
+        for _ in 0..<20 { embedder.release() }
+        #expect(await eventually { captions.stats.audioChunksReceived >= 40 })
+        clock.probe = nil
+        #expect(!allowed.isEmpty)
+        #expect(!allowed.contains(true))
+        clock.time += 2
+        #expect(captions.canSwitchBack(answeredChecks: 0))
     }
 
     @Test("a name added while the computer is asked whether it is back goes with the switch back")
@@ -1711,8 +2139,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -1737,12 +2167,16 @@ struct HomeServerCoverTests {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
         let phone = FakeEngine(kind: .whisperKit)
+        let clock = TestClock()
         let captions = CaptionPipeline(
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.now }
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 2
         captions.homeServerWaitSeconds = 2
         captions.homeServerSwitchBackQuietSeconds = 1000
@@ -1772,9 +2206,12 @@ struct HomeServerCoverTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(captions.activeEngineKind == .whisperKit)
-        #expect(await eventually { captions.activeEngineKind == .homeServer })
-        // The next check is 2 s after the first; the breath came about 0.9 s after it.
-        #expect(ContinuousClock.now - firstCheck < .milliseconds(1_700))
+        #expect(await eventually(within: .seconds(30)) {
+            clock.advance(1)
+            return captions.activeEngineKind == .homeServer
+        })
+        // The first check, then the switch itself: no second check was needed.
+        #expect(server.prepareCount - asked <= 2)
     }
 
     @Test("talk with no breath through a whole search stays on the phone's model until a later check finds one")
@@ -1782,12 +2219,16 @@ struct HomeServerCoverTests {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
         let phone = FakeEngine(kind: .whisperKit)
+        let clock = TestClock()
         let captions = CaptionPipeline(
             audio: audio,
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            now: { clock.now }
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.2
         captions.homeServerWaitSeconds = 0.2
         captions.homeServerSwitchBackQuietSeconds = 1000
@@ -1808,6 +2249,8 @@ struct HomeServerCoverTests {
         // The checks run one after the other, so a second one means the
         // first search ended with no breath. Talk until it comes, not for a
         // fixed time: a slow machine stretches the waits between checks.
+        // The pipeline's clock stands still while the talk goes on, so a
+        // stalled machine cannot open a gap that counts as a breath.
         let talkUntil = ContinuousClock.now + .seconds(30)
         while server.prepareCount - asked < 2, ContinuousClock.now < talkUntil {
             audio.push(quiet)
@@ -1816,7 +2259,12 @@ struct HomeServerCoverTests {
         }
         #expect(server.prepareCount - asked >= 2)
         #expect(captions.activeEngineKind == .whisperKit)
-        #expect(await eventually { captions.activeEngineKind == .homeServer })
+        // Chunks still waiting to be heard stamp the clock when they are
+        // reached, so it keeps moving until the breath is seen.
+        #expect(await eventually(within: .seconds(30)) {
+            clock.advance(1)
+            return captions.activeEngineKind == .homeServer
+        })
     }
 
     @Test("with talk that never goes quiet, captions still go back after a few answered checks, between two lines")
@@ -1827,8 +2275,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 1000
@@ -1872,8 +2322,10 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerWaitSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 1000
@@ -1925,7 +2377,8 @@ struct HomeServerCoverTests {
                 return settings.engine == .homeServer ? server : phone
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.isCoveringForCloud && captions.phase == .listening })
@@ -1949,7 +2402,8 @@ struct HomeServerCoverTests {
             audio: FakeAudioCapturer(),
             engineFactory: { $0.engine == .homeServer ? server : phone },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         // Long enough that the phone's turn outlasts a busy one-core
         // runner's scheduling delay: at 0.02 s the switch back could
@@ -1982,7 +2436,8 @@ struct HomeServerCoverTests {
                 audio: FakeAudioCapturer(),
                 engineFactory: { $0.engine == .homeServer ? server : phone },
                 embedder: FakeEmbedder(),
-                recovery: .disabled
+                recovery: .disabled,
+                audioWatchdog: .disabled
             )
             captions.homeServerRecheckSeconds = 0.05
             captions.homeServerWaitSeconds = 0.05
@@ -1995,6 +2450,7 @@ struct HomeServerCoverTests {
         // again several times shows the refused one had its chances too.
         let (refused, refusedServer, _) = await covered(.homeServerRejected)
         let (unreachable, unreachableServer, _) = await covered(.homeServerUnreachable)
+        defer { unreachable.stop() }
         let refusedBefore = refusedServer.prepareCount
         let before = unreachableServer.prepareCount
         #expect(await eventually { unreachableServer.prepareCount >= before + 5 }, "homeServerUnreachable")
@@ -2015,8 +2471,10 @@ struct HomeServerCoverTests {
                 return FakeEngine(kind: .homeServer)
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
+        defer { captions.stop() }
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase == .listening })
         var moved = serverSettings

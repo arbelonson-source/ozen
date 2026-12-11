@@ -25,6 +25,7 @@ struct SettingsView: View {
     @State private var isOnScreen = false
     @State private var renamingProfile: SpeakerProfile?
     @State private var renameText = ""
+    @State private var mergeQuestion: (profile: SpeakerProfile, target: String)?
     /// A saved speaker swiped away, waiting for a yes: getting them back
     /// means recording their voice again.
     @State private var pendingSpeakerRemoval: String?
@@ -70,6 +71,9 @@ struct SettingsView: View {
     @State private var closingAfterCloudConsent = false
     @State private var confirmingWalkthrough = false
     @State private var homeServerCodeSaveFailed = false
+    @State private var homeServerAddressNotKept = false
+    @State private var addressNotKeptAlert = false
+    @State private var keyAlsoNotKept = false
     @AccessibilityFocusState private var savedFieldFocus: HomeServerField?
 
     private enum HomeServerField { case address, code }
@@ -161,12 +165,26 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
+            .alert(SavingTroubleNotice.title, isPresented: $addressNotKeptAlert) {
+                Button(tr("נסו שוב", "Try again")) {
+                    if keyAlsoNotKept {
+                        closingAfterCloudConsent = true
+                        allowAndSaveCloudKey()
+                    } else {
+                        closeStoringEntries(keyKept: true)
+                    }
+                }
+                Button(tr("לסגור בכל זאת", "Close anyway")) { dismiss() }
+            } message: {
+                let address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
+                Text(keyAlsoNotKept ? address + " " + tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.") : address)
+            }
             // On the Form, not the key field: asked by Close with the
             // field scrolled away, the question never appeared.
             .alert(tr("לשלוח את הקול ל־%1?", "Send the audio to %1?", args: ["\(viewModel.settings.cloudProvider.name)"]), isPresented: $askingCloudConsent) {
                 Button(tr("לאשר ולשמור", "Allow and save"), action: allowAndSaveCloudKey)
                 Button(tr("ביטול", "Cancel"), role: .cancel) {
-                    if closingAfterCloudConsent { dismiss() }
+                    if closingAfterCloudConsent { closeStoringEntries(keyKept: true) }
                     closingAfterCloudConsent = false
                 }
             } message: {
@@ -221,13 +239,34 @@ struct SettingsView: View {
                 TextField(tr("שם", "Name"), text: $renameText)
                 Button(tr("שמירה", "Save")) {
                     if let profile = renamingProfile {
-                        viewModel.renameProfile(id: profile.id, to: renameText)
+                        if let target = viewModel.mergeTarget(id: profile.id, renamingTo: renameText) {
+                            mergeQuestion = (profile, target)
+                        } else {
+                            viewModel.renameProfile(id: profile.id, to: renameText)
+                        }
                     }
                     renamingProfile = nil
                 }
                 Button(tr("ביטול", "Cancel"), role: .cancel) { renamingProfile = nil }
             } message: {
                 Text(tr("השם החדש יופיע גם בשורות שכבר מוצגות.", "The new name will also appear on lines already in the captions."))
+            }
+            .alert(
+                SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").title,
+                isPresented: Binding(get: { mergeQuestion != nil }, set: { if !$0 { mergeQuestion = nil } })
+            ) {
+                Button(tr("מיזוג", "Merge")) {
+                    if let question = mergeQuestion {
+                        viewModel.renameProfile(id: question.profile.id, to: question.target)
+                    }
+                    mergeQuestion = nil
+                }
+                Button(tr("ביטול", "Cancel"), role: .cancel) {
+                    renamingProfile = mergeQuestion?.profile
+                    mergeQuestion = nil
+                }
+            } message: {
+                Text(SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").message)
             }
             .confirmationDialog(
                 tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
@@ -379,9 +418,19 @@ struct SettingsView: View {
         } header: {
             Text("Whisper")
         } footer: {
-            Text(viewModel.settings.spokenLanguage == .hebrew
-                 ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
-                 : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+            VStack(alignment: .leading, spacing: 6) {
+                if PhoneModelLanguage.writes(viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage) {
+                    Text(viewModel.settings.spokenLanguage == .hebrew
+                         ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
+                         : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+                } else {
+                    Text(tr("מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "Models take up hundreds of MB, so by default they only download over Wi‑Fi."))
+                }
+                if let note = PhoneModelLanguage.note(for: viewModel.settings.whisperModelVariant, language: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .accessibilityIdentifier("modelLanguageNote")
+                }
+            }
         }
     }
 
@@ -578,6 +627,22 @@ struct SettingsView: View {
                 Label(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), systemImage: "questionmark.circle")
             }
             .accessibilityIdentifier("homeServerGuideRow")
+            if viewModel.homeServerOutOfDate {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(HomeServerUpdateNotice.title())
+                            .foregroundStyle(.readable(.orange))
+                        Text(HomeServerUpdateNotice.detail())
+                            .font(.footnote)
+                    }
+                } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.readable(.orange))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("homeServerUpdateNote")
+                Link(HomeServerUpdateNotice.helpButton(), destination: HomeServerUpdateNotice.helpURL)
+            }
             TextField(tr("כתובת המחשב", "Computer address"), text: $homeServerAddressDraft)
                 .keyboardType(.URL)
                 .textContentType(.URL)
@@ -618,6 +683,10 @@ struct SettingsView: View {
             if !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(tr("שמירת הקוד", "Save code"), action: saveHomeServerCodeAndSay)
             }
+            if homeServerAddressNotKept {
+                Label(SavingTroubleNotice.title + ". " + tr("הכתובת לא נשמרה בטלפון.", "The address wasn’t kept on the phone."), systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.readable(.red))
+            }
             if homeServerCodeSaveFailed {
                 Label(tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again."), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.red))
@@ -632,20 +701,36 @@ struct SettingsView: View {
                     // Settings would. Testing the saved ones showed
                     // "Connected" under an address that was never tried.
                     let typedAddress = HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress)
-                    saveHomeServerCode()
+                    let code = homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let stored = viewModel.storeHomeServerEntries(address: typedAddress, code: code)
+                    if let typedAddress {
+                        homeServerAddressDraft = typedAddress
+                        homeServerAddressLoaded = typedAddress
+                    }
+                    if !code.isEmpty {
+                        homeServerCodeSaveFailed = stored.codeFailed
+                    }
+                    if stored.codeSaved {
+                        homeServerCodeDraft = ""
+                        hasHomeServerCode = true
+                    }
                     forgetHomeServerCheck()
+                    homeServerAddressNotKept = stored.addressFailed
+                    if stored.addressFailed { Announcement.post(SavingTroubleNotice.title) }
                     let generation = homeServerCheckGeneration
                     Task {
-                        if let typedAddress {
-                            homeServerAddressDraft = typedAddress
-                            homeServerAddressLoaded = typedAddress
-                            await viewModel.setHomeServerAddress(typedAddress)
-                        }
-                        let check = await viewModel.checkHomeServer()
+                        // Both entries are stored first, so captions
+                        // reconnect once, not once for each.
+                        let check = await viewModel.restartThenCheckHomeServer(stored)
                         isCheckingHomeServer = false
                         guard generation == homeServerCheckGeneration else { return }
                         homeServerCheck = check
-                        UIAccessibility.post(notification: .announcement, argument: Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage))
+                        var said = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
+                        if case .connected = check, viewModel.homeServerOutOfDate {
+                            said += ". " + HomeServerUpdateNotice.title()
+                            _ = viewModel.claimHomeServerUpdateAnnouncement()
+                        }
+                        UIAccessibility.post(notification: .announcement, argument: said)
                     }
                 } label: {
                     HStack {
@@ -742,7 +827,7 @@ struct SettingsView: View {
         case .needsEncryptedAddress:
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.readable(.orange))
-        case .answeredWrongly, .languageNotCovered:
+        case .answeredWrongly, .secureMismatch, .languageNotCovered:
             Label(text, systemImage: "desktopcomputer.trianglebadge.exclamationmark")
                 .foregroundStyle(.readable(.orange))
         }
@@ -764,6 +849,8 @@ struct SettingsView: View {
             tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://")
         case .answeredWrongly:
             HomeServer.answeredWronglyText()
+        case .secureMismatch:
+            HomeServer.secureMismatchText()
         case .languageNotCovered:
             HomeServer.languageNotCoveredTitle(language: language)
         }
@@ -771,7 +858,8 @@ struct SettingsView: View {
 
     /// Typed but never saved with Return or the button: kept as Settings
     /// closes instead of silently dropped.
-    private func saveUnsavedEntries() {
+    @discardableResult
+    private func saveUnsavedEntries() -> Bool {
         let address = HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress)
         if let address {
             homeServerAddressDraft = address
@@ -791,6 +879,8 @@ struct SettingsView: View {
         if stored.needsRestart {
             Task { await viewModel.restartForHomeServerEntries(stored) }
         }
+        homeServerAddressNotKept = stored.addressFailed
+        return !stored.addressFailed
     }
 
     private func forgetHomeServerCheck() {
@@ -805,6 +895,7 @@ struct SettingsView: View {
         homeServerAddressLoaded = address
         forgetHomeServerCheck()
         let result = viewModel.storeHomeServerAddress(address)
+        homeServerAddressNotKept = !result.written
         if result.changed {
             Task { await viewModel.restartForHomeServerAddress() }
         }
@@ -879,7 +970,17 @@ struct SettingsView: View {
             closingAfterCloudConsent = true
             askingCloudConsent = true
         } else {
-            dismiss()
+            closeStoringEntries(keyKept: true)
+        }
+    }
+
+    /// Settings closes only when the address reached the disk; otherwise an alert says so, as on Android.
+    private func closeStoringEntries(keyKept: Bool) {
+        if saveUnsavedEntries() {
+            if keyKept { dismiss() }
+        } else {
+            keyAlsoNotKept = !keyKept
+            addressNotKeptAlert = true
         }
     }
 
@@ -888,9 +989,11 @@ struct SettingsView: View {
     private func allowAndSaveCloudKey() {
         let closing = closingAfterCloudConsent
         closingAfterCloudConsent = false
-        if saveCloudKey() {
-            if closing { dismiss() }
-        } else {
+        let keyKept = saveCloudKey()
+        if closing {
+            closeStoringEntries(keyKept: keyKept)
+        }
+        if !keyKept {
             Announcement.post(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
         }
     }
@@ -1055,10 +1158,11 @@ struct SettingsView: View {
                 .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
                 .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
                 // A pinch on the caption screen changes this too, and one
-                // made by accident had no quick way back.
-                if Int(viewModel.display.fontSize) != Int(DisplayPreferences.default.fontSize) {
+                // made by accident had no quick way back. The usual size is
+                // the one that follows the phone's own text size.
+                if Int(viewModel.display.fontSize) != Int(DisplayPreferences.fontSize(followingBodySize: viewModel.phoneBodySize)) {
                     Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
-                        viewModel.display.fontSize = DisplayPreferences.default.fontSize
+                        viewModel.display.fontSizeChosen = false
                     }
                     .accessibilityIdentifier("resetFontSizeButton")
                 }
@@ -1069,9 +1173,11 @@ struct SettingsView: View {
                     emphasizingNumbers: viewModel.display.emphasizeNumbers,
                     languageCode: Localization.language.speechVoiceCode,
                     size: viewModel.display.fontSize,
-                    numberColor: previewTheme.numberText
+                    numberColor: previewTheme.numberText,
+                    boxingNumbers: previewTheme.boxesNumbers
                 )
                     .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
+                    .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 10))

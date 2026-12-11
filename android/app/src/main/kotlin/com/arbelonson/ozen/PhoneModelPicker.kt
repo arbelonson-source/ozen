@@ -38,12 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ByteSize
+import com.arbelonson.ozen.core.CaptionProblemText
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelFit
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelShelf
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -68,12 +70,17 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
     val memory = models.totalMemoryBytes
     val language = settings.spokenLanguage
     val speed = settings.effectiveGflops
-    val chosen = (switching.fileOrNull ?: settings.phoneModel.file)
+    // A model refused for too little memory is never used: the one in use
+    // stays chosen, and the refusal shows under the refused model's row.
+    val chosen = switching.takeIf { it !is PhoneModelSwitch.TooLittleMemory }?.fileOrNull ?: settings.phoneModel.file
     val best = recommendedPhoneModel(language, speed, memory)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PhoneTest(check, tested = speed != null, captionsBusy = busy) { models.runCheck(chooseBestAfterTest) }
         val hidden = PhoneModelShelf.notOffered(language, installed, partial)
         val listed = PhoneModelCatalog.offered(language) + hidden
+        PhoneModelLanguage.everyModelNote(language)?.let {
+            Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("phone-model-language-note"))
+        }
         SettingsGroup(modifier = Modifier.selectableGroup().testTag("phone-model-list")) {
             val downloading = (switching as? PhoneModelSwitch.Downloading)?.file
             for (model in listed) {
@@ -91,7 +98,7 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         // and nothing said that a computer at home or a cloud service would
         // do far better.
         val phoneOwn = settings.engine == TranscriptionEngineKind.WhisperKit || settings.engine == TranscriptionEngineKind.AppleSpeech
-        if (speed != null && phoneOwn && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
+        if (speed != null && phoneOwn && PhoneModelLanguage.writes(best.variant, language) && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
             Text(
                 tr(
                     "בטלפון הזה המודלים המדויקים כבדים מדי, והקלים טועים לא מעט. מחשב בבית או שירות ענן יכולים לכתוב כתוביות מדויקות יותר. אפשר לחבר אחד מהם בהגדרות.",
@@ -114,6 +121,7 @@ internal val PhoneModelSwitch.fileOrNull: String?
         PhoneModelSwitch.Idle -> null
         is PhoneModelSwitch.Downloading -> file
         is PhoneModelSwitch.NotEnoughRoom -> file
+        is PhoneModelSwitch.TooLittleMemory -> file
         is PhoneModelSwitch.WaitingForWiFi -> file
         is PhoneModelSwitch.Offline -> file
         is PhoneModelSwitch.Retrying -> file
@@ -166,7 +174,7 @@ private fun ModelRow(
     onSelect: () -> Unit,
 ) {
     val tag = when {
-        best.file != model.file -> null
+        best.file != model.file || !PhoneModelLanguage.writes(model.variant, language) -> null
         speed != null -> tr("מומלץ לטלפון הזה", "Recommended for this phone")
         else -> tr("מומלץ", "Recommended")
     }
@@ -203,6 +211,10 @@ private fun ModelRow(
                         Text(tr("מתאים לעברית בלבד, ולכן אי אפשר לבחור בו בשפה הזו.", "For Hebrew only, so it can’t be chosen in this language."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("phone-model-hebrew-only-note-" + model.file))
                     }
                     Text(model.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Where no phone model can write the language, the note above the list says it once.
+                    if (choosable && PhoneModelLanguage.anyModelWrites(language)) {
+                        PhoneModelLanguage.note(model.variant, language)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    }
                     if (choosable) Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
                     if (choosable) speed?.let { FitLabel(PhoneModelEstimate.fit(model, it, memory)) }
                 }
@@ -287,6 +299,7 @@ private fun switchNoteText(switching: PhoneModelSwitch): String? =
         PhoneModelSwitch.Idle -> null
         is PhoneModelSwitch.Downloading -> tr("הכתוביות ממשיכות עם המודל הנוכחי עד שהחדש יהיה מוכן.", "Captions keep using the current model until the new one is ready.")
         is PhoneModelSwitch.NotEnoughRoom -> tr("אין מקום להורדה. צריך לפנות עוד %1 MB.", "There is no room to download it. Free up %1 MB more.", listOf("${switching.megabytes}"))
+        is PhoneModelSwitch.TooLittleMemory -> CaptionProblemText.notEnoughMemory()
         is PhoneModelSwitch.WaitingForWiFi -> tr("ממתינים ל־Wi‑Fi כדי להוריד. בהגדרות אפשר לאשר הורדה גם בחבילת הגלישה.", "Waiting for Wi‑Fi to download it. Downloads on mobile data can be allowed in Settings.")
         is PhoneModelSwitch.Offline -> tr("אין חיבור לאינטרנט, ולכן אי אפשר להוריד.", "There is no internet connection to download it.")
         is PhoneModelSwitch.Retrying -> tr("ההורדה נעצרה. מנסים שוב אוטומטית.", "The download stopped. Trying again on its own.")

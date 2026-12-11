@@ -1,6 +1,15 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import org.junit.Assume.assumeTrue
+import java.util.Locale
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -29,6 +38,39 @@ class NameSpeakerDialogDeviceTest {
     private fun chip(name: String) = compose.onNode(hasText(name) and hasClickAction() and !hasSetTextAction())
 
     @Test
+    fun aHebrewLineIsHandedToTheScreenReaderInHebrew() {
+        assumeTrue(Locale.getDefault().language == "en")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                NameSpeakerDialog(shown = "שלום לכולם", hasVoice = true, savedNames = emptyList(), onSave = { _, _ -> true }, onDismiss = {}, languageCode = "he")
+            }
+        }
+        val spoken = compose.onNodeWithText("שלום לכולם").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals(listOf("he"), spoken.spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language })
+    }
+
+    private fun sideOfThePreview(line: String, languageCode: String, app: LayoutDirection): LayoutDirection {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides app) {
+                    NameSpeakerDialog(shown = line, hasVoice = true, savedNames = emptyList(), onSave = { _, _ -> true }, onDismiss = {}, languageCode = languageCode)
+                }
+            }
+        }
+        return compose.onNodeWithText(line).fetchSemanticsNode().layoutInfo.layoutDirection
+    }
+
+    @Test
+    fun aHebrewLineIsShownFromTheRightInAnEnglishApp() {
+        assertEquals(LayoutDirection.Rtl, sideOfThePreview("שלום לכולם", "he", app = LayoutDirection.Ltr))
+    }
+
+    @Test
+    fun anEnglishLineIsShownFromTheLeftInAHebrewApp() {
+        assertEquals(LayoutDirection.Ltr, sideOfThePreview("Good evening", "he", app = LayoutDirection.Rtl))
+    }
+
+    @Test
     fun aSavedNameOnlyFillsTheNameAndSaveCommitsIt() {
         val saved = CopyOnWriteArrayList<String>()
         compose.runOnUiThread {
@@ -49,6 +91,23 @@ class NameSpeakerDialogDeviceTest {
         compose.onNodeWithText("Save").performClick()
         compose.waitForIdle()
         assertEquals(listOf("Dana"), saved.toList())
+    }
+
+    @Test
+    fun theChosenChipFollowsTheNameTheLineHasWhileTheDialogIsOpen() {
+        var current by mutableStateOf<String?>(null)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                NameSpeakerDialog(shown = "Good evening", hasVoice = true, savedNames = listOf("Yossi", "Yossi "), onSave = { _, _ -> true }, onDismiss = {}, currentName = { current })
+            }
+        }
+        chip("Yossi ").performClick()
+        compose.waitForIdle()
+        chip("Yossi ").assertIsSelected()
+        compose.runOnUiThread { current = "Yossi " }
+        compose.waitForIdle()
+        chip("Yossi").assertIsSelected()
+        chip("Yossi ").assertIsNotSelected()
     }
 
     private val question = "Change “Noa” to “Noam” everywhere, also in saved conversations?"
@@ -158,5 +217,33 @@ class NameSpeakerDialogDeviceTest {
         inQuestion("Change everywhere").performClick()
         compose.waitForIdle()
         assertEquals(listOf("Noam" to false), saved.toList())
+    }
+
+    @Test
+    fun aSavedNameIsAnnouncedAsOnTheIPhoneAndARefusedOneIsNot() {
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val announced = CopyOnWriteArrayList<String>()
+        ScreenReader.isOn = { true }
+        ScreenReader.announce = { _, text -> announced += text }
+        try {
+            val accept = AtomicReference(false)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    NameSpeakerDialog(shown = "Good evening", hasVoice = true, savedNames = listOf("Dana"), onSave = { _, _ -> accept.get() }, onDismiss = {})
+                }
+            }
+            chip("Dana").performClick()
+            compose.onNodeWithText("Save").performClick()
+            compose.waitForIdle()
+            assertEquals(emptyList<String>(), announced.filter { it.startsWith("Voice saved") })
+            accept.set(true)
+            compose.onNodeWithText("Save").performClick()
+            compose.waitForIdle()
+            assertEquals(listOf("Voice saved: Dana"), announced.filter { it.startsWith("Voice saved") })
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+        }
     }
 }

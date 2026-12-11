@@ -5,18 +5,19 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AudioInputDescriptor
-import com.arbelonson.ozen.core.AudioPermission
-import com.arbelonson.ozen.core.AudioPortType
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -41,6 +42,9 @@ import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -52,13 +56,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -170,6 +174,110 @@ class CaptionSessionDeviceTest {
             withContext(Dispatchers.Main) { session.clearCaptions() }
             assertNull(CaptionState.screen.value.recentConversation)
         } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+        }
+    }
+
+    // History deletes on its own thread, while the caption screen is drawn
+    // on the main thread at every word. The screen was changed from
+    // History's thread in the middle of whatever the main thread was doing
+    // with it, and a word landing meanwhile could close the app.
+    @Test
+    fun aConversationDeletedInHistoryChangesTheCaptionScreenOnlyOnTheMainThread() = runBlocking {
+        val work = File(context.cacheDir, "history-thread-test").apply { deleteRecursively(); mkdirs() }
+        val history = TranscriptHistoryStore(File(work, "history"))
+        val now = System.currentTimeMillis() / 1_000.0
+        val cutOff = TranscriptSessionRecord(
+            startedAt = now - 180,
+            endedAt = now - 120,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = null,
+            inputName = null,
+            segments = listOf(SavedSegment(UUID.randomUUID(), "The doctor said twice a day", null, null, now - 180, true)),
+        ).also { history.save(it) }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, SettingsHolder(SettingsStore(File(work, "settings.json"))), HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = File(work, "history"))
+        }
+        val mainFree = CountDownLatch(1)
+        try {
+            assertEquals(cutOff.id, withTimeoutOrNull(5_000) { CaptionState.screen.first { it.recentConversation != null } }?.recentConversation?.id)
+            val mainBusy = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post {
+                mainBusy.countDown()
+                mainFree.await(10, TimeUnit.SECONDS)
+            }
+            assertTrue(mainBusy.await(5, TimeUnit.SECONDS))
+            val deleting = thread(name = "history") { session.savedConversations.delete(cutOff.id) }
+            deleting.join(1_000)
+            val offeredMeanwhile = CaptionState.screen.value.recentConversation?.id
+            mainFree.countDown()
+            deleting.join(10_000)
+            assertEquals("History's thread changed the caption screen while the main thread was busy", cutOff.id, offeredMeanwhile)
+            assertFalse("the delete never finished", deleting.isAlive)
+            assertNull(CaptionState.screen.value.recentConversation)
+            assertTrue(history.listSummaries().isEmpty())
+        } finally {
+            mainFree.countDown()
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+        }
+    }
+
+    // History names a conversation on its own thread, and the saving warning
+    // the name changed was put on the caption screen from there: read,
+    // copied and written back while the main thread did the same at every
+    // word, so one of the two changes could be lost.
+    @Test
+    fun aConversationNamedInHistoryChangesTheCaptionScreenOnlyOnTheMainThread() = runBlocking {
+        val work = File(context.cacheDir, "history-name-thread-test").apply {
+            File(this, "history").setWritable(true)
+            deleteRecursively()
+            mkdirs()
+        }
+        val folder = File(work, "history")
+        val now = System.currentTimeMillis() / 1_000.0
+        val dinner = TranscriptSessionRecord(
+            startedAt = now - 7_200,
+            endedAt = now - 7_140,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = null,
+            inputName = null,
+            segments = listOf(SavedSegment(UUID.randomUUID(), "The doctor said twice a day", null, null, now - 7_200, true)),
+        ).also { TranscriptHistoryStore(folder).save(it) }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, SettingsHolder(SettingsStore(File(work, "settings.json"))), HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = folder)
+        }
+        val mainFree = CountDownLatch(1)
+        try {
+            withContext(Dispatchers.Main) {}
+            assertFalse(CaptionState.screen.value.savingTrouble)
+            assertTrue(folder.setWritable(false))
+            val mainBusy = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post {
+                mainBusy.countDown()
+                mainFree.await(10, TimeUnit.SECONDS)
+            }
+            assertTrue(mainBusy.await(5, TimeUnit.SECONDS))
+            var kept = true
+            val naming = thread(name = "history") { kept = session.savedConversations.rename(dinner.id, "Dinner") }
+            naming.join(1_000)
+            val warnedMeanwhile = CaptionState.screen.value.savingTrouble
+            mainFree.countDown()
+            naming.join(10_000)
+            assertFalse("History's thread changed the caption screen while the main thread was busy", warnedMeanwhile)
+            assertFalse("the name never finished", naming.isAlive)
+            assertFalse("the phone refused the name", kept)
+            assertTrue(CaptionState.screen.value.savingTrouble)
+        } finally {
+            mainFree.countDown()
+            folder.setWritable(true)
             withContext(Dispatchers.Main) {
                 session.close()
                 CaptionState.clear()
@@ -576,9 +684,16 @@ class CaptionSessionDeviceTest {
         val work = File(context.cacheDir, "caption-announce-test").apply { deleteRecursively(); mkdirs() }
         val announced = CopyOnWriteArrayList<String>()
         val readerBefore = ScreenReader.isOn
-        val announceBefore = ScreenReader.announce
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         ScreenReader.isOn = { true }
-        ScreenReader.announce = { _, text -> announced += text }
+        var listeningFrom = SystemClock.elapsedRealtime()
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && event.packageName == context.packageName) {
+                val text = event.text.joinToString("")
+                Log.i("OzenSession", "TalkBack got after ${SystemClock.elapsedRealtime() - listeningFrom} ms: $text")
+                announced += text
+            }
+        }
         val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -594,19 +709,64 @@ class CaptionSessionDeviceTest {
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val started = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - started < 180_000 && announced.isEmpty()) {
+            listeningFrom = started
+            val ready = tr("הכתוביות מוכנות", "Captions are ready")
+            fun lines() = announced.filter { it != ready }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && lines().isEmpty()) {
                 delay(500)
                 if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
             }
-            assertTrue("nothing was announced: ${CaptionState.screen.value.phase}", announced.isNotEmpty())
+            assertTrue("no line was announced: $announced, ${CaptionState.screen.value.phase}", lines().isNotEmpty())
             val finished = withContext(Dispatchers.Main) { session.pipeline.segments.filter { it.isCommitted }.map { it.text.trim() } }
-            for (part in announced.flatMap { it.split("\n") }) {
+            for (part in lines().flatMap { it.split("\n") }) {
                 assertTrue("announced \"$part\", but the finished lines are $finished", finished.any { part.endsWith(it) })
             }
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             ScreenReader.isOn = readerBefore
-            ScreenReader.announce = announceBefore
+            automation.setOnAccessibilityEventListener(null)
+        }
+    }
+
+    @Test
+    fun aFinishedHebrewLineIsAnnouncedInHebrew(): Unit = runBlocking {
+        val clip = File(File(context.filesDir, "device-test"), "clip.wav")
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put clip.wav in device-test and the model at ${model.path}", clip.exists() && model.exists())
+        assumeTrue(java.util.Locale.getDefault().language == "en")
+        val work = File(context.cacheDir, "caption-announce-language-test").apply { deleteRecursively(); mkdirs() }
+        val spoken = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val readerBefore = ScreenReader.isOn
+        val speakBefore = ScreenReader.speak
+        ScreenReader.isOn = { true }
+        ScreenReader.speak = { _, line -> spoken += line }
+        val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            ).also { it.appIsActive = true }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            val started = SystemClock.elapsedRealtime()
+            fun hebrew() = spoken.firstOrNull { line -> line.text.any { it in '\u05d0'..'\u05ea' } && !line.text.startsWith("Captions") }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && hebrew() == null) {
+                delay(500)
+                if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
+            }
+            val line = checkNotNull(hebrew()) { "no Hebrew line was announced: $spoken, ${CaptionState.screen.value.phase}" }
+            val voice = line.spanStyles.firstOrNull()?.item?.localeList?.firstOrNull()?.language
+            assertTrue("announced \"${line.text}\" in $voice", voice == "he" || voice == "iw")
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            ScreenReader.isOn = readerBefore
+            ScreenReader.speak = speakBefore
         }
     }
 
@@ -1240,8 +1400,12 @@ class CaptionSessionDeviceTest {
         assumeTrue("put the model at ${model.path}", model.exists())
         val work = File(context.cacheDir, "name-speaker-test").apply { deleteRecursively(); mkdirs() }
         val pair = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
-        val speech = pair + pair + pair
-        val audio = ClipAudio(FloatArray(8_000) + speech + FloatArray(32_000) + speech + FloatArray(32_000))
+        val turn = pair + pair + pair + FloatArray(32_000)
+        // The talking outlasts the wait. No screen is in front here, so a line
+        // appears only once finished, and takes the voice only if one was heard
+        // just before: on a slow emulator that is long after its own sentence.
+        val talking = FloatArray(turn.size * 16) { turn[it % turn.size] }
+        val audio = ClipAudio(FloatArray(8_000) + talking)
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -1284,6 +1448,61 @@ class CaptionSessionDeviceTest {
                 session.close()
                 CaptionState.clear()
             }
+        }
+    }
+
+    @Test
+    fun aLineFinishedLongAfterItsWordsStillCarriesTheVoiceThatSaidThem() = runBlocking {
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put the model at ${model.path}", model.exists())
+        val work = File(context.cacheDir, "late-line-voice-test").apply { deleteRecursively(); mkdirs() }
+        val speech = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(FloatArray(8_000) + speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            )
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            var speechChunks = 0
+            var lastSpeechAt = 0L
+            var lines = emptyList<TranscriptSegment>()
+            var lineAt = 0L
+            withTimeoutOrNull(240_000) {
+                while (lines.isEmpty() || SystemClock.elapsedRealtime() - lineAt < 30_000) {
+                    withContext(Dispatchers.Main) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (session.pipeline.stats.speechChunks != speechChunks) {
+                            speechChunks = session.pipeline.stats.speechChunks
+                            lastSpeechAt = now
+                        }
+                        if (session.pipeline.segments.size != lines.size) lineAt = now
+                        lines = session.pipeline.segments.toList()
+                    }
+                    delay(100)
+                }
+            }
+            val late = lineAt - lastSpeechAt
+            Log.i("OzenSession", "last line %d ms after the last speech, voices %s".format(late, lines.map { it.speakerClusterID }))
+            assertTrue("no line: ${CaptionState.screen.value.phase}", lines.isNotEmpty())
+            assumeTrue("the line came only $late ms after the speech, too soon to test", late > 5_000)
+            val voices = withContext(Dispatchers.Main) { session.pipeline.speakerClusters.map { it.id } }
+            assertTrue(
+                "the only person's voices $voices, lines ${lines.map { it.text to it.speakerClusterID }}, the last $late ms late",
+                lines.all { it.speakerClusterID in voices },
+            )
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
         }
     }
 
@@ -1448,6 +1667,12 @@ class CaptionSessionDeviceTest {
     @Test
     fun aMemoryWarningWhileThePhoneSaysAReplyKeepsTheSpeechModel(): Unit = runBlocking {
         withLoadedModel("memory-warning-reply-test", delaySeconds = 600) { session ->
+            withContext(Dispatchers.Main) { session.refreshVoice() }
+            val answered = withTimeoutOrNull(10_000) {
+                while (session.voice.installed.value == null) delay(100)
+                true
+            }
+            assertNotNull("the phone's speech engine never answered", answered)
             withContext(Dispatchers.Main) {
                 assertTrue("the phone could not say the reply", session.speak("Yes, thank you"))
                 assertEquals(PipelinePhase.Paused, session.pipeline.phase)
@@ -1530,6 +1755,7 @@ class CaptionSessionDeviceTest {
             ).also {
                 it.appIsActive = true
                 it.backgroundReleaseDelaySeconds = { 1 }
+                it.refreshVoice()
             }
         }
         try {
@@ -1602,43 +1828,168 @@ class CaptionSessionDeviceTest {
         }
     }
 
-    private class ClipAudio(private val samples: FloatArray, private val after: FloatArray = FloatArray(1_600)) : AudioCapturing {
-        @Volatile
-        var fedAll = false
-
-        @Volatile
-        private var stopped = false
-
-        override val availableInputs = listOf(AudioInputDescriptor("builtInMic:clip", "Clip", AudioPortType.BuiltInMic))
-        override val selectedInputUID: String = availableInputs.first().uid
-        override val inputLevel = 0f
-        override var onInputsChanged: (() -> Unit)? = null
-        override var onCaptureLost: (() -> Unit)? = null
-
-        override suspend fun requestPermission() = AudioPermission.Granted
-
-        override suspend fun prepareSession(preferredInputUID: String?) {}
-
-        override fun startCapture(): Flow<FloatArray> = flow {
-            stopped = false
-            for (start in samples.indices step 1_600) {
-                if (stopped) return@flow
-                emit(samples.copyOfRange(start, minOf(start + 1_600, samples.size)))
-                delay(100)
+    @Test
+    fun soundAlertsOnlyChosenDuringARecordingHandOverTakesTheHandOverAway(): Unit = runBlocking {
+        val work = File(context.cacheDir, "handover-sounds-only-test").apply { deleteRecursively(); mkdirs() }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, SettingsHolder(SettingsStore(File(work, "settings.json"))), HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = File(work, "history"))
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            val handedOver = withTimeoutOrNull(10_000) {
+                while (!withContext(Dispatchers.Main) { session.pipeline.phase.isTransitioning.also { if (it) session.stopCaptionsForRecording() } }) delay(2)
+                true
             }
-            fedAll = true
-            while (!stopped) {
-                emit(after.copyOf())
-                delay(100)
+            assumeTrue("the start never showed a loading phase", handedOver == true)
+            val shown = withTimeoutOrNull(5_000) {
+                while (!CaptionState.screen.value.pausedForRecording) delay(10)
+                true
+            }
+            assertTrue("handed over: ${CaptionState.screen.value.phase}", shown == true)
+            withContext(Dispatchers.Main) { session.listenForSoundsOnly() }
+            val dropped = withTimeoutOrNull(5_000) {
+                while (CaptionState.screen.value.pausedForRecording) delay(10)
+                true
+            }
+            assertTrue("the person's own choice ends the hand-over", dropped == true)
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fixItEveryTimeWithTheListFullKeepsEverySavedFixWhileOneAlreadyListedIsStillReplaced(): Unit = runBlocking {
+        val work = File(context.cacheDir, "full-word-fixes-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        val full = (0 until WordFixes.MAXIMUM_FIXES).map { WordFix("word$it", "Word $it") }
+        settings.change { it.wordFixes = full }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = File(work, "history"))
+        }
+        try {
+            withContext(Dispatchers.Main) { session.saveWordFix("aval", "Avi", everyTime = true) }
+            assertEquals("the last fix in the list was dropped without a word", full, settings.current.value.wordFixes)
+            assertTrue("the line's word still joins the names list", "Avi" in settings.current.value.vocabulary)
+            withContext(Dispatchers.Main) { session.saveWordFix("word7", "Word Seven", everyTime = true) }
+            assertEquals(listOf(WordFix("word7", "Word Seven")) + full.filter { it.heard != "word7" }, settings.current.value.wordFixes)
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    // History's saving switch and its keeping time wrote the settings file,
+    // and the keeping time cleared the shared copies, on the main thread: on
+    // a phone slow to write the screen froze for it, and a write that stuck
+    // could close the app as not responding. Both still show the choice at
+    // once, and the file and the shared copies follow off the main thread.
+    @Test
+    fun historysSavingSwitchAndKeepingTimeWriteNoFileOnTheMainThread(): Unit = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+        val work = File(context.cacheDir, "main-thread-writes-test").apply { deleteRecursively(); mkdirs() }
+        val settingsFile = File(work, "settings.json")
+        val settings = SettingsHolder(SettingsStore(settingsFile))
+        val shared = File(context.cacheDir, CaptionSession.SHARED_FOLDER).also { it.mkdirs() }.resolve("Conversation from Ozen.txt")
+        shared.writeText("Main thread writes test")
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = File(work, "history"))
+        }
+        try {
+            val switching = mainThreadWrites { session.savedConversations.switchSaving(false) }
+            assertFalse("the switch did not show saving off at once", settings.current.value.saveHistory)
+            val keeping = mainThreadWrites { session.savedConversations.keepFor(HistoryRetention.Week) }
+            assertEquals(HistoryRetention.Week, settings.current.value.historyRetention)
+            assertEquals("written on the main thread", mapOf("saving switch" to emptyList<String>(), "keeping time" to emptyList()), mapOf("saving switch" to switching, "keeping time" to keeping))
+            val written = withTimeoutOrNull(5_000) {
+                while (SettingsStore(settingsFile).load().let { it.saveHistory || it.historyRetention != HistoryRetention.Week }) delay(50)
+                true
+            }
+            assertNotNull("the settings file never took both choices", written)
+            assertFalse("the shared copy was left behind", shared.exists())
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+            shared.delete()
+        }
+    }
+
+    // A shorter keeping time chosen just as History closed was kept, but
+    // History's leaving cancelled the rest: the old conversations it said
+    // it would delete, and the shared copies, stayed on the phone.
+    @Test
+    fun aShorterKeepingTimeStillDeletesOldConversationsAndSharedCopiesWhenHistoryClosesMeanwhile(): Unit = runBlocking {
+        val work = File(context.cacheDir, "keeping-time-closed-test").apply { deleteRecursively(); mkdirs() }
+        val history = File(work, "history")
+        val store = TranscriptHistoryStore(history)
+        val longAgo = System.currentTimeMillis() / 1_000.0 - 40 * 86_400
+        val old = TranscriptSessionRecord(
+            startedAt = longAgo,
+            endedAt = longAgo + 60,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf(SavedSegment(UUID.randomUUID(), "Keeping time test from long ago", null, null, longAgo, true)),
+        )
+        assertTrue(store.save(old))
+        val shared = File(context.cacheDir, CaptionSession.SHARED_FOLDER).also { it.mkdirs() }.resolve("Conversation from Ozen.txt")
+        shared.writeText("Keeping time test")
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "no-model"), historyFolder = history)
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                launch(start = CoroutineStart.UNDISPATCHED) { session.savedConversations.keepFor(HistoryRetention.Week) }.cancel()
+            }
+            val cleaned = withTimeoutOrNull(5_000) {
+                while (store.load(old.id) != null || shared.exists()) delay(50)
+                true
+            }
+            assertNotNull("History closing as the keeping time was saved left the old conversation or the shared copy behind", cleaned)
+            assertEquals(HistoryRetention.Week, settings.current.value.historyRetention)
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+            shared.delete()
+        }
+    }
+
+    /** The settings, history and shared-copy writes the main thread made while [work] ran there, as StrictMode saw them: each as the app's first steps that led to it. */
+    private suspend fun mainThreadWrites(work: suspend () -> Unit): List<String> {
+        val seen = CopyOnWriteArrayList<String>()
+        val before = withContext(Dispatchers.Main) {
+            StrictMode.getThreadPolicy().also {
+                StrictMode.setThreadPolicy(
+                    StrictMode.ThreadPolicy.Builder().detectDiskWrites().penaltyListener({ it.run() }) { violation ->
+                        seen += violation.stackTrace.filter { it.className.startsWith("com.arbelonson.ozen") }.joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}" }
+                    }.build(),
+                )
             }
         }
-
-        override fun stopCapture() {
-            stopped = true
+        try {
+            withContext(Dispatchers.Main) { work() }
+            // StrictMode reports what it saw after the main thread's step.
+            withContext(Dispatchers.Main) {}
+        } finally {
+            withContext(Dispatchers.Main) { StrictMode.setThreadPolicy(before) }
         }
-
-        override fun selectInput(uid: String) {}
-
-        override fun refreshInputs() {}
+        return seen.filter { steps -> listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy").any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
     }
 }

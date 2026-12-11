@@ -1,8 +1,5 @@
 package com.arbelonson.ozen.core
 
-import java.text.BreakIterator
-import java.util.Locale
-
 /** One caption line as the lock screen shows it. */
 data class LockScreenCaptionLine(
     /** Set on the first line of a run by one named speaker. */
@@ -88,12 +85,28 @@ object LockScreenCaptions {
                 speaker = speakers[offset],
                 // Without the mark, a line ending in a Latin brand or
                 // medication name reorders instead of reading right to left.
-                text = CaptionLayout.directed(tail(segment.text, room), languageCode),
+                text = segment.languageCode(languageCode).let { if (isNewest) CaptionLayout.directed(tail(segment.text, room), it) else earlier(segment.text, room, it) },
                 isFinal = segment.isCommitted,
                 lastUpdate = segment.lastUpdateTimestamp,
                 sameSpeakerAsAbove = sameSpeakerAsAbove[offset],
             )
         }
+    }
+
+    /**
+     * An earlier line as it was last shown, with what it was made from. It
+     * stays the same while the newest line grows below it, and cutting it
+     * and marking it again at every word made 2 to 3 KB in Hebrew; it is
+     * made again only when its text, its room or the language changes.
+     */
+    private class Shown(val text: String, val room: Int, val languageCode: String, val shown: String)
+
+    @Volatile
+    private var lastEarlier: Shown? = null
+
+    private fun earlier(text: String, room: Int, languageCode: String): String {
+        lastEarlier?.let { if (it.room == room && it.text == text && it.languageCode == languageCode) return it.shown }
+        return CaptionLayout.directed(tail(text, room), languageCode).also { lastEarlier = Shown(text, room, languageCode, it) }
     }
 
     /** A line's character budget once its speaker's name ("Speaker 2: ") has taken its share. */
@@ -105,19 +118,7 @@ object LockScreenCaptions {
     // emoji is one. Counting the code points under them cut a Hindi,
     // pointed Hebrew or Arabic line on the lock screen well short of what
     // the iPhone shows, and could start it in the middle of a syllable.
-    private fun characters(text: String) = letterStarts(text).size
-
-    private fun letterStarts(text: String): List<Int> {
-        val letters = BreakIterator.getCharacterInstance(Locale.ROOT)
-        letters.setText(text)
-        val starts = ArrayList<Int>(text.length)
-        var boundary = letters.first()
-        while (boundary != BreakIterator.DONE && boundary < text.length) {
-            starts += boundary
-            boundary = letters.next()
-        }
-        return starts
-    }
+    private fun characters(text: String) = Graphemes.of(text).count
 
     /**
      * The end of [text], at most [maximumCharacters] long, starting at a
@@ -126,9 +127,9 @@ object LockScreenCaptions {
      */
     fun tail(text: String, maximumCharacters: Int): String {
         val trimmed = text.trim()
-        val starts = letterStarts(trimmed)
-        if (starts.size <= maximumCharacters || maximumCharacters <= 1) return trimmed
-        val cutPoint = starts[starts.size - (maximumCharacters - 1)]
+        val letters = Graphemes.of(trimmed)
+        if (letters.count <= maximumCharacters || maximumCharacters <= 1) return trimmed
+        val cutPoint = letters.start(letters.count - (maximumCharacters - 1))
         var kept = trimmed.substring(cutPoint)
         // Whether the cut landed inside a word is what matters: a cut right
         // after a space already starts at a real word, however short, and a
@@ -246,14 +247,32 @@ class LockScreenUpdateThrottle(var minimumInterval: Double = BACKGROUND_INTERVAL
     private var lastSentAt: Double? = null
     private var lastSent: LockScreenCaptionContent? = null
 
-    /** With [linesShown] false the notification is the title alone, so only a new status or language counts. */
+    /**
+     * With [linesShown] false the lines can't be seen (kept off the lock
+     * screen, or the app in front), so only a new status or language
+     * counts, also against lines drawn before they went out of sight.
+     */
     fun decide(content: LockScreenCaptionContent, now: Double, linesShown: Boolean = true): Decision {
         val content = onScreen(content, linesShown)
-        if (content == lastSent) return Decision.NothingNew
+        val last = lastSent?.let { onScreen(it, linesShown) }
+        if (content == last) return Decision.NothingNew
         val at = lastSentAt
-        if (at == null || now < at || content.status != lastSent?.status || content.language != lastSent?.language) return Decision.Send
+        if (at == null || now < at || content.status != last?.status || content.language != last?.language) return Decision.Send
         val elapsed = now - at
         return if (elapsed >= minimumInterval) Decision.Send else Decision.Wait(minimumInterval - elapsed)
+    }
+
+    /**
+     * How long new lines would have to wait, told from [status] alone so
+     * the lines need not be worked out to find out: null when they are to
+     * be looked at now (nothing sent yet, the interval over, the clock gone
+     * back, or a new status or language, which goes at once).
+     */
+    fun linesWait(status: LockScreenCaptionContent, now: Double): Double? {
+        val at = lastSentAt ?: return null
+        val last = lastSent ?: return null
+        if (now < at || onScreen(status, linesShown = false) != onScreen(last, linesShown = false)) return null
+        return (minimumInterval - (now - at)).takeIf { it > 0 }
     }
 
     fun sent(content: LockScreenCaptionContent, at: Double, linesShown: Boolean = true) {

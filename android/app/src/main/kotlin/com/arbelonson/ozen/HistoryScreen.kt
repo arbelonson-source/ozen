@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
@@ -67,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,17 +79,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -96,26 +107,35 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
+import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.HistoryDays
+import com.arbelonson.ozen.core.HistoryReadRetry
+import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.OnThisDay
 import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.SharedFileName
 import com.arbelonson.ozen.core.SharedKind
 import com.arbelonson.ozen.core.SpeakerColorSlots
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptSessionSummary
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.EmptyState
@@ -127,6 +147,7 @@ import com.arbelonson.ozen.ui.SectionHeader
 import com.arbelonson.ozen.ui.SettingRow
 import com.arbelonson.ozen.ui.SettingSwitchRow
 import com.arbelonson.ozen.ui.SettingsGroup
+import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.TrailingValue
 import java.io.File
 import java.io.IOException
@@ -134,9 +155,11 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -147,6 +170,13 @@ interface SavedConversations {
     /** The conversations where every word of [query] was said, each previewed by the line that matched. */
     fun search(query: String): List<TranscriptSessionSummary>
 
+    /**
+     * The conversation as History shows it, or null when it is gone. Throws
+     * when its file is there but can't be read just now: the conversation
+     * open in History then stays as it is shown, and one being opened says
+     * it can't be read just now and is read again.
+     */
+    @Throws(IOException::class)
     fun load(id: UUID): TranscriptSessionRecord?
 
     /** Every starred line of every saved conversation, newest conversation first. */
@@ -158,19 +188,30 @@ interface SavedConversations {
 
     fun delete(id: UUID)
 
+    /** The phone's own wording for a delete it refused, kept for a sent report and never shown on the screen. */
+    fun noteDeleteFailure(detail: String) {}
+
     /** Deletes every saved conversation, the one still being captioned too. */
     fun deleteAll()
 
     /** Names a conversation, or takes its name away with a blank one: false when the name was lost. */
     fun rename(id: UUID, title: String): Boolean
 
-    /** Stars a saved line or takes its star away: its new state, or null when it is gone or could not be saved. */
-    fun toggleStar(sessionID: UUID, segmentID: UUID): Boolean?
+    /**
+     * Stars a saved line or takes its star away: [to] when given (the
+     * starred lines list's Remove the star asks for no star), else the other
+     * state of what History shows. Its new state, or null when it is gone or
+     * could not be saved.
+     */
+    fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean? = null): Boolean?
 
-    /** Fixes a word of a saved line, in the text it has now: false when the line could not be fixed (still being heard, or gone). */
-    fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): Boolean
+    /** Fixes a word of a saved line, in the text it has now, and says whether it was saved, or why not (still being heard, gone, without that word now, or not readable just now). */
+    fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult
 
     fun saveWordFix(heard: String, written: String, everyTime: Boolean)
+
+    /** The saved word fixes, so Fix it every time can say when the list is full. */
+    fun wordFixes(): List<WordFix>
 
     fun switchSaving(on: Boolean)
 
@@ -194,6 +235,7 @@ fun HistoryScreen(
     retention: HistoryRetention,
     marksUncertain: Boolean,
     emphasizeNumbers: Boolean,
+    captionSize: Double,
     onClose: () -> Unit,
     languageCode: String,
     onTranscribe: ((Uri) -> Unit)? = null,
@@ -207,12 +249,12 @@ fun HistoryScreen(
     val place = rememberLazyListState()
     val open = openID
     if (open != null) {
-        ConversationScreen(conversations, UUID.fromString(open), query, marksUncertain, emphasizeNumbers, onClose = { openID = null }, languageCode = languageCode)
+        ConversationScreen(conversations, UUID.fromString(open), query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
         return
     }
     var showingStarred by rememberSaveable { mutableStateOf(false) }
     if (showingStarred) {
-        StarredLinesScreen(conversations, marksUncertain, emphasizeNumbers, onClose = { showingStarred = false }, languageCode = languageCode)
+        StarredLinesScreen(conversations, marksUncertain, emphasizeNumbers, captionSize, onClose = { showingStarred = false }, languageCode = languageCode)
         return
     }
     BackHandler(onBack = onClose)
@@ -241,14 +283,14 @@ fun HistoryScreen(
     var pendingRetentionValue by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeletionID by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmingDeleteAll by rememberSaveable { mutableStateOf(false) }
-    var deleteError by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteFailed by rememberSaveable { mutableStateOf(false) }
     val pendingRetention = pendingRetentionValue?.let(HistoryRetention::fromRawValue)
     val pendingDeletion = pendingDeletionID?.let { id -> loaded?.summaries?.firstOrNull { it.id.toString() == id } }
-    val deletes = remember { HistoryDeletes() }
+    val deletes = remember { HistoryDeletes(log = conversations::noteDeleteFailure) }
     val deleting = { delete: () -> Unit ->
         scope.launch {
             val outcome = deletes.run(delete)
-            if (outcome is HistoryDeletes.Outcome.Failed) deleteError = outcome.message
+            if (outcome is HistoryDeletes.Outcome.Failed) deleteFailed = true
             if (outcome !is HistoryDeletes.Outcome.Ignored) reloads += 1
         }
         Unit
@@ -411,7 +453,7 @@ fun HistoryScreen(
             dismissButton = { TextButton(onClick = { confirmingDeleteAll = false }) { Text(tr("ביטול", "Cancel")) } },
         )
     }
-    deleteError?.let { error -> DeletionFailed(error, onClose = { deleteError = null }) }
+    if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
 }
 
 private class HistoryList(
@@ -592,39 +634,6 @@ private fun ConversationRowContent(row: ConversationRow, onOpen: () -> Unit, onH
     }
 }
 
-private class OpenConversation(
-    val record: TranscriptSessionRecord?,
-    val lines: List<SavedLine>,
-    val matches: List<UUID>,
-    val numbers: NumbersMentioned?,
-    val starred: List<UUID>,
-    val stats: ConversationStats?,
-    /** Who gets which colour, the same for the lines and the summary's bars. */
-    val slots: SpeakerColorSlots = SpeakerColorSlots(emptyList()),
-    /** The language the conversation is shown in: its own, or the setting's when it has none. */
-    val languageCode: String = "he",
-) {
-    /** The name, the summary and the numbers come first in the list, before the lines a jump is aimed at. */
-    val headerItems: Int get() = (if (record?.title != null) 1 else 0) + (if (stats != null) 1 else 0) + (if (numbers?.listed?.isNotEmpty() == true) 1 else 0) + 1
-}
-
-private fun opened(
-    record: TranscriptSessionRecord?,
-    query: String,
-    marksUncertain: Boolean,
-    languageCode: String,
-    slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
-) = OpenConversation(
-    record = record,
-    lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
-    matches = if (record == null || query.isBlank()) emptyList() else TranscriptHistoryStore.matchingSegmentIDs(record, query),
-    numbers = record?.takeIf { query.isBlank() }?.let { NumbersMentioned.of(it, languageCode, usesDecimalComma(it.languageCode(languageCode))) },
-    starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),
-    stats = record?.let { ConversationStats.compute(it) }?.takeIf { it.totalWords > 0 },
-    slots = slots,
-    languageCode = record?.languageCode(languageCode) ?: languageCode,
-)
-
 /**
  * One saved conversation read back; the one still being captioned is read
  * again every twenty seconds, as it keeps growing on disk. Opened from a
@@ -644,9 +653,13 @@ internal fun ConversationScreen(
     query: String,
     marksUncertain: Boolean,
     emphasizeNumbers: Boolean,
+    captionSize: Double,
     onClose: () -> Unit,
     line: UUID? = null,
     languageCode: String,
+    workOutExtras: suspend (TranscriptSessionRecord) -> ConversationExtras = { record ->
+        withContext(Dispatchers.Default) { ConversationExtras.of(record, query, languageCode) }
+    },
 ) {
     BackHandler(onBack = onClose)
     DisposableEffect(id) {
@@ -663,6 +676,27 @@ internal fun ConversationScreen(
     // A new mark ends the one before it, which would otherwise take the new
     // one away early.
     var arrival by remember { mutableStateOf<Job?>(null) }
+    // The summary and the numbers go in above the lines (see placeForExtras).
+    // The list is touched once a finger has been on it, it has scrolled or
+    // jumped, or the screen reader is on something in it.
+    var touched by rememberSaveable { mutableStateOf(false) }
+    // Kept with the list's saved place, which counts these rows only if they
+    // were in when it was saved.
+    var extrasIn by rememberSaveable { mutableStateOf(false) }
+    var listOnScreen by remember { mutableStateOf(Rect.Zero) }
+    val view = LocalView.current
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress || list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 }
+            .collect { if (it) touched = true }
+    }
+    fun makeRoom(into: OpenConversation, extras: ConversationExtras) {
+        val visible = list.layoutInfo.visibleItemsInfo.map { RowOnScreen(it.key, it.index, it.offset, it.size) }
+        val reader = screenReaderPlace(view)?.takeIf { listOnScreen.contains(it) }
+        val focused = reader?.let { at -> visible.firstOrNull { at.y - listOnScreen.top < it.offset + it.height }?.key }
+        val untouched = !touched && reader == null && line == null && into.matches.isEmpty() && !list.isScrollInProgress
+        val nameGone = loaded?.record?.title != null && into.record?.title == null
+        placeForExtras(extras.rows, untouched, focused, visible, nameGone)?.let { list.requestScrollToItem(it.index, it.offset) }
+    }
     // Read again, the button stays on the line it showed while that is
     // still one of them; otherwise its next tap starts from the first.
     fun show(now: OpenConversation) {
@@ -671,44 +705,122 @@ internal fun ConversationScreen(
         val star = SearchMatches.position(starAt, before?.starred ?: emptyList(), now.starred)
         starAt = star ?: 0
         if (star == null) jumpedToStar = false
+        // Read again before the first reading's summary was ready.
+        val extras = now.extras
+        if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
         loaded = now
+        if (now.extras != null) extrasIn = true
     }
+    // Null when the file is there but can't be read just now, and the screen
+    // keeps what it shows. Read as no conversation, the open one turned into
+    // "Conversation not found" after a star or a name it refused, and there
+    // was nothing left to try again from without leaving it.
+    fun readAgain(): OpenConversation? = try {
+        OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = true)
+    } catch (_: IOException) {
+        null
+    }
+    // Each reading is numbered as it reads the file, and one is shown only
+    // when no reading that read the file after it has been shown. Shown as
+    // each came back, a reading of the file made just before a star, a name
+    // or a fix was saved could come back after that change's own reading:
+    // the star went away (and the next tap starred the line again), or the
+    // name or the fix seemed to vanish, until the next reading. Numbered as
+    // each began, one begun later that read the file first, before a star
+    // was saved, could come back after one that waited for a free thread and
+    // read the star, and take it away again. A change that can't be read
+    // back just now is read again every few seconds, by one reading at a
+    // time: the newest change's takes the place of the one before it, which
+    // each tap of a star while the file stayed unreadable added to.
+    val rereads = remember { HistoryRereads() }
+    suspend fun readBack(reads: () -> Unit) = readWithLinesPrepared<OpenConversation>({ it.lines }) {
+        reads()
+        readAgain()
+    }
+    // Opened while its file is there but can't be read just now, the screen
+    // says so and reads it again every few seconds until it reads, as shown
+    // or as gone; Try again reads it at once. Taken for no conversation, it
+    // said "Conversation not found", as if it had been deleted, and one no
+    // longer being captioned is never read again.
+    var cantRead by remember { mutableStateOf(false) }
+    var readTries by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
-    LaunchedEffect(id, marksUncertain) {
+    LaunchedEffect(id, marksUncertain, readTries) {
         var jumped = false
         while (true) {
-            val now = withContext(Dispatchers.IO) { opened(conversations.load(id), query, marksUncertain, languageCode) }
-            show(now)
-            if (!jumped && now.matches.isNotEmpty()) {
-                jumped = true
-                withFrameNanos {}
-                list.scrollToItem(now.headerItems + now.lines.indexOfFirst { it.id == now.matches.first() }.coerceAtLeast(0))
+            // Read again and not read just now, the screen keeps what it
+            // shows. It went back to what it showed as the reading began,
+            // and a name, star or fix shown meanwhile went away until the
+            // next reading, twenty seconds later.
+            val now = if (loaded != null) {
+                var newer: OpenConversation? = null
+                rereads.read({ readBack(it) }) { newer = it }
+                newer
+            } else {
+                // The lines first, unless the screen comes back, as after the
+                // phone turned, to a place counted with the summary in.
+                val together = extrasIn
+                HistoryReadRetry.untilRead(unreadable = { cantRead = true }) {
+                    HistoryStars.read { OpenConversation.of(conversations.load(id), query, marksUncertain, languageCode, withExtras = together) }
+                }
             }
-            val held = now.lines.indexOfFirst { it.id == line }
-            if (!jumped && held >= 0) {
-                jumped = true
-                // As on the iPhone: "next starred" goes on from the line she
-                // came for, which is marked for a moment so she sees it.
-                now.starred.indexOf(line).takeIf { it >= 0 }?.let {
-                    starAt = it
-                    jumpedToStar = true
+            if (now != null) {
+                cantRead = false
+                show(now)
+                if (!jumped && now.matches.isNotEmpty()) {
+                    jumped = true
+                    withFrameNanos {}
+                    list.scrollToItem(now.headerItems + now.indexOfLine(now.matches.first()).coerceAtLeast(0))
                 }
-                withFrameNanos {}
-                list.scrollToItem(now.headerItems + held)
-                arrival?.cancel()
-                arrival = marking.launch {
-                    arrived = line
-                    delay(2_000)
-                    arrived = null
+                val held = now.indexOfLine(line)
+                if (!jumped && held >= 0) {
+                    jumped = true
+                    // As on the iPhone: "next starred" goes on from the line she
+                    // came for, which is marked for a moment so she sees it.
+                    now.starred.indexOf(line).takeIf { it >= 0 }?.let {
+                        starAt = it
+                        jumpedToStar = true
+                    }
+                    withFrameNanos {}
+                    list.scrollToItem(now.headerItems + held)
+                    arrival?.cancel()
+                    arrival = marking.launch {
+                        arrived = line
+                        delay(2_000)
+                        arrived = null
+                    }
+                    // A screen reader hears which line it was, as after a jump:
+                    // the mark alone told a blind or deaf-blind person nothing.
+                    AnnouncementHold.waitOut { ScreenReader.saidLine(context, now.lines[held]) }
                 }
-                // A screen reader hears which line it was, as after a jump:
-                // the mark alone told a blind or deaf-blind person nothing.
-                AnnouncementHold.waitOut()
-                ScreenReader.announce(context, now.lines[held].spoken)
             }
             if (!conversations.isCurrent(id)) break
             delay(20_000)
         }
+    }
+    // Once the conversation is on screen, its summary and numbers are worked
+    // out, then the rest of its lines are prepared, all off the main thread,
+    // so scrolling seldom has to; one read again comes
+    // with them all prepared already (see readBack). Keyed by the reading,
+    // not by its list of lines: comparing two lists would prepare them all,
+    // here on the main thread.
+    val reading = loaded
+    LaunchedEffect(reading) {
+        if (reading == null) return@LaunchedEffect
+        withFrameNanos {}
+        val shownRecord = reading.record
+        if (shownRecord != null && !reading.matchesAreAll) {
+            val all = withContext(Dispatchers.Default) { TranscriptHistoryStore.matchingSegmentIDs(shownRecord, query) { isActive } }
+            if (all != null) reading.findAllMatches(all)
+        }
+        if (shownRecord != null && reading.extras == null) {
+            val extras = workOutExtras(shownRecord)
+            // Read again meanwhile, the newer reading has its own.
+            if (loaded === reading) makeRoom(reading, extras)
+            reading.extras = extras
+            extrasIn = true
+        }
+        withContext(Dispatchers.Default) { SavedLine.prepareAhead(reading.lines) { isActive } }
     }
     val scope = rememberCoroutineScope()
     // Each jump says where it landed, as one from the caption screen does:
@@ -717,14 +829,14 @@ internal fun ConversationScreen(
     // list and looked like nothing had happened, and the screen reader
     // stayed on the button or lost its place with the numbers row.
     fun jumpTo(shown: OpenConversation, target: UUID) {
-        val index = shown.lines.indexOfFirst { it.id == target }
+        val index = shown.indexOfLine(target)
         if (index < 0) return
+        touched = true
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
             // A safety alert said a moment ago is not cut off: the line waits
             // out its hold, as the caption screen's announcements do.
-            AnnouncementHold.waitOut()
-            ScreenReader.announce(context, shown.lines[index].spoken)
+            AnnouncementHold.waitOut { ScreenReader.saidLine(context, shown.lines[index]) }
         }
         arrival?.cancel()
         arrival = marking.launch {
@@ -734,49 +846,105 @@ internal fun ConversationScreen(
         }
     }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
-    val deletes = remember { HistoryDeletes() }
-    var deleteError by rememberSaveable { mutableStateOf<String?>(null) }
+    val deletes = remember { HistoryDeletes(log = conversations::noteDeleteFailure) }
+    var deleteFailed by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf<String?>(null) }
     val record = loaded?.record
     var fixingID by rememberSaveable { mutableStateOf<String?>(null) }
-    var fixRejected by rememberSaveable { mutableStateOf(false) }
-    var fixSaving by remember { mutableStateOf(false) }
-    var starRefused by rememberSaveable { mutableStateOf(false) }
+    // The words the line had when the dialog opened, as the caption screen
+    // and the iPhone keep them: the conversation still being captioned is
+    // read again every twenty seconds, and its newest line, saved while it
+    // is still being said, can come back with fewer words.
+    var fixingText by rememberSaveable { mutableStateOf("") }
+    var fixRefusal by rememberSaveable { mutableStateOf<WordFixResult?>(null) }
+    // Each opening of the dialog is its own, and a fix answers only the one
+    // it was saved from. A fix still being saved when its dialog closed
+    // answered whatever dialog was open when it was done: another line's
+    // showed its "try again", the same line's opened again was closed, and
+    // Save did nothing in either until it was done.
+    // The opening outlives the phone turning, and so does its fix's answer:
+    // a fix still being saved as the screen went answered no one, and its
+    // dialog opened again on the new screen even when the fix went through.
+    var fixOpening by rememberSaveable { mutableStateOf("") }
+    var fixSaving by remember { mutableStateOf<String?>(null) }
+    // A star refused after the phone turned is said on the screen that took
+    // this one's place: the refusal came back to the screen that had gone.
+    val starScreen = rememberSaveable { UUID.randomUUID().toString() }
+    val refusedStars by HistoryStars.refused.collectAsState()
     var nameRefused by rememberSaveable { mutableStateOf(false) }
-    val fixingLine = fixingID?.let { wanted -> loaded?.lines?.firstOrNull { it.id.toString() == wanted } }
+    suspend fun answered(opening: String, answer: Deferred<WordFixResult>) {
+        val result = answer.await()
+        // Read again through show(), here on the main thread:
+        // set straight from the reading, a fix of the word
+        // searched for left the button on a match that was
+        // gone, "Next match (3 of 2)".
+        val readBackNow = result != WordFixResult.Saved || rereads.read({ readBack(it) }) { show(it) }
+        if (fixSaving == opening) fixSaving = null
+        if (fixOpening == opening && fixingID != null) {
+            if (result == WordFixResult.Saved) {
+                fixingID = null
+                // Said once the fix is known to have gone through,
+                // as the dialog closes. Said as it closed, the
+                // dialog going away while the fix was still being
+                // saved, as when the phone turns, said "Line
+                // fixed" before anything was known.
+                ScreenReader.said(context, tr("השורה תוקנה", "Line fixed"))
+            } else {
+                fixRefusal = result
+            }
+        }
+        // The answer is let go only once this screen has acted on it:
+        // taken before the reading above, it was lost with the screen
+        // when the phone turned meanwhile, and the new screen opened
+        // the dialog again, where Save could apply the fix twice.
+        HistoryFixes.done(opening)
+        // Not read back just now, a fix in a conversation no
+        // longer being captioned kept its old words on the
+        // screen until it was opened again.
+        if (!readBackNow) rereads.readAgainSoon(load = { readBack(it) }) { show(it) }
+    }
+    LaunchedEffect(fixOpening) {
+        HistoryFixes.pending(fixOpening)?.let {
+            fixSaving = fixOpening
+            answered(fixOpening, it)
+        }
+    }
+    val fixingLine = fixingID?.let { wanted -> loaded?.let { it.lines.getOrNull(it.indexOfLine(UUID.fromString(wanted))) } }
     fixingLine?.let { line ->
         FixWordDialog(
-            line.text,
+            fixingText,
             languageCode = line.languageCode,
-            error = tr("התיקון לא נשמר. אפשר לנסות שוב עוד רגע.", "The fix was not saved. Try again in a moment.").takeIf { fixRejected },
+            fixes = conversations.wordFixes(),
+            refusal = fixRefusal,
             onSave = { heard, written, everyTime ->
-                if (!fixSaving) {
-                    fixSaving = true
-                    fixRejected = false
-                    marking.launch {
-                        val saved = withContext(Dispatchers.IO) {
-                            conversations.fixLine(id, line.id, heard, written).also { accepted ->
-                                if (accepted) {
-                                    conversations.saveWordFix(heard, written, everyTime)
-                                    loaded = opened(conversations.load(id), query, marksUncertain, languageCode)
-                                }
-                            }
+                val opening = fixOpening
+                if (fixSaving != opening) {
+                    fixSaving = opening
+                    fixRefusal = null
+                    val answer = HistoryFixes.start(opening) {
+                        conversations.fixLine(id, line.id, heard, written).also {
+                            if (it == WordFixResult.Saved) conversations.saveWordFix(heard, written, everyTime)
                         }
-                        fixSaving = false
-                        if (!saved) fixRejected = true else if (fixingID == line.id.toString()) fixingID = null
                     }
+                    marking.launch { answered(opening, answer) }
                 }
             },
-            onDismiss = { fixingID = null; fixRejected = false },
+            onDismiss = { fixingID = null; fixRefusal = null },
         )
     }
     Screen(title = tr("שיחה", "Conversation"), close = tr("חזרה", "Back"), onClose = onClose) {
         val shown = loaded
         when {
+            shown == null && cantRead -> EmptyState(
+                Icons.Rounded.History,
+                tr("אי אפשר לקרוא את השיחה כרגע", "The conversation can’t be read just now"),
+                tr("השיחה עדיין שמורה בטלפון. מנסים שוב בעוד כמה שניות.", "It’s still saved on the phone. Trying again in a few seconds."),
+            ) {
+                TonalButton(tr("נסו שוב", "Try again"), onClick = { readTries++ }, icon = Icons.Rounded.Refresh)
+            }
             shown == null -> LoadingNote()
             shown.record == null -> Text(tr("השיחה לא נמצאה", "Conversation not found"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
             else -> {
-                val numbers = shown.numbers?.takeIf { it.listed.isNotEmpty() }
                 val matched = shown.matches.toSet()
                 // At the largest text on a small phone the chips wrapped into rows
                 // that left the lines a strip: they keep at most a third of the
@@ -815,7 +983,14 @@ internal fun ConversationScreen(
                         }
                         LazyColumn(
                             state = list,
-                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                            modifier = Modifier.weight(1f).fillMaxWidth().imePadding()
+                                .onGloballyPositioned { listOnScreen = Rect(it.positionOnScreen(), it.size.toSize()) }
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        touched = true
+                                    }
+                                },
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -827,10 +1002,14 @@ internal fun ConversationScreen(
                                     Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
                                 }
                             }
-                            shown.stats?.let { stats -> item(key = "summary") { SummarySection(stats, shown.slots) } }
+                            // Read here, in the list's own content, so a jump counting
+                            // them and the list that holds them agree.
+                            val extras = shown.extras
+                            extras?.stats?.let { stats -> item(key = "summary") { SummarySection(stats, shown.slots) } }
+                            val numbers = extras?.numbers
                             if (numbers != null) {
                                 item(key = "numbers") {
-                                    NumbersSection(numbers, shown.languageCode, isUncertain = { marksUncertain && CaptionConfidence.isUncertain(it, shown.record.engine, shown.record.modelVariant) }) { said ->
+                                    NumbersSection(numbers, languageOf = { shown.record.languageCode(it, languageCode) }, isUncertain = { marksUncertain && CaptionConfidence.isUncertain(it, shown.record.engine, shown.record.modelVariant) }) { said ->
                                         jumpTo(shown, said.id)
                                     }
                                 }
@@ -839,24 +1018,36 @@ internal fun ConversationScreen(
                             // the hold that opens its menu is said here, once, under the date.
                             item(key = "when") {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    SectionHeader(conversationHeading(shown.record.startedAt, now = System.currentTimeMillis() / 1_000.0))
+                                    SectionHeader(conversationHeading(shown.record.startedAt, now = System.currentTimeMillis() / 1_000.0, utcOffsetSeconds = shown.record.utcOffsetSeconds))
                                     Footnote(tr("לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה, להעתיק אותה או לתקן מילה.", "Press and hold a line to mark it as important, copy it or fix a word."))
                                 }
                             }
                             if (shown.record.cutShort) {
                                 item(key = "cut-short") {
                                     Text(
-                                        tr("ההקלטה נקטעה לפני הסוף, כי אוזן נסגרה באמצע ההמרה לטקסט.", "This recording was cut short: Ozen was closed before it finished."),
+                                        TranscriptSessionRecord.cutShortNote,
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.padding(horizontal = 16.dp).testTag("history-cut-short"),
                                     )
                                 }
                             }
-                            items(shown.lines, key = { it.id.toString() }) { line ->
-                                SavedLineView(line, isMatch = line.id in matched, arrived = line.id == arrived, emphasizeNumbers = emphasizeNumbers, onFix = { fixingID = line.id.toString(); fixRejected = false }) {
+                            // Keyed from the record: the list asks for the keys of a
+                            // couple of hundred lines around the ones it shows.
+                            items(shown.lines.size, key = { shown.record.segments[it].id.toString() }) { index ->
+                                val line = shown.lines[index]
+                                SavedLineView(line, isMatch = line.id in matched, arrived = line.id == arrived, emphasizeNumbers = emphasizeNumbers, captionSize = captionSize, onFix = { fixOpening = UUID.randomUUID().toString(); fixingID = line.id.toString(); fixingText = line.text; fixRefusal = null }) {
+                                    // A star is saved off the main thread: on a phone slow
+                                    // to write, saved on it, the screen froze until the
+                                    // conversation was written, and a write that stuck could
+                                    // close the app as not responding. One at a time, as the
+                                    // main thread took them: a star the phone can't save is
+                                    // taken back to what the line had before it, which would
+                                    // undo a second star of the line begun meanwhile. The
+                                    // app keeps their turns, not this screen: one waiting as
+                                    // the screen went (the phone turned) was never given.
                                     scope.launch {
-                                        if (conversations.toggleStar(id, line.id) == null) starRefused = true
-                                        show(withContext(Dispatchers.IO) { opened(conversations.load(id), query, marksUncertain, languageCode) })
+                                        HistoryStars.star(starScreen) { conversations.toggleStar(id, line.id) }
+                                        rereads.afterChange(load = { readBack(it) }) { show(it) }
                                     }
                                 }
                             }
@@ -889,14 +1080,8 @@ internal fun ConversationScreen(
                     onClick = {
                         naming = null
                         scope.launch {
-                            var kept = true
-                            show(
-                                withContext(Dispatchers.IO) {
-                                    kept = conversations.rename(id, draft)
-                                    opened(conversations.load(id), query, marksUncertain, languageCode)
-                                },
-                            )
-                            if (!kept) nameRefused = true
+                            if (!withContext(Dispatchers.IO) { conversations.rename(id, draft) }) nameRefused = true
+                            rereads.afterChange(load = { readBack(it) }) { show(it) }
                         }
                     },
                 ) { Text(tr("שמירה", "Save")) }
@@ -915,7 +1100,7 @@ internal fun ConversationScreen(
                         scope.launch {
                             when (val outcome = deletes.run { conversations.delete(id) }) {
                                 HistoryDeletes.Outcome.Done -> onClose()
-                                is HistoryDeletes.Outcome.Failed -> deleteError = outcome.message
+                                HistoryDeletes.Outcome.Failed -> deleteFailed = true
                                 HistoryDeletes.Outcome.Ignored -> Unit
                             }
                         }
@@ -925,8 +1110,8 @@ internal fun ConversationScreen(
             dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text(tr("ביטול", "Cancel")) } },
         )
     }
-    deleteError?.let { error -> DeletionFailed(error, onClose = { deleteError = null }) }
-    if (starRefused) StarNotChanged(onClose = { starRefused = false })
+    if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
+    if (starScreen in refusedStars) StarNotChanged(onClose = { HistoryStars.seen(starScreen) })
     if (nameRefused) NotSavedToHistory(tr("השם לא נשמר", "The name wasn’t saved"), onClose = { nameRefused = false })
 }
 
@@ -946,16 +1131,15 @@ internal fun NotSavedToHistory(title: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun DeletionFailed(error: String, onClose: () -> Unit) {
+private fun DeletionFailed(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("המחיקה נכשלה", "Deletion failed")) },
         text = {
             DialogText(
                 tr(
-                    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.\n%1",
-                    "What wasn’t deleted is still saved on the phone. You can try again.\n%1",
-                    listOf(error),
+                    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
+                    "What wasn’t deleted is still saved on the phone. You can try again.",
                 ),
             )
         },
@@ -995,6 +1179,13 @@ private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit
  * the lines' own times.
  */
 @OptIn(ExperimentalLayoutApi::class)
+/** The middle, on the display, of what the screen reader is on in this app's window, or null when it is on nothing here. */
+private fun screenReaderPlace(view: View): Offset? {
+    val node = view.accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) ?: return null
+    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+    return Offset(bounds.exactCenterX(), bounds.exactCenterY())
+}
+
 @Composable
 private fun SummarySection(stats: ConversationStats, slots: SpeakerColorSlots) {
     GroupCard(tr("סיכום", "Summary")) {
@@ -1038,7 +1229,7 @@ private fun SummaryRow(label: String, value: String) {
 
 /** Above the conversation, as on the iPhone: each line with a number in it, a tap away from where it was said. */
 @Composable
-private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUncertain: (SavedSegment) -> Boolean, onJump: (SavedSegment) -> Unit) {
+private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment) -> String, isUncertain: (SavedSegment) -> Boolean, onJump: (SavedSegment) -> Unit) {
     val jump = tr("מעבר לשורה בשיחה", "Jump to this line in the conversation")
     val copy = tr("העתקה", "Copy")
     val unsureLabel = tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim()
@@ -1060,21 +1251,29 @@ private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUn
                         customActions = listOf(CustomAccessibilityAction(copy) { copyLine(); true })
                         if (unsure) stateDescription = unsureLabel
                     }
+                    .heightIn(min = 48.dp)
                     .padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(copy) }, onClick = { menu = false; copyLine() })
                 }
-                said.speakerName?.takeUnless(TranscriptSessionSummary::isGenericLabel)?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row {
-                    // The row's state says it once; the mark's own label would say it twice.
-                    if (unsure) Box(Modifier.clearAndSetSemantics {}) { UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text(
-                        captionText(CaptionLayout.directed(said.text, languageCode), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(languageCode), languageCode = languageCode),
-                        style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                    )
+                val language = languageOf(said)
+                LineDirection(CaptionLayout.readsRightToLeft(said.text, language)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        said.speakerName?.takeUnless(TranscriptSessionSummary::isGenericLabel)?.let {
+                            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row {
+                            // The row's state says it once; the mark's own label would say it twice.
+                            if (unsure) Box(Modifier.clearAndSetSemantics {}) { UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text(
+                                captionText(CaptionLayout.directed(said.text, language), emphasizeNumbers = true, numberColor = null, decimalComma = usesDecimalComma(language), languageCode = language),
+                                style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                                modifier = Modifier.semantics { CaptionSpeechText.speak(this, said.text, said.text, language, describe = false) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1088,7 +1287,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageCode: String, isUn
 }
 
 @Composable
-private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: Boolean, arrived: Boolean = false, onFix: () -> Unit = {}, onStar: () -> Unit) {
+private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: Boolean, captionSize: Double, arrived: Boolean = false, onFix: () -> Unit = {}, onStar: () -> Unit) {
     val found = tr("מכילה את מה שחיפשתם", "Contains what you searched for")
     val star = if (line.starred) tr("הסרת הסימון", "Remove the star") else tr("סימון כחשובה", "Mark as important")
     val copy = tr("העתקה", "Copy")
@@ -1111,7 +1310,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
             .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .clearAndSetSemantics {
-                contentDescription = line.spoken
+                CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                 if (isMatch) stateDescription = found
                 customActions = listOf(
                     CustomAccessibilityAction(star) { onStar(); true },
@@ -1130,10 +1329,11 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
             Column(modifier = Modifier.fillMaxWidth()) {
                 line.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
+                val words = savedLineStyle(captionSize)
                 Row {
-                    if (line.starred) Text("★", color = starColour(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 6.dp))
-                    if (line.unsure) UnsureMark(MaterialTheme.typography.bodyLarge.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(captionText(line.text, emphasizeNumbers, numberColor = null, linkingPhoneNumbers = true, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = MaterialTheme.typography.bodyLarge)
+                    if (line.starred) Text("★", color = starColour(), style = words, modifier = Modifier.padding(end = 6.dp))
+                    if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(captionText(line.text, emphasizeNumbers, numberColor = null, linkingPhoneNumbers = true, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }
             }
         }
@@ -1168,6 +1368,22 @@ internal fun Modifier.onHold(action: () -> Unit) = pointerInput(Unit) {
             } while (event.changes.any { it.pressed })
         }
     }
+}
+
+/**
+ * A saved line at seven tenths of the captions, as on the iPhone, but never
+ * below the body text: with captions turned up for weak eyes, lines read back
+ * here stayed at the body size, a quarter of a 64-point caption. Both are
+ * compared as drawn, after the phone's own text size, which grows small text
+ * more than large text.
+ */
+@Composable
+internal fun savedLineStyle(captionSize: Double): TextStyle {
+    val body = MaterialTheme.typography.bodyLarge
+    val size = with(LocalDensity.current) {
+        DisplayPreferences.savedLineSize(captionSize.sp.toDp().value.toDouble(), body.fontSize.toDp().value.toDouble()).dp.toSp()
+    }
+    return body.copy(fontSize = size, lineHeight = size * 1.5)
 }
 
 @Composable
@@ -1223,7 +1439,13 @@ private fun shareSheet(context: Context, record: TranscriptSessionRecord, marksU
 
 /** Writes every saved conversation, oldest first, loading each one only when its turn comes. False when none could be written. */
 internal fun writeAllConversations(conversations: SavedConversations, marksUncertain: Boolean, languageCode: String, out: Appendable): Boolean {
-    val records = conversations.list().sortedBy { it.startedAt }.asSequence().mapNotNull { conversations.load(it.id) }
+    val records = conversations.list().sortedBy { it.startedAt }.asSequence().mapNotNull {
+        try {
+            conversations.load(it.id)
+        } catch (_: IOException) {
+            null
+        }
+    }
     return TranscriptHistoryStore.exportAll(records, ::localOffset, marksUncertain, usesDecimalComma(languageCode), out, languageCode)
 }
 
@@ -1255,7 +1477,7 @@ internal fun allConversationsShareSheet(context: Context, conversations: SavedCo
 }
 
 /** The share sheet for a conversation or the starred lines: as a message, or past [LONGEST_SHARED_TEXT] as a file. */
-internal fun textShareSheet(context: Context, subject: String, text: String, fileName: String = safeFileName(subject) + ".txt"): Intent {
+internal fun textShareSheet(context: Context, subject: String, text: String, fileName: String = SharedFileName.make(subject) + ".txt"): Intent {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject)
     if (text.length <= LONGEST_SHARED_TEXT) {
         send.putExtra(Intent.EXTRA_TEXT, text)

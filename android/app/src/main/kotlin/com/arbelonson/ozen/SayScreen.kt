@@ -42,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -76,7 +78,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.QuickPhraseUndo
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenTopBar
@@ -169,9 +173,9 @@ internal fun SayScreen(
         }
         Unit
     }
-    Box(modifier = Modifier.fillMaxSize()) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
                 OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"))
                 Column(
                     modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).navigationBarsPadding(),
@@ -193,9 +197,9 @@ internal fun SayScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (speaking) {
-                            TonalButton(tr("עצירה", "Stop"), onClick = onStop, icon = Icons.Rounded.Stop, modifier = Modifier.weight(1f))
-                        }
+                        // Stop is always there, dimmed until the phone talks: it used to appear
+                        // where Play had been, so a second tap on Play, by someone who can't hear
+                        // that the sentence had started, cut it off.
                         PrimaryButton(
                             play,
                             onClick = speakTyped,
@@ -203,6 +207,7 @@ internal fun SayScreen(
                             enabled = draft.isNotBlank() && canSay(draft),
                             modifier = Modifier.weight(1f),
                         )
+                        TonalButton(tr("עצירה", "Stop"), onClick = onStop, icon = Icons.Rounded.Stop, enabled = speaking, modifier = Modifier.weight(1f))
                     }
                     lastTyped?.let { phrase ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,7 +218,7 @@ internal fun SayScreen(
                             ) {
                                 Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(phrase, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(phrase, maxLines = PhraseLines.limit(LocalDensity.current.fontScale), overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             }
                             if (phrase !in phrases) {
                                 IconButton(onClick = { addNew(phrase) }, modifier = Modifier.semantics { contentDescription = tr("הוספה למשפטים המוכנים", "Add to quick phrases") }) {
@@ -230,6 +235,7 @@ internal fun SayScreen(
                         icon = Icons.Rounded.Fullscreen,
                         modifier = Modifier.fillMaxWidth().semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
                     )
+                    if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
                     VoiceNotices(voiceNotices)
                     MediaVolumeNotice()
                     SpeakingRouteNotice()
@@ -313,9 +319,13 @@ internal fun SayScreen(
                     Spacer(Modifier.height(16.dp))
                 }
             }
+            // Under the page, not over it: over it, the end of the page, Restore defaults
+            // there, sat under the Undo bar and could not be scrolled out from under it.
+            // Read before the page, so a screen reader finds Undo at once.
+            SnackbarHost(undo, modifier = Modifier.align(Alignment.CenterHorizontally).semantics { isTraversalGroup = true; traversalIndex = -1f }) {
+                Snackbar(it, modifier = Modifier.navigationBarsPadding().padding(16.dp))
+            }
         }
-        // Read before the page, so a screen reader finds Undo at once.
-        SnackbarHost(undo, modifier = Modifier.align(Alignment.BottomCenter).semantics { isTraversalGroup = true; traversalIndex = -1f }.navigationBarsPadding().imePadding().padding(16.dp))
     }
     if (confirmingRestore) {
         AlertDialog(

@@ -60,6 +60,12 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
     }
 
     public var fontSize: Double
+    /// Whether `fontSize` is a size the person picked, with the slider or a
+    /// pinch. Until then the captions follow the phone's own text size (see
+    /// `fontSize(followingBodySize:)`) and `fontSize` keeps the usual 30:
+    /// at iOS's largest text sizes a fixed 30 points came out smaller than
+    /// the body text on every other screen.
+    public var fontSizeChosen: Bool
     public var theme: Theme
     public var boldText: Bool
     public var showSpeakerNames: Bool
@@ -81,9 +87,13 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
 
     public static let minimumFontSize: Double = 20
     public static let maximumFontSize: Double = 64
+    /// The size captions start at, and keep while the phone's text is at
+    /// its usual size or a little larger.
+    public static let usualFontSize: Double = 30
 
+    /// A size other than the usual one counts as chosen.
     public init(
-        fontSize: Double = 30,
+        fontSize: Double = DisplayPreferences.usualFontSize,
         theme: Theme = .dark,
         boldText: Bool = false,
         showSpeakerNames: Bool = true,
@@ -95,6 +105,7 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
         autoHideControls: Bool = true
     ) {
         self.fontSize = fontSize
+        self.fontSizeChosen = fontSize != Self.usualFontSize
         self.theme = theme
         self.boldText = boldText
         self.showSpeakerNames = showSpeakerNames
@@ -124,8 +135,51 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
         max(bodySize, captionSize * 0.7)
     }
 
+    /// The caption size, while none is chosen, on a phone whose body text
+    /// is `bodySize` points: 1.35 times the body text in whole points, never
+    /// below the usual 30 nor past the slider's end.
+    ///
+    /// The usual 30 lasts up to iOS's xxLarge text (body 21); xxxLarge (23)
+    /// gives 31, and the five accessibility sizes (28, 33, 40, 47 and 53)
+    /// give 38, 45, 54, 63 and 64, so the captions stay larger than the
+    /// rest of Ozen's words. The 1.35 is what Android shows: Compose scales
+    /// large text less than small text, so its 30 sp captions stay at 30 dp
+    /// up to a font scale of 150% and reach 38 dp at the largest, 200%,
+    /// where the 16 sp body text is 28 dp. At the same body size the two
+    /// phones' captions are within a point of each other. Scaling 30 by the
+    /// body text instead (UIFontMetrics) gave 41 at xxxLarge and 49 at the
+    /// first accessibility size, against Android's 30 and 38.
+    public static func fontSize(followingBodySize bodySize: Double) -> Double {
+        guard bodySize.isFinite else { return usualFontSize }
+        return min(max((bodySize * 1.35).rounded(), usualFontSize), maximumFontSize)
+    }
+
+    /// These settings as the screens draw them on a phone whose body text
+    /// is `bodySize` points: `fontSize` is the size chosen, or else the one
+    /// following the phone. Captions, the lock screen, History, Starred
+    /// lines, recordings and the Settings slider all use this one number.
+    public func drawn(bodySize: Double) -> DisplayPreferences {
+        var drawn = self
+        if !fontSizeChosen { drawn.fontSize = Self.fontSize(followingBodySize: bodySize) }
+        return drawn
+    }
+
+    /// `edited`, a copy of `drawn(bodySize:)` with a change made to it, as
+    /// these settings should be saved. A size other than the one drawn was
+    /// moved to by hand (the slider, a pinch) and is kept exactly from then
+    /// on, whatever the phone's text size; any other change (the theme,
+    /// bold text) leaves a size that follows the phone following it; and
+    /// `fontSizeChosen` turned off ("Back to the usual size") lets it
+    /// follow again.
+    public func saving(_ edited: DisplayPreferences, drawnAt bodySize: Double) -> DisplayPreferences {
+        var saved = edited
+        if edited.fontSize != drawn(bodySize: bodySize).fontSize { saved.fontSizeChosen = true }
+        if !saved.fontSizeChosen { saved.fontSize = Self.usualFontSize }
+        return saved
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case fontSize, theme, boldText, showSpeakerNames, keepScreenAwake, markUncertainLines, announceNewLines, emphasizeNumbers
+        case fontSize, fontSizeChosen, theme, boldText, showSpeakerNames, keepScreenAwake, markUncertainLines, announceNewLines, emphasizeNumbers
         case lockScreenCaptions, autoHideControls
     }
 
@@ -143,6 +197,30 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
         lockScreenCaptions = container.lenient(Bool.self, forKey: .lockScreenCaptions) ?? defaults.lockScreenCaptions
         autoHideControls = container.lenient(Bool.self, forKey: .autoHideControls) ?? defaults.autoHideControls
         fontSize = min(max(fontSize, Self.minimumFontSize), Self.maximumFontSize)
+        // Files from before the size could follow the phone saved 30 even
+        // when nobody touched the slider, and "Back to the usual size" saved
+        // 30 too; any other number was a choice.
+        fontSizeChosen = container.lenient(Bool.self, forKey: .fontSizeChosen) ?? (fontSize != Self.usualFontSize)
+    }
+
+    /// `fontSizeChosen` is written only when the number alone doesn't say it
+    /// (a chosen 30), so every other file is exactly what an older build
+    /// wrote and reads the same there.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(fontSize, forKey: .fontSize)
+        if fontSizeChosen != (fontSize != Self.usualFontSize) {
+            try container.encode(fontSizeChosen, forKey: .fontSizeChosen)
+        }
+        try container.encode(theme, forKey: .theme)
+        try container.encode(boldText, forKey: .boldText)
+        try container.encode(showSpeakerNames, forKey: .showSpeakerNames)
+        try container.encode(keepScreenAwake, forKey: .keepScreenAwake)
+        try container.encode(markUncertainLines, forKey: .markUncertainLines)
+        try container.encode(announceNewLines, forKey: .announceNewLines)
+        try container.encode(emphasizeNumbers, forKey: .emphasizeNumbers)
+        try container.encode(lockScreenCaptions, forKey: .lockScreenCaptions)
+        try container.encode(autoHideControls, forKey: .autoHideControls)
     }
 }
 
@@ -286,7 +364,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// language than the recommended one. Settings says so for as long as
     /// it is true.
     public var runsWeakerModel: Bool {
-        engine == .whisperKit && WhisperModelCatalog.improves(on: whisperModelVariant, with: recommendedWhisperVariant, for: spokenLanguage)
+        engine == .whisperKit && PhoneModelLanguage.anyModelWrites(spokenLanguage) && WhisperModelCatalog.improves(on: whisperModelVariant, with: recommendedWhisperVariant, for: spokenLanguage)
     }
 
     /// Whether the caption screen should offer the recommended Whisper
@@ -565,6 +643,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
 /// tests can point it at a temp file instead of touching real app storage.
 public struct SettingsStore: Sendable {
     private let fileURL: URL
+    private let standInBox = StandInBox()
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -575,14 +654,54 @@ public struct SettingsStore: Sendable {
     /// first (see `damagedCopyURL`): the next save would otherwise write
     /// the defaults over the only copy of recorded voices, names and alert
     /// words, which take real effort to make again.
+    ///
+    /// A file that is there but can't be read right now (a read error, or
+    /// iOS keeping it locked until the first unlock after a restart) isn't
+    /// damaged and stays where it is: `unreadableStandIn` only stands in
+    /// for it, and `save` never writes that over it.
     public func load() -> AppSettings {
-        guard let data = try? Data(contentsOf: fileURL) else { return .default }
-        if let settings = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            return settings
+        standInBox.withLock { (state: inout StandInBox.State) -> AppSettings in
+            state = StandInBox.State()
+            switch read() {
+            case .missing:
+                return .default
+            case .unreadable:
+                state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true)
+                return Self.unreadableStandIn
+            case .read(let data):
+                if let settings = decoded(data) { return settings }
+                setAside()
+                return .default
+            }
         }
-        try? FileManager.default.removeItem(at: damagedCopyURL)
-        try? FileManager.default.moveItem(at: fileURL, to: damagedCopyURL)
-        return .default
+    }
+
+    /// Whether the file is there but couldn't be read at the last `load`,
+    /// or at the last `save` that had to read it first: the settings in use
+    /// then stand in for it, and the caption screen says so before anything
+    /// is saved. A missing file (a first run) or a damaged one is not that.
+    /// It stays so until a later `save` or `load` finds the file readable.
+    public var isUnreadable: Bool {
+        standInBox.withLock { $0.unreadable }
+    }
+
+    /// What stands in for a file that is there but can't be read: the
+    /// defaults, as for someone who has used the app (the file being there
+    /// says so). The first-run guide doesn't take the place of the
+    /// captions after a restart that left the file locked, and the caption
+    /// screen makes no offer that rests on the defaults, such as the alert
+    /// for a name the saved settings may well have. Saves compare against
+    /// this stand-in, so neither answer reaches the file unless the person
+    /// changes it.
+    private static var unreadableStandIn: AppSettings {
+        var settings = AppSettings.default
+        for answer in standInAnswers { settings[keyPath: answer] = true }
+        return settings
+    }
+
+    /// The answers `unreadableStandIn` gives in the file's place.
+    private static var standInAnswers: [WritableKeyPath<AppSettings, Bool>] {
+        [\.hasCompletedOnboarding, \.nameAlertOfferDismissed]
     }
 
     /// Where a settings file that couldn't be read is kept, next to it:
@@ -596,10 +715,238 @@ public struct SettingsStore: Sendable {
     /// Creates the folder first: on a fresh install iOS hasn't made
     /// Application Support yet, and without this the very first saves
     /// (finishing the walkthrough, say) fail and are forgotten on relaunch.
+    ///
+    /// After a `load` that couldn't read the file, `settings` began as the
+    /// stand-in, not as what the file holds, so the file is read again
+    /// first. Still unreadable: nothing is written and this throws
+    /// `SettingsFileUnreadable`; the caller keeps its settings in memory
+    /// and the next save tries again. Readable again: what changed in
+    /// `settings` since the stand-in (or since the last such save) is
+    /// added to the file's own settings, so neither the saved voices,
+    /// names and alerts nor this session's changes are lost (see
+    /// `SettingsJSON.merged`). A caller that goes on holding only its own
+    /// settings has later saves added to the file the same way; the app
+    /// takes up the whole file instead, with `saveTakingUp`.
     public func save(_ settings: AppSettings) throws {
-        let data = try JSONEncoder().encode(settings)
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: fileURL, options: .privateFile)
+        _ = try write(settings, takingUp: false)
+    }
+
+    /// `save`, for a caller that goes on with what this hands back. Once a
+    /// save after a `load` that couldn't read the file reaches it, that is
+    /// the file's own settings with this session's changes added, as if
+    /// loaded now: the person's language, engine, voices and alert words
+    /// come back without waiting for the next launch, and later saves are
+    /// written as they are. The stand-in's answers the file says no to (the
+    /// first-run guide finished, the name offer turned down) stay as
+    /// `settings` has them, so the guide doesn't open over the captions,
+    /// and the file keeps its no until the caller's answer changes. Any
+    /// other time this hands back `settings`.
+    public func saveTakingUp(_ settings: AppSettings) throws -> AppSettings {
+        try write(settings, takingUp: true)
+    }
+
+    private func write(_ settings: AppSettings, takingUp: Bool) throws -> AppSettings {
+        try standInBox.withLock { (state: inout StandInBox.State) throws -> AppSettings in
+            var written = settings
+            if let base = state.settings {
+                switch read() {
+                case .unreadable(let error):
+                    state.unreadable = true
+                    throw SettingsFileUnreadable(underlying: error)
+                case .missing:
+                    state.unreadable = false
+                case .read(let data):
+                    state.unreadable = false
+                    if let saved = decoded(data) {
+                        written = try SettingsJSON.merged(base: base, mine: settings, theirs: saved)
+                    } else {
+                        setAside()
+                    }
+                }
+            } else {
+                state.keptNo.removeAll { !settings[keyPath: $0] }
+                for answer in state.keptNo { written[keyPath: answer] = false }
+            }
+            let data = try JSONEncoder().encode(written)
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .privateFile)
+            guard state.settings != nil else { return settings }
+            guard written != settings else {
+                state.settings = nil
+                return settings
+            }
+            guard takingUp else {
+                state.settings = settings
+                return settings
+            }
+            state.settings = nil
+            state.keptNo = Self.standInAnswers.filter { settings[keyPath: $0] && !written[keyPath: $0] }
+            var held = written
+            for answer in state.keptNo { held[keyPath: answer] = true }
+            return held
+        }
+    }
+
+    private enum FileRead {
+        case missing
+        case unreadable(any Error)
+        case read(Data)
+    }
+
+    /// Only "no such file" counts as no settings yet; any other failure
+    /// means a file may well be there. A plain file standing where one of
+    /// its folders should be counts as none too: no file can be there then.
+    /// iOS doesn't call that read "no such file", and the caption screen
+    /// said at launch that saved settings couldn't be read.
+    private func read() -> FileRead {
+        do {
+            return .read(try Data(contentsOf: fileURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return liesUnderAPlainFile ? .missing : .unreadable(error)
+        }
+    }
+
+    private var liesUnderAPlainFile: Bool {
+        var folder = fileURL.deletingLastPathComponent().standardizedFileURL
+        var isFolder: ObjCBool = false
+        while !FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) {
+            let parent = folder.deletingLastPathComponent().standardizedFileURL
+            guard parent != folder else { return false }
+            folder = parent
+        }
+        return !isFolder.boolValue
+    }
+
+    private func decoded(_ data: Data) -> AppSettings? {
+        try? JSONDecoder().decode(AppSettings.self, from: data)
+    }
+
+    private func setAside() {
+        try? FileManager.default.removeItem(at: damagedCopyURL)
+        try? FileManager.default.moveItem(at: fileURL, to: damagedCopyURL)
+    }
+}
+
+/// Why a settings save wrote nothing: the saved file is there but can't be
+/// read, and writing would replace it with settings that never saw it.
+public struct SettingsFileUnreadable: Error, CustomStringConvertible {
+    public let underlying: any Error
+
+    public var description: String {
+        "The saved settings can't be read right now, so they were not written over: \(underlying)"
+    }
+}
+
+/// What a `SettingsStore` keeps about a file it couldn't read.
+private final class StandInBox: @unchecked Sendable {
+    struct State {
+        /// The settings the store handed out or was last given in place of
+        /// the file; nil when the caller holds what the file holds.
+        var settings: AppSettings?
+        /// The file couldn't be read the last time it was tried.
+        var unreadable = false
+        /// The stand-in's answers a caller took up in place of the file's
+        /// no (see `saveTakingUp`): written as no while the caller's stay.
+        var keptNo: [WritableKeyPath<AppSettings, Bool>] = []
+    }
+
+    private let lock = NSLock()
+    private var state = State()
+
+    func withLock<T>(_ body: (inout State) throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(&state)
+    }
+}
+
+/// Settings as plain JSON, to add one copy's changes to another.
+private enum SettingsJSON: Codable, Equatable {
+    case object([String: SettingsJSON])
+    case array([SettingsJSON])
+    case string(String)
+    case bool(Bool)
+    case integer(Int64)
+    case number(Double)
+    case null
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Int64.self) {
+            self = .integer(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([SettingsJSON].self) {
+            self = .array(value)
+        } else {
+            self = .object(try container.decode([String: SettingsJSON].self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .object(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .integer(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    /// `theirs` (the file) with the changes from `base` to `mine` (the
+    /// caller's settings) added. A value `mine` didn't change keeps the
+    /// file's; one it changed is `mine`'s. Lists (voices, names, word
+    /// fixes, alerts, muted sounds) are merged by entry: entries `mine`
+    /// added join the file's, entries it removed leave them, and the
+    /// file's other entries stay. Settings Android writes use the same
+    /// rules (`SettingsStore` in AppSettings.kt). The names list (`vocabulary`)
+    /// is newest first and cloud recognition reads its first 100, so names
+    /// `mine` added go in front of the file's, and one added again moves
+    /// to the front instead of staying where the file had it.
+    static func merged(base: AppSettings, mine: AppSettings, theirs: AppSettings) throws -> AppSettings {
+        func json(_ settings: AppSettings) throws -> SettingsJSON {
+            try JSONDecoder().decode(SettingsJSON.self, from: JSONEncoder().encode(settings))
+        }
+        let result = mergedValue(base: try json(base), mine: try json(mine), theirs: try json(theirs)) ?? .object([:])
+        return try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(result))
+    }
+
+    private static func listKey(_ item: SettingsJSON) -> String? {
+        if case .string(let text) = item { return VocabularyHints.dedupKey(text) }
+        return nil
+    }
+
+    private static func mergedValue(base: SettingsJSON?, mine: SettingsJSON?, theirs: SettingsJSON?, addedFirst: Bool = false) -> SettingsJSON? {
+        if mine == base { return theirs }
+        switch (base, mine, theirs) {
+        case let (.object(baseFields)?, .object(myFields)?, .object(savedFields)?):
+            var result: [String: SettingsJSON] = [:]
+            for key in Set(baseFields.keys).union(myFields.keys).union(savedFields.keys) {
+                result[key] = mergedValue(base: baseFields[key], mine: myFields[key], theirs: savedFields[key], addedFirst: key == "vocabulary")
+            }
+            return .object(result)
+        case let (.array(baseItems)?, .array(myItems)?, .array(savedItems)?):
+            let kept = savedItems.filter { myItems.contains($0) || !baseItems.contains($0) }
+            if addedFirst {
+                let added = myItems.filter { !baseItems.contains($0) }
+                let addedKeys = Set(added.compactMap(listKey))
+                return .array(added + kept.filter { !addedKeys.contains(listKey($0) ?? "") || listKey($0) == nil })
+            }
+            return .array(kept + myItems.filter { !baseItems.contains($0) && !savedItems.contains($0) })
+        default:
+            return mine
+        }
     }
 }
 

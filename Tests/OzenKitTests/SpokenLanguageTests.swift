@@ -72,6 +72,19 @@ struct SpokenLanguageTests {
         #expect(!settings.runsWeakerModel)
     }
 
+    @Test("no better-model offer for a language no phone model can write")
+    func noBetterModelForAmharic() {
+        var settings = AppSettings.default
+        settings.spokenLanguage = .amharic
+        settings.hasCompletedOnboarding = true
+        settings.whisperModelVariant = "ivrit-large-v3-turbo-8bit"
+        #expect(!settings.runsWeakerModel)
+        #expect(!settings.offersBetterModel())
+        settings.spokenLanguage = .english
+        #expect(settings.runsWeakerModel)
+        #expect(settings.offersBetterModel())
+    }
+
     @Test("the model screen lists the language's recommended model first, the other general ones next, and for any language but Hebrew the Hebrew-only ones last")
     func listedOrder() {
         #expect(WhisperModelCatalog.listed(for: .hebrew) == WhisperModelCatalog.listed)

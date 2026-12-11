@@ -76,6 +76,8 @@ status button gives in the table below, so look it up there.
 | "The phone is talking" (ha-telefon medaber) | The phone is saying a typed reply aloud; captions pause so they don't caption it. | Nothing. They continue by themselves when it finishes. Tapping it stops the phone talking. |
 | "Captions are off" (ha-ktuviyot kvuyot) | Stopped (for example by Siri). | Tap it to start. |
 | "Captions paused for a call or another app" (ha-ktuviyot mushhot biglal sicha o aplikatzia acheret) | A phone call or another app has the microphone (an app recording a voice message, for example). | Usually nothing: they come back once the call ends or the other app lets go of the microphone, and tapping it tries right away. If they stay paused after another app is done, tap it or open Ozen. If the other app (not a phone call) keeps the microphone for a minute while the phone is away from Ozen, a notification "Captions paused" (ha-ktuviyot mushhot) says that captions and sound alerts are paused; Ozen does not take the microphone back by itself, so open Ozen. If they don't come back after a call, a notification "Captions stopped" (ha-ktuviyot ne'etzru) arrives; open Ozen from it. |
+| "Captions are paused while a recording is turned into text" | A recording or file is being turned into text, and the phone's speech model is busy with it. If sound alerts are on, they keep listening meanwhile (doorbell, alarm, baby crying). Under it: "They come back when it’s done". | Nothing. Captions come back by themselves when the text is ready, unless you stopped, started or paused them meanwhile. |
+| "Captions and sound alerts are paused while a recording is turned into text" | The same, but sound alerts are on and the phone could not keep listening for sounds during it. | Nothing, but do not count on sound alerts until it ends: a doorbell or a smoke alarm may not be announced. Both come back when the text is ready. |
 | "Downloading the language model · N%" (moridim et model ha-dibur · N%) | First-time download of the speech model. | Keep the app open (the screen stays on by itself) until it finishes. |
 | "Waiting for Wi-Fi to download the language model" (mamtinim le-Wi-Fi kdei lehorid et model ha-dibur) | The model still has to download and the phone is on cellular data or Low Data Mode. | Connect to Wi-Fi and it starts by itself, or tap to download over cellular data. On Android the button adds “Downloads on its own on Wi-Fi without a data limit” (a phone hotspot does not count) and the tap offers the download over mobile data. Where the phone's built-in recognition works on the phone for your language, the tap also offers captions with it until the model is ready (see the "built-in recognition" lines above). |
 | "Not enough free space on the phone" (ein maspik makom panuy ba-telefon) | Not enough room for the model. It says how much to free. | Free space (iPhone: Settings → General → iPhone Storage; on an iPad it is iPad Storage; Android: the phone's Settings → Storage, or Delete a model you don't use in Settings → Speech model on the phone), then open Ozen again and it starts by itself. Or tap to pick a smaller model. On an iPhone you can also switch to Apple's engine, which needs no download. |
@@ -97,6 +99,7 @@ status button gives in the table below, so look it up there.
 | "Trying again on its own · Tap to try now" (menasim shuv otomatit · hakishu kedei lenasot achshav) | Something failed and a retry is already scheduled. | Wait a few seconds, or tap to retry now. |
 | "The address or code is missing" | The home computer is chosen, but the phone has no address or no pairing code for it. The computer was never asked, so it may be fine. With a Whisper model on the phone the button says "Listening" with these words and the phone carries on by itself. | Tap it: Settings opens. Scan the QR code from "Ozen - pair a phone" in the computer's Start menu, or type the address and the code. Captions start once they are saved. Nothing is retried on a timer meanwhile; if sound alerts are on, they keep listening. |
 | "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again." | The computer is on and awake, but it answered with an error or with something the phone does not understand. It is not off, so there is nothing to wake. | Restart Ozen on the computer, or scan the QR code again. The phone keeps trying by itself, and its own model carries on if the backup is downloaded; otherwise the status line says "Tap to add a backup on the phone". |
+| "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again." | The computer or something else answered, but not in the secure way the phone expects: the port number is wrong (another program answers on it), a plain address where a secure one is needed (or the other way round), or a certificate the phone does not trust. The computer may well be on, so there is nothing to wake. | Check the port number in Settings → Home computer, or scan the QR code again from "Ozen - pair a phone". The phone keeps trying by itself, and its own model carries on if the backup is downloaded. |
 | "The home computer can't caption …" (the language's name is shown) | The model on the home computer does not know the language the phone is set to. Asking again would get the same answer, so the phone does not. With a Whisper model on the phone it carries on by itself, and the button says so. Without one, captions wait, and sound alerts, if on, keep listening. | Tap it: Settings opens. Pick another engine, or another language. [The home computer guide](home-computer.md#when-the-computer-cannot-caption-the-language) says more. |
 | "The computer's pairing changed. Scan its QR code again." | The computer made a new certificate (for example its certificate file was deleted), so the saved code no longer matches. | Scan the QR code again from "Ozen - pair a phone" in the computer's Start menu. |
 | "The home computer didn't accept the pairing code" | The code on the phone is not the one on the computer. | Scan the QR code again. |
@@ -128,12 +131,14 @@ described in the status button table above.
 | It says | What it means | What to do |
 | --- | --- | --- |
 | "Connected" with a time in ms | The computer answered and took the code. | Nothing. |
-| "No answer from the computer" | The phone can't reach it: it is off, asleep, not on the internet, got a new address on a new network, or (at home) Windows treats the Wi-Fi as a public network. On an iPhone the message also says to check that Ozen is allowed under Settings › Privacy & Security › Local Network. | Wake or turn on the computer. If it moved to a new network, scan its QR code again. At home, see "When the phone can't reach it" in `server/README.md`. Captions carry on from the phone's own model meanwhile if its backup is downloaded (Settings → Home computer → "Download a backup to the phone"); without it they wait for the computer and start again by themselves within about 15 seconds of it answering (sound alerts keep listening meanwhile), and the status line says "Tap to add a backup on the phone"; a backup that finishes downloading during the wait takes over by itself. The first time the backup takes over, and again after an iOS update, the phone spends a few minutes setting the model up ("Setting the model up for this phone"); the very first time it also needs the internet once. |
+| "No answer from the computer" | The phone can't reach it: it is off, asleep, not on the internet, got a new address on a new network, or (at home) Windows treats the Wi-Fi as a public network. On an iPhone the message also says to check that Ozen is allowed under Settings › Privacy & Security › Local Network. | Wake or turn on the computer. If it moved to a new network, scan its QR code again. At home, see "When the phone can't reach it" in `server/README.md`. Captions carry on from the phone's own model meanwhile if its backup is downloaded (Settings → Home computer → "Download a backup to the phone"); without it they wait for the computer and start again by themselves within about 15 seconds of it answering (sound alerts keep listening meanwhile), and the status line says "Tap to add a backup on the phone"; a backup that finishes downloading during the wait takes over by itself. With Ozen out of sight or the screen off, the phone asks less often after two minutes, up to every five minutes, and asks at once when it joins a network or Ozen is back on screen. On Android, after about ten minutes of that it no longer stays awake just to ask, so with the screen off and sound alerts off it asks the next time the phone wakes. On an iPhone with sound alerts off, iOS may pause Ozen once it is out of sight, and then it asks again only when Ozen is opened. The first time the backup takes over, and again after an iOS update, the phone spends a few minutes setting the model up ("Setting the model up for this phone"); the very first time it also needs the internet once. |
 | "The computer answered but didn't accept the code" | The code on the phone isn't the one in `C:\ozen\pairing-code` (setup was run on a new computer, or the code was typed wrong). | Scan the QR code again from "Ozen - pair a phone" in the computer's Start menu. |
 | "The computer's pairing changed. Scan its QR code again." | The computer's certificate is no longer the one the phone saved. | Scan the QR code again. |
 | "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again." | The computer is there, but replied with an error or with something the phone does not understand. Before, the test said "No answer" here, which sent people to check a computer that was on. | Restart Ozen on the computer, or scan the QR code again. |
+| "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again." | The computer, or something else on that port, answered, but not in the secure way the phone expects (a wrong port number, a plain address where a secure one is needed, or a certificate the phone does not trust). Before, the test said "No answer" here. | Check the port number, or scan the QR code again. |
 | "The home computer can't caption …" (the language's name is shown) | The computer's model does not know the language the phone is set to. | Pick another language or another engine, or see [the home computer guide](home-computer.md#when-the-computer-cannot-caption-the-language). |
 | "The address or code is missing" | One of the two is empty. | Fill in both. |
+| "Your home computer’s Ozen is out of date. Download the setup again and run it." | The computer runs an older Ozen than this phone app needs. It is shown on the main screen and in Settings → Home computer. Captions keep working, but newer features are missing. | Download the setup file again from the [newest release](https://github.com/arbelonson-source/ozen/releases/latest) and run it. See [Keeping it updated](home-computer.md#keeping-it-updated). The phone doesn't need to be paired again. |
 
 ## Sound alerts at night
 
@@ -167,6 +172,22 @@ urgent enough to break through (that needs an Apple permission a free
 account doesn't get). Add Ozen to each Focus's allowed apps: iPhone Settings
 → Focus → (Sleep, Do Not Disturb, …) → Apps → Allow Notifications From →
 Add → Ozen. The Sounds at home screen says the same.
+
+On Android, a phone that starts listening for sounds only shows a card on
+the caption screen, titled Before you sleep, if
+something that could stop alerts through the night is wrong: battery saving,
+Do Not Disturb, Ozen's notifications turned off, or Emergency alerts turned
+off, silent or without vibration. Each problem is named in the same words as
+the checklist, with a button to the right page of the phone's settings
+(the battery list, the phone's settings, or the Emergency settings) and **OK**.
+Listening starts anyway. After **OK** the same problem is not shown again on
+later starts; a new one brings the card back. The caption screen and the
+checklist also say "Emergency alerts are muted" when the Emergency alerts
+are off or silent, and "Emergency alerts won’t buzz" when their sound is on
+but vibration is off in the phone's settings: "vibration is off for them in
+the phone's settings. Tap to fix." For someone asleep the buzz is the alarm,
+so turn vibration back on for Ozen's Emergency alerts. Sound off with
+vibration on is fine on purpose.
 
 On Android, two things stop alerts at night. Battery saving can stop Ozen
 while the phone sleeps: the checklist's battery step opens the list where
@@ -308,8 +329,55 @@ says where to look on the common ones.
   a phone number), written in digits or spoken as words (when the captions are
   in Hebrew, English, Spanish, Russian, French, German, Portuguese, Ukrainian or
   Arabic: "three pills at ten thirty"), stand out so they aren't missed: yellow among white text,
-  white among yellow text, dark blue on a white background. Settings → Display (tetzuga) →
+  white among yellow text, dark blue on a white background. On yellow-on-black the
+  numbers stay white, and on a finished line each has a thin white box around it
+  (not while the line is still being written). Settings → Display (tetzuga) →
   "Bold numbers" (hadgashat misparim) turns it off.
+- **Amharic captions are mostly wrong, or Hindi is poor on the
+  phone.** This is known. The models that run on the phone can't write
+  Amharic well yet, and the home computer can't be trusted with it either, so Ozen doesn't hand Amharic captions to the phone's models when a cloud service or the home
+  computer drops out: captions pause and try again instead of showing
+  nonsense. Use a cloud service that takes Amharic (see
+  [Cloud services](cloud-services.md)) and check anything important with the
+  person speaking. Hindi is also weak on the phone: Tiny and Base
+  can't write it, Small writes it badly, with most words wrong, and even
+  Turbo, the best of them, gets many words wrong. On the phone, Turbo is the
+  only model worth trying. The app suggests the home computer or a cloud
+  service. Neither was measured on Hindi, but the home computer's model got
+  fewer words wrong than the phone in a test on a computer, though still many.
+- **Cloud captions stopped because the internet dropped or the service
+  didn't answer.** The phone keeps trying by itself, and the captions come
+  back by themselves when the service answers again. If sound alerts are on, they keep working
+  meanwhile, so a doorbell or smoke alarm still alerts, and nothing needs to be
+  tapped. With sound alerts off it can take longer: on Android, after about
+  ten minutes with the screen off, the phone no longer stays awake just to
+  ask, so the captions come back the next time the phone wakes. On an iPhone,
+  iOS may pause Ozen once it is out of sight, and it asks again when Ozen is
+  opened. A problem with the cloud key or the credit is different: the person
+  has to fix it in Settings, because trying again would not help.
+- **A line takes a few seconds to settle, and captions look paused
+  meanwhile (Android).** After someone stops talking, the phone reads the
+  finished line again to get it right, and no other caption is written until
+  that is done. With Ozen Hebrew and Base this now comes sooner than it did.
+  The larger models take a little longer, because they take more care to get
+  more words right. If the wait is too long for the person, pick another
+  model in Settings → **Speech model on the phone**, or use the home
+  computer.
+- **Two people talk one after the other.** When one person answers or
+  interrupts with no pause, Ozen usually ends the first line at their last
+  words and starts a new line for the new voice. It does not always manage
+  it: a short answer, above all from someone it has not heard yet, can stay
+  on the other person's line under their name. One stray sound in the middle
+  doesn't split a line.
+- **The screen reader is silent for a moment, or reads a banner late.** A
+  doorbell, alarm or name alert is read out first. Notes and banners wait
+  until it has finished, and then are read one after the other. Each new
+  caption line is read out only while **VoiceOver reads new lines aloud** (on
+  Android, **TalkBack reads new lines aloud**) is on, in Settings under
+  Display. It is read in its own language: a Hebrew line in a Hebrew
+  voice, an Arabic one in an Arabic voice, and so on. If a line sounds wrong,
+  check that the phone has a voice for that language (see "The phone can't
+  read a typed reply aloud" below).
 - **One person gets two speaker numbers, or two people share one.** Voices
   are told apart by how they sound, which is rough: expect a wrong label now
   and then, more often in a noisy room. Settings → Behavior (hitnahagut) →
@@ -408,6 +476,12 @@ says where to look on the common ones.
   aren't being kept, though captions still work. Free some space (iPhone: Settings →
   General → iPhone Storage; on an iPad it is iPad Storage; Android: the phone's Settings → Storage) and saving resumes by itself; the banner comes
   back only if it fails again.
+- **A saved recording says "This transcript stops before the end of the
+  recording, so some text is missing."** The end of the recording could not
+  be read (the file was damaged, or ended before its header said), or on
+  iPhone the work stopped on a problem, so the text stops early. It shows on the conversation in History, and shared or exported
+  text from History starts with the same sentence, so whoever gets it knows.
+  Try the recording again, or get a complete copy of it.
 - **A model in the model list is grayed out and can't be picked.** It says
   "Not enough room on the phone" (ein maspik makom ba-telefon): its
   download wouldn't fit, and picking it would only stop the captions that
@@ -426,6 +500,10 @@ says where to look on the common ones.
   searched too. A conversation that captioned a word wrongly can only be
   found by what is actually written; the day headings (Today, Yesterday, a
   weekday) are the other way in.
+- **A long conversation opened from a search.** The lines show at once and
+  the view jumps to the first match. The summary, the numbers and the other
+  matches (for the highlights and the next-match button) appear a moment later, so
+  they may be missing for a second or two on a very long conversation.
 - **"Earlier lines were saved. Tap to read them" (shurot mukdamot yoter
   nishmeru) at the top of the captions.** The caption screen keeps the
   newest 300 lines; tapping the note opens the saved conversation where the

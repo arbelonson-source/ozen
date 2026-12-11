@@ -32,6 +32,8 @@ public enum HomeServer {
     /// and the rest says what came back.
     static let unsupportedLanguage = "the computer's model cannot caption this language"
     static let answeredWronglyPrefix = "the computer answered, but not as expected: "
+    /// A kind of answered-wrongly: the secure connection did not match, or something else answers on that port.
+    static let secureMismatchPrefix = answeredWronglyPrefix + "secure connection: "
 
     /// An address typed in Settings but never saved with Return or the
     /// button, worth saving as Settings closes: going back used to drop it,
@@ -201,8 +203,46 @@ public enum HomeServer {
     }
 
     /// What the caption screen, the cover line and the notice say about a computer that answered wrongly.
-    public static func answeredWronglyText() -> String {
-        tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
+    public static func answeredWronglyText(detail: String? = nil) -> String {
+        if detail?.hasPrefix(secureMismatchPrefix) == true { return secureMismatchText() }
+        return tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
+    }
+
+    /// What a connection error means for the home computer: a failed secure handshake, a certificate the system does not trust, a reply that is not a WebSocket answer, or an HTTP refusal of the upgrade all mean something answered on that port, so the computer is on. Anything else (no route, refused, timed out, name not found) stays "unreachable".
+    static func connectionFailure(_ error: any Error, prefix: String = "") -> EngineUnavailability {
+        if error is SocketRefused { return .homeServerUnreachable("\(secureMismatchPrefix)\(error)") }
+        if let code = (error as? URLError)?.code, !droppedMidway(error) {
+            switch code {
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+                 .serverCertificateHasUnknownRoot, .clientCertificateRejected, .clientCertificateRequired, .cannotParseResponse, .badServerResponse:
+                return .homeServerUnreachable("\(secureMismatchPrefix)\(error)")
+            default: break
+            }
+        }
+        return .homeServerUnreachable("\(prefix)\(error)")
+    }
+
+    /// A connection that was reset, broken or closed while the secure handshake ran (Wi-Fi drop, computer asleep) is not evidence of a mismatch; the underlying POSIX or TLS-closed code tells them apart, whether it is a child error or the stream error keys (domain 1 POSIX, 3 SSL) that URLSession puts on the error itself or on a CFNetwork error under it.
+    private static func droppedMidway(_ error: any Error) -> Bool {
+        let posix: Set<Int> = [Int(ECONNRESET), Int(EPIPE), Int(ECONNABORTED), Int(ENOTCONN)]
+        let closed: Set<Int> = [-9805, -9806, -9816]
+        var current: NSError? = error as NSError
+        while let ns = current {
+            if ns.domain == NSPOSIXErrorDomain, posix.contains(ns.code) { return true }
+            if ns.domain == NSOSStatusErrorDomain, closed.contains(ns.code) { return true }
+            let streamDomain = (ns.userInfo["_kCFStreamErrorDomainKey"] as? NSNumber)?.intValue
+            if let streamCode = (ns.userInfo["_kCFStreamErrorCodeKey"] as? NSNumber)?.intValue {
+                if streamDomain == 1, posix.contains(streamCode) { return true }
+                if streamDomain == 3, closed.contains(streamCode) { return true }
+            }
+            current = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    /// The computer answered, but the secure connection did not match or something else answers on its port: it is on, so checking the power would send her the wrong way.
+    public static func secureMismatchText() -> String {
+        tr("המחשב ענה, אבל החיבור המאובטח לא תאם, או שמשהו אחר עונה בפורט הזה. בדקו את מספר הפורט בהגדרות המחשב בבית, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but the secure connection didn’t match, or something else is answering on that port. Check the port number in the home computer settings, or scan its QR code again.")
     }
 
     /// What the caption screen says while the phone carries on by itself because the address never allowed asking the computer, or the computer answered wrongly; nil for a computer that simply did not answer.
@@ -211,7 +251,7 @@ public enum HomeServer {
         switch detail {
         case noAddress: return rejectionTitle(detail: noAddress) + " · " + pause
         case needsEncryption: return plainAddressRefusedText() + " · " + pause
-        case let detail? where detail.hasPrefix(answeredWronglyPrefix): return answeredWronglyText() + " · " + pause
+        case let detail? where detail.hasPrefix(answeredWronglyPrefix): return answeredWronglyText(detail: detail) + " · " + pause
         default: return nil
         }
     }
@@ -409,6 +449,29 @@ public struct HomeServerPairing: Sendable, Equatable {
         HomeServer.url(from: address)?.host ?? address
     }
 
+    public var isOutsideHome: Bool {
+        let host = HomeServer.url(from: address)?.host ?? ""
+        return host.isEmpty || host.contains("%") || !HomeServer.isPrivate(host: host)
+    }
+
+    public func confirmationText(in language: UILanguage = Localization.language) -> String {
+        if isOutsideHome {
+            let shown = language.isRightToLeft ? "\u{2066}\(address)\u{2069}" : address
+            return tr(
+                "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
+                "This computer is not on your home network: the sound of your conversations would go over the internet to %1. Only connect if you set this computer up yourself.",
+                args: ["\(shown)"],
+                in: language
+            )
+        }
+        return tr(
+            "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
+            "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
+            args: ["\(computerName)"],
+            in: language
+        )
+    }
+
     public var url: URL {
         var parts = URLComponents()
         parts.scheme = Self.scheme
@@ -428,6 +491,7 @@ public enum HomeServerCheck: Sendable, Equatable {
     case notSetUp
     case needsEncryptedAddress
     case answeredWrongly
+    case secureMismatch
     case languageNotCovered
 
     public init(availability: EngineAvailability, seconds: Double) {
@@ -447,6 +511,7 @@ public enum HomeServerCheck: Sendable, Equatable {
                 case HomeServer.noAddress: self = .notSetUp
                 case HomeServer.needsEncryption: self = .needsEncryptedAddress
                 case HomeServer.unsupportedLanguage: self = .languageNotCovered
+                case let detail where detail.hasPrefix(HomeServer.secureMismatchPrefix): self = .secureMismatch
                 case let detail where detail.hasPrefix(HomeServer.answeredWronglyPrefix): self = .answeredWrongly
                 default: self = .unreachable
                 }
@@ -457,7 +522,7 @@ public enum HomeServerCheck: Sendable, Equatable {
 }
 
 public enum HomeServerMessage: Sendable, Equatable {
-    case ready(model: String)
+    case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
     case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?)
@@ -469,7 +534,7 @@ public enum HomeServerMessage: Sendable, Equatable {
         else { return nil }
         switch type {
         case "ready":
-            self = .ready(model: object["model"] as? String ?? "")
+            self = .ready(model: object["model"] as? String ?? "", release: object["server"] as? String)
         case "error":
             self = .refused(code: object["code"] as? String ?? "", detail: object["detail"] as? String ?? "")
         case "report_saved":

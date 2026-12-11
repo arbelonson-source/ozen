@@ -1,12 +1,15 @@
 import SwiftUI
 import OzenKit
 
-/// Away alerts are on but the phone's notifications for Ozen are off, so
-/// nothing reaches her while the phone is in a pocket. It stays for as long
-/// as that lasts, and a tap opens the phone's notification settings.
 struct AwayAlertsBlockedBanner: View {
+    let claim: () -> Bool
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
 
     private var spoken: String {
         "\(AwayAlertsNotice.title). \(AwayAlertsNotice.detail)"
@@ -18,21 +21,19 @@ struct AwayAlertsBlockedBanner: View {
                 openURL(url)
             }
         } label: {
-            HStack(spacing: 12) {
+            iconLayout {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AwayAlertsNotice.title)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
+                    BannerTitle(AwayAlertsNotice.title)
                     Text(AwayAlertsNotice.detail)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                         .opacity(BannerPalette.subtitleOpacity)
                 }
                 .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .frame(maxWidth: .infinity)
             .background(Color.red.deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
@@ -43,7 +44,8 @@ struct AwayAlertsBlockedBanner: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(.isButton)
-        .onAppear { Announcement.post(spoken) }
+        .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+        .onAppear { if claim() { Announcement.post(spoken) } }
         .accessibilityIdentifier("awayAlertsBlockedBanner")
     }
 }

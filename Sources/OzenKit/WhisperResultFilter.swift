@@ -280,9 +280,32 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// `echo` drops segments that are just the vocabulary prompt read back
     /// (see `PromptEchoDetector`).
     public func acceptedText(from segments: [WhisperSegmentSummary], echo: PromptEchoDetector? = nil) -> String {
-        let joined = accepted(from: segments, echo: echo)
+        joinedText(of: accepted(from: segments, echo: echo))
+    }
+
+    /// What one pass of the phone's engine shows: `accepted(from:echo:)`
+    /// and the `acceptedText(from:echo:)` made of them, or nothing at all
+    /// when that text is a lone phrase heard in too little voice
+    /// (`isUnvoicedPhrase`). Each segment is checked once for both, where
+    /// asking for the two separately checks them twice.
+    public func passText(from segments: [WhisperSegmentSummary], voicedChunks: Int?, echo: PromptEchoDetector? = nil) -> PassText {
+        let kept = accepted(from: segments, echo: echo)
+        let text = joinedText(of: kept)
+        return isUnvoicedPhrase(text, voicedChunks: voicedChunks, echo: echo) ? .nothing : PassText(segments: kept, text: text)
+    }
+
+    /// See `passText(from:voicedChunks:echo:)`.
+    public struct PassText: Sendable, Equatable {
+        public let segments: [WhisperSegmentSummary]
+        public let text: String
+
+        public static let nothing = PassText(segments: [], text: "")
+    }
+
+    private func joinedText(of segments: [WhisperSegmentSummary]) -> String {
+        let joined = segments
             .map { segment in
-                let text = Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = withoutNotes(Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines))
                 guard segment.compressionRatio > compressionRatioThreshold else { return text }
                 return Self.repeatedSentence(text) ?? text
             }
@@ -355,18 +378,50 @@ public struct WhisperResultFilter: Sendable, Equatable {
         maxPhraseWords: Int = 4,
         maxNumberRepeats: Int = 10
     ) -> String {
+        collapse(text, maxRepeats: maxRepeats, maxPhraseWords: maxPhraseWords, maxNumberRepeats: maxNumberRepeats).text
+    }
+
+    /// The words of `text` outside every phrase said three or more times
+    /// back to back, once each phrase is cut to one copy: "Come on, come on,
+    /// come on, come on, let's go!" leaves 2 ("let's go"); nil when no phrase
+    /// is said that often.
+    static func wordsBesideEmphasis(_ text: String) -> Int? {
+        let result = collapse(text, maxRepeats: 1, maxPhraseWords: 4, maxNumberRepeats: 10, emphasisFrom: 3)
+        return result.emphasized > 0 ? result.words - result.emphasized : nil
+    }
+
+    private static func collapse(
+        _ text: String,
+        maxRepeats: Int,
+        maxPhraseWords: Int,
+        maxNumberRepeats: Int,
+        emphasisFrom: Int = Int.max
+    ) -> (text: String, words: Int, emphasized: Int) {
         var words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard maxRepeats >= 1, words.count > maxRepeats else { return text }
-        let numberLimit = maxRepeats > 1 ? max(maxRepeats, maxNumberRepeats) : maxRepeats
         var changed = false
+        if maxRepeats >= 1, emphasisFrom == Int.max {
+            for index in words.indices {
+                if let shortened = collapsingUnspacedRuns(words[index], maxRepeats: maxRepeats, maxNumberRepeats: maxNumberRepeats) {
+                    words[index] = shortened
+                    changed = true
+                }
+            }
+        }
+        var emphasis = [Bool](repeating: false, count: words.count)
+        guard maxRepeats >= 1, words.count > maxRepeats else {
+            return (changed ? words.joined(separator: " ") : text, words.filter { !normalize($0).isEmpty }.count, 0)
+        }
+        let numberLimit = maxRepeats > 1 ? max(maxRepeats, maxNumberRepeats) : maxRepeats
         for phraseLength in 1...maxPhraseWords {
             let keys = words.map(normalize)
             var result: [String] = []
+            var resultEmphasis: [Bool] = []
             var index = 0
             while index < words.count {
                 let phraseEnd = index + phraseLength
                 guard phraseEnd <= words.count, !keys[index..<phraseEnd].allSatisfy(\.isEmpty) else {
                     result.append(words[index])
+                    resultEmphasis.append(emphasis[index])
                     index += 1
                     continue
                 }
@@ -381,27 +436,118 @@ public struct WhisperResultFilter: Sendable, Equatable {
                     result.append(contentsOf: words[index..<(index + (limit - 1) * phraseLength)])
                     let lastStart = index + (repeats - 1) * phraseLength
                     result.append(contentsOf: words[lastStart..<(lastStart + phraseLength)])
+                    resultEmphasis.append(contentsOf: Array(repeating: repeats >= emphasisFrom, count: limit * phraseLength))
                     index += repeats * phraseLength
                     changed = true
                 } else {
                     result.append(words[index])
+                    resultEmphasis.append(emphasis[index])
                     index += 1
                 }
             }
             words = result
+            emphasis = resultEmphasis
         }
-        return changed ? words.joined(separator: " ") : text
+        let spoken = words.indices.filter { !normalize(words[$0]).isEmpty }
+        return (changed ? words.joined(separator: " ") : text, spoken.count, spoken.filter { emphasis[$0] }.count)
+    }
+
+    /// A loop in a script written without spaces ("好的好的好的好的好的好的",
+    /// "はいはいはいはいはい") has no words to split on, so `collapse` looks inside
+    /// each word for a unit of one to eight characters said back to back more
+    /// than `maxRepeats` times and cuts it to that many, like the spaced
+    /// path. A unit may carry CJK or full-width punctuation ("好的，"), but
+    /// needs at least one character of such a script; the last copy may lack
+    /// its trailing punctuation ("好的，好的，好的，好的"). A single character
+    /// is cut only past six copies, because "谢谢谢谢" and "哈哈哈" are
+    /// ordinary speech. Numerals may repeat up to `maxNumberRepeats` times,
+    /// like spoken digits. nil when nothing is cut.
+    private static func collapsingUnspacedRuns(_ word: String, maxRepeats: Int, maxNumberRepeats: Int) -> String? {
+        let scalars = Array(word.unicodeScalars)
+        guard scalars.count > maxRepeats, scalars.contains(where: { isRunScript($0.value) }) else { return nil }
+        var current = scalars
+        var changed = false
+        for unit in 1...8 {
+            var result: [Unicode.Scalar] = []
+            var index = 0
+            while index < current.count {
+                let end = index + unit
+                guard end <= current.count,
+                      current[index..<end].allSatisfy({ isRunScript($0.value) || isRunPunctuation($0.value) }),
+                      current[index..<end].contains(where: { isRunScript($0.value) }),
+                      unit == 1 || Set(current[index..<end]).count > 1 else {
+                    result.append(current[index])
+                    index += 1
+                    continue
+                }
+                let chunk = Array(current[index..<end])
+                var repeats = 1
+                while index + (repeats + 1) * unit <= current.count,
+                      current[(index + repeats * unit)..<(index + (repeats + 1) * unit)].elementsEqual(chunk) {
+                    repeats += 1
+                }
+                var core = chunk
+                while let last = core.last, !isRunScript(last.value) { core.removeLast() }
+                let tailStart = index + repeats * unit
+                let hasTail = core.count < unit && tailStart + core.count <= current.count
+                    && current[tailStart..<(tailStart + core.count)].elementsEqual(core)
+                let copies = repeats + (hasTail ? 1 : 0)
+                var limit = unit == 1 ? max(maxRepeats, 6) : maxRepeats
+                if maxRepeats > 1, chunk.filter({ isRunScript($0.value) }).allSatisfy({ isUnspacedNumeral($0.value) }) {
+                    limit = max(limit, maxNumberRepeats)
+                }
+                if copies > limit {
+                    for _ in 0..<(hasTail ? limit - 1 : limit) { result.append(contentsOf: chunk) }
+                    if hasTail { result.append(contentsOf: core) }
+                    index = tailStart + (hasTail ? core.count : 0)
+                    changed = true
+                } else {
+                    result.append(current[index])
+                    index += 1
+                }
+            }
+            current = result
+        }
+        guard changed else { return nil }
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: current)
+        return String(view)
+    }
+
+    private static func isRunPunctuation(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x3000...0x303F, 0xFF01...0xFF0F, 0xFF1A...0xFF20, 0xFF5B...0xFF65, 0x2026: return true
+        default: return false
+        }
+    }
+
+    private static func isRunScript(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F, 0x30000...0x3134F,
+             0x3041...0x309F, 0x30A0...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F,
+             0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7AF,
+             0x0E01...0x0EFF, 0x1000...0x109F, 0x1780...0x17FF:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isUnspacedNumeral(_ value: UInt32) -> Bool {
+        "零〇一二三四五六七八九十百千万萬亿億两兩".unicodeScalars.contains { $0.value == value }
     }
 
     /// Whether a word, already through `normalize`, is a number: written in
     /// digits (in any script; `normalize` turns the hyphen in "5-5" into a
-    /// space, so spaces are allowed) or a Hebrew counting word, with or without prefixes attached.
+    /// space, so spaces are allowed) or a counting word: Hebrew, with or without prefixes attached, or one
+    /// from any language with a word list (this has no language to go by).
     /// "hasheni" ("the second", "the other one") reads as "sheni" with a
     /// prefix, but it is an ordinal: repeated, it is a loop, not a count.
     private static func isSpokenNumber(_ key: String) -> Bool {
         guard !key.isEmpty else { return false }
         if key.allSatisfy({ $0.isNumber || $0 == " " }) { return true }
-        return NumberEmphasis.numberReading(of: key) != nil && !NumberEmphasis.otherOneWords.contains(key)
+        if NumberEmphasis.numberReading(of: key) != nil && !NumberEmphasis.otherOneWords.contains(key) { return true }
+        return key.split(separator: " ").allSatisfy { NumberWordProfile.isCountingWordInAnyLanguage(String($0)) }
     }
 
     /// Someone saying a sentence again with no pause, as people do for a
@@ -476,7 +622,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
     }
 
     public func accepts(_ segment: WhisperSegmentSummary) -> Bool {
-        let text = Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = withoutNotes(Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines))
         if text.isEmpty { return false }
         // A lone "...", "-" or "♪" is a well-known Whisper hallucination on a
         // quiet or noisy window that doesn't trip the noSpeech/logprob
@@ -498,6 +644,16 @@ public struct WhisperResultFilter: Sendable, Equatable {
         if segment.noSpeechProb > noSpeechThreshold && segment.avgLogprob < logprobThreshold {
             return false
         }
+        // A sentence that merely opens like a credit ("Subtitles by default
+        // are off") is kept when the model was sure of it; an unsure one is
+        // the made-up credit it so often writes on quiet.
+        if segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold,
+           [{ text }, { once }, { Self.repeatedSentence(text) ?? text }].contains(where: {
+               let line = $0()
+               return isCreditLine(raw: line, normalized: Self.normalize(line), anyRemainder: true)
+           }) {
+            return false
+        }
         if segment.compressionRatio > compressionRatioThreshold {
             // Two or three copies of a sentence measured 2.5 to 3.6; the
             // loops Whisper wrote on household noise 11 to 25.
@@ -510,9 +666,40 @@ public struct WhisperResultFilter: Sendable, Equatable {
             // phrase over again, or "toda toda toda...", is still a loop.
             let word = Self.normalize(once)
             if once != text, word.split(separator: " ").count <= 2, !ambiguousHallucinations.contains(word) { return true }
+            // "Come on, come on, come on, come on, let's go!": a phrase said
+            // over for emphasis with real words around it, from a model that
+            // was sure of it, is shown cut to three. At least two words
+            // outside the phrase, or it is a loop.
+            if let beside = Self.wordsBesideEmphasis(text), beside >= 2,
+               segment.noSpeechProb <= ambiguousNoSpeechThreshold,
+               segment.avgLogprob >= ambiguousLogprobThreshold,
+               !isKnownHallucination(Self.collapsingRepeats(text)) { return true }
             guard let sentence = Self.repeatedSentence(text), !isKnownHallucination(sentence) else { return false }
         }
         return true
+    }
+
+    private nonisolated(unsafe) static let squareNote = /\[[\p{L}\p{M} _-]*\]/
+    private nonisolated(unsafe) static let wholeRoundNote = /^[(\u{FF08}][^()\u{FF08}\u{FF09}]*[)\u{FF09}][.!\u{3002}\u{FF01}]*$/
+    private nonisolated(unsafe) static let roundNote = /[(\u{FF08}]([^()\u{FF08}\u{FF09}]*)[)\u{FF09}]/
+
+    /// "[Música]", "[音乐]", "(掌声)": Whisper writes a sound as a note in
+    /// brackets, in whatever language it hears. Real speech never comes in
+    /// square brackets, so any note there goes, alone or inside a line
+    /// ("[Music] Hello there" keeps "Hello there"); digits stay, so "[10:30]"
+    /// is kept. Round brackets also hold real words ("(I think)", "(HSBC)"),
+    /// so a part in them goes only when it is a known sound or outro, or when
+    /// the whole line is one bracketed part (a segment that is nothing but
+    /// "(...)" is a tag, as in `isBracketed`).
+    func withoutNotes(_ text: String) -> String {
+        guard text.contains(where: { $0 == "[" || $0 == "(" || $0 == "\u{FF08}" }) else { return text }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: Self.wholeRoundNote) != nil { return "" }
+        var cleaned = text.replacing(Self.squareNote, with: "")
+        cleaned = cleaned.replacing(Self.roundNote) { match in
+            let inner = Self.normalize(String(match.output.1))
+            return knownHallucinations.contains(inner) || ambiguousHallucinations.contains(inner) ? "" : String(match.output.0)
+        }
+        return cleaned.replacing(/\s{2,}/, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// "[מוזיקה]", "(צחוק)": Whisper's way of labelling a sound. Nobody's
@@ -534,27 +721,94 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// XYZ": a short segment that opens with a credit phrase, followed by a
     /// separator (the normalizer already turned ":" into nothing) or a name.
     /// Whole words only, so "ktuviotayim" or "targumim" never match.
-    func isCreditLine(raw: String, normalized: String) -> Bool {
+    func isCreditLine(raw: String, normalized: String, anyRemainder: Bool = false) -> Bool {
+        if isUnspacedCreditLine(normalized) { return true }
         let words = normalized.split(separator: " ")
         guard !words.isEmpty, words.count <= maximumCreditLineWords else { return false }
+        let rawWords = raw.split(whereSeparator: \.isWhitespace).map(String.init).filter { !Self.normalize($0).isEmpty }
         let byPhrase = hallucinatedCreditPrefixes.contains { prefix in
             let prefixWords = prefix.split(separator: " ")
-            return words.count >= prefixWords.count && Array(words.prefix(prefixWords.count)) == prefixWords
+            guard words.count >= prefixWords.count, Array(words.prefix(prefixWords.count)) == prefixWords else { return false }
+            return anyRemainder || Self.looksLikeCredit(Array(rawWords.dropFirst(prefixWords.count)))
         }
         if byPhrase { return true }
 
         // Without the stray U+200F and vowel points `normalize` drops for
         // the other checks, but with the colon and dash this one needs.
         let unmarked = HebrewText.stripNiqqud(raw).unicodeScalars.filter { $0.properties.generalCategory != .format }
-        let opening = String(String.UnicodeScalarView(unmarked))
+        let cased = String(String.UnicodeScalarView(unmarked))
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "[](){}<>\"'״-–—")))
-            .lowercased()
+        let opening = cased.lowercased()
         return hallucinatedCreditLabels.contains { label in
             guard opening.hasPrefix(label) else { return false }
-            let afterLabel = opening.dropFirst(label.count).drop(while: \.isWhitespace)
-            if afterLabel.first == ":" { return true }
+            let afterLabel = cased.dropFirst(label.count).drop(while: \.isWhitespace)
+            if afterLabel.first == ":" {
+                return anyRemainder || Self.looksLikeCredit(Self.remainderWords(afterLabel))
+            }
             guard let separator = afterLabel.first, Self.creditLabelDashes.contains(separator) else { return false }
             return words.count <= maximumDashCreditLineWords
+                && (anyRemainder || Self.looksLikeCredit(Self.remainderWords(afterLabel)))
+        }
+    }
+
+    private static func remainderWords(_ afterLabel: Substring) -> [String] {
+        afterLabel.dropFirst().split(whereSeparator: \.isWhitespace).map(String.init).filter { !normalize($0).isEmpty }
+    }
+
+    /// What follows a credit opening decides whether it is a credit or a
+    /// person talking about captions ("Subtitles by default are off",
+    /// "Subtitles: on or off?"). A credit names someone or something: a
+    /// capitalised name, an address ("amara.org", "@name") or "the
+    /// community", with nothing but such words in the line. Words in a script without letter case (Hebrew, Arabic,
+    /// Chinese, Hindi...) show no such difference, so they count as a name
+    /// and a line there is dropped as before, as is a bare year. Nothing after the opening
+    /// ("Subtitles by") is a credit too.
+    static func looksLikeCredit(_ remainder: [String]) -> Bool {
+        let words = remainder.filter { !$0.trimmingCharacters(in: .punctuationCharacters.union(.symbols)).isEmpty }
+        if words.isEmpty { return true }
+        return words.enumerated().allSatisfy { index, raw in
+            let word = raw.trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            let plain = normalize(word)
+            if isAddress(raw) || communityWords.contains(plain) { return true }
+            if index == 0, leadingArticles.contains(plain) { return true }
+            if nameConnectors.contains(plain) { return true }
+            guard let letter = word.first(where: \.isLetter) else { return word.contains(where: \.isNumber) }
+            return !letter.isLowercase
+        }
+    }
+
+    private static func isAddress(_ word: String) -> Bool {
+        if word.contains("@") || word.lowercased().hasPrefix("www.") || word.lowercased().hasPrefix("http") { return true }
+        let chars = Array(word)
+        return chars.indices.dropFirst().dropLast().contains { chars[$0] == "." && chars[$0 - 1].isLetter && chars[$0 + 1].isLetter }
+    }
+
+    static let nameConnectors: Set<String> = [
+        "and", "&", "de", "del", "la", "van", "von", "der", "den", "di", "da", "el", "al", "bin", "y", "e", "du", "des", "le", "ten", "ter",
+    ]
+
+    static let leadingArticles: Set<String> = ["the", "la", "le", "les", "el", "los", "las", "die", "der", "das"]
+
+    static let communityWords: Set<String> = [
+        "community", "comunidad", "comunidade", "communauté", "gemeinschaft", "сообщество", "спільнота",
+    ]
+
+    /// Chinese and Japanese have no spaces, so a credit prefix there is
+    /// matched by characters, on a line short enough to be a credit.
+    static let maximumUnspacedCreditLineCharacters = 24
+
+    func isUnspacedCreditLine(_ normalized: String) -> Bool {
+        let compact = normalized.filter { !$0.isWhitespace }
+        guard !compact.isEmpty, compact.count <= Self.maximumUnspacedCreditLineCharacters else { return false }
+        return hallucinatedCreditPrefixes.contains { prefix in
+            !prefix.contains(" ") && prefix.unicodeScalars.contains(where: Self.isUnspacedScript) && compact.hasPrefix(prefix)
+        }
+    }
+
+    static func isUnspacedScript(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3040...0x30FF, 0x3400...0x9FFF, 0xF900...0xFAFF, 0x0E00...0x0E7F: return true
+        default: return false
         }
     }
 
@@ -608,5 +862,84 @@ public struct WhisperResultFilter: Sendable, Equatable {
             .lowercased()
             .split(whereSeparator: { $0.isWhitespace })
             .joined(separator: " ")
+    }
+
+    /// The words of `normalize(text)`, read from the front and normalized
+    /// one at a time, for a caller that may need only the first few: the
+    /// line being written comes again at every word, and normalizing all
+    /// of it each time made a word cost more the longer the line was.
+    ///
+    /// `normalize` splits at spaces after it has dropped punctuation and
+    /// marks; here the line is split first, at spaces and at the word
+    /// joiners `normalize` turns into spaces, and each part is normalized
+    /// by itself. That finds the same words as long as no space shares a
+    /// character with what is next to it (`isPlainForSplitting`): a
+    /// combining mark right after a space is part of the space's
+    /// character, which `normalize` drops as a space. At the first letter
+    /// that isn't plain, the whole line is normalized after all. The words
+    /// handed out before it are already right: such a letter only changes
+    /// the word it is in, or the one after a space it follows.
+    struct NormalizedWords {
+        private let text: String
+        private var next: String.UnicodeScalarView.Index
+        private var read: [String] = []
+        private var isWhole = false
+
+        init(_ text: String) {
+            self.text = text
+            next = text.unicodeScalars.startIndex
+        }
+
+        /// Whether the line has a word at `index`.
+        mutating func has(_ index: Int) -> Bool {
+            while read.count <= index, !isWhole, readWord() {}
+            return index < read.count
+        }
+
+        subscript(index: Int) -> String { read[index] }
+
+        private mutating func readWord() -> Bool {
+            let scalars = text.unicodeScalars
+            while next < scalars.endIndex {
+                while next < scalars.endIndex, Self.separates(scalars[next]) { next = scalars.index(after: next) }
+                guard next < scalars.endIndex else { return false }
+                let start = next
+                while next < scalars.endIndex, !Self.separates(scalars[next]) {
+                    guard Self.isPlainForSplitting(scalars[next]) else {
+                        read = WhisperResultFilter.normalize(text).split(separator: " ").map(String.init)
+                        isWhole = true
+                        return false
+                    }
+                    next = scalars.index(after: next)
+                }
+                let word = WhisperResultFilter.normalize(String(scalars[start..<next]))
+                if !word.isEmpty {
+                    read.append(word)
+                    return true
+                }
+            }
+            return false
+        }
+
+        private static func separates(_ scalar: Unicode.Scalar) -> Bool {
+            scalar.properties.isWhitespace || HebrewText.wordJoiners.contains(scalar)
+        }
+
+        /// A letter that is a character of its own next to a space once
+        /// `normalize` has dropped what it drops. Marks it keeps join the
+        /// letter (or space) before them; the few letters that join a space
+        /// as marks do, or that a space joins, are listed by hand.
+        static func isPlainForSplitting(_ scalar: Unicode.Scalar) -> Bool {
+            let value = scalar.value
+            switch scalar.properties.generalCategory {
+            case .nonspacingMark, .spacingMark, .enclosingMark:
+                return (0x0591...0x05C7).contains(value) || (0x064B...0x065F).contains(value) || value == 0x0670
+            default:
+                switch value {
+                case 0x0E33, 0x0EB3, 0x0D4E, 0xFF9E, 0xFF9F, 0x11000...0x11FFF: return false
+                default: return true
+                }
+            }
+        }
     }
 }

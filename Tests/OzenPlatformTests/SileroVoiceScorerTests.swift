@@ -5,7 +5,7 @@ import OzenKit
 
 @Suite("SileroVoiceScorer")
 struct SileroVoiceScorerTests {
-    func voicedChunks(_ samples: [Float]) throws -> (voiced: Int, total: Int) {
+    func voicedChunks(_ samples: [Float], scored: Int? = nil) throws -> (voiced: Int, total: Int) {
         let scorer = try #require(SileroVoiceScorer())
         var scores: [Float] = []
         var evidence = VoiceEvidence { input in
@@ -15,7 +15,7 @@ struct SileroVoiceScorerTests {
         }
         evidence.append(samples)
         let chunks = samples.count / VoiceEvidence.chunkSamples
-        #expect(scores.count == chunks)
+        #expect(scores.count == (scored ?? chunks))
         return (scores.filter { $0 >= VoiceEvidence.voiceThreshold }.count, chunks)
     }
 
@@ -59,6 +59,6 @@ struct SileroVoiceScorerTests {
         let silence = [Float](repeating: 0, count: 16_384)
         #expect(try voicedChunks(hiss).voiced == 0)
         #expect(try voicedChunks(hum).voiced == 0)
-        #expect(try voicedChunks(silence).voiced == 0)
+        #expect(try voicedChunks(silence, scored: 0).voiced == 0)
     }
 }

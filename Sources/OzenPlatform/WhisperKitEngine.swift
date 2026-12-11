@@ -28,7 +28,36 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private let modelVariant: String
     private let filter: WhisperResultFilter
     private let store: WhisperModelStore
+    private let previewDemand: PreviewDemandBox?
+    private let backgroundState: AppBackgroundState
     private var pipe: WhisperKit?
+    /// Where the loaded model runs, and what decides it.
+    ///
+    /// The iOS 27 release notes (Core AI, issues 174796039 and 179282606)
+    /// say the system now restricts background access to the Neural Engine,
+    /// like it does the GPU, and that it requires the
+    /// `com.apple.developer.background-tasks.continued-processing.inference`
+    /// entitlement. They do not say what a background Core ML load or pass
+    /// without it does (an error, a quiet fall back, an ended app), nor
+    /// state a workaround; running on the processor while in the background
+    /// is Ozen's own choice, as the one way sure not to depend on that.
+    /// Ozen doesn't take the entitlement: the app's provisioning profile
+    /// and capabilities would have to change, and people re-sign the
+    /// published IPA with free Apple IDs, which probably can't sign it
+    /// (not confirmed). The GPU is no way out either: a background app
+    /// gets it only in a continued-processing task with an entitlement of
+    /// its own.
+    ///
+    /// So with the phone locked on iOS 27 the model runs on the processor:
+    /// slower, but captions and alert words keep coming. Locking moves it
+    /// before the next pass (`settlePlacement`), as Neural Engine work may
+    /// fail from then on; coming back moves it only after the app has
+    /// stayed on screen a while (`InferencePlacementPlan.foregroundSettleSeconds`),
+    /// since every move loads the model again and a glance at the phone
+    /// shouldn't cost two.
+    private var loadedPlacement: InferencePlacement = .neuralEngine
+    private var placementPlan = InferencePlacementPlan(osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+    private var placementMoves = 0
     private var vocabulary: [String] = []
     private var cellularDownloadAllowed = true
     /// Token ids for the current vocabulary prompt, recomputed only when
@@ -95,11 +124,15 @@ public actor WhisperKitEngine: TranscriptionEngine {
     public init(
         modelVariant: String = WhisperModelCatalog.defaultVariant,
         filter: WhisperResultFilter = WhisperResultFilter(),
-        store: WhisperModelStore = WhisperModelStore()
+        store: WhisperModelStore = WhisperModelStore(),
+        previewDemand: PreviewDemandBox? = nil,
+        backgroundState: AppBackgroundState = .shared
     ) {
         self.modelVariant = modelVariant
         self.filter = filter
         self.store = store
+        self.previewDemand = previewDemand
+        self.backgroundState = backgroundState
     }
 
     // MARK: - TranscriptionEngine
@@ -186,58 +219,80 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
 
         let firstTime = !store.hasLoadedBefore(variant: variant)
+        var placement = wantedPlacement()
         var removedDamaged = false
         progress(EnginePreparationProgress(stage: .loadingModel, detail: modelVariant, isFirstTime: firstTime))
+        // iOS ends an app that goes over its memory limit without a word,
+        // and the next launch would load the same model again. The note
+        // is only cleared once this run lived through the load and the
+        // warm-up pass, so the next launch can tell (`ModelLoadCrash`).
+        // Only a load on screen counts: iOS also ends apps in the
+        // background to make room for others, and the phone locked during
+        // the load sets the note aside (`AppBackgroundState`). A load after
+        // a failed move to the processor with the phone locked must not
+        // hold back captions at the next launch.
+        let loadingMarker = store.loadingMarker
+        var loadingNote = beginLoadingNote(variant)
+        defer { loadingMarker.settle(loadingNote) }
         do {
             let loaded: WhisperKit
             do {
-                loaded = try await load(folder: folder)
+                loaded = try await load(folder: folder, placement: placement)
             } catch {
-                // A folder no download ever vouched for may be a cut-off
-                // download that happened to pass the file checks. Ask the
-                // hub for whatever is missing (it skips what's there) and
-                // try once more before calling the model broken. A folder
-                // with the marker that still fails to load is checked
-                // against the published files once: damaged means removed
-                // and fetched again under the usual Wi-Fi rule.
-                guard !fetchedThisTime else { throw error }
-                switch store.state(of: variant) {
-                case .unverified:
-                    break
-                case .verified:
-                    removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
-                    guard removedDamaged else { throw error }
-                default:
-                    throw error
-                }
-                do {
-                    folder = try await downloadAndReport()
-                } catch let downloadError {
-                    if StorageSpaceGate.isOutOfSpace(downloadError) {
-                        return Self.outOfSpace(variant: variant, error: downloadError)
+                // A first load can take minutes, and Neural Engine work
+                // fails once the phone is locked on iOS 27: the processor
+                // gets the next try before the files are suspected.
+                if let moved = InferencePlacementPlan.retry(afterFailedLoadOn: placement, wantedNow: wantedPlacement()),
+                   let retried = try? await load(folder: folder, placement: moved) {
+                    placement = moved
+                    loaded = retried
+                } else {
+                    // Any folder that fails to load is checked against the
+                    // published files once (a good result is remembered):
+                    // damaged means removed and fetched again under the usual
+                    // Wi-Fi rule. A folder no download ever vouched for is also
+                    // asked for whatever is missing and tried once more.
+                    guard let plan = LoadFailurePlan.after(loadFailureOf: store.state(of: variant), fetchedThisTime: fetchedThisTime) else { throw error }
+                    if plan.checksFiles {
+                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
                     }
-                    return .unavailable(EngineUnavailability(
-                        kind: .modelDownloadFailed,
-                        detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                        modelWasRemoved: removedDamaged
-                    ))
+                    guard removedDamaged || plan.refetchesWhenIntact else { throw error }
+                    loadingMarker.settle(loadingNote)
+                    do {
+                        folder = try await downloadAndReport()
+                    } catch let downloadError {
+                        if StorageSpaceGate.isOutOfSpace(downloadError) {
+                            return Self.outOfSpace(variant: variant, error: downloadError)
+                        }
+                        return .unavailable(EngineUnavailability(
+                            kind: .modelDownloadFailed,
+                            detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
+                            modelWasRemoved: removedDamaged
+                        ))
+                    }
+                    progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
+                    loadingNote = beginLoadingNote(variant)
+                    placement = wantedPlacement()
+                    loaded = try await load(folder: folder, placement: placement)
                 }
-                progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
-                loaded = try await load(folder: folder)
             }
             store.markComplete(variant: variant)
             store.markLoaded(variant: variant)
 
             // One throwaway pass over a second of silence: CoreML pays its
             // first-run specialization cost here rather than on the first
-            // real sentence somebody says.
-            progress(EnginePreparationProgress(stage: .warmingUp, detail: modelVariant, isFirstTime: firstTime))
-            let warmup: [TranscriptionResult]? = try? await loaded.transcribe(
-                audioArray: [Float](repeating: 0, count: Int(sampleRate)),
-                decodeOptions: liveOptions(languageCode: languageCode)
-            )
-            _ = warmup
+            // real sentence somebody says. On the processor there is no
+            // such cost, and a pass there takes seconds.
+            if placement == .neuralEngine {
+                progress(EnginePreparationProgress(stage: .warmingUp, detail: modelVariant, isFirstTime: firstTime))
+                let warmup: [TranscriptionResult]? = try? await loaded.transcribe(
+                    audioArray: [Float](repeating: 0, count: Int(sampleRate)),
+                    decodeOptions: liveOptions(languageCode: languageCode)
+                )
+                _ = warmup
+            }
 
+            loadedPlacement = placement
             pipe = loaded
             return .available
         } catch {
@@ -256,25 +311,72 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
     }
 
-    private func load(folder: URL) async throws -> WhisperKit {
+    private func beginLoadingNote(_ variant: String) -> ModelLoadingMarker.Note? {
+        let marker = store.loadingMarker
+        let note = marker.begin(variant, inBackground: backgroundState.isInBackground)
+        guard backgroundState.isInBackground else { return note }
+        marker.settle(note)
+        return nil
+    }
+
+    private func load(folder: URL, placement: InferencePlacement) async throws -> WhisperKit {
         let config = WhisperKitConfig(
             modelFolder: folder.path,
             tokenizerFolder: store.tokenizerBase,
-            // Captions keep running with the phone locked or in a pocket
-            // (that's when the doorbell notification matters), and iOS
-            // doesn't let a background app submit GPU work. WhisperKit
-            // puts the mel spectrogram on the GPU by default; it's a small
-            // calculation, so it runs on the CPU and nothing in a pass
-            // needs the GPU. The encoder and decoder stay on the Neural
-            // Engine.
-            computeOptions: ModelComputeOptions(melCompute: .cpuOnly),
+            computeOptions: Self.computeOptions(for: placement),
             verbose: false,
             logLevel: .none,
-            prewarm: true,
+            prewarm: placement == .neuralEngine,
             load: true,
             download: false
         )
         return try await WhisperKit(config)
+    }
+
+    /// Captions keep running with the phone locked or in a pocket (that's
+    /// when the doorbell notification matters), and iOS doesn't let a
+    /// background app submit GPU work. WhisperKit puts the mel spectrogram
+    /// on the GPU by default; it's a small calculation, so it runs on the
+    /// CPU and nothing in a pass needs the GPU. The encoder and decoder go
+    /// on the Neural Engine, except where iOS keeps a background app off
+    /// it (`InferencePlacementPlan`).
+    private static func computeOptions(for placement: InferencePlacement) -> ModelComputeOptions {
+        switch placement {
+        case .neuralEngine:
+            ModelComputeOptions(melCompute: .cpuOnly)
+        case .cpuOnly:
+            ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuOnly, textDecoderCompute: .cpuOnly)
+        }
+    }
+
+    private func wantedPlacement() -> InferencePlacement {
+        placementPlan.wanted(
+            inBackground: backgroundState.isInBackground,
+            at: ProcessInfo.processInfo.systemUptime,
+            onScreenSince: backgroundState.onScreenSince
+        )
+    }
+
+    /// Loads the model again where it should run now, before a pass. The
+    /// old copy goes first: Neural Engine memory counts against the app
+    /// from iOS 27, and two copies of a large model could get it ended in
+    /// the background. A load that fails leaves no model, so the stream
+    /// ends and the pipeline's recovery prepares a fresh one.
+    private func settlePlacement(of pipe: WhisperKit) async throws -> WhisperKit {
+        let wanted = wantedPlacement()
+        guard wanted != loadedPlacement else { return pipe }
+        await pipe.unloadModels()
+        pipe.modelCompute = Self.computeOptions(for: wanted)
+        do {
+            if wanted == .neuralEngine { try await pipe.prewarmModels() }
+            try await pipe.loadModels()
+        } catch {
+            self.pipe = nil
+            throw error
+        }
+        loadedPlacement = wanted
+        placementMoves += 1
+        return pipe
     }
 
     public nonisolated func stream(
@@ -308,11 +410,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
     /// that call is suspended. The next stream now waits, at most one pass.
     /// How the passes have gone since the engine was made, for the journal.
     private var tally = PassTally()
+    private var cpuTally = PassTally()
     private var fitTally = PassTally()
     private var lowPowerFitTally = PassTally()
 
     public func diagnosticsSummary() async -> String? {
-        "\(modelVariant): \(tally.summary)"
+        let locked = InferencePlacementPlan.processorSummary(cpuTally, moves: placementMoves, loaded: loadedPlacement).map { " | \($0)" } ?? ""
+        return "\(modelVariant): \(tally.summary)\(locked)"
     }
 
     public func livePassMeasurement() async -> LivePassMeasurement? {
@@ -357,7 +461,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         audio: AsyncStream<[Float]>,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async throws {
-        guard let pipe else { throw EngineError.notPrepared }
+        guard var pipe else { throw EngineError.notPrepared }
 
         let pauseSamples = Int(pauseSeconds * sampleRate)
         // Locked rather than actor-isolated, so the audio loop never waits
@@ -402,6 +506,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownConfidence: Float?
+        var previewsSkipped = false
 
         while true {
             try Task.checkCancellation()
@@ -424,6 +529,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 continue
             }
 
+            pipe = try await settlePlacement(of: pipe)
+            let passBaseline = max(total, intake.status().count)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -459,7 +566,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 lastSpeechEnd: speechEnd,
                 sampleRate: sampleRate
             )
-            if !isFinal && !livePassDue {
+            // Nobody can see or hear the live line (app away, no lock screen
+            // captions, no alert words): only the finished line is worth a
+            // model run. Asked again every turn, so the first preview is due
+            // at once when that changes (see `LivePreviews`).
+            let previewsWanted = previewDemand.map { LivePreviews.wanted(engine: kind, demand: $0.current) } ?? true
+            if !isFinal && !(livePassDue && previewsWanted) {
+                if livePassDue { previewsSkipped = true }
                 try await Task.sleep(for: .milliseconds(50))
                 continue
             }
@@ -493,15 +606,19 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 window = intake.copySamples(upTo: line.end)
             }
             let end = window.count
-            samplesAtLastPass = total
+            samplesAtLastPass = passBaseline
+            let decidedAt = Date().timeIntervalSince1970
 
             // Kitchen clatter and a running tap pass the energy detector
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if !status.finished && intake.hasVoice(upTo: end) == false && lastShownText.isEmpty {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end, countUnscoredSound: status.finished) == false && lastShownText.isEmpty {
                 tally.recordSkippedWithoutVoice()
                 // The half second a skipped pass keeps is only context for the
                 // next one, so it is not reported as decoded.
@@ -511,6 +628,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     utteranceID = UUID()
                     samplesAtLastPass = 0
                     lastLivePassSeconds = nil
+                    previewsSkipped = false
                 } else if total > keepSamples {
                     // Clatter that keeps the energy detector busy would
                     // otherwise pile up for 28 s, and the first words after
@@ -537,6 +655,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let passStarted = ContinuousClock.now
             let heatAtStart = Self.currentHeat()
             let lowPowerAtStart = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let placementAtStart = loadedPlacement
             var retried = false
             let results: [TranscriptionResult]
             do {
@@ -547,9 +666,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 // One pass failing (the Neural Engine busy, memory tight for
                 // a moment) used to end the stream: the pipeline restarted
                 // the engine and the sentence being spoken was lost with the
-                // buffer. The same window gets one more try first.
+                // buffer. The same window gets one more try first, moved off
+                // the Neural Engine if the phone was locked during the pass.
                 retried = true
                 try await Task.sleep(for: .milliseconds(250))
+                pipe = try await settlePlacement(of: pipe)
                 results = try await pipe.transcribe(audioArray: heard, decodeOptions: options)
             }
             if !isFinal {
@@ -558,15 +679,22 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 let elapsed = ContinuousClock.now - passStarted
                 let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
                 lastLivePassSeconds = seconds
-                tally.recordLivePass(seconds: seconds)
-                switch ModelFitWatch.tally(
-                    heatAtStart: heatAtStart, lowPowerAtStart: lowPowerAtStart,
-                    heatAtEnd: Self.currentHeat(), lowPowerAtEnd: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                    retried: retried, onPhoneModel: true
-                ) {
-                case .normal: fitTally.recordLivePass(seconds: seconds)
-                case .lowPower: lowPowerFitTally.recordLivePass(seconds: seconds)
-                case nil: break
+                // A pass that waited for the model to move says nothing
+                // about the phone's speed, and one on the processor (phone
+                // locked) is slower than the phone with the app open.
+                if loadedPlacement == placementAtStart, !InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
+                    cpuTally.recordLivePass(seconds: seconds)
+                } else if loadedPlacement == placementAtStart {
+                    tally.recordLivePass(seconds: seconds)
+                    switch ModelFitWatch.tally(
+                        heatAtStart: heatAtStart, lowPowerAtStart: lowPowerAtStart,
+                        heatAtEnd: Self.currentHeat(), lowPowerAtEnd: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                        retried: retried, onPhoneModel: true
+                    ) {
+                    case .normal: fitTally.recordLivePass(seconds: seconds)
+                    case .lowPower: lowPowerFitTally.recordLivePass(seconds: seconds)
+                    case nil: break
+                    }
                 }
             }
             // Only on the pass that stays: a line still being written
@@ -596,20 +724,21 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // `WhisperResultFilter.isUnvoicedPhrase`). When captions stop,
             // the last chunk may not be scored yet.
             let voicedChunks = status.finished ? nil : intake.voicedChunks(upTo: end)
-            let dropped = ranOut || speechFilter.isUnvoicedPhrase(
-                speechFilter.acceptedText(from: summaries, echo: echo),
-                voicedChunks: voicedChunks,
-                echo: echo
-            )
+            let pass = ranOut ? WhisperResultFilter.PassText.nothing : speechFilter.passText(from: summaries, voicedChunks: voicedChunks, echo: echo)
             // Confidence has to describe exactly the text being shown, not
             // the whole pass -- a rejected hallucination segment can have a
             // confident logprob of its own and skew the mean either way for
             // content that never reaches the screen.
-            let acceptedSegments = dropped ? [] : speechFilter.accepted(from: summaries, echo: echo)
-            let text = dropped ? "" : speechFilter.acceptedText(from: summaries, echo: echo)
+            let acceptedSegments = pass.segments
+            let text = pass.text
             let confidence = CaptionConfidence.whisperConfidence(of: acceptedSegments)
-            tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
-            if isFinal { tally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            if InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
+                tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
+                if isFinal { tally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            } else {
+                cpuTally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
+                if isFinal { cpuTally.recordFinalPass(cameBackEmpty: text.isEmpty) }
+            }
 
             // A final pass that comes back empty (the pad was silence and
             // the model changed its mind) must not erase what was shown --
@@ -622,10 +751,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     utteranceID: utteranceID,
                     text: shown,
                     isFinal: isFinal,
-                    timestamp: Date().timeIntervalSince1970,
+                    timestamp: isFinal && (previewsSkipped || !previewsWanted) && lastShownText.isEmpty ? decidedAt - max(0, Double(total - (status.firstSpeechStart ?? total)) / sampleRate - InferenceCadence.firstPassSpeechSeconds) : Date().timeIntervalSince1970,
                     confidence: shownConfidence,
                     uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
-                    voicedChunks: text.isEmpty ? nil : voicedChunks
+                    voicedChunks: text.isEmpty ? nil : voicedChunks,
+                    speechStartSample: status.firstSpeechStart.map { gone + $0 },
+                    speechEndSample: gone + end
                 ))
                 yielded += 1
                 lastShownText = shown
@@ -641,6 +772,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 samplesAtLastPass = 0
                 lastShownText = ""
                 lastShownConfidence = nil
+                previewsSkipped = false
                 // How long a pass over the finished line took says little
                 // about the next, shorter one; its first preview shouldn't
                 // wait on it.

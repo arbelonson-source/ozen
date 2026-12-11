@@ -1,7 +1,8 @@
 import Foundation
 
 public enum ListeningCut {
-    public static let leastGapSeconds: Double = 120
+    public static let leastGapSeconds: Double = 300
+    public static let mostGapSeconds: Double = 86_400
     private static let tag = "listening"
 
     public struct Record: Sendable, Equatable {
@@ -54,7 +55,7 @@ public enum ListeningCut {
     public static func notice(_ record: Record?, now: Double, version: Int) -> Notice? {
         guard let record, record.version == version else { return nil }
         let gap = now - record.aliveAt
-        guard gap.isFinite, gap > leastGapSeconds else { return nil }
+        guard gap.isFinite, gap > leastGapSeconds, gap <= mostGapSeconds else { return nil }
         return Notice(stoppedAt: record.aliveAt, offSeconds: gap)
     }
 

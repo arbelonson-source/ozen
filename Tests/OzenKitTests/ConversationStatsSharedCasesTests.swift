@@ -34,7 +34,10 @@ struct ConversationStatsSharedCasesTests {
             let input = (item["input"] as! NSNumber).doubleValue
             let expected = item["expected"] as! [String: String]
             for language in languages {
-                let actual = Localization.$override.withValue(language) { Self.text(function, input) }
+                let locale = language.locale(keepingRegionOf: Locale(identifier: "en_MA"))
+                let actual = Localization.$override.withValue(language) {
+                    Localization.$localeOverride.withValue(locale) { Self.text(function, input) }
+                }
                 #expect(actual == expected[language.rawValue], "\(function)(\(input)) in \(language.rawValue)")
             }
         }

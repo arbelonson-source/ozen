@@ -32,7 +32,19 @@ object PhoneNumbers {
     private fun spokenGroups(run: String): List<String> =
         if (run.length <= 4) listOf(run) else listOf(run.take(3)) + spokenGroups(run.drop(3))
 
+    /**
+     * The text searched last and what was found in it. The line still being
+     * said is searched at every word for how it is drawn, copied and
+     * dialled, mostly as the very same text, and each search made about a
+     * kilobyte. What a text holds never changes, so a later search of the
+     * same text, from any thread, takes this answer.
+     */
+    @Volatile
+    private var lastSearch: Pair<String, List<Match>>? = null
+
     fun matches(text: String): List<Match> {
+        if (!hasDigitsForANumber(text)) return emptyList()
+        lastSearch?.let { (searched, found) -> if (searched == text) return found }
         val found = ArrayList<Match>()
         val read = asciiDigits(text)
         val services = servicePattern.matcher(read)
@@ -52,8 +64,28 @@ object PhoneNumbers {
         for (item in abroad(read)) {
             if (found.none { it.start < item.end && item.start < it.end }) found.add(item)
         }
-        return found.sortedBy { it.start }
+        return found.sortedBy { it.start }.also { lastSearch = text to it }
     }
+
+    /**
+     * Whether [text] has as many digits as the shortest number found holds:
+     * eight, one from abroad ([abroad]); an Israeli one has nine, a service
+     * or North American one ten. The line still being said is searched at
+     * every word, as three slightly different texts that the memory above
+     * never holds, and almost always has fewer: it is then not searched.
+     */
+    private fun hasDigitsForANumber(text: String): Boolean {
+        var digits = 0
+        var index = 0
+        while (index < text.length) {
+            val scalar = text.codePointAt(index)
+            if (Character.isDigit(scalar) && ++digits >= FEWEST_DIGITS) return true
+            index += Character.charCount(scalar)
+        }
+        return false
+    }
+
+    private const val FEWEST_DIGITS = 8
 
     /**
      * Numbers written for other countries: "+" and a country code (8 to 15
@@ -87,7 +119,14 @@ object PhoneNumbers {
 
     private fun callWordBefore(before: String): Boolean = callWordPattern.matcher(before.takeLast(80)).find()
 
-    private val callWordPattern: Pattern = Pattern.compile("""\b(?:call|calls|calling|dial|dialing|phone|tel|number|reach)\b(?:(?:\s+[\w']+){0,3}\s+(?:me|us|him|her|them|at|on|is|are|to)|(?:\s+(?-i:\p{Lu})[\w'.]*){1,2})?\s*[:,]?\s*$""", Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CHARACTER_CLASS)
+    private const val WORD = """[\p{L}\p{M}\p{Nd}\p{Pc}]"""
+
+    private const val SPACE = """[\s\p{Z}]"""
+
+    private val callWordPattern: Pattern = unicodePattern(
+        """(?<!$WORD)(?:call|calls|calling|dial|dialing|phone|tel|number|reach)(?!$WORD)(?:(?:$SPACE+(?:$WORD|')+){0,3}$SPACE+(?:me|us|him|her|them|at|on|is|are|to)|(?:$SPACE+(?-i:\p{Lu})(?:$WORD|['.])*){1,2})?$SPACE*[:,]?$SPACE*$""",
+        Pattern.CASE_INSENSITIVE,
+    )
 
     /**
      * [text] with every digit of another script (Arabic-Indic, Persian,
@@ -95,11 +134,24 @@ object PhoneNumbers {
      * said in Arabic is found whatever its first digits look like. Each such
      * digit is one UTF-16 unit either way, so a match's place is the same in [text].
      */
-    internal fun asciiDigits(text: String): String = buildString(text.length) {
-        for (c in text) append(if (Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER.toInt()) '0' + Character.digit(c, 10) else c)
+    internal fun asciiDigits(text: String): String {
+        if (text.none { it > '9' && Character.getType(it) == Character.DECIMAL_DIGIT_NUMBER.toInt() }) return text
+        return buildString(text.length) {
+            for (c in text) append(if (Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER.toInt()) '0' + Character.digit(c, 10) else c)
+        }
     }
 
-    private fun digitsOf(written: String): String = written.codePoints().map { Character.digit(it, 10) }.filter { it >= 0 }.toArray().joinToString("")
+    private fun digitsOf(written: String): String {
+        val digits = StringBuilder(written.length)
+        var index = 0
+        while (index < written.length) {
+            val scalar = written.codePointAt(index)
+            val digit = Character.digit(scalar, 10)
+            if (digit >= 0) digits.append('0' + digit)
+            index += Character.charCount(scalar)
+        }
+        return digits.toString()
+    }
 
     private val pattern: Pattern = unicodePattern(
         """(?<![\d+])(?!\d{1,2}[-./]\d{1,2}[-./]\d{2,4})(?:\+972[- \u00A0\u202F\u2011]?|0)(?:[2-489](?:[- \u00A0\u202F\u2011]?\d){7}|[57](?:[- \u00A0\u202F\u2011]?\d){8})(?![-\u2011\u00A0\u202F]?\d)""",

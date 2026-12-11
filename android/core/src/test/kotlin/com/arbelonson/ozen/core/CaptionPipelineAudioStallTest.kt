@@ -92,6 +92,37 @@ class CaptionPipelineAudioStallTest {
     }
 
     @Test
+    fun `silence a call explains is waited out as the call, and captions go on once it ends`() = runTest {
+        val (pipeline, audio, _) = makePipeline(audioWatchdog = silenceWatchdog(), recovery = AutoRecoveryPolicy.disabled())
+        audio.callSilences = {
+            pipeline.systemInterruptionChanged(true)
+            true
+        }
+        pipeline.start(AppSettings.default)
+
+        audio.feed(List(20) { FloatArray(1_600) })
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(0, pipeline.stats.audioStalls)
+        assertEquals(1, audio.silenceQuestions)
+
+        pipeline.systemInterruptionChanged(false)
+        audio.feed(List(4) { FloatArray(1_600) { 0.01f } })
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(0, pipeline.stats.audioStalls)
+    }
+
+    @Test
+    fun `silence no call explains is still a failed microphone`() = runTest {
+        val (pipeline, audio, _) = makePipeline(audioWatchdog = silenceWatchdog(), recovery = AutoRecoveryPolicy.disabled())
+        pipeline.start(AppSettings.default)
+
+        audio.feed(List(20) { FloatArray(1_600) })
+
+        assertEquals(PipelineFailure.Kind.AudioSessionFailed, pipeline.phase.failure?.kind)
+        assertEquals(1, audio.silenceQuestions)
+    }
+
+    @Test
     fun `a microphone that stops delivering audio becomes a visible audio failure`() = runTest {
         val (pipeline, audio, _) = makePipeline(audioWatchdog = quickWatchdog())
         pipeline.start(AppSettings.default)

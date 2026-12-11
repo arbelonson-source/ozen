@@ -1,14 +1,26 @@
 package com.arbelonson.ozen
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import java.util.Locale
+import org.junit.Assume.assumeTrue
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.onNodeWithTag
 import com.arbelonson.ozen.core.DisplayPreferences
 import androidx.compose.ui.semantics.SemanticsActions
@@ -45,15 +57,21 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SessionJournal
+import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
+import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixResult
+import com.arbelonson.ozen.core.WordFixes
 import com.arbelonson.ozen.core.deleteConversations
 import java.io.File
 import java.io.IOException
@@ -62,10 +80,16 @@ import java.time.MonthDay
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,6 +116,7 @@ class HistoryScreenDeviceTest {
     @After
     fun restore() {
         seeded.forEach(store::delete)
+        File(app.cacheDir, CaptionSession.SHARED_FOLDER).deleteRecursively()
         app.settings.change {
             it.saveHistory = savingBefore
             it.historyRetention = retentionBefore
@@ -233,6 +258,36 @@ class HistoryScreenDeviceTest {
         compose.waitUntil(5_000) { shownLine("Come back at 10:30 on Sunday") }
     }
 
+    @Test
+    fun aNumberRowIsReadAndLaidOutInTheLanguageItsLineWasHeardIn() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf("Row language 11:15" to "en", "בשעה 10:30" to "he", "10:45" to "he").mapIndexed { index, (text, language) ->
+                SavedSegment(UUID.randomUUID(), text, null, null, startedAt + index, true, languageCode = language)
+            },
+            languageCode = "en",
+        )
+        store.save(record)
+        seeded += record.id
+        compose.onNodeWithText("History").performClick()
+        waitFor("Row language 11:15")
+        compose.onNodeWithText("Row language 11:15", substring = true).performClick()
+        waitFor("Numbers mentioned")
+
+        fun row(words: String) = compose.onNode(hasText(words, substring = true) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true).fetchSemanticsNode()
+        fun languages(words: String) = row(words).config[SemanticsProperties.Text].single().spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language }
+        assertEquals(listOf("he"), languages("10:30"))
+        assertEquals(listOf("he"), languages("10:45"))
+        assertTrue(languages("11:15").isEmpty())
+        assertTrue(row("10:30").boundsInRoot.left > row("11:15").boundsInRoot.left)
+    }
+
     // A jump only scrolled: a line near the end hardly moved the list, it
     // was not marked, and the screen reader stayed on the button.
     @Test
@@ -338,6 +393,28 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Now type how it should be written").assertDoesNotExist()
     }
 
+    // A conversation that couldn't be read just now said the line changed
+    // or was gone, though the line was fine and trying again could help.
+    @Test
+    fun fixAWordSaysToTryAgainWhenTheConversationCannotBeReadJustNowAndSavesWhenTriedAgain() {
+        openFixAWord("Unreadable test I spoke with Shera yesterday")
+        val id = seeded.last()
+        val file = File(app.filesDir, CaptionSession.HISTORY_FOLDER).listFiles()!!.single { it.name.equals("$id.json", ignoreCase = true) }
+        compose.onNode(hasContentDescription("Shera") and hasAnyAncestor(isDialog())).performClick()
+        fixField(1).performTextInput("Shira")
+        assertTrue(file.setReadable(false, false))
+        try {
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+            waitFor("The conversation couldn’t be read just now, so the fix was not saved. Try again in a moment.")
+        } finally {
+            file.setReadable(true)
+        }
+        compose.onNodeWithText("The line changed or is gone, so the fix was not saved.").assertDoesNotExist()
+        compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Tap the words that came out wrong").fetchSemanticsNodes().isEmpty() }
+        assertEquals("Unreadable test I spoke with Shira yesterday", store.load(id)?.segments?.single()?.text)
+    }
+
     private fun openFixAWord(line: String) {
         seed(line to null)
         compose.onNodeWithText("History").performClick()
@@ -350,6 +427,440 @@ class HistoryScreenDeviceTest {
     }
 
     private fun fixField(index: Int) = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(isDialog()))[index]
+
+    // The conversation still being captioned is read again every twenty
+    // seconds, and its newest line, saved while it is still being said, can
+    // come back shorter. With its last word picked in Fix a word, the next
+    // redraw threw and the app closed, and the captions and sound alerts
+    // stopped with it. The dialog now keeps the words it opened with, and a
+    // fix of a word the line no longer has is refused, not taken as done.
+    @Test
+    fun fixAWordKeepsItsWordsWhileTheNewestLineComesBackShorterAndSaysAFixOfAWordNoLongerThereWasNotSaved() {
+        val conversation = NewestLineConversation("we will meet at the station at nine and then go home")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("then go home") }
+        val fix = compose.onNodeWithContentDescription("then go home", substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Fix a word" }
+        compose.runOnUiThread { fix.action() }
+        waitFor("Tap the words that came out wrong")
+        val home = compose.onNode(hasContentDescription("home") and hasAnyAncestor(isDialog()))
+        home.performClick()
+        home.assertIsSelected()
+
+        val loads = conversation.loads.get()
+        conversation.text = "we will meet at the station"
+        compose.mainClock.advanceTimeBy(21_000)
+        compose.waitUntil(10_000) { conversation.loads.get() > loads }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("then go home", substring = true).fetchSemanticsNodes().isEmpty() }
+
+        home.assertIsSelected()
+        fixField(1).performTextInput("Rome")
+        compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+        waitFor("The line changed or is gone, so the fix was not saved.")
+        compose.onNodeWithText("Tap the words that came out wrong").assertExists()
+        assertEquals(listOf("home"), conversation.tried.toList())
+        assertTrue(conversation.kept.isEmpty())
+    }
+
+    private class NewestLineConversation(@Volatile var text: String) : SavedConversations {
+        val id: UUID = UUID.randomUUID()
+        private val line = UUID.randomUUID()
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val loads = AtomicInteger()
+        val tried = CopyOnWriteArrayList<String>()
+        val kept = CopyOnWriteArrayList<String>()
+
+        override fun load(id: UUID) = TranscriptSessionRecord(
+            id = this.id,
+            startedAt = startedAt,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf(SavedSegment(line, text, null, null, startedAt, false)),
+        ).also { loads.incrementAndGet() }
+
+        override fun isCurrent(id: UUID) = true
+
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
+            tried += heard
+            val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+            if (fixed == text) return WordFixResult.LineChanged
+            text = fixed
+            return WordFixResult.Saved
+        }
+
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {
+            kept += heard
+        }
+
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun starredLines() = emptyList<StarredLine>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun rename(id: UUID, title: String) = false
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? = null
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    // History saves a fix off the main thread. A fix held here stays under
+    // way until the test lets it go, then answers as it was told to, or
+    // fixes the line.
+    private class FixingConversation(vararg said: String) : SavedConversations {
+        val id: UUID = UUID.randomUUID()
+        private val lines = said.map { UUID.randomUUID() }
+        private val texts = ConcurrentHashMap(lines.zip(said).toMap())
+        private val held = ConcurrentHashMap<UUID, Pair<CountDownLatch, WordFixResult?>>()
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val tried = CopyOnWriteArrayList<String>()
+        val answered = AtomicInteger()
+        val gates = CopyOnWriteArrayList<CountDownLatch>()
+
+        fun text(line: Int): String = texts.getValue(lines[line])
+
+        fun hold(line: Int, answer: WordFixResult? = null): CountDownLatch =
+            CountDownLatch(1).also {
+                held[lines[line]] = it to answer
+                gates += it
+            }
+
+        private val nextReading = AtomicReference<CountDownLatch?>()
+        val readingsHeld = AtomicInteger()
+
+        fun holdTheNextReading(): CountDownLatch = CountDownLatch(1).also {
+            gates += it
+            nextReading.set(it)
+        }
+
+        override fun load(id: UUID): TranscriptSessionRecord {
+            nextReading.getAndSet(null)?.let {
+                readingsHeld.incrementAndGet()
+                it.await(20, TimeUnit.SECONDS)
+            }
+            return TranscriptSessionRecord(
+                id = this.id,
+                startedAt = startedAt,
+                endedAt = startedAt + 30,
+                engine = TranscriptionEngineKind.HomeServer,
+                modelVariant = "home server",
+                inputName = null,
+                segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true) },
+            )
+        }
+
+        override fun isCurrent(id: UUID) = false
+
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
+            tried += heard
+            val (gate, answer) = held.remove(segmentID) ?: (null to null)
+            try {
+                gate?.await(20, TimeUnit.SECONDS)
+                if (answer != null) return answer
+                val text = texts.getValue(segmentID)
+                val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+                if (fixed == text) return WordFixResult.LineChanged
+                texts[segmentID] = fixed
+                return WordFixResult.Saved
+            } finally {
+                answered.incrementAndGet()
+            }
+        }
+
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun starredLines() = emptyList<StarredLine>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun rename(id: UUID, title: String) = false
+        var starGate: CountDownLatch? = null
+        val starsTried = AtomicInteger()
+
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? {
+            starsTried.incrementAndGet()
+            starGate?.await(20, TimeUnit.SECONDS)
+            return null
+        }
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    // With [turning], the screen closed and shown again by [open] keeps what
+    // it saved, as when the phone turns.
+    private fun showFixing(conversation: FixingConversation, query: String = "", open: MutableState<Boolean> = mutableStateOf(true), turning: Boolean = false) {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val kept = rememberSaveableStateHolder()
+                val screen: @Composable () -> Unit = {
+                    ConversationScreen(conversation, conversation.id, query = query, marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+                }
+                when {
+                    !open.value -> {}
+                    turning -> kept.SaveableStateProvider("screen", screen)
+                    else -> screen()
+                }
+            }
+        }
+    }
+
+    private fun turnTheScreen(open: MutableState<Boolean>) {
+        compose.runOnUiThread { open.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { open.value = true }
+        compose.waitForIdle()
+    }
+
+    // The phone turned while a fix was still being saved: the fix went
+    // through, but its answer came back to the screen that had gone, and
+    // the dialog opened again on the new one as if nothing had been saved.
+    @Test
+    fun aFixSavedAsThePhoneTurnsClosesItsDialogOnTheNewScreen() {
+        val conversation = FixingConversation("Turned fix test I spoke with Shera yesterday")
+        val first = conversation.hold(0)
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            turnTheScreen(open)
+            compose.waitUntil(5_000) { fixDialogOpen() }
+            first.countDown()
+            letTheAnswerArrive(conversation, 1)
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            compose.waitUntil(5_000) { shownLine("Turned fix test I spoke with Shira yesterday") }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // The phone turned after the fix went through, while the screen was
+    // still reading the conversation back: the answer had been taken, and
+    // the dialog opened again on the new screen with the old words.
+    @Test
+    fun aPhoneTurnedWhileASavedFixIsReadBackStillClosesItsDialog() {
+        val conversation = FixingConversation("Read back test I spoke with Shera yesterday")
+        val first = conversation.hold(0)
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            conversation.holdTheNextReading()
+            first.countDown()
+            compose.waitUntil(5_000) { conversation.readingsHeld.get() == 1 }
+            turnTheScreen(open)
+            compose.waitUntil(5_000) { shownLine("Read back test I spoke with Shira yesterday") && !fixDialogOpen() }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // A star refused after the phone turned came back to the screen that had
+    // gone: the new one never said the star wasn't changed.
+    @Test
+    fun aStarRefusedAsThePhoneTurnsIsSaidOnTheNewScreen() {
+        val conversation = FixingConversation("Turned star test the pharmacy closes at nine")
+        val gate = CountDownLatch(1).also { conversation.starGate = it; conversation.gates += it }
+        val open = mutableStateOf(true)
+        try {
+            showFixing(conversation, open = open, turning = true)
+            compose.waitUntil(5_000) { shownLine("Turned star test the pharmacy closes at nine") }
+            compose.onNodeWithContentDescription("Turned star test the pharmacy closes at nine", substring = true).performTouchInput { longClick() }
+            compose.onNodeWithText("Mark as important").performClick()
+            compose.waitUntil(5_000) { conversation.starsTried.get() == 1 }
+            turnTheScreen(open)
+            gate.countDown()
+            waitFor("The star wasn’t changed")
+            compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    private fun openFixFor(line: String) {
+        compose.waitUntil(5_000) { shownLine(line) }
+        val fix = compose.onNodeWithContentDescription(line, substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Fix a word" }
+        compose.runOnUiThread { fix.action() }
+        waitFor("Tap the words that came out wrong")
+    }
+
+    private fun saveFix(wrong: String, right: String) {
+        compose.onNode(hasContentDescription(wrong) and hasAnyAncestor(isDialog())).performClick()
+        fixField(1).performTextInput(right)
+        compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    private fun fixDialogOpen() = compose.onAllNodesWithText("Tap the words that came out wrong").fetchSemanticsNodes().isNotEmpty()
+
+    private fun cancelFix() {
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntil(5_000) { !fixDialogOpen() }
+    }
+
+    // What comes back on the main thread after a fix is answered, given time
+    // to arrive: a fix answers on its own, not on a tap.
+    private fun letTheAnswerArrive(conversation: FixingConversation, answers: Int) {
+        compose.waitUntil(5_000) { conversation.answered.get() == answers }
+        Thread.sleep(500)
+        compose.waitForIdle()
+    }
+
+    // A fix still being saved when its dialog was closed answered whatever
+    // dialog was open when it was done: another line's dialog, opened
+    // meanwhile, showed the old fix's "try again" though nothing had been
+    // tried in it yet.
+    @Test
+    fun aFixAnsweredAfterItsDialogClosedSaysNothingInAnotherLinesDialog() {
+        val conversation = FixingConversation("Closed fix test I spoke with Shera yesterday", "Closed fix test we meet Dan at nine")
+        val first = conversation.hold(0, WordFixResult.Unreadable)
+        try {
+            showFixing(conversation)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            cancelFix()
+            openFixFor("Dan at nine")
+            first.countDown()
+            letTheAnswerArrive(conversation, 1)
+
+            compose.onNodeWithText("The conversation couldn’t be read just now", substring = true).assertDoesNotExist()
+            assertTrue(fixDialogOpen())
+            saveFix("Dan", "Dana")
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            assertEquals("Closed fix test we meet Dana at nine", conversation.text(1))
+            assertEquals("Closed fix test I spoke with Shera yesterday", conversation.text(0))
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // A fix that went through after its dialog was closed and the same
+    // line's dialog opened again closed the new one before anything was
+    // chosen in it.
+    @Test
+    fun aFixThatGoesThroughAfterItsDialogClosedLeavesTheLinesNewDialogOpen() {
+        val conversation = FixingConversation("Reopened fix test I spoke with Shera yesterday")
+        val first = conversation.hold(0)
+        try {
+            showFixing(conversation)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            cancelFix()
+            openFixFor("Shera yesterday")
+            first.countDown()
+            letTheAnswerArrive(conversation, 1)
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Reopened fix test I spoke with Shira yesterday", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+
+            assertTrue(fixDialogOpen())
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // While a fix from a closed dialog was still being saved, Save in the
+    // next dialog did nothing: that fix was never tried.
+    @Test
+    fun saveInTheNextDialogWorksWhileAFixFromAClosedOneIsStillBeingSaved() {
+        val conversation = FixingConversation("Waiting fix test I spoke with Shera yesterday", "Waiting fix test we meet Dan at nine")
+        val first = conversation.hold(0)
+        try {
+            showFixing(conversation)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            cancelFix()
+            openFixFor("Dan at nine")
+            saveFix("Dan", "Dana")
+
+            compose.waitUntil(5_000) { conversation.text(1) == "Waiting fix test we meet Dana at nine" }
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            first.countDown()
+            letTheAnswerArrive(conversation, 2)
+            compose.waitUntil(5_000) { shownLine("Waiting fix test I spoke with Shira yesterday") }
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+        }
+    }
+
+    // The dialog going away while its fix was still being saved, as when the
+    // phone turns, told TalkBack "Line fixed" before anything was known, and
+    // here the fix was then refused.
+    @Test
+    fun aFixStillBeingSavedSaysLineFixedOnlyOnceItHasGoneThrough() {
+        val conversation = FixingConversation("Pending fix test I spoke with Shera yesterday")
+        val first = conversation.hold(0, WordFixResult.Unreadable)
+        val open = mutableStateOf(true)
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val announced = CopyOnWriteArrayList<String>()
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> announced += text }
+            showFixing(conversation, open = open)
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { conversation.tried.toList() == listOf("Shera") }
+            compose.runOnUiThread { open.value = false }
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            first.countDown()
+            letTheAnswerArrive(conversation, 1)
+            assertEquals("said $announced", 0, announced.count { it == "Line fixed" })
+
+            compose.runOnUiThread { open.value = true }
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(5_000) { "Line fixed" in announced }
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            compose.waitForIdle()
+            assertEquals("said $announced", 1, announced.count { it == "Line fixed" })
+            assertEquals("Pending fix test I spoke with Shira yesterday", conversation.text(0))
+        } finally {
+            conversation.gates.forEach { it.countDown() }
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    // Opened from a search, a fix of the word searched for on the last
+    // match left the button on a match that was no longer there: "Next
+    // match (3 of 2)".
+    @Test
+    fun aFixOfTheWordSearchedForKeepsNextMatchWithinTheMatchesLeft() {
+        val conversation = FixingConversation("Search fix test aval came early", "Search fix test then aval left", "Search fix test and aval called back")
+        showFixing(conversation, query = "aval")
+        waitFor("Next match (1 of 3)")
+        compose.onNodeWithText("Next match (1 of 3)").performClick()
+        compose.onNodeWithText("Next match (2 of 3)").performClick()
+        waitFor("Next match (3 of 3)")
+
+        openFixFor("aval called back")
+        saveFix("aval", "Avi")
+        compose.waitUntil(5_000) { !fixDialogOpen() }
+        compose.waitUntil(5_000) { shownLine("Search fix test and Avi called back") }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Next match (3 of 2)").assertDoesNotExist()
+        compose.onNodeWithText("Next match (1 of 2)").assertExists()
+    }
 
     @Test
     fun aNumberMentionedCopiesFromItsRowWhichSaysWhenItMayHaveBeenMisheard() {
@@ -492,9 +1003,10 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor(opening)
         compose.onNodeWithText(opening, substring = true).performClick()
-        waitFor("Share")
+        // A thousand lines read by an app only just started: up to 18 s seen on a two-core emulator.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Share").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Share").performClick()
-        compose.waitUntil(5_000) { started.isNotEmpty() }
+        compose.waitUntil(10_000) { started.isNotEmpty() }
     }
 
     @Test
@@ -665,6 +1177,7 @@ class HistoryScreenDeviceTest {
 
     @Test
     fun deletingAConversationAlsoDeletesTheCopyLastSharedAsAFile() {
+        File(app.cacheDir, CaptionSession.SHARED_FOLDER).deleteRecursively()
         val record = longConversation("Shared then deleted opening")
         val started = CopyOnWriteArrayList<Intent>()
         val sheet = startsHeldBack(started)
@@ -677,6 +1190,9 @@ class HistoryScreenDeviceTest {
             compose.onNodeWithText("Delete").performClick()
             compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { store.load(record.id) == null }
+            // The record goes first and the shared copy a moment later, in the
+            // same background delete: the conversation closes once both are gone.
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Conversation").fetchSemanticsNodes().isEmpty() }
             assertEquals(emptyList<File>(), sharedCopies())
         } finally {
             instrumentation.removeMonitor(sheet)
@@ -944,7 +1460,14 @@ class HistoryScreenDeviceTest {
     @Test
     fun aSavedLineSitsOnTheSideItsOwnWordsReadFromWhateverTheAppsLanguage() {
         val spokenBefore = app.settings.current.value.languageCode
-        app.settings.change { it.languageCode = "en" }
+        // Saved lines grow with the captions. At the smallest caption size
+        // they are at the body size and fill only part of the row, so the
+        // middle of the ink shows which side a line starts from; a line that
+        // fills more of the row has its middle nearer the centre.
+        app.settings.change {
+            it.languageCode = "en"
+            it.display = it.display.copy(fontSize = DisplayPreferences.minimumFontSize)
+        }
         try {
             linesOnTheirOwnSides()
         } finally {
@@ -985,6 +1508,53 @@ class HistoryScreenDeviceTest {
         assertSides(english, hebrew, digits)
     }
 
+    // Captions turned up to 64 for weak eyes, a saved line was read back at
+    // the phone's body size, a quarter of that. The iPhone draws it at seven
+    // tenths of the caption size, never below the body size.
+    @Test
+    fun aSavedLineGrowsWithTheCaptionSizeInItsConversationAndInStarredLines() {
+        val said = "Size test please bring the blue folder"
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf(SavedSegment(UUID.randomUUID(), said, null, null, startedAt, true, isStarred = true)),
+        )
+        store.save(record)
+        seeded += record.id
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.minimumFontSize) }
+        compose.onNodeWithText("History").performClick()
+        waitFor(said)
+        compose.onNodeWithText(said, substring = true).performClick()
+        compose.waitUntil(5_000) { shownLine(said) }
+        assertGrowsWithTheCaptions(said)
+
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.minimumFontSize) }
+        compose.onNodeWithText("Back").performClick()
+        waitFor(said)
+        val total = store.listSummaries().sumOf { it.starredCount }
+        compose.onNode(hasText("Starred lines") and hasText("$total")).performClick()
+        compose.waitUntil(5_000) { shownLine(said) }
+        assertGrowsWithTheCaptions(said)
+    }
+
+    private fun assertGrowsWithTheCaptions(said: String) {
+        val small = savedLineHeight(said, DisplayPreferences.minimumFontSize)
+        val large = savedLineHeight(said, DisplayPreferences.maximumFontSize)
+        val body = 16.0
+        val grown = with(compose.density) { (DisplayPreferences.savedLineSize(DisplayPreferences.maximumFontSize, body) - body).sp.toPx() }
+        assertTrue("the line is $small px tall with captions at 20 and $large px at 64; it should grow by at least $grown px", large - small >= grown)
+    }
+
+    private fun savedLineHeight(said: String, captionSize: Double): Int {
+        app.settings.change { it.display = it.display.copy(fontSize = captionSize) }
+        compose.waitForIdle()
+        return compose.onNodeWithContentDescription(said, substring = true).fetchSemanticsNode().size.height
+    }
+
     @Test
     fun aStarredLineOpenedFromStarredLinesIsReadOutOnArrival() {
         val target = "Arrival speech test take the pills twice a day"
@@ -1015,6 +1585,55 @@ class HistoryScreenDeviceTest {
             compose.waitUntil(5_000) { shownLine(target) }
             compose.waitUntil(5_000) { announced.any { target in it } }
         } finally {
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    @Test
+    fun aHebrewLineReadOutOnArrivalAndAfterAJumpCarriesItsLanguage() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val target = "בדיקת שפה לקחת את התרופה בשעה 10:30"
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 600
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 120,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 40).map {
+                SavedSegment(UUID.randomUUID(), if (it == 30) target else if (it == 0) "Language arrival opening line" else "Language arrival filler line", null, null, startedAt + it * 3, true, isStarred = it == 30)
+            },
+        )
+        store.save(record)
+        seeded += record.id
+        val said = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val speakBefore = ScreenReader.speak
+        val announceBefore = ScreenReader.announce
+        ScreenReader.speak = { _, line -> said += line }
+        ScreenReader.announce = { _, text -> said += androidx.compose.ui.text.AnnotatedString(text) }
+        fun voices() = said.filter { target in it.text }.map { line ->
+            line.spanStyles.map { line.text.substring(it.start, it.end) to it.item.localeList?.firstOrNull()?.language?.replace("iw", "he") }
+        }
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Language arrival opening line")
+            val total = store.listSummaries().sumOf { it.starredCount }
+            compose.onNode(hasText("Starred lines") and hasText("$total")).performClick()
+            waitFor("Share")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(target, substring = true) or hasContentDescription(target, substring = true))
+            compose.onNode((hasText(target, substring = true) or hasContentDescription(target, substring = true)) and hasClickAction()).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("on arrival", listOf(target to "he"), voices().first())
+
+            said.clear()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Numbers mentioned"))
+            val numberRow = (hasText("לקחת את התרופה", substring = true) or hasContentDescription("לקחת את התרופה", substring = true)) and hasClickAction()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(numberRow)
+            compose.onNode(numberRow).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("after a jump", listOf(target to "he"), voices().first())
+        } finally {
+            ScreenReader.speak = speakBefore
             ScreenReader.announce = announceBefore
         }
     }
@@ -1067,7 +1686,7 @@ class HistoryScreenDeviceTest {
     }
 
     private fun inkMiddle(line: String): Float {
-        val pixels = compose.onNodeWithContentDescription(line, substring = true).captureToImage().toPixelMap()
+        val pixels = lineNode(line).captureToImage().toPixelMap()
         val background = pixels[0, 0]
         val inked = (0 until pixels.width).filter { x ->
             (0 until pixels.height).any { y ->
@@ -1232,6 +1851,691 @@ class HistoryScreenDeviceTest {
         assertTrue(compose.onAllNodesWithContentDescription("Marked as important", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
+    // Read again after the refused star, a conversation whose file couldn't
+    // be read just now came back as none: "Conversation not found" took the
+    // place of the open conversation, and the star couldn't be tried again
+    // without leaving it.
+    @Test
+    fun aConversationThatCannotBeReadJustNowStaysOnScreenAndItsStarCanBeTriedAgain() {
+        val id = seed("Unreadable star test opening line" to null, "Unreadable star test the pharmacy closes at nine" to null)
+        compose.onNodeWithText("History").performClick()
+        waitFor("Unreadable star test opening line")
+        compose.onNodeWithText("Unreadable star test opening line", substring = true).performClick()
+        compose.waitUntil(5_000) { shownLine("Unreadable star test the pharmacy closes at nine") }
+        val file = File(app.filesDir, CaptionSession.HISTORY_FOLDER).listFiles()!!.single { it.name.equals("$id.json", ignoreCase = true) }
+        assertTrue(file.setReadable(false, false))
+        try {
+            compose.onNodeWithContentDescription("Unreadable star test the pharmacy closes at nine", substring = true).performTouchInput { longClick() }
+            compose.onNodeWithText("Mark as important").performClick()
+            waitFor("The star wasn’t changed")
+            compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithText("Conversation not found").assertDoesNotExist()
+            assertTrue(shownLine("Unreadable star test the pharmacy closes at nine"))
+        } finally {
+            file.setReadable(true)
+        }
+        compose.onNodeWithContentDescription("Unreadable star test the pharmacy closes at nine", substring = true).performTouchInput { longClick() }
+        compose.onNodeWithText("Mark as important").performClick()
+        compose.waitUntil(5_000) { store.load(id)!!.segments.map { it.isStarred } == listOf(false, true) }
+        compose.waitUntil(5_000) { shownLine("Marked as important. Unreadable star test the pharmacy closes at nine") }
+    }
+
+    // A conversation whose file couldn't be read just now as it was opened
+    // showed "Conversation not found", as if it had been deleted. One no
+    // longer being captioned is never read again, so it stayed that way
+    // until the person went back and opened it again.
+    @Test
+    fun aConversationThatCannotBeReadAsItOpensSaysSoAndShowsOnceItCanBeRead() {
+        val id = seed("Unreadable open test first line" to null, "Unreadable open test the bus leaves at six" to null)
+        compose.onNodeWithText("History").performClick()
+        waitFor("Unreadable open test first line")
+        val file = File(app.filesDir, CaptionSession.HISTORY_FOLDER).listFiles()!!.single { it.name.equals("$id.json", ignoreCase = true) }
+        assertTrue(file.setReadable(false, false))
+        try {
+            compose.onNodeWithText("Unreadable open test first line", substring = true).performClick()
+            waitFor("The conversation can’t be read just now")
+            compose.onNodeWithText("Conversation not found").assertDoesNotExist()
+        } finally {
+            file.setReadable(true)
+        }
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.waitUntil(10_000) { shownLine("Unreadable open test the bus leaves at six") }
+        compose.onNodeWithText("The conversation can’t be read just now", substring = true).assertDoesNotExist()
+    }
+
+    // History's reading of a conversation that can't be read just now, and
+    // of one that is gone, counted; it is shown on its own, as when opened.
+    private class UnreadableConversation(private val said: String) : SavedConversations {
+        val id: UUID = UUID.randomUUID()
+        private val line = UUID.randomUUID()
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val loads = AtomicInteger()
+
+        @Volatile var readable = false
+
+        @Volatile var gone = false
+
+        override fun load(id: UUID): TranscriptSessionRecord? {
+            loads.incrementAndGet()
+            if (gone) return null
+            if (!readable) throw IOException("Permission denied")
+            return TranscriptSessionRecord(
+                id = this.id,
+                startedAt = startedAt,
+                endedAt = startedAt + 30,
+                engine = TranscriptionEngineKind.HomeServer,
+                modelVariant = "home server",
+                inputName = null,
+                segments = listOf(SavedSegment(line, said, null, null, startedAt, true)),
+            )
+        }
+
+        override fun isCurrent(id: UUID) = false
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun starredLines() = emptyList<StarredLine>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun rename(id: UUID, title: String) = false
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? = null
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    private fun showUnreadable(conversation: UnreadableConversation, open: MutableState<Boolean> = mutableStateOf(true)) {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                if (open.value) {
+                    ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+                }
+            }
+        }
+    }
+
+    // Time passing on the screen's clock, and its reads given time to come
+    // back: a read the screen should not make shows up here as one more.
+    private fun letTimePass(millis: Long) {
+        compose.mainClock.advanceTimeBy(millis)
+        Thread.sleep(500)
+        compose.waitForIdle()
+    }
+
+    // Try again reads the conversation at once, not at the next read the
+    // screen makes by itself a few seconds later; once shown, a conversation
+    // no longer being captioned is not read again.
+    @Test
+    fun tryAgainReadsAConversationThatCannotBeReadAtOnceAndItIsReadByItselfOnlyUntilItShows() {
+        val conversation = UnreadableConversation("Try again test the bus leaves at six")
+        showUnreadable(conversation)
+        waitFor("The conversation can’t be read just now")
+        compose.onNodeWithText("Conversation not found").assertDoesNotExist()
+        // Tapped right after a read the screen made by itself, so the next
+        // one is a whole wait away and only Try again can read it sooner.
+        val earlier = conversation.loads.get()
+        compose.waitUntil(10_000) { conversation.loads.get() > earlier }
+        val before = conversation.loads.get()
+        val tapped = compose.mainClock.currentTime
+        compose.onNode(hasText("Try again") and hasClickAction()).performClick()
+        compose.waitUntil(5_000) { conversation.loads.get() > before }
+        val waited = compose.mainClock.currentTime - tapped
+        assertTrue("Try again read the conversation $waited ms after the tap", waited < 1_000)
+        waitFor("The conversation can’t be read just now")
+
+        conversation.readable = true
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.waitUntil(10_000) { shownLine("Try again test the bus leaves at six") }
+        val shown = conversation.loads.get()
+        letTimePass(30_000)
+        assertEquals(shown, conversation.loads.get())
+    }
+
+    // Reading again stops when the screen closes, and when the conversation
+    // turns out to be gone, which still says "Conversation not found".
+    @Test
+    fun aConversationThatCannotBeReadIsNotReadAgainOnceClosedAndOneGoneMeanwhileIsNotFound() {
+        val conversation = UnreadableConversation("Closed unreadable test the bus leaves at six")
+        val open = mutableStateOf(true)
+        showUnreadable(conversation, open)
+        waitFor("The conversation can’t be read just now")
+        compose.runOnUiThread { open.value = false }
+        compose.waitForIdle()
+        val closed = conversation.loads.get()
+        letTimePass(10_000)
+        assertEquals(closed, conversation.loads.get())
+
+        compose.runOnUiThread { open.value = true }
+        waitFor("The conversation can’t be read just now")
+        conversation.gone = true
+        compose.mainClock.advanceTimeBy(3_500)
+        waitFor("Conversation not found")
+        compose.onNodeWithText("The conversation can’t be read just now", substring = true).assertDoesNotExist()
+        val found = conversation.loads.get()
+        letTimePass(10_000)
+        assertEquals(found, conversation.loads.get())
+    }
+
+    // The conversation still being captioned, read again every twenty
+    // seconds. A read held here stays under way until the test lets it go,
+    // then finds the file can't be read just now; a name given meanwhile is
+    // saved and read back at once. Each check of whether it is still being
+    // captioned, made after each reading, is counted.
+    private class HeldReadConversation(private val said: String) : SavedConversations {
+        val id: UUID = UUID.randomUUID()
+        private val line = UUID.randomUUID()
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        private val held = AtomicReference<CountDownLatch?>()
+        val holding = CountDownLatch(1)
+        val checks = AtomicInteger()
+
+        @Volatile private var title: String? = null
+
+        fun holdNextRead(): CountDownLatch = CountDownLatch(1).also { held.set(it) }
+
+        override fun load(id: UUID): TranscriptSessionRecord {
+            held.getAndSet(null)?.let { gate ->
+                holding.countDown()
+                gate.await(20, TimeUnit.SECONDS)
+                throw IOException("Permission denied")
+            }
+            return TranscriptSessionRecord(
+                id = this.id,
+                startedAt = startedAt,
+                engine = TranscriptionEngineKind.HomeServer,
+                modelVariant = "home server",
+                inputName = null,
+                segments = listOf(SavedSegment(line, said, null, null, startedAt, true)),
+                title = title,
+            )
+        }
+
+        override fun isCurrent(id: UUID): Boolean {
+            checks.incrementAndGet()
+            return true
+        }
+
+        override fun rename(id: UUID, title: String): Boolean {
+            this.title = title.trim().ifEmpty { null }
+            return true
+        }
+
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun starredLines() = emptyList<StarredLine>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean? = null
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    // A name given while the conversation still being captioned was being
+    // read again showed at once, then went away when that read found the
+    // file couldn't be read just now: the screen went back to what it showed
+    // before the name until the next read, twenty seconds later.
+    @Test
+    fun aNameGivenWhileTheConversationIsReadAgainStaysWhenThatReadCannotReadIt() {
+        val conversation = HeldReadConversation("Held read test the bus leaves at six")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Held read test the bus leaves at six") }
+        val gate = conversation.holdNextRead()
+        try {
+            compose.mainClock.advanceTimeBy(21_000)
+            compose.waitUntil(10_000) { conversation.holding.count == 0L }
+            compose.onNodeWithText("Name this conversation").performClick()
+            compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Bus times")
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+            waitFor("Bus times")
+
+            val checked = conversation.checks.get()
+            gate.countDown()
+            compose.waitUntil(5_000) { conversation.checks.get() > checked }
+            compose.waitForIdle()
+            assertTrue("the name went away", compose.onAllNodesWithText("Bus times").fetchSemanticsNodes().isNotEmpty())
+            assertTrue(shownLine("Held read test the bus leaves at six"))
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    // History's readings of one conversation, any of which the test can
+    // hold: a held reading reads the conversation as it is when it begins,
+    // then waits until the test lets it go, as a reading of the file made
+    // just before a star, a name or a fix wrote it. A held fix waits before
+    // it is saved. Stars, names and fixes are kept here; each reading that
+    // comes back, and each check of whether it is still being captioned,
+    // is counted.
+    private class RacingConversation(vararg said: String, private val current: Boolean = false) : SavedConversations {
+        class Hold {
+            val begun = CountDownLatch(1)
+            val gate = CountDownLatch(1)
+        }
+
+        val id: UUID = UUID.randomUUID()
+        private val lines = said.map { UUID.randomUUID() }
+        private val texts = ConcurrentHashMap(lines.zip(said).toMap())
+        private val starred: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        private val nextRead = AtomicReference<Hold?>()
+        private val nextFix = AtomicReference<Hold?>()
+        private val unreadable = AtomicInteger()
+        private val holds = CopyOnWriteArrayList<Hold>()
+        val reads = AtomicInteger()
+        val checks = AtomicInteger()
+
+        @Volatile private var title: String? = null
+
+        fun holdNextRead() = Hold().also { nextRead.set(it); holds += it }
+
+        fun holdNextFix() = Hold().also { nextFix.set(it); holds += it }
+
+        fun cannotReadNext(times: Int) = unreadable.set(times)
+
+        fun star(index: Int) {
+            starred += lines[index]
+        }
+
+        fun letAllGo() = holds.forEach { it.gate.countDown() }
+
+        private fun holdOn(hold: Hold?) {
+            hold ?: return
+            hold.begun.countDown()
+            hold.gate.await(20, TimeUnit.SECONDS)
+        }
+
+        override fun load(id: UUID): TranscriptSessionRecord {
+            try {
+                if (unreadable.getAndUpdate { maxOf(0, it - 1) } > 0) throw IOException("Permission denied")
+                val record = TranscriptSessionRecord(
+                    id = this.id,
+                    startedAt = startedAt,
+                    endedAt = startedAt + 30,
+                    engine = TranscriptionEngineKind.HomeServer,
+                    modelVariant = "home server",
+                    inputName = null,
+                    segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true, isStarred = line in starred) },
+                    title = title,
+                )
+                holdOn(nextRead.getAndSet(null))
+                return record
+            } finally {
+                reads.incrementAndGet()
+            }
+        }
+
+        override fun isCurrent(id: UUID): Boolean {
+            checks.incrementAndGet()
+            return current
+        }
+
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean {
+            val now = to ?: (segmentID !in starred)
+            if (now) starred += segmentID else starred -= segmentID
+            return now
+        }
+
+        override fun rename(id: UUID, title: String): Boolean {
+            this.title = title.trim().ifEmpty { null }
+            return true
+        }
+
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
+            holdOn(nextFix.getAndSet(null))
+            val text = texts.getValue(segmentID)
+            val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+            if (fixed == text) return WordFixResult.LineChanged
+            texts[segmentID] = fixed
+            return WordFixResult.Saved
+        }
+
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun starredLines() = emptyList<StarredLine>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    @Test
+    fun theLinesShowBeforeTheSummaryAndNumbersWhichThenGoInWithoutMovingThemAndJumpsStillLand() {
+        val said = (0 until 60).map { if (it == 50) "Late rows test come at 10:30" else "Late rows test line $it." }
+        val conversation = RacingConversation(*said.toTypedArray())
+        conversation.rename(conversation.id, "Late rows rounds")
+        conversation.star(20)
+        conversation.star(40)
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Late rows test line 0.") }
+        compose.onNodeWithText("Numbers mentioned").assertDoesNotExist()
+        compose.onNodeWithText("To starred lines (2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 20.") }
+        compose.waitForIdle()
+        val top = lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top.value, 1f)
+
+        compose.onNodeWithText("Next starred (1 of 2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 40.") }
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // The screen leaves and comes back with its saved state, as when the phone turns.
+    @Test
+    fun aPlaceSavedBeforeTheSummaryArrivedComesBackOnTheSameLine() {
+        val conversation = RacingConversation(*(0 until 60).map { "Saved place test line $it at 10:30." }.toTypedArray())
+        conversation.star(20)
+        val gate = CompletableDeferred<Unit>()
+        val shown = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val kept = rememberSaveableStateHolder()
+                if (shown.value) {
+                    kept.SaveableStateProvider("conversation") {
+                        ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                            gate.await()
+                            ConversationExtras.of(record, "", "en")
+                        }
+                    }
+                }
+            }
+        }
+        val line = "Saved place test line 20 at"
+        fun leaveAndComeBack() {
+            compose.runOnUiThread { shown.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { shown.value = true }
+            compose.waitUntil(5_000) { shownLine(line) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(5_000) { shownLine("Saved place test line 0 at") }
+        compose.onNodeWithText("To starred lines (1)").performClick()
+        compose.waitUntil(5_000) { shownLine(line) }
+        compose.waitForIdle()
+        val top = lineNode(line).getUnclippedBoundsInRoot().top
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // A long lecture under a name, whose summary and numbers wait for the test.
+    private fun showHeldBack(opening: String): CompletableDeferred<Unit> {
+        val conversation = RacingConversation(*(0 until 60).map { "$opening line $it at 10:30." }.toTypedArray())
+        conversation.rename(conversation.id, "$opening rounds")
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("$opening line 0 at") }
+        compose.waitForIdle()
+        return gate
+    }
+
+    @Test
+    fun aSummaryThatArrivesLateShowsAtTheTopOfAListNobodyHasTouched() {
+        val gate = showHeldBack("Untouched rows test")
+        Thread.sleep(1_500)
+        compose.onNodeWithText("Summary").assertDoesNotExist()
+
+        gate.complete(Unit)
+        waitFor("Summary")
+        compose.onNodeWithText("Summary").assertIsDisplayed()
+        compose.onNodeWithText("Untouched rows test rounds").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSummaryThatArrivesAfterTheListWasTouchedDoesNotPushDownTheLinesUnderTheConversationsName() {
+        val gate = showHeldBack("Name rows test")
+        lineNode("Name rows test line 0 at").performTouchInput { click() }
+        compose.waitForIdle()
+        val top = lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        waitFor("Numbers mentioned")
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun theScreenReaderStaysOnTheLineItWasOnAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader line test") { "$it line 0 at" }
+
+    @Test
+    fun theScreenReaderStaysOnTheConversationsNameAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader name test") { "$it rounds" }
+
+    private fun screenReaderStaysAsTheSummaryArrives(opening: String, on: (String) -> String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val manager = app.getSystemService(AccessibilityManager::class.java)
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+        try {
+            compose.waitUntil(5_000) { manager.isTouchExplorationEnabled }
+            val gate = showHeldBack(opening)
+            val said = on(opening)
+            val node = lineNode(said).fetchSemanticsNode()
+            val provider = (node.root as ViewRootForTest).view.accessibilityNodeProvider
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread { provider.performAction(node.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+            }
+            compose.waitForIdle()
+            val top = lineNode(said).getUnclippedBoundsInRoot().top
+
+            gate.complete(Unit)
+            compose.waitUntil(5_000) { listOf("Summary", "Numbers mentioned").any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitForIdle()
+            val focused = compose.runOnUiThread { provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }
+            val heard = "${focused?.contentDescription} ${focused?.text}"
+            assertTrue("the screen reader is on: $heard", heard.contains(said))
+            assertEquals(top.value, lineNode(said).getUnclippedBoundsInRoot().top.value, 1f)
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+            compose.waitUntil(5_000) { !manager.isTouchExplorationEnabled }
+        }
+    }
+
+    private fun showRacing(conversation: RacingConversation) {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+    }
+
+    // A reading let go, given time to come back to the screen.
+    private fun letTheReadingBack(conversation: RacingConversation, hold: RacingConversation.Hold) {
+        val read = conversation.reads.get()
+        hold.gate.countDown()
+        compose.waitUntil(5_000) { conversation.reads.get() > read }
+        Thread.sleep(500)
+        compose.waitForIdle()
+    }
+
+    private fun lineAction(line: String, action: String) {
+        val node = compose.onNodeWithContentDescription(line, substring = true).fetchSemanticsNode()
+        val wanted = node.config[SemanticsActions.CustomActions].single { it.label == action }
+        compose.runOnUiThread { wanted.action() }
+    }
+
+    // The twenty-second reading of the conversation still being captioned
+    // read its file just before a star was saved, and came back after the
+    // star's own reading had shown it: the star went away until the next
+    // reading, and a tap on the line then offered to star it again.
+    @Test
+    fun aStarStaysWhenAReadingMadeJustBeforeItComesBackAfterIt() {
+        val conversation = RacingConversation("Racing star test the pharmacy closes at nine", current = true)
+        showRacing(conversation)
+        compose.waitUntil(5_000) { shownLine("Racing star test the pharmacy closes at nine") }
+        val hold = conversation.holdNextRead()
+        try {
+            compose.mainClock.advanceTimeBy(21_000)
+            compose.waitUntil(10_000) { hold.begun.count == 0L }
+            lineAction("Racing star test the pharmacy closes at nine", "Mark as important")
+            compose.waitUntil(5_000) { shownLine("Marked as important. Racing star test the pharmacy closes at nine") }
+
+            val checked = conversation.checks.get()
+            hold.gate.countDown()
+            compose.waitUntil(5_000) { conversation.checks.get() > checked }
+            compose.waitForIdle()
+            assertTrue("the star went away", shownLine("Marked as important. Racing star test the pharmacy closes at nine"))
+            val actions = compose.onNodeWithContentDescription("Racing star test the pharmacy closes at nine", substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            assertTrue(actions.any { it.label == "Remove the star" })
+        } finally {
+            conversation.letAllGo()
+        }
+    }
+
+    // The same with a name: the reading made just before it was saved came
+    // back after the name's own reading and took the name away.
+    @Test
+    fun aNameStaysWhenAReadingMadeJustBeforeItComesBackAfterIt() {
+        val conversation = RacingConversation("Racing name test the bus leaves at six", current = true)
+        showRacing(conversation)
+        compose.waitUntil(5_000) { shownLine("Racing name test the bus leaves at six") }
+        val hold = conversation.holdNextRead()
+        try {
+            compose.mainClock.advanceTimeBy(21_000)
+            compose.waitUntil(10_000) { hold.begun.count == 0L }
+            compose.onNodeWithText("Name this conversation").performClick()
+            compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Bus times")
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+            waitFor("Bus times")
+
+            val checked = conversation.checks.get()
+            hold.gate.countDown()
+            compose.waitUntil(5_000) { conversation.checks.get() > checked }
+            compose.waitForIdle()
+            assertTrue("the name went away", compose.onAllNodesWithText("Bus times").fetchSemanticsNodes().isNotEmpty())
+        } finally {
+            conversation.letAllGo()
+        }
+    }
+
+    // A fix from a dialog closed while it was being saved was read back
+    // from the file just before a fix from the next dialog was saved, and
+    // came back after that one's reading: the second fix seemed to vanish.
+    @Test
+    fun aFixStaysWhenTheReadingOfAnEarlierFixComesBackAfterIt() {
+        val conversation = RacingConversation("Racing fix test I spoke with Shera yesterday", "Racing fix test we meet Dan at nine")
+        showRacing(conversation)
+        val fix = conversation.holdNextFix()
+        try {
+            openFixFor("Shera yesterday")
+            saveFix("Shera", "Shira")
+            compose.waitUntil(10_000) { fix.begun.count == 0L }
+            cancelFix()
+            openFixFor("Dan at nine")
+            val reading = conversation.holdNextRead()
+            fix.gate.countDown()
+            compose.waitUntil(10_000) { reading.begun.count == 0L }
+            saveFix("Dan", "Dana")
+            compose.waitUntil(5_000) { !fixDialogOpen() }
+            compose.waitUntil(5_000) { shownLine("Racing fix test we meet Dana at nine") }
+            compose.waitUntil(5_000) { shownLine("Racing fix test I spoke with Shira yesterday") }
+
+            letTheReadingBack(conversation, reading)
+            assertTrue("the second fix went away", shownLine("Racing fix test we meet Dana at nine"))
+            assertTrue(shownLine("Racing fix test I spoke with Shira yesterday"))
+        } finally {
+            conversation.letAllGo()
+        }
+    }
+
+    // A fix saved while the conversation, no longer being captioned, could
+    // not be read back just now kept its old words on the screen until it
+    // was opened again. It is read again a few seconds later, and once it
+    // shows, not again.
+    @Test
+    fun aFixWhoseReadingCannotReadTheConversationJustNowShowsOnceItIsReadAgain() {
+        val conversation = RacingConversation("Unread fix test I spoke with Shera yesterday")
+        showRacing(conversation)
+        openFixFor("Shera yesterday")
+        conversation.cannotReadNext(1)
+        saveFix("Shera", "Shira")
+        compose.waitUntil(5_000) { !fixDialogOpen() }
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.waitUntil(10_000) { shownLine("Unread fix test I spoke with Shira yesterday") }
+        val shown = conversation.reads.get()
+        letTimePass(30_000)
+        assertEquals(shown, conversation.reads.get())
+    }
+
+    // Each star tapped while the conversation, no longer being captioned,
+    // could not be read back started its own reading every few seconds:
+    // taps while it stayed unreadable left several readings of the file
+    // going at once. The newest change's reading takes the place of the
+    // one before it, and once one shows, none goes on.
+    @Test
+    fun starsTappedWhileTheConversationCannotBeReadAreReadAgainOneReadingAtATime() {
+        val conversation = RacingConversation("Retry star test the pharmacy closes at nine", "Retry star test we meet Dan at nine")
+        showRacing(conversation)
+        compose.waitUntil(5_000) { shownLine("Retry star test we meet Dan at nine") }
+        conversation.cannotReadNext(1_000)
+        val opened = conversation.reads.get()
+        lineAction("Retry star test the pharmacy closes at nine", "Mark as important")
+        compose.waitUntil(5_000) { conversation.reads.get() == opened + 1 }
+        lineAction("Retry star test we meet Dan at nine", "Mark as important")
+        compose.waitUntil(5_000) { conversation.reads.get() == opened + 2 }
+
+        letTimePass(3_500)
+        assertEquals("readings a few seconds after the two stars", opened + 3, conversation.reads.get())
+
+        conversation.cannotReadNext(0)
+        letTimePass(3_000)
+        compose.waitUntil(5_000) { shownLine("Marked as important. Retry star test we meet Dan at nine") }
+        assertTrue(shownLine("Marked as important. Retry star test the pharmacy closes at nine"))
+        assertEquals("readings once the file could be read", opened + 4, conversation.reads.get())
+        letTimePass(30_000)
+        assertEquals(opened + 4, conversation.reads.get())
+    }
+
     @Test
     fun aStarStarredLinesCannotTakeOffSaysSoAndTheLineComesBack() {
         val id = starredConversation("Starred list test the dentist at four", System.currentTimeMillis() / 1_000.0 - 60)
@@ -1362,8 +2666,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Copy test opening line")
         compose.onNodeWithText("Copy test opening line", substring = true).performClick()
-        compose.waitUntil(5_000) { shownLine("050 123 4567") }
-        compose.onNodeWithContentDescription("050 123 4567", substring = true).performTouchInput { longClick() }
+        compose.waitUntil(5_000) { shownLine("תתקשרי למרפאה 050 123 4567") }
+        lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
 
@@ -1411,7 +2715,7 @@ class HistoryScreenDeviceTest {
 
             started.clear()
             val line = compose.onNodeWithContentDescription("050 123 4567", substring = true).fetchSemanticsNode()
-            val call = line.config[SemanticsActions.CustomActions].single { it.label == "Call 0501234567" }
+            val call = line.config[SemanticsActions.CustomActions].single { it.label == "Call 0 5 0, 1 2 3, 4 5 6 7" }
             compose.runOnUiThread { call.action() }
             compose.waitUntil(5_000) { started.isNotEmpty() }
             assertEquals(Uri.parse("tel:0501234567"), started.single().data)
@@ -1430,9 +2734,19 @@ class HistoryScreenDeviceTest {
 
     private fun offsetHere(at: Double) = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds
 
+    private val numberShortcut = SemanticsMatcher("a Numbers mentioned shortcut") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Jump to this line in the conversation"
+    }
+
+    private fun spokenLine(text: String) =
+        (hasContentDescription(text, substring = true) or hasText(text, substring = true)) and numberShortcut.not()
+
+    private fun lineNode(text: String) =
+        if (compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().size > 1) compose.onNode(spokenLine(text) and hasClickAction().not())
+        else compose.onNode(spokenLine(text))
+
     private fun shownLine(text: String) =
-        compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onNodeWithContentDescription(text, substring = true).isDisplayed()
+        compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().isNotEmpty() && lineNode(text).isDisplayed()
 
     private fun waitFor(text: String) = compose.waitUntil(5_000) {
         compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -1578,9 +2892,204 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Delete").performClick()
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        // The file is deleted off the main thread, which waitForIdle doesn't wait for.
+        compose.waitUntil(5_000) { store.load(id) == null }
         compose.waitForIdle()
         assertNull(store.load(id))
         compose.onNodeWithText("History").assertExists()
         compose.onNodeWithText("Device history line to delete", substring = true).assertDoesNotExist()
+    }
+
+    // History saved a star on the main thread: on a phone slow to write,
+    // the screen froze until the conversation was written, and a write that
+    // stuck could close the app as not responding. A star here says whether
+    // it was saved on the main thread and how many were under way at once,
+    // and a held one stays under way until the test lets it go.
+    private class StarringConversation(vararg said: String, starredAtFirst: Boolean = false) : SavedConversations {
+        val id: UUID = UUID.randomUUID()
+        private val lines = said.map { UUID.randomUUID() }
+        private val texts = lines.zip(said).toMap()
+        private val starred: MutableSet<UUID> = ConcurrentHashMap.newKeySet<UUID>().also { if (starredAtFirst) it += lines }
+        private val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        private val nextHold = AtomicReference<CountDownLatch?>()
+        private val underWay = AtomicInteger()
+        val onMainThread = CopyOnWriteArrayList<Boolean>()
+        val begun = AtomicInteger()
+        val answered = AtomicInteger()
+        val mostAtOnce = AtomicInteger()
+
+        fun holdNextStar() = CountDownLatch(1).also(nextHold::set)
+
+        private fun segment(line: UUID) = SavedSegment(line, texts.getValue(line), null, null, startedAt, true, isStarred = line in starred)
+
+        override fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean?): Boolean {
+            onMainThread += Looper.myLooper() == Looper.getMainLooper()
+            mostAtOnce.accumulateAndGet(underWay.incrementAndGet(), ::maxOf)
+            begun.incrementAndGet()
+            try {
+                nextHold.getAndSet(null)?.await(20, TimeUnit.SECONDS)
+                val now = to ?: (segmentID !in starred)
+                if (now) starred += segmentID else starred -= segmentID
+                return now
+            } finally {
+                underWay.decrementAndGet()
+                answered.incrementAndGet()
+            }
+        }
+
+        override fun load(id: UUID) = TranscriptSessionRecord(
+            id = this.id,
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = lines.map(::segment),
+        )
+
+        override fun starredLines() = lines.filter { it in starred }.map { StarredLine(id, startedAt, segment(it), engine = TranscriptionEngineKind.HomeServer, model = "home server") }
+        override fun isCurrent(id: UUID) = false
+        override fun rename(id: UUID, title: String) = false
+        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
+        override fun wordFixes() = emptyList<WordFix>()
+        override fun opened(id: UUID) {}
+        override fun doneWith(id: UUID) {}
+        override fun list() = emptyList<TranscriptSessionSummary>()
+        override fun search(query: String) = emptyList<TranscriptSessionSummary>()
+        override fun sizeOnDisk() = 0L
+        override val lastSaveFailure: String? = null
+        override fun delete(id: UUID) {}
+        override fun deleteAll() {}
+        override fun switchSaving(on: Boolean) {}
+        override suspend fun keepFor(retention: HistoryRetention) {}
+    }
+
+    private fun showStarring(conversation: StarringConversation) {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+    }
+
+    @Test
+    fun aStarGivenInAConversationIsSavedOffTheMainThread() {
+        val conversation = StarringConversation("Slow star test the pharmacy closes at nine")
+        showStarring(conversation)
+        compose.waitUntil(5_000) { shownLine("Slow star test the pharmacy closes at nine") }
+        lineAction("Slow star test the pharmacy closes at nine", "Mark as important")
+        compose.waitUntil(5_000) { conversation.answered.get() == 1 }
+
+        assertEquals("the star was saved on the main thread", listOf(false), conversation.onMainThread.toList())
+        compose.waitUntil(5_000) { shownLine("Marked as important. Slow star test the pharmacy closes at nine") }
+    }
+
+    // Saved on the main thread, two stars of one line asked at once were
+    // saved one after the other. Each star the phone can't save is taken
+    // back to what the line had before it, so the second must not begin
+    // while the first may still be taken back.
+    @Test
+    fun twoStarsOfOneLineAskedAtOnceAreSavedOneAfterTheOther() {
+        val conversation = StarringConversation("Twice star test the bus leaves at six")
+        showStarring(conversation)
+        compose.waitUntil(5_000) { shownLine("Twice star test the bus leaves at six") }
+        val first = conversation.holdNextStar()
+        try {
+            val star = compose.onNodeWithContentDescription("Twice star test the bus leaves at six", substring = true).fetchSemanticsNode()
+                .config[SemanticsActions.CustomActions].single { it.label == "Mark as important" }
+            compose.runOnUiThread {
+                star.action()
+                star.action()
+            }
+            compose.waitUntil(5_000) { conversation.begun.get() == 1 }
+            Thread.sleep(500)
+            compose.waitForIdle()
+            assertEquals("the second star began while the first was still being saved", 1, conversation.begun.get())
+        } finally {
+            first.countDown()
+        }
+        compose.waitUntil(5_000) { conversation.answered.get() == 2 }
+        assertEquals(1, conversation.mostAtOnce.get())
+    }
+
+    @Test
+    fun aStarTakenOffInStarredLinesIsSavedOffTheMainThread() {
+        val conversation = StarringConversation("Slow unstar test the dentist at four", starredAtFirst = true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                StarredLinesScreen(conversation, marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Slow unstar test the dentist at four") }
+        lineAction("Slow unstar test the dentist at four", "Remove the star")
+        compose.waitUntil(5_000) { conversation.answered.get() == 1 }
+
+        assertEquals("the star was taken off on the main thread", listOf(false), conversation.onMainThread.toList())
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Slow unstar test the dentist at four", substring = true).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun answeredWithin(conversation: StarringConversation, count: Int): Int {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (conversation.answered.get() < count && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        return conversation.answered.get()
+    }
+
+    // A star asked while another was being saved waited its turn in the
+    // screen's own coroutine: leaving the conversation (turning the phone
+    // makes it again) cancelled it, and the star was never given, with no
+    // word said. The stars now wait their turn in the app.
+    @Test
+    fun aStarAskedWhileAnotherIsSavedIsStillGivenWhenTheConversationCloses() {
+        val conversation = StarringConversation("Leaving star test the bus leaves at six", "Leaving star test the train leaves at seven")
+        val open = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                if (open.value) ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Leaving star test the train leaves at seven") }
+        val first = conversation.holdNextStar()
+        try {
+            lineAction("Leaving star test the bus leaves at six", "Mark as important")
+            compose.waitUntil(5_000) { conversation.begun.get() == 1 }
+            lineAction("Leaving star test the train leaves at seven", "Mark as important")
+            compose.waitForIdle()
+            compose.runOnUiThread { open.value = false }
+            compose.waitForIdle()
+        } finally {
+            first.countDown()
+        }
+        assertEquals("the star asked while another was saved was never given", 2, answeredWithin(conversation, 2))
+        assertEquals(2, conversation.starredLines().size)
+    }
+
+    // A star taken off in Starred lines and still being saved as the list
+    // left the screen was read as still there when the list came back, and
+    // stayed: the reading after the removal went with the old list.
+    @Test
+    fun aStarTakenOffInStarredLinesStaysOffWhenTheListComesBackBeforeItIsSaved() {
+        val conversation = StarringConversation("Returning unstar test the dentist at four", starredAtFirst = true)
+        val open = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                if (open.value) StarredLinesScreen(conversation, marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Returning unstar test the dentist at four") }
+        val removal = conversation.holdNextStar()
+        try {
+            lineAction("Returning unstar test the dentist at four", "Remove the star")
+            compose.waitUntil(5_000) { conversation.begun.get() == 1 }
+            compose.runOnUiThread { open.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { open.value = true }
+            compose.waitForIdle()
+        } finally {
+            removal.countDown()
+        }
+        assertEquals(1, answeredWithin(conversation, 1))
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No starred lines").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse("the line whose star came off was back in Starred lines", shownLine("Returning unstar test the dentist at four"))
     }
 }

@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -10,7 +11,8 @@ import java.util.concurrent.FutureTask
 /**
  * A serial queue: work runs one piece at a time on a thread of its own, in
  * the order it was handed in. [async] returns at once, [sync] waits for its
- * work. A suspended queue holds everything back until [resume].
+ * work, and [queued] hands it in at once and returns the wait for it. A
+ * suspended queue holds everything back until [resume].
  */
 class SerialQueue(name: String = "ozen.serial-queue") {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -43,16 +45,21 @@ class SerialQueue(name: String = "ozen.serial-queue") {
         }
     }
 
-    fun <T> sync(work: () -> T): T {
+    fun <T> sync(work: () -> T): T = queued(work)()
+
+    /** Hands [work] in now; the function returned waits for it and returns its result, or throws what it threw. */
+    fun <T> queued(work: () -> T): () -> T {
         val task = FutureTask(Callable {
             waitWhileSuspended()
             work()
         })
         executor.execute(task)
-        try {
-            return task.get()
-        } catch (error: ExecutionException) {
-            throw error.cause ?: error
+        return {
+            try {
+                task.get()
+            } catch (error: ExecutionException) {
+                throw error.cause ?: error
+            }
         }
     }
 }
@@ -65,10 +72,11 @@ class SerialQueue(name: String = "ozen.serial-queue") {
  * if it runs on the main thread every twenty seconds. Autosaves therefore
  * go to a serial queue and return at once.
  *
- * Saves that matter right now (listening stopped, the app is leaving the
- * screen, a conversation break) wait instead: they queue behind any
- * autosave still in flight, so an older autosave can never land on top
- * of the final version of a conversation.
+ * Saves that end a conversation (listening stopped, a conversation break,
+ * Clear captions) queue behind any autosave still in flight, so an older
+ * autosave can never land on top of the final version of a conversation.
+ * The caption screen no longer waits for them, and hears back through
+ * [whenWritten]; the save as the app leaves the screen still waits.
  *
  * An autosave identical to what this writer last wrote is skipped: in a
  * quiet room the conversation doesn't change for hours, and writing the
@@ -97,40 +105,66 @@ class TranscriptHistoryWriter(
      * saying how it went.
      */
     fun saveInBackground(record: TranscriptSessionRecord, finished: (() -> Unit)? = null) {
-        queue.async {
-            var saved = true
-            if (lastWritten.record != record) {
-                saved = failure.capture { store.save(record, throttleCaches = record.endedAt == null) }
-                lastWritten.record = if (saved) record else null
-                if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
-            }
-            // Unchanged, this one wasn't written again, so nothing cleared
-            // the error of a waiting one that has now gone through.
-            if (catchUp(record.id) && saved) {
-                failure.clear()
-            }
-            finished?.invoke()
+        queue.async { saveOnQueue(record, finished) }
+    }
+
+    /**
+     * [saveInBackground] of a record [make] makes on the writer's queue, in
+     * turn with the rest, so a long conversation's record is not made on the
+     * thread that asks. [make] reads only what can't change meanwhile.
+     */
+    fun saveInBackground(make: () -> TranscriptSessionRecord) {
+        queue.async { saveOnQueue(make(), finished = null) }
+    }
+
+    private fun saveOnQueue(record: TranscriptSessionRecord, finished: (() -> Unit)?) {
+        var saved = true
+        if (lastWritten.record != record) {
+            saved = failure.capture { store.save(record, throttleCaches = record.endedAt == null) }
+            lastWritten.record = if (saved) record else null
+            if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
+            pendingRenames.dropTexts(record)
         }
+        // Unchanged, this one wasn't written again, so nothing cleared
+        // the error of a waiting one that has now gone through.
+        if (catchUp(record.id) && saved) {
+            failure.clear()
+        }
+        finished?.invoke()
     }
 
     /**
      * Waits for earlier queued saves, then writes this one before
-     * returning. Called directly from the main thread when a conversation
-     * stops or the app leaves the screen, so what it blocks on matters:
+     * returning. Called directly from the main thread when the app leaves
+     * the screen, so what it blocks on matters:
      * the summary and search-text caches are skipped here (see
      * `TranscriptHistoryStore.save`) so this holds the caller up only for
      * the one write that must not be lost, not for the whole
      * conversation's search index too.
      */
-    fun saveNow(record: TranscriptSessionRecord): Boolean {
-        var saved = false
-        queue.sync {
-            saved = failure.capture { store.save(record, updateSearchCaches = false) }
-            lastWritten.record = if (saved) record else null
-            if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
-            catchUp(record.id)
-        }
-        return saved
+    fun saveNow(record: TranscriptSessionRecord): Boolean = saveInTurn(record)()
+
+    /**
+     * [saveNow] handed in now, so every save asked after this call lands
+     * after it; the function returned waits for it and says whether it
+     * reached the disk. History's star is handed in by the main thread,
+     * which must not wait for a slow disk, and waited for on its own thread.
+     */
+    fun saveInTurn(record: TranscriptSessionRecord): () -> Boolean = saveInTurn { record }
+
+    /**
+     * [saveInTurn] of a record [make] makes on the writer's queue, in turn
+     * with the rest, so the thread that asks does not build a long
+     * conversation's record. [make] reads only what can't change meanwhile.
+     */
+    fun saveInTurn(make: () -> TranscriptSessionRecord): () -> Boolean = queue.queued {
+        val record = make()
+        val saved = failure.capture { store.save(record, updateSearchCaches = false) }
+        lastWritten.record = if (saved) record else null
+        if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
+        pendingRenames.dropTexts(record)
+        catchUp(record.id)
+        saved
     }
 
     /**
@@ -140,20 +174,64 @@ class TranscriptHistoryWriter(
      *
      * A version still waiting for room takes the name too: never written
      * before, it had no file for the name to go into, and it was written
-     * later without one. False when the name was lost: the disk refused it
-     * and no waiting version keeps it, so the screen must say so.
+     * later without one. False when the name was lost: the disk refused it,
+     * or the file is there but couldn't be read just now, and no waiting
+     * version keeps it, so the screen must say so.
+     *
+     * A name that wrote nothing (the file couldn't be read just now, or
+     * there is no such conversation) leaves [lastFailure] as it was, as a
+     * fix does: kept as the last save's outcome, it took away the warning
+     * of a save that really had failed.
      */
     fun renameNow(id: UUID, title: String): Boolean = queue.sync {
         lastWritten.record = null
-        var kept = failure.capture { store.rename(id, title) }
+        var read = false
+        var kept = failure.capture(counts = { read }) { store.rename(id, title) { read = true } }
         val waiting = pendingSaves.records[id]
         if (waiting != null) {
             val trimmed = historyTrimmed(title)
-            pendingSaves.records[id] = waiting.copy(title = trimmed.ifEmpty { null })
+            pendingSaves.records[id] = waiting.copy(title = trimmed, titleIsAutomatic = false)
             kept = true
         }
-        catchUp(null)
+        if (read) catchUp(null) else catchUpAfterFix()
         kept
+    }
+
+    /**
+     * A saved conversation as it will be saved, in order with the saves
+     * already queued: its newer version still waiting for room (a phone too
+     * full), with the name and source its save keeps from the file (see
+     * [TranscriptHistoryStore.keepingSavedDetails]), or else its file, with
+     * the line changes still waiting put in.
+     * History shows this: read from the file alone, a word fixed while the
+     * phone was full kept its old words there though the fix was called
+     * done, and the person fixed the same word again.
+     *
+     * Throws when there is no waiting version and the file is there but
+     * can't be read just now (see [TranscriptHistoryStore.loadThrowing]);
+     * null when there is no such conversation, or its file is damaged for
+     * good. Read as gone, the conversation open in History turned into
+     * "Conversation not found" after a star or a name it refused there, as
+     * on the iPhone.
+     */
+    @Throws(IOException::class)
+    fun loadNow(id: UUID): TranscriptSessionRecord? = queue.sync {
+        val waiting = pendingSaves.records[id]?.let {
+            try {
+                store.keepingSavedDetails(it)
+            } catch (_: Exception) {
+                if (it.title == "") it.copy(title = null) else it
+            }
+        }
+        val record = waiting ?: store.loadThrowing(id) ?: return@sync null
+        val texts = pendingRenames.texts.filter { it.sessionID == id }
+        val stars = pendingRenames.stars.filter { it.sessionID == id }
+        record.copy(
+            segments = record.segments.map { line ->
+                val fixed = texts.lastOrNull { it.segmentID == line.id }?.let { line.copy(text = it.text) } ?: line
+                stars.lastOrNull { it.segmentID == line.id }?.let { fixed.copy(isStarred = it.starring) } ?: fixed
+            },
+        )
     }
 
     /**
@@ -190,8 +268,16 @@ class TranscriptHistoryWriter(
         }
         for (next in pendingRenames.texts.toList()) {
             try {
-                store.fixText(next.segmentID, next.sessionID, next.change)
+                store.fixText(next.segmentID, next.sessionID, next.text)
                 pendingRenames.texts.remove(next)
+            } catch (error: Exception) {
+                failure.record(error.toString())
+            }
+        }
+        for (next in pendingRenames.stars.toList()) {
+            try {
+                store.toggleStar(next.segmentID, next.sessionID, next.starring, throwIfUnreadable = true)
+                pendingRenames.stars.remove(next)
             } catch (error: Exception) {
                 failure.record(error.toString())
             }
@@ -226,7 +312,7 @@ class TranscriptHistoryWriter(
     private fun catchUp(current: UUID?): Boolean {
         retrySaves(current)
         retryRenames()
-        return pendingSaves.records.isEmpty() && pendingRenames.list.isEmpty() && pendingRenames.texts.isEmpty()
+        return pendingSaves.records.isEmpty() && pendingRenames.list.isEmpty() && pendingRenames.texts.isEmpty() && pendingRenames.stars.isEmpty()
     }
 
     /** The waiting renames, oldest first; one refused stops the rest. */
@@ -241,34 +327,143 @@ class TranscriptHistoryWriter(
     /**
      * Writes a hand-fixed line of a saved conversation. A write the disk
      * refused stays waiting, is tried again after every later write, and
-     * until it goes through its error is the one reported.
+     * until it goes through its error is the one reported. Whether the line
+     * was found (see [write]).
      */
-    fun fixTextNow(sessionID: UUID, segmentID: UUID, text: String): Boolean = fixTextNow(sessionID, segmentID) { text }
+    fun fixTextNow(sessionID: UUID, segmentID: UUID, text: String): Boolean = queue.sync {
+        lastWritten.record = null
+        write(text, sessionID, segmentID)
+    }
 
     /**
-     * The same, changing the line's text as it is when the write happens.
-     * An older change of that line still waiting goes first and is dropped
-     * from the queue, so it is neither written after this one nor lost.
+     * The caption screen's fix of a line a long quiet closed: [fixTextNow]
+     * in the first of [sessionIDs] that has the line, handed in now and not
+     * waited for. Waited for, each conversation tried in turn froze the
+     * captions on a phone slow to write.
      */
-    fun fixTextNow(sessionID: UUID, segmentID: UUID, change: (String) -> String): Boolean = queue.sync {
+    fun fixTextInBackground(sessionIDs: List<UUID>, segmentID: UUID, text: String) {
+        queue.async {
+            lastWritten.record = null
+            for (sessionID in sessionIDs) if (write(text, sessionID, segmentID)) break
+        }
+    }
+
+    /**
+     * History's fix of a word, changing the line's words as they are when
+     * the write happens. A text of that line still waiting for room has its
+     * newest words: any later save of the conversation takes its place (see
+     * [PendingRenames.dropTexts]). The fix changes that text, as on the
+     * iPhone, and needs nothing from the file: worked out from the file's
+     * words, a fix made while the file couldn't be read just now was
+     * refused, though it could wait for room like the one before it.
+     *
+     * [WordFixResult.Saved] when it changed the line's newest words and they
+     * are kept: in the file, in the waiting version, or waiting for room by
+     * themselves, which History calls saved, as the iPhone does. Otherwise
+     * nothing new is kept, and History says the fix was not saved; one kept
+     * waiting all the same was written once there was room, and again by
+     * the tap that tried once more. [WordFixResult.LineChanged] when the
+     * line is gone or keeps its words, and when the version of its
+     * conversation waiting for room no longer has the line (a replay took it
+     * off the screen before the conversation closed): the fix was written to
+     * the file and called saved, then that version was written over it
+     * without the line. [WordFixResult.Unreadable] when no text of the line
+     * waits and the file is there but its words couldn't be read just now:
+     * History said the line changed or was gone, though the same fix went
+     * through once the file could be read.
+     *
+     * A fix that wrote nothing (the file couldn't be read just now, has no
+     * such line, or its line doesn't have the word) leaves [lastFailure] as
+     * it was, as on the iPhone. Kept
+     * as the last save's error, that read made the caption screen say the
+     * phone was probably full though nothing had failed to save, and a line
+     * that was gone took away the warning of a save that really had failed.
+     */
+    fun fixTextNow(sessionID: UUID, segmentID: UUID, change: (String) -> String): WordFixResult = queue.sync {
+        val waiting = pendingSaves.records[sessionID]
+        val index = waiting?.segments?.indexOfFirst { it.id == segmentID } ?: -1
+        if (waiting != null && index < 0) {
+            if (catchUp(null)) failure.clear()
+            return@sync WordFixResult.LineChanged
+        }
         lastWritten.record = null
-        val earlier = pendingRenames.texts.filter { it.sessionID == sessionID && it.segmentID == segmentID }
-        val combined = { text: String -> change(earlier.fold(text) { shown, older -> older.change(shown) }) }
+        val newest = pendingRenames.texts.lastOrNull { it.sessionID == sessionID && it.segmentID == segmentID }?.text
+        if (newest != null) {
+            val text = change(newest)
+            if (text == newest) {
+                catchUpAfterFix()
+                return@sync WordFixResult.LineChanged
+            }
+            write(text, sessionID, segmentID)
+            return@sync WordFixResult.Saved
+        }
+        var fixed: String? = null
+        var changed: Boolean? = null
+        val fix = { now: String -> change(now).also { fixed = it; changed = it != now } }
         var done = false
-        val written = failure.capture { done = store.fixText(segmentID, sessionID, combined) }
-        pendingRenames.texts.removeAll(earlier)
+        val written = failure.capture(counts = { changed == true }) { done = store.fixText(segmentID, sessionID, fix) }
+        if (waiting != null) {
+            val segments = waiting.segments.toMutableList()
+            segments[index] = segments[index].copy(text = fix(segments[index].text))
+            pendingSaves.records[sessionID] = waiting.copy(segments = segments)
+            done = true
+        } else if (!written) {
+            if (changed != true) {
+                catchUpAfterFix()
+                return@sync if (changed == null) WordFixResult.Unreadable else WordFixResult.LineChanged
+            }
+            fixed?.let { pendingRenames.texts.add(PendingText(sessionID, segmentID, it)) }
+            done = true
+        }
+        catchUpAfterFix()
+        if (done && changed == true) WordFixResult.Saved else WordFixResult.LineChanged
+    }
+
+    /**
+     * A line's new words, in the file and in the version of its
+     * conversation waiting for room when that has the line; refused with
+     * neither, they wait for room by themselves. An older text of the line
+     * still waiting goes either way: once there was room it was written
+     * after this one and brought the old words back. Whether the line was
+     * found, in the file or in the waiting version.
+     *
+     * Words that wrote nothing (no such conversation or line, or the line
+     * has them already) leave [lastFailure] as it was, as a History fix
+     * does. The caption screen tries each closed conversation in turn, and
+     * each one without the line took away the warning of a write that had
+     * really been refused, while the phone was still full.
+     */
+    private fun write(text: String, sessionID: UUID, segmentID: UUID): Boolean {
+        var found = false
+        var changed = false
+        val written = failure.capture(counts = { changed }) {
+            store.fixText(segmentID, sessionID) { now -> text.also { found = true; changed = it != now } }
+        }
+        pendingRenames.texts.removeAll { it.sessionID == sessionID && it.segmentID == segmentID }
         val waiting = pendingSaves.records[sessionID]
         val index = waiting?.segments?.indexOfFirst { it.id == segmentID } ?: -1
         if (waiting != null && index >= 0) {
             val segments = waiting.segments.toMutableList()
-            segments[index] = segments[index].copy(text = combined(segments[index].text))
+            segments[index] = segments[index].copy(text = text)
             pendingSaves.records[sessionID] = waiting.copy(segments = segments)
-            done = true
+            found = true
         } else if (!written) {
-            pendingRenames.texts.add(PendingText(sessionID, segmentID, combined))
+            pendingRenames.texts.add(PendingText(sessionID, segmentID, text))
         }
-        catchUp(null)
-        done
+        catchUpAfterFix()
+        return found
+    }
+
+    /**
+     * [catchUp] after a fix, or after a star or a name that wrote nothing.
+     * When something waited for room and all of it is written now, there is
+     * room again, and the error of the write that left it waiting is gone:
+     * kept, the caption screen still said the phone was probably full until
+     * the next save. With nothing waiting, an earlier error stays as it was.
+     */
+    private fun catchUpAfterFix() {
+        val waited = pendingSaves.records.isNotEmpty() || pendingRenames.list.isNotEmpty() || pendingRenames.texts.isNotEmpty() || pendingRenames.stars.isNotEmpty()
+        if (catchUp(null) && waited) failure.clear()
     }
 
     /**
@@ -278,32 +473,110 @@ class TranscriptHistoryWriter(
      *
      * A newer version of the conversation still waiting for room takes the
      * same state: starring only the older file on disk was undone when the
-     * waiting one was written over it. The tap follows the file, which is
-     * what History shows; a line only the waiting version has follows that.
-     * A file the disk still refuses gives the waiting version the star when
+     * waiting one was written over it. The tap follows the conversation as
+     * History shows it (see [loadNow]): the waiting version when it has the
+     * line, and the file then takes the waiting version's new state. Toggled
+     * on its own, a file without the waiting version's star got the star
+     * back when History offered to take it off. A file the disk still
+     * refuses gives the waiting version the star when
      * [keepingRefused] (the caption screen, whose star shows from memory and
      * is saved once there is room). History passes false: the person is told
      * the star didn't change, so it mustn't turn up once there is room, or
-     * be undone by the tap that tries again.
+     * be undone by the tap that tries again. With [to], the line takes that
+     * state instead: the starred lines list shows the files' stars, and its
+     * Remove the star, followed as a tap, put the star back on a line the
+     * waiting version had none on. A line only the waiting version has is
+     * not in the file, which then had nothing to refuse: History's star was
+     * called saved while it only waited. Without [keepingRefused] the
+     * waiting version is written first, and the star is refused while that
+     * version still can't be.
+     *
+     * A star that wrote nothing (the file couldn't be read just now, or has
+     * no such line) leaves [lastFailure] as it was, as a fix does: kept as
+     * the last save's outcome, it took away the warning of a save that
+     * really had failed, while the phone was still full.
      */
-    fun toggleStarNow(sessionID: UUID, segmentID: UUID, keepingRefused: Boolean = true): Boolean? = queue.sync {
+    fun toggleStarNow(sessionID: UUID, segmentID: UUID, keepingRefused: Boolean = true, to: Boolean? = null): Boolean? =
+        queue.sync { toggleStarOnQueue(sessionID, segmentID, keepingRefused, to) }
+
+    /**
+     * [toggleStarNow] handed in now, so every save asked after this call
+     * lands after it; the function returned waits for it. History takes a
+     * refused star back this way, from the main thread, in a conversation
+     * Clear captions took off the screen meanwhile.
+     */
+    fun toggleStarInTurn(sessionID: UUID, segmentID: UUID, keepingRefused: Boolean, to: Boolean): () -> Boolean? =
+        queue.queued { toggleStarOnQueue(sessionID, segmentID, keepingRefused, to) }
+
+    /**
+     * The caption screen's star of a line a long quiet closed:
+     * [toggleStarNow] giving the line [to], in the first of [sessionIDs]
+     * whose file has it, handed in now and not waited for. The screen shows
+     * the star from memory, and on a phone slow to write it froze while the
+     * star was written.
+     */
+    fun toggleStarInBackground(sessionIDs: List<UUID>, segmentID: UUID, to: Boolean) {
+        queue.async {
+            for (sessionID in sessionIDs) if (toggleStarOnQueue(sessionID, segmentID, keepingRefused = true, to = to) != null) break
+        }
+    }
+
+    /**
+     * [toggleStarNow]'s work. A star the disk refuses with no waiting version
+     * of its line waits for room by itself when [keepingRefused], as a text
+     * fix does: History took a refused star back after Clear captions had
+     * saved its conversation with it, and the star came back once there was
+     * room. Written by the catch-up right after, by itself or in the waiting
+     * version of its conversation, with nothing left waiting, it leaves no
+     * error: the caption screen said the phone was probably full until the
+     * next save.
+     *
+     * A star of a line that already has one waiting takes its place even
+     * when the file couldn't be read just now: the read took the line for
+     * gone, and the older one, written once there was room, undid this one.
+     * History ([keepingRefused] false) keeps the lenient read, and is told
+     * the star didn't change.
+     */
+    private fun toggleStarOnQueue(sessionID: UUID, segmentID: UUID, keepingRefused: Boolean, to: Boolean?): Boolean? {
         lastWritten.record = null
+        val sameLine = { star: PendingStar -> star.sessionID == sessionID && star.segmentID == segmentID }
+        val starring = to ?: pendingRenames.stars.lastOrNull(sameLine)?.let { !it.starring }
+            ?: pendingSaves.records[sessionID]?.segments?.firstOrNull { it.id == segmentID }?.let { !it.isStarred }
         var result: Boolean? = null
-        val reached = failure.capture { result = store.toggleStar(segmentID, sessionID) }
+        val star = { failure.capture(counts = { succeeded -> !succeeded || result != null }) { result = store.toggleStar(segmentID, sessionID, starring) } }
+        var reached = star()
+        if (reached && result == null && !keepingRefused && pendingSaves.records[sessionID]?.segments?.any { it.id == segmentID } == true) {
+            catchUp(null)
+            if (pendingSaves.records.containsKey(sessionID)) return null
+            reached = star()
+        }
+        val counted = !reached || result != null
         val waiting = pendingSaves.records[sessionID]
         if ((reached || keepingRefused) && waiting != null) {
             val index = waiting.segments.indexOfFirst { it.id == segmentID }
             if (index >= 0) {
                 val line = waiting.segments[index]
-                val starred = result ?: !line.isStarred
+                val starred = result ?: to ?: !line.isStarred
                 val segments = waiting.segments.toMutableList()
                 segments[index] = line.copy(isStarred = starred)
                 pendingSaves.records[sessionID] = waiting.copy(segments = segments)
                 result = starred
             }
         }
-        catchUp(null)
-        result
+        if (reached && result != null) pendingRenames.stars.removeAll(sameLine)
+        val replacing = reached && result == null && pendingRenames.stars.any(sameLine)
+        if ((!reached || replacing) && keepingRefused && result == null && starring != null) {
+            pendingRenames.stars.removeAll(sameLine)
+            pendingRenames.stars += PendingStar(sessionID, segmentID, starring)
+            result = starring
+        }
+        val keptThoughRefused = !reached && keepingRefused && result != null
+        if (!counted) {
+            catchUpAfterFix()
+        } else if (catchUp(null) && keptThoughRefused) {
+            failure.clear()
+        }
+        return result
     }
 
     /**
@@ -315,43 +588,60 @@ class TranscriptHistoryWriter(
             lastWritten.record = null
             pendingSaves.records.remove(id)
             pendingRenames.texts.removeAll { it.sessionID == id }
+            pendingRenames.stars.removeAll { it.sessionID == id }
             store.delete(id)
             // Deleting the one conversation that could not be written left
             // the warning up until the next save, while captions were stopped
             // for good.
-            if (pendingSaves.records.isEmpty() && pendingRenames.list.isEmpty() && pendingRenames.texts.isEmpty()) {
+            if (pendingSaves.records.isEmpty() && pendingRenames.list.isEmpty() && pendingRenames.texts.isEmpty() && pendingRenames.stars.isEmpty()) {
                 failure.clear()
             }
         }
     }
 
     /** Deletes every conversation, after the saves already queued. */
-    fun deleteAllNow() {
-        queue.sync {
-            lastWritten.record = null
-            pendingSaves.records.clear()
-            store.deleteAll()
-            pendingRenames.list.clear()
-            pendingRenames.texts.clear()
-            failure.clear()
-        }
+    fun deleteAllNow() = deleteAllInTurn()()
+
+    /**
+     * [deleteAllNow] handed in now, so every save asked after this call
+     * lands after the deletion; the function returned waits for it.
+     */
+    fun deleteAllInTurn(): () -> Unit = queue.queued {
+        lastWritten.record = null
+        pendingSaves.records.clear()
+        store.deleteAll()
+        pendingRenames.list.clear()
+        pendingRenames.texts.clear()
+        pendingRenames.stars.clear()
+        failure.clear()
     }
 
     /**
      * Deletes conversations that have outlived the retention setting,
-     * after the saves already queued. Returns how many were deleted.
+     * after the saves already queued. Returns how many were deleted. One
+     * with a star still waiting for room is kept: its file had no star yet,
+     * and the conversation was deleted as old, star and all.
      */
     fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>): Int {
         val cutoff = retention.cutoff(now) ?: return 0
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting)
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID })
         }
     }
 
     /** Returns once every queued save has been written. */
     fun waitUntilIdle() {
         queue.sync {}
+    }
+
+    /**
+     * Runs [then] on the writer's thread once everything handed in before
+     * it is done, without waiting for it here: the caption screen hears
+     * back this way from the saves it hands in and does not wait for.
+     */
+    fun whenWritten(then: () -> Unit) {
+        queue.async(then)
     }
 
     private class FailureBox {
@@ -368,27 +658,47 @@ class TranscriptHistoryWriter(
             synchronized(lock) { stored = null }
         }
 
-        /** Runs [work], keeps its error (or that there was none), and returns whether it succeeded. */
-        fun capture(work: () -> Any?): Boolean {
+        /**
+         * Runs [work], keeps its error (or that there was none), and returns
+         * whether it succeeded. When [counts], asked once [work] is done with
+         * whether it succeeded, says it only read, the error kept before
+         * stays as it was.
+         */
+        fun capture(counts: (Boolean) -> Boolean = { true }, work: () -> Any?): Boolean {
             val outcome: String? = try {
                 work()
                 null
             } catch (error: Exception) {
                 error.toString()
             }
-            synchronized(lock) { stored = outcome }
+            if (counts(outcome == null)) synchronized(lock) { stored = outcome }
             return outcome == null
         }
     }
 
     private class PendingRename(val from: String, val to: String)
 
-    private class PendingText(val sessionID: UUID, val segmentID: UUID, val change: (String) -> String)
+    private class PendingText(val sessionID: UUID, val segmentID: UUID, val text: String)
 
-    /** Voice renames and line-text fixes not yet written to every saved conversation. Only touched on the writer's queue. */
+    private class PendingStar(val sessionID: UUID, val segmentID: UUID, val starring: Boolean)
+
+    /** Voice renames, line-text fixes and stars not yet written to every saved conversation. Only touched on the writer's queue. */
     private class PendingRenames {
         val list = ArrayList<PendingRename>()
         val texts = ArrayList<PendingText>()
+        val stars = ArrayList<PendingStar>()
+
+        /**
+         * A save of a conversation, written or left waiting, is newer than any
+         * text or star of its lines still waiting: that text was written after
+         * it once there was room, and History's next fix started from the
+         * older words.
+         */
+        fun dropTexts(record: TranscriptSessionRecord) {
+            val lines = record.segments.mapTo(HashSet()) { it.id }
+            texts.removeAll { it.sessionID == record.id && it.segmentID in lines }
+            stars.removeAll { it.sessionID == record.id && it.segmentID in lines }
+        }
     }
 
     /** Conversations the disk refused, waiting to be written. Only touched on the writer's queue. */

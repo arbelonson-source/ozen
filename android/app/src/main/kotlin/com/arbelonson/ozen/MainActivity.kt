@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -37,6 +38,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -98,7 +101,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -118,16 +123,21 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
+import com.arbelonson.ozen.core.BackupModel
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.MicrophoneAsk
@@ -138,9 +148,13 @@ import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PipelinePhase
-import com.arbelonson.ozen.core.SharedRecordingLink
+import com.arbelonson.ozen.core.RecordingIntent
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SpokenLanguageNote
+import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.IconBadge
@@ -205,6 +219,7 @@ class MainActivity : ComponentActivity() {
         notificationsAnswer.value = savedInstanceState?.takeIf { it.containsKey(NOTIFICATIONS_REFUSED) }?.let { false }
         val app = application as OzenApplication
         StartCaptionsRequest.applyAppLanguage(app.settings)
+        lifecycleScope.launch { app.settings.takenUp.collect { before -> if (before.appLanguage != app.settings.current.value.appLanguage) showAppLanguage() } }
         StartCaptionsRequest.publishShortcut(this)
         enableEdgeToEdge()
         setContent { OzenApp(app, showingSettings, settingsAtBackup, confirmingCellular, captionsAsked, onboarding(), onStatusTap = ::statusTapped, onLaunch = ::startListening, onSoundsOnly = ::startSoundsOnly, onAppLanguage = ::chooseAppLanguage, onLightScreen = ::systemBarsFor) }
@@ -271,21 +286,30 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    // Pulled down over the app, the shade takes the focus without stopping
+    // it, and shows the listening notification: its lines catch up then.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        (application as OzenApplication).captions.screenFocused(hasFocus)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openLink(intent)
-        takeSharedRecording(intent)
+        // As at launch: the recording is what the person came for, so the
+        // caption screen's first appearance must not start captions after it.
+        val app = application as OzenApplication
+        if (takeSharedRecording(intent)) app.captions.takeFirstAppearance()
         startFromRequest(intent, newIntent = true, recreated = false)
     }
 
-    /** A voice note, recording or video shared to Ozen from another app is offered for transcribing. */
+    /** A voice note, recording or video shared to Ozen, or opened with Ozen from a Files app, is offered for transcribing. */
     private fun takeSharedRecording(intent: Intent?): Boolean {
-        if (intent?.action != Intent.ACTION_SEND) return false
-        val type = intent.type ?: return false
-        if (!type.startsWith("audio/") && !type.startsWith("video/")) return false
-        val recording = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return false
-        if (!SharedRecordingLink.isAcceptable(recording.toString(), packageName)) return false
-        return (application as OzenApplication).transcriber.open(recording)
+        if (intent == null) return false
+        val stream = if (intent.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null
+        val resolved = if (intent.action == Intent.ACTION_VIEW && intent.type == null) intent.data?.let { runCatching { contentResolver.getType(it) }.getOrNull() } else null
+        val link = RecordingIntent.source(intent.action, intent.type, intent.dataString, stream?.toString(), packageName, resolved) ?: return false
+        return (application as OzenApplication).transcriber.open(Uri.parse(link))
     }
 
     private fun systemBarsFor(lightScreen: Boolean) {
@@ -297,7 +321,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openLink(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
+        if (intent?.action != Intent.ACTION_VIEW || intent.data?.scheme == "content") return
         intent.dataString?.let { (application as OzenApplication).pairing.open(it) }
     }
 
@@ -338,9 +362,18 @@ class MainActivity : ComponentActivity() {
         finish = { (application as OzenApplication).settings.change { it.hasCompletedOnboarding = true } },
     )
 
-    /** Rebuilt so every screen is drawn again in it; Settings stays open through it (see onSaveInstanceState). */
     private fun chooseAppLanguage(language: AppLanguage) {
         (application as OzenApplication).settings.change { it.appLanguage = language }
+        showAppLanguage()
+    }
+
+    /**
+     * The language setting changed, chosen or with saved settings that came back once their file could be read:
+     * rebuilt so every screen is drawn again in it; Settings stays open through it (see onSaveInstanceState).
+     */
+    private fun showAppLanguage() {
+        StartCaptionsRequest.applyAppLanguage((application as OzenApplication).settings)
+        NotificationChannelNames.refresh(this)
         recreate()
     }
 
@@ -437,8 +470,10 @@ private fun OzenApp(
     onAppLanguage: (AppLanguage) -> Unit,
     onLightScreen: (Boolean) -> Unit,
 ) {
+    onScreenPartComposed?.invoke("app")
     val direction = if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
-    val state by CaptionState.screen.collectAsStateWithLifecycle()
+    val screenState = CaptionState.screen.collectAsStateWithLifecycle()
+    val state by remember(screenState) { derivedStateOf { screenState.value.aroundTheLines } }
     val current by app.settings.current.collectAsStateWithLifecycle()
     val voices by app.captions.voice.installed.collectAsStateWithLifecycle()
     val recording by app.transcriber.state.collectAsStateWithLifecycle()
@@ -469,6 +504,7 @@ private fun OzenApp(
     val inUseModelBytes = remember(current, comebacks) { app.captions.phoneModels.inUseBytes() }
     val loadCrash by app.captions.loadCrash.showing.collectAsStateWithLifecycle()
     val listeningCut by app.captions.listeningCut.collectAsStateWithLifecycle()
+    var repeatSilentNotice by rememberSaveable { mutableStateOf<String?>(null) }
     val damagedModel by app.captions.damagedModelRemoved.collectAsStateWithLifecycle()
     LaunchedEffect(loadCrash != null) { if (loadCrash != null) app.captions.removeDamagedAfterCrash() }
     // Once only: the notice stays up until dismissed, and a recreated screen must not start the captions again.
@@ -495,11 +531,9 @@ private fun OzenApp(
     }
     var sayDraft by rememberSaveable { mutableStateOf("") }
     var awakeClock by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1_000.0) }
+    val clockLifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.phase.isListening) {
-        while (true) {
-            awakeClock = System.currentTimeMillis() / 1_000.0
-            delay(30_000)
-        }
+        if (state.phase.isListening) clockLifecycle.tickWhileStarted(30_000) { awakeClock = System.currentTimeMillis() / 1_000.0 }
     }
     // The walkthrough is long enough for the phone's own lock timeout to
     // end it partway, as the iPhone found. The home computer's backup
@@ -511,12 +545,14 @@ private fun OzenApp(
     // (the iPhone records on behind its lock screen).
     val backup by app.captions.backupStatus.collectAsStateWithLifecycle()
     val recordingVoice by SpeakerRecordings.progress.collectAsStateWithLifecycle()
+    val keepAwake = current.display.keepScreenAwake
+    val captionsKeepScreenOn by remember(screenState, keepAwake) { derivedStateOf { screenState.value.keepsScreenOn(keepAwake, awakeClock) } }
     KeepScreenOn(
         !current.hasCompletedOnboarding ||
             backup is BackupModelStatus.Downloading ||
             recordingVoice != null ||
             recording is FileTranscription.Working ||
-            state.keepsScreenOn(current.display.keepScreenAwake, awakeClock),
+            captionsKeepScreenOn,
     )
     val moreContrast = phoneAsksForMoreContrast()
     val look = CaptionTheme.of(current.display.theme, isSystemInDarkTheme(), moreContrast)
@@ -569,11 +605,14 @@ private fun OzenApp(
                                 onFinish = onboarding.finish,
                             )
                         }
-                        Front.Settings -> SettingsScreen(app.engineSettings, app.settings, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.setWords(it) }, onWordFixes = { app.captions.setWordFixes(it) }, onImportantWords = { app.captions.setImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
-                            app.captions.showWalkthroughAgain()
-                            showingSettings.value = false
-                            settingsAtBackup.value = false
-                        }, onClearCaptions = app.captions::clearCaptions, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels)
+                        Front.Settings -> {
+                            HoldPhoneVoice(app.captions.voice)
+                            SettingsScreen(app.engineSettings, app.settings, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.changeWords(it) }, onWordFixes = { app.captions.changeWordFixes(it) }, onImportantWords = { app.captions.changeImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
+                                app.captions.showWalkthroughAgain()
+                                showingSettings.value = false
+                                settingsAtBackup.value = false
+                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels)
+                        }
                         Front.Transcribe -> TranscribeScreen(app.transcriber, recording, onClose = app.transcriber::close)
                         Front.Conversation -> ConversationScreen(
                             app.captions.savedConversations,
@@ -581,6 +620,7 @@ private fun OzenApp(
                             query = "",
                             marksUncertain = current.display.markUncertainLines,
                             emphasizeNumbers = current.display.emphasizeNumbers,
+                            captionSize = current.display.fontSize,
                             // Renamed or deleted inside: the empty screen's offer follows.
                             onClose = {
                                 reading = null
@@ -608,31 +648,35 @@ private fun OzenApp(
                             onClose = { choosingMicrophone = false },
                             routedElsewhere = state.routedElsewhere?.takeIf { state.captionsRunning },
                         )
-                        Front.Say -> SayScreen(
-                            draft = sayDraft,
-                            onDraft = { sayDraft = it },
-                            speaking = state.speaking,
-                            phrases = QuickPhrases.shown(current.quickPhrases, Localization.language),
-                            canSay = app.captions::canSay,
-                            onSpeak = app.captions::speak,
-                            onStop = app.captions::stopSpeaking,
-                            onAddPhrase = app.captions::addQuickPhrase,
-                            onRemovePhrase = app.captions::removeQuickPhrase,
-                            onRestorePhrase = app.captions::restoreQuickPhrase,
-                            onMovePhrase = app.captions::moveQuickPhrase,
-                            onRestorePhrases = app.captions::restoreQuickPhrases,
-                            phrasesAreDefault = QuickPhrases.isDefault(current.quickPhrases, Localization.language),
-                            look = look,
-                            captionSize = current.display.fontSize,
-                            onClose = { saying = false },
-                            voiceNotices = VoiceNotice.forSay(Localization.language, voices),
-                        )
+                        Front.Say -> {
+                            HoldPhoneVoice(app.captions.voice)
+                            SayScreen(
+                                draft = sayDraft,
+                                onDraft = { sayDraft = it },
+                                speaking = state.speaking,
+                                phrases = QuickPhrases.shown(current.quickPhrases, Localization.language),
+                                canSay = app.captions::canSay,
+                                onSpeak = app.captions::speak,
+                                onStop = app.captions::stopSpeaking,
+                                onAddPhrase = app.captions::addQuickPhrase,
+                                onRemovePhrase = app.captions::removeQuickPhrase,
+                                onRestorePhrase = app.captions::restoreQuickPhrase,
+                                onMovePhrase = app.captions::moveQuickPhrase,
+                                onRestorePhrases = app.captions::restoreQuickPhrases,
+                                phrasesAreDefault = QuickPhrases.isDefault(current.quickPhrases, Localization.language),
+                                look = look,
+                                captionSize = current.display.fontSize,
+                                onClose = { saying = false },
+                                voiceNotices = VoiceNotice.forSay(Localization.language, voices),
+                            )
+                        }
                         Front.History -> HistoryScreen(
                             app.captions.savedConversations,
                             saving = current.saveHistory,
                             retention = current.historyRetention,
                             marksUncertain = current.display.markUncertainLines,
                             emphasizeNumbers = current.display.emphasizeNumbers,
+                            captionSize = current.display.fontSize,
                             onClose = { showingHistory = false },
                             languageCode = current.languageCode,
                             onTranscribe = { app.transcriber.open(it) },
@@ -640,7 +684,7 @@ private fun OzenApp(
                         Front.Captions -> {
                             LaunchedEffect(Unit) { if (app.captions.takeFirstAppearance()) onLaunch() }
                             CaptionScreen(
-                                state,
+                                screenState,
                                 current.display,
                                 look,
                                 onStatusTap,
@@ -661,10 +705,16 @@ private fun OzenApp(
                                         if (fixed) app.captions.saveWordFix(heard, written, everyTime)
                                     }
                                 },
+                                wordFixes = current.wordFixes,
                                 onNameSpeaker = app.captions::nameSpeaker,
                                 savedPersonRenamed = app.captions::savedPersonRenamed,
                                 savedSpeakerNames = { app.captions.savedSpeakerNames },
-                                onAskToRepeat = { app.captions.askToRepeat() }.takeIf { app.captions.canAskToRepeat() },
+                                speakerNameOf = app.captions::speakerNameOf,
+                                onAskToRepeat = {
+                                    repeatSilentNotice = if (app.captions.askToRepeat()) context.getSystemService(AudioManager::class.java)?.let(VoiceNotice::silentMedia) else null
+                                }.takeIf { app.captions.canAskToRepeat() },
+                                repeatSilentNotice = repeatSilentNotice,
+                                onDismissRepeatSilent = { repeatSilentNotice = null },
                                 onSay = { if (state.speaking) app.captions.stopSpeaking() else saying = true },
                                 onDismissSavingTrouble = app.captions::dismissSavingTrouble,
                                 onDismissMicrophoneDrop = app.captions::dismissMicrophoneDrop,
@@ -672,7 +722,7 @@ private fun OzenApp(
                                 onDismissPhoneSoundStopped = app.captions::dismissPhoneSoundStopped,
                                 onMarkProblem = app.captions::markProblem,
                                 onSendReport = { markedAt ->
-                                    val journal = withContext(Dispatchers.IO) { app.captions.readJournal() }
+                                    val journal = withContext(Dispatchers.IO) { app.captions.readHelperJournal() }
                                     helperReport(ProblemNotes.reportLine(markedAt), app.captions.diagnostics(journal))
                                 },
                                 savesConversations = current.saveHistory,
@@ -716,10 +766,11 @@ private fun OzenApp(
                                 onOpenConversation = { reading = it to null },
                                 onDismissRecent = app.captions::dismissRecentConversation,
                                 onDismissBattery = app.captions::dismissBatteryWarning,
-                                onClear = app.captions::clearCaptions,
+                                onClear = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true },
                                 clearQuestion = { HistoryTexts.clearQuestion(current.saveHistory, app.captions.savedConversations.lastSaveFailure != null) },
                                 awayAlertsOn = current.notifyWhenInBackground,
                                 soundAlertsOn = current.soundAlerts.isEnabled,
+                                homeComputer = current.homeServerAddress.takeIf { current.engine == TranscriptionEngineKind.HomeServer },
                             )
                         }
                     }
@@ -743,7 +794,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
-            PairingDialogs(app.pairing)
+            PairingDialogs(app.pairing, app.captions, current.spokenLanguage, current.phoneModel.variant)
         }
     }
 }
@@ -840,7 +891,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests) {
+private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -851,13 +902,7 @@ private fun PairingDialogs(pairing: PairingRequests) {
             onDismissRequest = { pairing.pending.value = null },
             title = { Text(tr("להתחבר למחשב בבית?", "Connect to the home computer?")) },
             text = {
-                DialogText(
-                    tr(
-                        "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
-                        "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
-                        listOf(shown.computerName),
-                    ),
-                )
+                DialogText(shown.confirmationText())
             },
             confirmButton = { TextButton(onClick = { scope.launch { pairing.accept(shown) } }) { Text(tr("להתחבר", "Connect")) } },
             dismissButton = { TextButton(onClick = { pairing.pending.value = null }) { Text(tr("ביטול", "Cancel")) } },
@@ -900,17 +945,46 @@ private fun PairingDialogs(pairing: PairingRequests) {
     // that worked looks like nothing happened, to TalkBack too. A newer
     // link's question goes first, so this can't cover it.
     if (paired && pending == null) {
+        var offer by remember { mutableStateOf<BackupModelStatus?>(null) }
+        var refused by remember { mutableStateOf(false) }
+        val status by backup.backupStatus.collectAsStateWithLifecycle()
+        val refusal = if (refused) backupMessage(status) else null
+        val context = LocalContext.current
+        LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
+        LaunchedEffect(Unit) {
+            backup.refreshBackup()
+            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
+        }
+        val offered = offer
         AlertDialog(
             onDismissRequest = { pairing.paired.value = false },
-            text = { DialogText(tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home.")) },
-            confirmButton = { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) } },
+            text = {
+                DialogText(
+                    tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home.") +
+                        if (refusal != null) "\n\n" + refusal else if (offered == null) "" else "\n\n" + tr(
+                            "אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
+                            "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
+                            listOf(PhasePresentation.sizeText(BackupModel.sizeToOffer(offered ?: BackupModelStatus.NotNeeded, backup.backupSizeMegabytes()) ?: 0)),
+                        ),
+                )
+            },
+            confirmButton = {
+                if (offered == null || refused) {
+                    TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) }
+                } else {
+                    TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                }
+            },
+            dismissButton = if (offered == null || refused) null else {
+                { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) } }
+            },
         )
     }
 }
 
 @Composable
 private fun CaptionScreen(
-    state: CaptionScreenState,
+    screen: State<CaptionScreenState>,
     display: DisplayPreferences,
     look: CaptionTheme,
     onStatusTap: () -> Unit,
@@ -921,14 +995,18 @@ private fun CaptionScreen(
     onStar: (UUID) -> Unit,
     onOpen: (conversation: UUID, line: UUID) -> Unit,
     onFixWord: (UUID, String, String, Boolean) -> Boolean,
+    wordFixes: List<WordFix>,
     onNameSpeaker: (line: UUID, name: String, onlyThisLine: Boolean) -> Boolean,
     savedPersonRenamed: (line: UUID, name: String) -> String?,
     savedSpeakerNames: () -> List<String>,
+    speakerNameOf: (line: UUID) -> String?,
     onAskToRepeat: (() -> Unit)?,
     onSay: () -> Unit,
     onDismissSavingTrouble: () -> Unit,
     onDismissMicrophoneDrop: () -> Unit,
     onDismissRoutedElsewhere: () -> Unit = {},
+    repeatSilentNotice: String? = null,
+    onDismissRepeatSilent: () -> Unit = {},
     onDismissPhoneSoundStopped: () -> Unit,
     onMarkProblem: (heldLine: UUID?) -> Boolean,
     onSendReport: suspend (markedAt: Double) -> String,
@@ -953,11 +1031,17 @@ private fun CaptionScreen(
     onOpenConversation: (UUID) -> Unit,
     onDismissRecent: () -> Unit,
     onDismissBattery: () -> Unit,
-    onClear: (keepingHistory: Boolean) -> Boolean,
+    onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean,
     clearQuestion: () -> ClearQuestion,
     awayAlertsOn: Boolean,
     soundAlertsOn: Boolean,
+    homeComputer: String? = null,
 ) {
+    onScreenPartComposed?.invoke("screen")
+    // A new word composes the lines, not the screen around them: that reads
+    // the state without its words, the same from one word to the next.
+    val state by remember(screen) { derivedStateOf { screen.value.aroundTheLines } }
+    val hasLines by remember(screen) { derivedStateOf { screen.value.lines.isNotEmpty() } }
     val context = LocalContext.current
     var notificationsAllowed by remember { mutableStateOf(AlertNotifier.allowed(context)) }
     var emergencyWarning by remember { mutableStateOf(EmergencyChannelNotice.Warning.None) }
@@ -973,6 +1057,8 @@ private fun CaptionScreen(
     // final size is saved.
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
+    val density = LocalDensity.current
+    val drawnSize = DrawnCaptionSize.label(pinchedSize) { with(density) { it.sp.toDp().value.toDouble() } }
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
     // them by identity, and a fresh copy at every word or clock tick drew
@@ -1005,8 +1091,10 @@ private fun CaptionScreen(
     // iPhone (KeywordPill), and a text size change only adds what is left,
     // as does the speaker's name arriving after the pill showed.
     val accessibilitySize = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
-    val pillSpeaker = { word: HeardWord -> state.lines.firstOrNull { it.id == word.line }?.speaker?.takeIf { display.showSpeakerNames } }
-    val pillSeconds = state.heard?.let { KeywordPill.visibleSeconds(KeywordPill.text(it.said, pillSpeaker(it)), accessibilitySize) }
+    val showNames = display.showSpeakerNames
+    val pillSpeaker = remember(screen, showNames) { { word: HeardWord -> screen.value.lines.firstOrNull { it.id == word.line }?.speaker?.takeIf { showNames } } }
+    val heardSpeaker by remember(pillSpeaker) { derivedStateOf { state.heard?.let(pillSpeaker) } }
+    val pillSeconds = state.heard?.let { KeywordPill.visibleSeconds(KeywordPill.text(it.said, heardSpeaker), accessibilitySize) }
     LaunchedEffect(state.heard?.id, state.heard?.at, talkBack, pillSeconds) {
         val word = state.heard ?: return@LaunchedEffect
         if (word.id == closedWord) return@LaunchedEffect
@@ -1037,16 +1125,22 @@ private fun CaptionScreen(
     // leaving the newest 200 the screen holds while she types.
     var fixing by rememberSaveable { mutableStateOf<String?>(null) }
     var fixingLine by rememberSaveable { mutableStateOf<UUID?>(null) }
+    var fixingLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     var fixRefused by rememberSaveable { mutableStateOf(false) }
     fixing?.let { text ->
         FixWordDialog(
             text,
-            languageCode = languageCode,
-            error = tr("השורה כבר לא על המסך, ולכן התיקון לא נשמר.", "The line is no longer on the screen, so the fix was not saved.").takeIf { fixRefused },
+            languageCode = fixingLanguage ?: languageCode,
+            fixes = wordFixes,
+            refusal = WordFixResult.LineChanged.takeIf { fixRefused },
             onSave = { heard, written, everyTime ->
                 if (fixingLine?.let { onFixWord(it, heard, written, everyTime) } == true) {
                     fixing = null
                     fixRefused = false
+                    // As on the iPhone, said on a fix that went through, as
+                    // the dialog closes; a refused one keeps it open with
+                    // the reason instead.
+                    ScreenReader.said(context, tr("השורה תוקנה", "Line fixed"))
                 } else {
                     fixRefused = true
                 }
@@ -1060,8 +1154,10 @@ private fun CaptionScreen(
     var naming by rememberSaveable { mutableStateOf<UUID?>(null) }
     var namingText by rememberSaveable { mutableStateOf("") }
     var namingHasVoice by rememberSaveable { mutableStateOf(false) }
+    var namingLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     val nameSpeakerOf = { line: CaptionLine ->
         namingText = line.text
+        namingLanguage = line.languageCode
         namingHasVoice = line.speakerCluster != null
         naming = line.id
     }
@@ -1071,6 +1167,8 @@ private fun CaptionScreen(
             hasVoice = namingHasVoice,
             savedNames = remember(id) { savedSpeakerNames() },
             renames = { name -> savedPersonRenamed(id, name) },
+            currentName = { speakerNameOf(id) },
+            languageCode = namingLanguage ?: languageCode,
             onSave = { name, onlyThisLine -> onNameSpeaker(id, name, onlyThisLine).also { saved -> if (saved) naming = null } },
             onDismiss = { naming = null },
         )
@@ -1080,7 +1178,7 @@ private fun CaptionScreen(
     }
     var following by rememberSaveable { mutableStateOf(true) }
     var countWhenLeft by rememberSaveable { mutableIntStateOf(0) }
-    val lineCount by rememberUpdatedState(state.lineCount)
+    val lineCount by remember(screen) { derivedStateOf { screen.value.lineCount } }
     // Only her own scrolling passes through here, not the screen following
     // the newest line, so a line growing past the bottom for a moment
     // doesn't stop the following, as it once did on the iPhone.
@@ -1109,7 +1207,7 @@ private fun CaptionScreen(
                 following = atEnd
             }
     }
-    LaunchedEffect(state.lines.isEmpty()) { if (state.lines.isEmpty()) following = true }
+    LaunchedEffect(hasLines) { if (!hasLines) following = true }
     LaunchedEffect(following, countWhenLeft) { CaptionState.readingBack(countWhenLeft.takeIf { !following }) }
     val scope = rememberCoroutineScope()
     val awayLine by rememberUpdatedState(state.away?.line)
@@ -1130,22 +1228,32 @@ private fun CaptionScreen(
     var lastTouchAt by remember { mutableDoubleStateOf(secondsNow()) }
     var clock by remember { mutableDoubleStateOf(secondsNow()) }
     val listening = state.phase.isListening
+    val clockLifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(listening) {
-        while (listening) {
-            clock = secondsNow()
-            delay(1_000)
+        if (listening) clockLifecycle.tickWhileStarted(1_000) { clock = secondsNow() }
+    }
+    // Asked again at every word and every second, the screen composed
+    // again only when the answer changes.
+    val autoHide = display.autoHideControls
+    val pointerAccess = pointerAccessOn()
+    val hidden by remember(screen, autoHide, talkBack, pointerAccess) {
+        derivedStateOf {
+            screen.value.hidesButtons(
+                autoHide = autoHide,
+                followingLatest = following,
+                screenReaderOn = talkBack,
+                pointerAccessOn = pointerAccess,
+                lastTouchAt = lastTouchAt,
+                now = clock,
+            )
         }
     }
-    val hidden = state.hidesButtons(
-        autoHide = display.autoHideControls,
-        followingLatest = following,
-        screenReaderOn = talkBack,
-        pointerAccessOn = pointerAccessOn(),
-        lastTouchAt = lastTouchAt,
-        now = clock,
-    )
     val (flashColour, flashStrength) = alertFlash(state.heardSound)
     val offer = modelOffer?.takeIf { state.allowsModelOffer }
+    val windowHeight = LocalConfiguration.current.screenHeightDp
+    val shortWindow = windowHeight < SHORT_WINDOW_DP
+    val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
+    val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1164,10 +1272,10 @@ private fun CaptionScreen(
                 }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Page),
-        verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page),
+            .padding(horizontal = OzenSpacing.Page, vertical = edge),
+        verticalArrangement = Arrangement.spacedBy(edge),
     ) {
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = OzenSpacing.Unit)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // half the room they scroll.
@@ -1189,6 +1297,7 @@ private fun CaptionScreen(
                         .onSizeChanged { bannersOverflow = it.height >= bannerRoomPixels - 1 },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    onScreenPartComposed?.invoke("banners")
                     // The same sound once: as heard while away, with its
                     // time. An older banner, kept up by TalkBack, stays
                     // beside it instead of hiding it, as on the iPhone.
@@ -1212,30 +1321,40 @@ private fun CaptionScreen(
                     // The one warning that a smoke alarm may go unheard: first
                     // after the sounds heard just now (which last seconds), so
                     // at the largest text it is never below the scrolled-off part.
-                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner() }
+                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }
+                    NightStartCard(NightStartCheck.isNightStart(state.soundsOnly, state.pausedForRecording))
                     ArrivingBanner(shownWord) { word ->
+                        val speaker by remember(word, pillSpeaker) { derivedStateOf { pillSpeaker(word) } }
                         // A tap closes it, as on the iPhone, not only with TalkBack on.
                         HeardPill(
-                            KeywordPill.text(word.said, pillSpeaker(word)),
+                            KeywordPill.text(word.said, speaker),
                             Modifier.clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button) {
                                 closedWord = word.id
                                 shownWord = null
                             },
                         )
                     }
-                    ArrivingBanner(state.away?.takeIf { it.offersJump && !awayMarkShowing && state.lines.isNotEmpty() }) { mark ->
+                    ArrivingBanner(state.away?.takeIf { it.offersJump && !awayMarkShowing && hasLines }) { mark ->
                         AwayJump(mark.count, look) {
                             CaptionState.acknowledgeAwayLines()
                             countWhenLeft = lineCount
                             following = false
-                            val index = state.lines.indexOfFirst { it.id == mark.line }
+                            val index = screen.value.lines.indexOfFirst { it.id == mark.line }
                             if (index >= 0) scope.launch { list.scrollToItem(index) }
                         }
                     }
-                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(onDismissSavingTrouble) }
+                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
+                    ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
+                        val uris = LocalUriHandler.current
+                        HomeComputerOutOfDateBanner(
+                            address,
+                            onHelp = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } },
+                            onDismiss = { CaptionState.dismissHomeComputerUpdate(address) },
+                        )
+                    }
                     ArrivingBanner(state.dropped) { lost ->
                         MicrophoneDropBanner(
                             title = MicrophoneDropNotice.titleFor(lost),
@@ -1258,6 +1377,7 @@ private fun CaptionScreen(
                             onDismiss = onDismissRoutedElsewhere,
                         )
                     }
+                    ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
                     ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
                     ArrivingBanner(state.battery) { BatteryBanner(it, onDismissBattery) }
                 }
@@ -1272,7 +1392,7 @@ private fun CaptionScreen(
                     ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (state.lines.isEmpty()) {
+                    if (!hasLines) {
                         // Scrolls when it can't all fit, at the phone's largest text
                         // or turned sideways. Centred in the free room when it fits.
                         val emptyScroll = rememberScrollState()
@@ -1349,16 +1469,16 @@ private fun CaptionScreen(
                                 if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
                             }
                         }
-                        CaptionLines(state.lines, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = { line -> markedWithCaptions = savesConversations; problemMarkedAt = secondsNow(); problemMarked = onMarkProblem(line) }, leading = leading)
+                        CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixingLanguage = it.languageCode; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = { line -> markedWithCaptions = savesConversations; problemMarkedAt = secondsNow(); problemMarked = onMarkProblem(line) }, leading = leading)
                         if (!following) {
-                            JumpToLatest(jumpToLatestTitle(linesSince(state.lineCount, countWhenLeft)), look, Modifier.align(Alignment.BottomCenter)) {
+                            JumpToLatest(jumpToLatestTitle(linesSince(lineCount, countWhenLeft)), look, Modifier.align(Alignment.BottomCenter)) {
                                 following = true
                             }
                         }
                     }
                     if (pinchScale != 1.0) {
                         Text(
-                            tr("גודל טקסט %1", "Text size %1", listOf("${pinchedSize.toInt()}")),
+                            tr("גודל טקסט %1", "Text size %1", listOf("$drawnSize")),
                             color = look.chrome,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1373,43 +1493,76 @@ private fun CaptionScreen(
         }
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
-        AnimatedVisibility(visible = !hidden) {
-            val microphone = state.selectedInput?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
-            val choose = tr("בחירת מיקרופון", "Choose microphone")
-            val say = if (state.speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
-            // The labels grow with the phone's text size only so far: past that
-            // the five would break a few letters to a line.
-            val density = LocalDensity.current
-            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column {
-                    StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
-                    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
-                        Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
-                            ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
-                            ToolbarButton(
-                                Icons.Rounded.Mic,
-                                microphone,
-                                onMicrophone,
-                                Modifier.weight(toolbarShare(microphone)).semantics {
-                                    contentDescription = choose
-                                    stateDescription = state.selectedInput?.portName ?: ""
-                                },
-                            )
-                            // While the phone talks, this stops it at once instead of
-                            // opening the Say screen, as on the iPhone: captions stay
-                            // paused for as long as it talks.
-                            ToolbarButton(
-                                if (state.speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
-                                tr("להגיד", "Say"),
-                                onSay,
-                                Modifier.weight(toolbarShare(tr("להגיד", "Say"))).semantics { contentDescription = say },
-                                selected = state.speaking,
-                            )
-                            ToolbarButton(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), { askingToClear = true }, Modifier.weight(toolbarShare(tr("ניקוי", "Clear"))), enabled = state.lines.isNotEmpty())
-                            ToolbarButton(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings, Modifier.weight(toolbarShare(tr("הגדרות", "Settings"))))
+        val toolbar: @Composable () -> Unit = {
+            AnimatedVisibility(visible = !hidden) {
+                onScreenPartComposed?.invoke("toolbar")
+                val microphone = state.selectedInput?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
+                val choose = tr("בחירת מיקרופון", "Choose microphone")
+                val say = if (state.speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
+                // The labels grow with the phone's text size only so far: past that
+                // the five would break a few letters to a line.
+                val density = LocalDensity.current
+                // Turned sideways or in half a split screen at the largest text,
+                // the state, the pause button and the five buttons took the whole
+                // height and no line of captions showed. In a short window they
+                // stay at the labels' size, the screen's margins are halved, and
+                // past half the height they scroll.
+                val barRoom = (windowHeight.dp * 0.5f).let { half -> placement?.slot?.let { minOf(half, it) } ?: half }
+                val barRoomPixels = with(density) { barRoom.toPx() }
+                var barOverflows by remember { mutableStateOf(false) }
+                val barScroll = rememberScrollState()
+                Surface(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = barRoom)
+                        .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
+                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
+                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
+                                Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
+                                    ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
+                                    ToolbarButton(
+                                        Icons.Rounded.Mic,
+                                        microphone,
+                                        onMicrophone,
+                                        Modifier.weight(toolbarShare(microphone)).semantics {
+                                            contentDescription = choose
+                                            stateDescription = state.selectedInput?.portName ?: ""
+                                        },
+                                    )
+                                    // While the phone talks, this stops it at once instead of
+                                    // opening the Say screen, as on the iPhone: captions stay
+                                    // paused for as long as it talks.
+                                    ToolbarButton(
+                                        if (state.speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
+                                        tr("להגיד", "Say"),
+                                        onSay,
+                                        Modifier.weight(toolbarShare(tr("להגיד", "Say"))).semantics { contentDescription = say },
+                                        selected = state.speaking,
+                                    )
+                                    ToolbarButton(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), { askingToClear = true }, Modifier.weight(toolbarShare(tr("ניקוי", "Clear"))), enabled = hasLines)
+                                    ToolbarButton(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings, Modifier.weight(toolbarShare(tr("הגדרות", "Settings"))))
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+        val foldSlot = placement?.slot
+        if (placement == null) {
+            toolbar()
+        } else {
+            Box(
+                Modifier.fillMaxWidth().absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                toolbar()
+                if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
             }
         }
         if (askingToClear) {
@@ -1419,10 +1572,15 @@ private fun CaptionScreen(
                 title = { Text(tr("למחוק את כל הכתוביות מהמסך?", "Delete all captions from the screen?")) },
                 text = { Text(question.text) },
                 confirmButton = {
-                    // A save that fails now asks again, saying the lines won't be kept.
+                    // A save that fails asks again, saying the lines won't be kept:
+                    // at once, or once the phone has refused it.
                     TextButton(
                         onClick = {
-                            askingToClear = !onClear(question.keepsHistory)
+                            val again = ClearAgain {
+                                askingToClear = true
+                                clearTries += 1
+                            }
+                            askingToClear = !onClear(again, question.keepsHistory)
                             if (askingToClear) clearTries += 1
                         },
                     ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
@@ -1430,7 +1588,7 @@ private fun CaptionScreen(
                 dismissButton = { TextButton(onClick = { askingToClear = false }) { Text(tr("ביטול", "Cancel")) } },
             )
         }
-        if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
+        if (hidden && placement == null) ShowButtonsButton { lastTouchAt = secondsNow() }
     }
 }
 
@@ -1469,8 +1627,10 @@ internal const val LARGEST_ORDINARY_FONT_SCALE = 1.5f
 
 private const val TOOLBAR_FONT_SCALE = 1.3f
 
+private const val SHORT_WINDOW_DP = 480
+
 @Composable
-private fun screenReaderOn(): Boolean {
+internal fun screenReaderOn(): Boolean {
     val context = LocalContext.current
     val manager = context.getSystemService(AccessibilityManager::class.java)
     var on by remember(manager) { mutableStateOf(ScreenReader.isOn(context)) }
@@ -1533,7 +1693,7 @@ private fun ShowButtonsButton(onTap: () -> Unit) {
 private fun OnTabletWidth(capped: Boolean, content: @Composable () -> Unit) {
     if (capped) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content() }
+            Box(Modifier.widthIn(max = com.arbelonson.ozen.core.CaptionLayout.TABLET_MAX_WIDTH.dp).fillMaxSize()) { content() }
         }
     } else {
         content()

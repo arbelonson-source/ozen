@@ -29,6 +29,15 @@ class CaptionThemeTest {
     }
 
     @Test
+    fun `only yellow on black boxes its numbers, its white being too close to the yellow to show them`() {
+        for (systemDark in listOf(true, false)) {
+            Theme.entries.forEach { choice ->
+                assertEquals(choice == Theme.HighContrast, CaptionTheme.of(choice, systemDark).boxesNumbers, "$choice")
+            }
+        }
+    }
+
+    @Test
     fun `black on white has deep blue numbers and a light screen`() {
         val theme = CaptionTheme.of(Theme.Light, systemDark = true)
         assertEquals(Color.White, theme.background)

@@ -19,10 +19,13 @@ step app-shortcuts python3 scripts/check-app-shortcuts.py
 step doc-quotes python3 scripts/check-doc-quotes.py
 step no-real-values python3 scripts/check-no-real-values.py
 step pinned-libraries python3 scripts/check-pinned-libraries.py
+step android-regex python3 scripts/check-android-regex.py
+step android-regex-test python3 scripts/test_check_android_regex.py
+step unfinished-tests bash scripts/test-unfinished-tests.sh
 step release-scripts python3 -m unittest discover -s scripts/model-release -p "test_*.py"
 step cloud-trial python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
 step swift-test swift test
-step server-tests bash -c "cd server && python3 -m unittest -q test_ozen_server test_pairing test_try_server test_lan_tls"
+step server-tests bash -c "cd server && python3 -m unittest -q test_ozen_server test_pairing test_try_server test_lan_tls && python3 -m unittest -q test_wait_ready"
 step android bash -c "cd android && ./gradlew -q :core:test :app:testDebugUnitTest :app:assembleDebug && bash check-apk.sh"
 rm -f /tmp/ozen-ci-local.$$
 if [ ${#failed[@]} -gt 0 ]; then

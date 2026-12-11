@@ -76,7 +76,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun CaptionLines(
-    lines: List<CaptionLine>,
+    readLines: () -> List<CaptionLine>,
     away: AwayMark?,
     earlier: EarlierLines?,
     display: DisplayPreferences,
@@ -94,6 +94,8 @@ internal fun CaptionLines(
     onMarkProblem: (line: UUID) -> Unit,
     leading: (@Composable () -> Unit)? = null,
 ) {
+    // Read here, not by the screen that holds the list: a new word composes the list alone.
+    val lines = readLines()
     val lastIndex = if (trailing != null) lines.size else lines.lastIndex
     // The saved-conversation card can arrive after the lines (it is looked
     // up while captions start), and above them it pushes the newest down.
@@ -117,7 +119,10 @@ internal fun CaptionLines(
                 if (list.layoutInfo.totalItemsCount > 0) list.follow(list.layoutInfo.totalItemsCount - 1, marks)
             }
     }
-    LazyColumn(state = list, modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // In sp, as the words are: a larger text size set on the phone grows the
+    // room between lines along with the words. In dp it stayed the same.
+    val room = with(LocalDensity.current) { DisplayPreferences.captionLineSpacing(display.fontSize).sp.toDp() }
+    LazyColumn(state = list, modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(room)) {
         items(lines, key = { it.id }) { line ->
             val row = @Composable {
                 CaptionLineRow(
@@ -318,6 +323,10 @@ internal fun AwayJump(count: Int, look: CaptionTheme, onTap: () -> Unit) {
 @Volatile
 internal var onCaptionRowComposed: ((UUID) -> Unit)? = null
 
+/** Told by name each time a part of the caption screen around the lines is composed; only device tests set it, to count what a new word composes again. */
+@Volatile
+internal var onScreenPartComposed: ((String) -> Unit)? = null
+
 @Composable
 private fun CaptionLineRow(
     line: CaptionLine,
@@ -440,6 +449,8 @@ private fun CaptionLineWords(
     actions: List<CustomAccessibilityAction>,
     speaker: String?,
 ) {
+    val languageCode = line.languageCode ?: LocalSpokenLanguage.current
+    val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     Row(modifier = Modifier.fillMaxWidth()) {
         if (line.starred) StarMark(display.fontSize, starColour(look.isLight))
         if (line.important) BellMark(display.fontSize, look.text)
@@ -451,8 +462,9 @@ private fun CaptionLineWords(
                 numberColor = if (line.isFinal) look.numberText else null,
                 doubtfulWords = doubtful,
                 linkingPhoneNumbers = line.phones.isNotEmpty(),
-                decimalComma = LocalDecimalComma.current,
-                languageCode = LocalSpokenLanguage.current,
+                decimalComma = decimalComma,
+                languageCode = languageCode,
+                boxNumbers = look.boxesNumbers,
             ),
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
             color = colour,
@@ -465,12 +477,17 @@ private fun CaptionLineWords(
                 .then(if (line.important) Modifier.background(importantField(look.isLight), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier)
                 // Read only here, as it is drawn: read while composing, the
                 // layout each new word gives composed the line a second time.
-                .drawBehind { layout()?.let { drawDoubtDots(it, colour) } }
+                .drawBehind {
+                    layout()?.let {
+                        drawNumberBoxes(it, look.numberText)
+                        drawDoubtDots(it, colour)
+                    }
+                }
                 // One stop for a screen reader, as on the iPhone: the marks
                 // beside the words are heard here, not each on its own.
                 .semantics {
                     val label = CaptionLineSpeech.label(line.spoken, speaker, line.starred, display.markUncertainLines && line.unsure)
-                    if (label != line.text) contentDescription = label
+                    CaptionSpeechText.speak(this, label, line.spoken, languageCode, line.text, describe = label != line.text)
                     CaptionLineSpeech.state(line.important, spoken)?.let { stateDescription = it }
                     customActions = actions
                 },

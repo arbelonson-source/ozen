@@ -12,6 +12,9 @@ public enum CaptionLayout {
     /// Sentences are gathered until a paragraph would pass this length.
     public static let paragraphCharacters = 90
 
+    /// The widest column of text on a tablet, in points; the Android app uses the same number of dp.
+    public static let tabletMaxWidth: Double = 800
+
     public static func readableText(_ text: String, paragraphCharacters: Int = CaptionLayout.paragraphCharacters) -> String {
         let sentences = splitSentences(text)
         guard sentences.count > 1, text.count > paragraphCharacters else { return text }
@@ -117,7 +120,16 @@ public enum CaptionLayout {
     /// only its phone numbers and star codes isolated, as in a shared
     /// conversation, so a Hebrew chat doesn't turn "050 123 4567" around.
     public static func copiedText(_ text: String) -> String {
-        isolatingNumbers(text)
+        marked(isolatingNumbers(text))
+    }
+
+    /// `text` with a right-to-left mark in front when it opens with a
+    /// left-to-right letter but holds a right-to-left one ("OK, see you
+    /// tomorrow" in Hebrew). Text with no right-to-left letter is left as
+    /// it is: a mark would turn an English line around.
+    static func marked(_ text: String) -> String {
+        guard opensLeftToRight(text), text.unicodeScalars.contains(where: { $0.properties.isAlphabetic && isRightToLeftLetter($0) }) else { return text }
+        return rightToLeftMark + text
     }
 
     /// A number is read left to right inside Hebrew too, but the spaces,
@@ -174,7 +186,7 @@ public enum CaptionLayout {
         return false
     }
 
-    private static func isRightToLeftLetter(_ scalar: Unicode.Scalar) -> Bool {
+    static func isRightToLeftLetter(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: return true
         default: return false
@@ -239,6 +251,31 @@ extension CaptionLayout {
     /// scrolls back through hundreds of lines on the live screen; older
     /// ones are in the saved conversations.
     public static let onScreenLineLimit = 300
+
+    /// Up to this many lines the caption screen builds every line at once.
+    /// A lazy list left the last lines unbuilt after the jump to the end
+    /// when each line ran taller than the screen (largest text on an
+    /// iPhone SE with a warning up): a blank screen between the warning
+    /// and the bar.
+    public static let wholeTranscriptLineLimit = 40
+
+    public static func drawsEveryLineAtOnce(lineCount: Int) -> Bool {
+        lineCount <= wholeTranscriptLineLimit
+    }
+
+    /// Whether the content offset moved up between two observations. Any step counts,
+    /// however small: slow scrolling arrives as many tiny steps, and
+    /// dropping each one below a tolerance lost the whole scroll.
+    public static func movedUp(oldOffset: Double, newOffset: Double) -> Bool {
+        newOffset < oldOffset
+    }
+
+    /// Whether any part of something at `top`...`bottom`, in the scroll
+    /// view's own coordinates, is inside the view. Before the view is
+    /// measured nothing is.
+    public static func isOnScreen(top: Double, bottom: Double, viewportHeight: Double) -> Bool {
+        viewportHeight > 0 && bottom > 0 && top < viewportHeight
+    }
 
     /// Where the lines drawn on the caption screen start.
     public static func firstOnScreenIndex(lineCount: Int) -> Int {

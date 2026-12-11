@@ -207,6 +207,39 @@ struct LocalizationTests {
         }
     }
 
+    @Test("text whose letters are in a script no voice reads gets no voice, while known scripts, digits and emoji are unchanged")
+    @MainActor
+    func unknownScriptGetsNoVoice() {
+        for text in ["안녕하세요", "こんにちは", "สวัสดี", "Γειά σου", "Բարեւ", "გამარჯობა", "안녕 123", "안녕،", "안녕 ١٢٣"] {
+            for language in UILanguage.allCases {
+                #expect(UILanguage.forSpeaking(text, otherwise: language) == nil, "\(text) \(language)")
+            }
+            #expect(!FakeSynthesizer().canSay(text), "\(text)")
+            #expect(UILanguage.isUnreadable(text, otherwise: .hebrew), "\(text)")
+        }
+        let known: [(String, UILanguage)] = [
+            ("שלום", .hebrew), ("مرحبا", .arabic), ("Привет", .russian), ("Hello", .english),
+            ("你好", .chineseSimplified), ("नमस्ते", .hindi), ("ሰላም", .amharic), ("ﬡ", .hebrew),
+        ]
+        for (text, expected) in known {
+            #expect(UILanguage.forSpeaking(text, otherwise: .english) == expected, "\(text)")
+            #expect(FakeSynthesizer().canSay(text), "\(text)")
+        }
+        for text in ["123", "😀", "10:30", "", "   "] {
+            #expect(UILanguage.forSpeaking(text, otherwise: .hebrew) == .hebrew, "\(text)")
+            #expect(!UILanguage.isUnreadable(text, otherwise: .hebrew), "\(text)")
+        }
+        #expect(UILanguage.forSpeaking("𠮷", otherwise: .hebrew) == .chineseSimplified)
+        #expect(UILanguage.forSpeaking("🅰️", otherwise: .hebrew) == .hebrew)
+        #expect(UILanguage.forSpeaking("Ｈｅｌｌｏ", otherwise: .english) == .english)
+        #expect(UILanguage.forSpeaking("١٢٣", otherwise: .hebrew) == .arabic)
+        #expect(UILanguage.forSpeaking("OK 👍", otherwise: .hebrew) == .english)
+        #expect(!UILanguage.isUnreadable("OK 👍", otherwise: .hebrew))
+        #expect(UILanguage.forSpeaking("שלום 안녕", otherwise: .english) == .hebrew)
+        #expect(UILanguage.forSpeaking("Hello 안녕", otherwise: .hebrew) == .english)
+        #expect(FakeSynthesizer().canSay("שלום 안녕"))
+    }
+
     @Test("text in a language the phone has no voice for is held back; Hebrew still follows the Hebrew voice")
     @MainActor
     func heldBackWithoutAVoice() {
@@ -242,6 +275,37 @@ struct LocalizationTests {
         #expect(inHebrew.unicodeScalars.contains { (0x05D0...0x05EA).contains($0.value) })
         #expect(!inEnglish.unicodeScalars.contains { (0x05D0...0x05EA).contains($0.value) })
         #expect(inEnglish.contains("Oct") || inEnglish.contains("Sep"))
+    }
+
+    @Test("the phone's 24-hour or 12-hour choice survives the swap to the app's language")
+    func hourCycleSurvivesLanguageSwap() {
+        var components = Locale.Components(locale: Locale(identifier: "en_US"))
+        components.hourCycle = .zeroToTwentyThree
+        let twentyFour = Locale(components: components)
+        components.hourCycle = .oneToTwelve
+        let twelve = Locale(components: components)
+        let date = Date(timeIntervalSince1970: 1_791_043_200)
+        let style = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: TimeZone(identifier: "UTC")!)
+        for language in UILanguage.allCases {
+            let kept = language.locale(keepingRegionOf: twentyFour)
+            #expect(kept.hourCycle == .zeroToTwentyThree, "\(language)")
+            #expect(language.locale(keepingRegionOf: twelve).hourCycle == .oneToTwelve, "\(language)")
+        }
+        let english = UILanguage.english.locale(keepingRegionOf: twentyFour)
+        let hebrew = UILanguage.hebrew.locale(keepingRegionOf: twelve)
+        let shownEnglish = date.formatted(style.locale(english))
+        let shownHebrew = date.formatted(style.locale(hebrew))
+        #expect(shownEnglish == "16:00", "\(shownEnglish)")
+        #expect(shownHebrew.hasPrefix("04:00") || shownHebrew.hasPrefix("4:00"), "[\(shownHebrew)]")
+        #expect(shownHebrew.unicodeScalars.contains { (0x05D0...0x05EA).contains($0.value) } || shownHebrew.contains("PM"), "[\(shownHebrew)]")
+    }
+
+    @Test("a phone with no hour choice keeps each language's usual clock")
+    func defaultHourCycleUnchanged() {
+        for identifier in ["en_US", "he_IL", "de_DE", "ar_EG"] {
+            let base = Locale(identifier: identifier)
+            #expect(UILanguage.english.locale(keepingRegionOf: base).hourCycle == base.hourCycle, "\(identifier)")
+        }
     }
 
     @Test("every supported language formats a date in its own script or wording, keeping the phone's region")

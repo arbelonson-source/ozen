@@ -196,11 +196,18 @@ private struct InputRow: View {
 }
 
 /// A plain horizontal level bar with a peak-hold tick, refreshed as fast
-/// as the audio layer publishes (about 20 Hz).
+/// as the audio layer publishes (about 20 Hz). It asks the audio layer for
+/// the level only while it is on screen.
 struct LevelMeter: View {
     let level: Float
     let isActive: Bool
     @State private var peak: Float = 0
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    static func peakTickOffset(width: CGFloat, peak: Float, rightToLeft: Bool) -> CGFloat {
+        let distance = width * CGFloat(peak) - 1
+        return rightToLeft ? -distance : distance
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -215,11 +222,12 @@ struct LevelMeter: View {
                     Rectangle()
                         .fill(Color.primary.opacity(0.7))
                         .frame(width: 2)
-                        .offset(x: geometry.size.width * CGFloat(peak) - 1)
+                        .offset(x: Self.peakTickOffset(width: geometry.size.width, peak: peak, rightToLeft: layoutDirection == .rightToLeft))
                 }
             }
         }
         .frame(height: 14)
+        .wantsLiveInputLevel()
         .onChange(of: level) { _, newLevel in
             if newLevel >= peak {
                 peak = newLevel

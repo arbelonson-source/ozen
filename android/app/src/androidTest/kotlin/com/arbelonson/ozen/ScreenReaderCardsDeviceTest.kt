@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,12 +23,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.tr
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -161,6 +164,21 @@ class ScreenReaderCardsDeviceTest {
     }
 
     @Test
+    fun theStartRefusedBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        show { StartRefusedBanner() }
+        compose.onNodeWithText(tr("הכתוביות נעצרו", "Captions stopped"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun theEmergencyAlertsBannerWaitsForTheSoundBeingReadInsteadOfCuttingItOff() {
+        val warning = EmergencyChannelNotice.Warning.Off
+        show { EmergencyChannelBanner(warning, onOpenSettings = {}) }
+        compose.onNodeWithText(EmergencyChannelNotice.title(warning))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
     fun theSaidPillIsAButtonToTalkBack() {
         val now = System.currentTimeMillis() / 1_000.0
         compose.runOnUiThread { CaptionState.clear(); CaptionState.heard(HeardWord(UUID.randomUUID(), "Doctor", now)) }
@@ -188,5 +206,62 @@ class ScreenReaderCardsDeviceTest {
         } finally {
             app.settings.change { it.languageCode = before.languageCode; it.phoneModelFile = before.phoneModelFile }
         }
+    }
+
+    private fun tapLabelOf(banner: String): String? {
+        compose.waitForIdle()
+        val node = compose.onNode(androidx.compose.ui.test.hasText(banner, substring = true)).fetchSemanticsNode()
+        return node.config.getOrNull(SemanticsActions.OnClick)?.label
+    }
+
+    @Test
+    fun theEmergencyAlertsBannerTellsATalkBackUserWhereATapGoes() {
+        val warning = EmergencyChannelNotice.Warning.Off
+        show { EmergencyChannelBanner(warning, onOpenSettings = {}) }
+        assertEquals("Open the Emergency settings", tapLabelOf(EmergencyChannelNotice.title(warning)))
+    }
+
+    @Test
+    fun theAwayAlertsBannerTellsATalkBackUserWhereATapGoes() {
+        show { AwayAlertsBlockedBanner(onOpenSettings = {}) }
+        assertEquals("Open the phone’s settings", tapLabelOf(AwayAlertsNotice.title()))
+    }
+
+    private val nightProblems = listOf(NightStartCheck.Problem.EmergencyNoBuzz, NightStartCheck.Problem.DoNotDisturb)
+
+    @Test
+    fun theBeforeYouSleepTitleIsAHeadingToTalkBack() {
+        show { NightStartCardBody(nightProblems, { null }, open = {}, onDismiss = {}) }
+        compose.onNodeWithText(NightStartCheck.title()).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun theBeforeYouSleepButtonsNameTheProblemTheyFix() {
+        val opened = CopyOnWriteArrayList<NightStartCheck.Problem>()
+        show { NightStartCardBody(nightProblems, { null }, open = { opened += it }, onDismiss = {}) }
+        compose.waitForIdle()
+        val labels = nightProblems.map { problem ->
+            val text = NightStartCheck.text(problem)
+            val node = compose.onNode(androidx.compose.ui.test.hasContentDescription("Open the Emergency settings: $text")).fetchSemanticsNode()
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.single()
+        }
+        assertEquals(labels.toString(), 2, labels.toSet().size)
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Open the Emergency settings: " + NightStartCheck.text(NightStartCheck.Problem.DoNotDisturb))).performClick()
+        assertEquals(listOf(NightStartCheck.Problem.DoNotDisturb), opened.toList())
+    }
+
+    @Test
+    fun theBeforeYouSleepDismissButtonSaysItClosesTheCard() {
+        var closed = false
+        show { NightStartCardBody(nightProblems, { null }, open = {}, onDismiss = { closed = true }) }
+        compose.onNodeWithTag("night-start-dismiss").assert(androidx.compose.ui.test.hasText("Close"))
+        compose.onNodeWithTag("night-start-dismiss").performClick()
+        assertTrue(closed)
+    }
+
+    @Test
+    fun theBeforeYouSleepCardIsNotAlsoALiveRegionBecauseItIsSaidWhenItAppears() {
+        show { NightStartCardBody(nightProblems, { null }, open = {}, onDismiss = {}) }
+        compose.onNodeWithTag("night-start-card").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
     }
 }

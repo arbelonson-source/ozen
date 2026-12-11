@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import com.arbelonson.ozen.ui.OzenSpacing
 
 @Composable
 internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, onTap: () -> Unit) {
+    onScreenPartComposed?.invoke("status line")
     val colors = MaterialTheme.colorScheme
     // As on the iPhone: paused, off or stopped shows its own icon and colour.
     // Only the small green dot went away before, and the old lines stayed,
@@ -108,7 +110,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
             ) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(OzenSpacing.Unit))
-                Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                WholeWordsText(label, MaterialTheme.typography.titleMedium, LocalContentColor.current, textAlign = TextAlign.Center)
             }
         }
     }

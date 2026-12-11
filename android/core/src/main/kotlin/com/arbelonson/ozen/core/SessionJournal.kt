@@ -4,6 +4,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.text.BreakIterator
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -60,17 +61,46 @@ class SessionJournal(private val file: File) {
      * Takes out every kept line [shouldRemove] picks, whether still
      * buffered or on disk; the rest stay, in order.
      */
-    fun removeEntries(shouldRemove: (String) -> Boolean) {
+    fun removeEntries(shouldRemove: (String) -> Boolean) = remove { _, text -> shouldRemove(text) }
+
+    /**
+     * A deleted conversation takes the caption lines marked problems kept
+     * of it. A block whose header names the conversation is tied by that
+     * identity, whatever the clock says. An older block, with no id, is
+     * tied by the moment it was marked, from the conversation's start up to
+     * where the next saved conversation starts ([nextStartedAt], in the
+     * journal's hundredths, so a mark in that same hundredth stays), or with
+     * no end when none follows or it is still running: the saved end time
+     * may be only the newest caption's, and a mark in the quiet after it is
+     * still this conversation's. Events, headers and stats stay.
+     */
+    fun removeCaptionLines(summary: TranscriptSessionSummary, running: Boolean, nextStartedAt: Double? = null) {
+        val window = summary.journalWindow(running, nextStartedAt)
+        var blockConversation: UUID? = null
+        remove { at, text ->
+            if (ProblemSnapshot.isHeader(text)) {
+                blockConversation = ProblemSnapshot.conversationId(text)
+                false
+            } else if (!ProblemSnapshot.isCaptionLine(text)) {
+                false
+            } else {
+                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it == summary.id } ?: (at >= window.start && (window.end?.let { at < it } ?: true))
+            }
+        }
+    }
+
+    private fun remove(shouldRemove: (Double, String) -> Boolean) {
         synchronized(lock) {
             flush(file)
+            val entries = read(file)
+            val kept = entries.filter { !shouldRemove(it.at, it.text) }
             pendingLines[file]?.let { pending ->
                 pendingLines[file] = pending.filter { line ->
                     val tab = line.indexOf('\t')
-                    tab < 0 || !shouldRemove(line.substring(tab + 1).dropLast(1))
+                    val at = if (tab > 0) timeOrNull(line.substring(0, tab)) else null
+                    at == null || !shouldRemove(at, line.substring(tab + 1).dropLast(1))
                 }.toMutableList()
             }
-            val entries = read(file)
-            val kept = entries.filter { !shouldRemove(it.text) }
             if (kept.size >= entries.size) return
             val text = kept.joinToString("") { "${formatted(it.at)}\t${it.text}\n" }
             try {
@@ -88,7 +118,21 @@ class SessionJournal(private val file: File) {
      * of lines, and today's offset put those from before a daylight-saving
      * change an hour off.
      */
-    fun reportLines(utcOffsetAt: (Double) -> Int): List<String> = entries().map { entry ->
+    fun reportLines(utcOffsetAt: (Double) -> Int): List<String> = format(entries(), utcOffsetAt)
+
+    /**
+     * What a report for whoever helps her carries: every line the journal
+     * has, but caption rows only from the newest marked problem, the ones
+     * the screen said were saved. Rows of older problems, whose
+     * conversations may have been deleted since, stay on the phone.
+     */
+    fun helperReportLines(utcOffsetAt: (Double) -> Int): List<String> {
+        val all = entries()
+        val newestMarked = all.indexOfLast { ProblemSnapshot.isHeader(it.text) }
+        return format(all.filterIndexed { index, entry -> (newestMarked >= 0 && index > newestMarked) || !ProblemSnapshot.isCaptionLine(entry.text) }, utcOffsetAt)
+    }
+
+    private fun format(entries: List<Entry>, utcOffsetAt: (Double) -> Int): List<String> = entries.map { entry ->
         val seconds = utcOffsetAt(entry.at)
         "${formattedDay(entry.at, seconds)} ${TranscriptHistoryStore.formattedClockTime(entry.at, seconds)} ${entry.text}"
     }

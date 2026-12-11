@@ -208,6 +208,7 @@ struct CaptionPipelineRecoveryTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: policy,
+            audioWatchdog: .disabled,
             now: { clock.now }
         )
     }
@@ -252,6 +253,29 @@ struct CaptionPipelineRecoveryTests {
         #expect(pipeline.phase.isListening)
         #expect(pipeline.scheduledRetry == nil)
         #expect(!pipeline.isRecoveringByItself)
+    }
+
+    @Test("a failure waiting for a retry, handed over to a recording, does not fire meanwhile")
+    func handedOverRetryDoesNotFire() async {
+        let engine = FakeEngine()
+        let pipeline = makeRecoveringPipeline(
+            engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.2], downloadDelays: [], microphoneTailDelays: []), clock: TestClock()
+        )
+        await pipeline.start(settings: .default)
+        engine.endStream(throwing: TestError())
+        #expect(await eventually { pipeline.scheduledRetry != nil })
+        var handover = CaptionsHandover()
+        let step = handover.begin(phase: pipeline.phase, soundAlertsOn: false, waitingForRetry: pipeline.isRecoveringByItself)
+        #expect(step == .stop)
+        pipeline.stop()
+        pipeline.beginRecordingTranscription()
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(pipeline.scheduledRetry == nil)
+        #expect(pipeline.phase == .idle)
+        let back = handover.comeback(phase: pipeline.phase)
+        #expect(back == .start)
+        pipeline.endRecordingTranscription()
+        #expect(pipeline.phase == .idle)
     }
 
     @Test("a step of getting ready is logged with how long the step before took, not a clock reading")
@@ -415,9 +439,14 @@ struct CaptionPipelineRecoveryTests {
         let pipeline = makeRecoveringPipeline(
             engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []), clock: TestClock()
         )
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        #expect(retries.asked == [0.01])
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
         engine.endStream(throwing: TestError())
         #expect(await eventually { pipeline.phase.failure != nil })
@@ -426,6 +455,9 @@ struct CaptionPipelineRecoveryTests {
         pipeline.systemInterruptionChanged(active: true)
         pipeline.systemInterruptionChanged(active: false)
         #expect(pipeline.scheduledRetry != nil)
+        #expect(await eventually { retries.sleepers == 1 })
+        #expect(retries.asked == [0.01, 0.01])
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
     }
 

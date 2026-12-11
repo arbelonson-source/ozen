@@ -82,6 +82,10 @@ class OnboardingDeviceTest {
     @Before
     fun firstLaunch() {
         modelFiles.hold()
+        // The app listed the models on the phone when it started; since
+        // the Ready page's download note follows that list, it has to
+        // see them gone, as on a new phone.
+        app.captions.phoneModels.refreshInstalled()
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -104,6 +108,7 @@ class OnboardingDeviceTest {
     @After
     fun putBack() {
         modelFiles.putBack()
+        app.captions.phoneModels.refreshInstalled()
         AlertNotifier.allowed = notificationsAllowed
         compose.runOnUiThread {
             if (app.captions.pipeline.phase != PipelinePhase.Idle) app.captions.pipeline.stop()
@@ -319,6 +324,8 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("Next").performClick()
 
         compose.onNodeWithText("✓ Microphone approved").assertExists()
+        // On a new phone the system's yes is what turns Ozen's notifications on.
+        AlertNotifier.allowed = { true }
         compose.onNodeWithText("Approve notifications").performScrollTo().performClick()
         compose.waitUntil(5_000) { shown("✓ Notifications approved") }
         compose.onNodeWithText("Next").performClick()
@@ -474,6 +481,21 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("English").performScrollTo().performClick()
         compose.waitUntil(5_000) { app.settings.current.value.languageCode == "en" }
         compose.waitUntil(5_000) { !shown(note) }
+    }
+
+    @Test
+    fun theModelPageForAmharicSaysPhoneModelsCantWriteItInsteadOfPromisingAChosenModel() {
+        val note = "Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."
+        val promise = "It tests how fast this phone is and chooses a model that suits it. You can pick another."
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText(UILanguage.Amharic.spokenName).performScrollTo().performClick()
+        compose.waitUntil(5_000) { app.settings.current.value.languageCode == "am" }
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("The speech model").assertExists()
+        assertEquals(1, compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size)
+        assertFalse(compose.onAllNodesWithText(promise, substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("Keep the recommended model").assertDoesNotExist()
     }
 
     // The spoken language starts as Hebrew. On an English phone, Skip on the
@@ -684,6 +706,26 @@ class OnboardingDeviceTest {
     }
 
     @Test
+    fun withCaptionsFromTheHomeComputerThereIsNoModelPageAndSkipDoesNotTestThePhone() {
+        app.settings.change {
+            it.phoneSpeed = null
+            it.languageCode = "en"
+            it.engine = TranscriptionEngineKind.HomeServer
+        }
+        val models = FakePhoneModels(app.settings)
+        models.checkRuns = true
+        val finished = AtomicInteger()
+        showTheWalkthroughWith(models) { finished.incrementAndGet() }
+        compose.onNodeWithContentDescription("1 of 6").assertExists()
+        repeat(3) { compose.onNodeWithText("Next").performClick() }
+        compose.onNodeWithText("The microphone").assertExists()
+        compose.onNodeWithText("The speech model").assertDoesNotExist()
+        compose.onNodeWithText("Skip").performClick()
+        compose.waitUntil(5_000) { finished.get() > 0 }
+        assertTrue("tested the phone for the home computer", models.checks.isEmpty())
+    }
+
+    @Test
     fun skippingTheWalkthroughOnAPhoneAlreadyCheckedFinishesAtOnce() {
         app.settings.change { it.phoneSpeed = PhoneSpeed(gflops = 50.0, threads = 4, measuredAt = 1_000.0) }
         val models = FakePhoneModels(app.settings)
@@ -724,6 +766,22 @@ class OnboardingDeviceTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("4 of 7").assertExists()
         compose.onNodeWithContentDescription("5 of 7").assertDoesNotExist()
+    }
+
+    // Before the test lands there is no speed figure, and the tap used to
+    // choose by memory alone and count as the person's own pick: a slow
+    // 2 GB phone then kept a 574 MB model the test would have ruled out.
+    @Test
+    fun keepTheRecommendedModelDuringThePhoneTestLeavesTheChoiceToTheTestAndMovesOn() {
+        compose.runOnUiThread { app.settings.change { it.phoneSpeed = null } }
+        val models = FakePhoneModels(app.settings)
+        models.checkRuns = true
+        showTheWalkthroughWith(models)
+        toTheModelPage()
+        compose.waitUntil(5_000) { models.check.value is PhoneCheckState.Running }
+        compose.onNodeWithTag("model-page-keep").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("5 of 7").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("Keep chose a model before the phone test said which", emptyList<Pair<String, Boolean>>(), models.chosen.toList())
     }
 
     @Test

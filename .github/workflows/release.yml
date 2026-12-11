@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
       - name: Build the release APK, signed with Ozen's key
         # Android installs an update only over an app signed with the same
         # key, so every release is signed with the one key kept in the
@@ -64,7 +66,7 @@ jobs:
 
   build-ipa:
     name: Build unsigned device IPA
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -72,17 +74,17 @@ jobs:
           # The whole history and its tags, so the release notes can list
           # what changed since the previous build.
           fetch-depth: 0
-      - name: Use the newest Xcode 26
-        # Liquid Glass (GlassStyle.swift) is compiled only with the iOS 26 SDK,
-        # `#if compiler(>=6.2)`. macos-15's default Xcode is 16.x, which builds
-        # the app without it and falls back to plain material, and the app then
-        # also keeps the pre-iOS 26 look on an iOS 26 phone. So pick Xcode 26 and
-        # stop the build if the runner does not have one.
+      - name: Use Xcode 27.1
+        # Liquid Glass (GlassStyle.swift) is compiled only with the iOS 26 SDK
+        # or later, `#if compiler(>=6.2)`. Xcode 27.1 is the first that gives
+        # an app the whole screen of an iPhone Duo; built with 26, Apple shows
+        # it as a window in the middle with empty space around it. Stop the
+        # build if the runner does not have 27.1.
         run: |
           set -euo pipefail
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          XCODE=$(ls -d /Applications/Xcode_27.1.app 2>/dev/null || true)
           if [ -z "$XCODE" ]; then
-            echo "No Xcode 26 on this runner; the app would build without Liquid Glass." >&2
+            echo "No Xcode 27.1 on this runner; the app would build without Liquid Glass." >&2
             ls -d /Applications/Xcode*.app >&2 || true
             exit 1
           fi
@@ -123,6 +125,7 @@ jobs:
             find build/Build/Products -maxdepth 2 >&2 || true
             exit 1
           fi
+          bash scripts/check-bundled-models.sh "$APP_PATH"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r -q Ozen.ipa Payload
@@ -186,9 +189,12 @@ jobs:
           # --target: without it the tag lands on the default branch's
           # newest commit, not the commit this IPA was built from.
           # The home computer's setup: one file to double-click, which
-          # fetches the server from the newest release's zip.
-          (cd server && zip -q ../ozen-home-server.zip ozen_server.py pairing.py lan_tls.py link_status.py try_server.py requirements.txt setup-windows.ps1)
-          cp server/Ozen-Home-Setup.cmd .
+          # fetches the server from this release's own zip, checked
+          # against the zip's SHA-256 stamped into the published copy.
+          # The server tells the phone which release it came from.
+          echo "$TAG" > server/VERSION
+          (cd server && zip -q ../ozen-home-server.zip ozen_server.py pairing.py lan_tls.py link_status.py try_server.py download_models.py wait_ready.py requirements.txt setup-windows.ps1 VERSION)
+          bash scripts/stamp-home-setup.sh server/Ozen-Home-Setup.cmd "$TAG" ozen-home-server.zip Ozen-Home-Setup.cmd
           gh release create "$TAG" Ozen.ipa ozen-home-server.zip Ozen-Home-Setup.cmd Ozen.apk \
             --target "${{ github.sha }}" \
             --title "Ozen build ${{ github.run_number }}" \

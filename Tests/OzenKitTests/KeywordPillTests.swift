@@ -50,4 +50,41 @@ struct KeywordPillTests {
         #expect(KeywordPill.secondsLeft(total: 12, elapsed: 4) == 8)
         #expect(KeywordPill.secondsLeft(total: 12, elapsed: 4) > KeywordPill.secondsLeft(total: 5, elapsed: 4))
     }
+
+    @Test("a word quoted from the line is marked off from the words around it")
+    func quotedWord() {
+        let spoken = KeywordPill.spoken(said: match("אחות"), speaker: "Dana", line: "קראו לאחות", in: .english)
+        #expect(spoken.before == "Dana said: ")
+        #expect(spoken.quote == "אחות")
+        #expect(spoken.after == "")
+        let hebrew = KeywordPill.spoken(said: match("Doctor"), speaker: nil, line: "Call the doctor now", in: .hebrew)
+        #expect(hebrew.quote == "Doctor")
+        #expect(hebrew.before + hebrew.quote + hebrew.after == KeywordPill.text(said: match("Doctor"), speaker: nil, in: .hebrew))
+    }
+
+    @Test("a quote heard with a hyphen or comma between its words is still a quote")
+    func quotedAcrossPunctuation() {
+        let french = KeywordPill.spoken(said: match("Jean Pierre"), speaker: nil, line: "Jean-Pierre arrive", in: .english)
+        #expect(french.quote == "Jean Pierre")
+        let hebrew = KeywordPill.spoken(said: match("רחל לאה"), speaker: "Dana", line: "רחל, לאה, בואו", in: .english)
+        #expect(hebrew.before == "Dana said: ")
+        #expect(hebrew.quote == "רחל לאה")
+    }
+
+    @Test("a translated word stays the app's own even when the line also has the translation")
+    func translatedWordBesideItsTranslation() {
+        let mixed = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא, Doctor", in: .english)
+        #expect(mixed.before == "Said: Doctor")
+        #expect(mixed.quote == "")
+    }
+
+    @Test("a word shown translated, or with no line to quote from, is not marked as a quote")
+    func translatedWord() {
+        let translated = KeywordPill.spoken(said: match("רופא"), speaker: nil, line: "קראו לרופא", in: .english)
+        #expect(translated.before == "Said: Doctor")
+        #expect(translated.quote == "")
+        let gone = KeywordPill.spoken(said: match("אחות"), speaker: nil, line: nil, in: .english)
+        #expect(gone.before == "Said: אחות")
+        #expect(gone.quote == "")
+    }
 }

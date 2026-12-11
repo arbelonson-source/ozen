@@ -16,6 +16,7 @@ public enum NumberEmphasis {
     /// follows, when one does ("3 kadurim" — "3 pills", "chatzi kadur" —
     /// "half a pill", "500 mg"), since the amount alone doesn't say what of.
     public static func ranges(in text: String, languageCode: String) -> [Range<String.Index>] {
+        if UILanguage.match(languageTag: languageCode) == .chineseSimplified { return ChineseNumberEmphasis.ranges(in: text) }
         guard let profile = NumberWordProfile.profile(for: languageCode) else { return hebrewRanges(in: text) }
         var merged: [Range<String.Index>] = []
         for range in (spelledRanges(in: text, profile: profile) + hebrewRanges(in: text)).sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -164,6 +165,7 @@ public enum NumberEmphasis {
     /// "on Monday"); a list of every line with them in it would be most of
     /// the conversation.
     public static func hasListableNumber(_ text: String, languageCode: String) -> Bool {
+        if UILanguage.match(languageTag: languageCode) == .chineseSimplified { return ChineseNumberEmphasis.hasListableNumber(text) }
         if let profile = NumberWordProfile.profile(for: languageCode), spelledListable(text, profile: profile) { return true }
         return hebrewRanges(in: text).contains { range in
             let found = text[range]
@@ -351,4 +353,23 @@ public enum NumberEmphasis {
         // appointment are said this way.
         "פעמיים", "שעתיים", "יומיים", "שבועיים", "חודשיים", "שנתיים",
     ]
+}
+
+extension NumberEmphasis {
+    /// What gets one box where a theme boxes numbers: ranges that overlap, or
+    /// have only spaces between them, are one number, like a phone number in
+    /// groups.
+    public static func boxRanges(_ ranges: [Range<String.Index>], in text: String) -> [Range<String.Index>] {
+        var boxes: [Range<String.Index>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = boxes.last,
+               range.lowerBound < last.upperBound
+                || text[last.upperBound..<range.lowerBound].allSatisfy({ $0 == " " || $0 == "\u{00A0}" }) {
+                boxes[boxes.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                boxes.append(range)
+            }
+        }
+        return boxes
+    }
 }

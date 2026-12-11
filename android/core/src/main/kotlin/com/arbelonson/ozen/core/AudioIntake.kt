@@ -21,6 +21,8 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
     private var firstSpeechStart: Int? = null
     private var pauses = ArrayList<Pause>()
     private var finished = false
+    private var heldFrom = 0
+    private var heldTo: Int? = null
     private val detector = EnergyVoiceDetector.forWhisperLines()
     private val block = FloatArray(EnergyVoiceDetector.BLOCK_SAMPLES)
     private var blockFill = 0
@@ -60,9 +62,25 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         lastSpeechEnd = end
     }
 
-    fun hasVoice(upTo: Int): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo) }
+    fun hasVoice(upTo: Int, countUnscoredSound: Boolean = false): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo, countUnscoredSound) }
 
     fun voicedChunks(upTo: Int): Int? = synchronized(lock) { evidence?.voicedChunks(upTo) }
+
+    fun holdForQuietVoice(lineEnd: Int, pad: Int, most: Int): Boolean = synchronized(lock) {
+        val pause = pauseSamples ?: return false
+        val voice = evidence?.voiceEnd(lineEnd, pause) ?: return false
+        val again = lineEnd == heldTo
+        val loudEnd = if (again) heldFrom else lineEnd
+        val end = minOf(voice, loudEnd + most, size)
+        if (end - lineEnd <= if (again) 0 else pad) return false
+        val resume = pauses.lastOrNull { it.end <= end }?.resume
+        pauses = pauses.filterTo(ArrayList()) { it.end > end }
+        if (resume != null && resume - end >= VoiceEvidence.longestGap(pause)) pauses.add(0, Pause(end, resume))
+        lastSpeechEnd = max(lastSpeechEnd ?: end, end)
+        heldFrom = loudEnd
+        heldTo = end
+        true
+    }
 
     fun markFinished() {
         synchronized(lock) { finished = true }
@@ -82,6 +100,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
             samples.copyInto(samples, 0, dropped, size)
             size -= dropped
             evidence?.drop(dropped)
+            heldTo = null
             lastSpeechEnd?.let { end -> lastSpeechEnd = if (end > dropped) end - dropped else null }
             val resumed = pauses.lastOrNull { it.end <= dropped }?.resume?.takeIf { it > dropped }
             pauses = pauses.filter { it.end > dropped }.mapTo(ArrayList()) { Pause(it.end - dropped, it.resume - dropped) }

@@ -19,8 +19,10 @@ struct FileTranscriptRecordTests {
     func title() {
         let record = FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: lines, finishedAt: 1_100, recordingSeconds: 100, modelVariant: "small")
         #expect(record.title == "Lecture 4")
+        #expect(record.titleIsAutomatic)
         #expect(FileTranscriptRecord.make(fileName: "PTT-2026.10.16-WA0003.opus", lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == "PTT-2026.10.16-WA0003")
         #expect(FileTranscriptRecord.make(fileName: nil, lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == nil)
+        #expect(!FileTranscriptRecord.make(fileName: nil, lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).titleIsAutomatic)
         #expect(FileTranscriptRecord.make(fileName: "  ", lines: lines, finishedAt: 1, recordingSeconds: nil, modelVariant: nil).title == nil)
     }
 
@@ -91,6 +93,63 @@ struct FileTranscriptRecordTests {
         #expect(summary.durationSeconds == 60)
     }
 
+    @Test("a name the person gave while the recording is still being turned into text survives the next progress save and the final one")
+    func renameSurvivesLaterSaves() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let id = UUID()
+        func record(_ shown: [TranscribedLine], cutShort: Bool) -> TranscriptSessionRecord {
+            FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: shown, finishedAt: 5_060, recordingSeconds: 60, modelVariant: "small", id: id, cutShort: cutShort)
+        }
+        #expect(try store.save(record([lines[0]], cutShort: true)))
+        try store.rename(id: id, title: "Dentist visit")
+        #expect(try store.save(record(lines, cutShort: true)))
+        var saved = try #require(store.load(id: id))
+        #expect(saved.title == "Dentist visit")
+        #expect(!saved.titleIsAutomatic)
+        #expect(saved.segments.count == 2)
+        #expect(try store.save(record(lines, cutShort: false)))
+        saved = try #require(store.load(id: id))
+        #expect(saved.title == "Dentist visit")
+        #expect(!saved.titleIsAutomatic)
+        #expect(try #require(store.listSummaries().first { $0.id == id }).title == "Dentist visit")
+    }
+
+    @Test("a name the person cleared while the recording is still being turned into text stays cleared")
+    func clearedNameStaysCleared() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let id = UUID()
+        func record(_ shown: [TranscribedLine], cutShort: Bool) -> TranscriptSessionRecord {
+            FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: shown, finishedAt: 5_060, recordingSeconds: 60, modelVariant: "small", id: id, cutShort: cutShort)
+        }
+        #expect(try store.save(record([lines[0]], cutShort: true)))
+        try store.rename(id: id, title: "")
+        #expect(try store.save(record(lines, cutShort: true)))
+        var saved = try #require(store.load(id: id))
+        #expect(saved.title == nil)
+        #expect(try store.save(record(lines, cutShort: false)))
+        saved = try #require(store.load(id: id))
+        #expect(saved.title == nil)
+        #expect(!saved.titleIsAutomatic)
+        #expect(try #require(store.listSummaries().first { $0.id == id }).title == nil)
+    }
+
+    @Test("a file-name title still follows the file while nobody has renamed it")
+    func automaticTitleStaysAutomatic() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let id = UUID()
+        #expect(try store.save(FileTranscriptRecord.make(fileName: "Old.mp3", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil, id: id)))
+        #expect(try store.save(FileTranscriptRecord.make(fileName: "New.mp3", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil, id: id)))
+        let saved = try #require(store.load(id: id))
+        #expect(saved.title == "New")
+        #expect(saved.titleIsAutomatic)
+    }
+
     @Test("a recording with nothing in it is not saved at all")
     func nothingToSave() throws {
         let directory = try folder()
@@ -132,5 +191,40 @@ struct FileTranscriptRecordTests {
         #expect(!old.fromRecording)
         object["fromRecording"] = "yes"
         #expect(try !JSONDecoder().decode(TranscriptSessionRecord.self, from: JSONSerialization.data(withJSONObject: object)).fromRecording)
+    }
+
+    @Test("a transcript that stops early is saved as cut short, and a complete one is not")
+    func cutShortIsSaved() throws {
+        let whole = FileTranscriptRecord.make(fileName: "a.wav", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil)
+        #expect(!whole.cutShort)
+        let early = FileTranscriptRecord.make(fileName: "a.wav", lines: lines, finishedAt: 5_060, recordingSeconds: 60, modelVariant: nil, cutShort: true)
+        #expect(early.cutShort)
+        let back = try JSONDecoder().decode(TranscriptSessionRecord.self, from: JSONEncoder().encode(early))
+        #expect(back.cutShort)
+        #expect(!TranscriptSessionRecord.cutShortNote.isEmpty)
+    }
+
+    @Test("a record saved before the cut-short marker existed loads as complete, and a damaged marker reads as complete")
+    func oldRecordIsComplete() throws {
+        let old = """
+        {"id":"6F1B3C2A-1111-4222-8333-444455556666","startedAt":5000,"endedAt":5060,"engine":"whisperKit","modelVariant":"small","segments":[{"id":"6F1B3C2A-1111-4222-8333-444455556667","text":"first","startTimestamp":5000,"isCommitted":true}],"title":"a","fromRecording":true}
+        """
+        let record = try JSONDecoder().decode(TranscriptSessionRecord.self, from: Data(old.utf8))
+        #expect(record.segments.count == 1)
+        #expect(!record.cutShort)
+        let damaged = old.replacingOccurrences(of: "\"fromRecording\":true", with: "\"fromRecording\":true,\"cutShort\":\"yes\"")
+        #expect(try !JSONDecoder().decode(TranscriptSessionRecord.self, from: Data(damaged.utf8)).cutShort)
+    }
+
+    @Test("a shared cut-short transcript opens with the note, a complete one does not")
+    func exportSaysWhenCutShort() {
+        let segments = [SavedSegment(id: UUID(), text: "first", speakerName: nil, speakerClusterID: nil, startTimestamp: 5_000, isCommitted: true)]
+        var record = TranscriptSessionRecord(startedAt: 5_000, engine: .whisperKit, modelVariant: nil, inputName: nil, segments: segments, fromRecording: true)
+        let whole = TranscriptHistoryStore.exportText(record)
+        #expect(!whole.contains(TranscriptSessionRecord.cutShortNote))
+        record.cutShort = true
+        let early = TranscriptHistoryStore.exportText(record)
+        #expect(early == "\(TranscriptSessionRecord.cutShortNote)\n\n\(whole)")
+        #expect(TranscriptHistoryStore.exportAllText([record], utcOffsetAt: { _ in 0 }, marksUncertain: false)?.contains(TranscriptSessionRecord.cutShortNote) == true)
     }
 }

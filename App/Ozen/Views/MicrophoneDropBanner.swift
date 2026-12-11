@@ -6,30 +6,36 @@ struct MicrophoneDropBanner: View {
     let detail: String
     let onChooseMicrophone: () -> Void
     let onDismiss: () -> Void
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
+        BannerFrame {
             Button(action: onChooseMicrophone) {
-                HStack(spacing: 12) {
-                Image(systemName: "mic.slash.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                iconLayout {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.system(size: iconSize, weight: .semibold))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.headline)
+                        BannerTitle(title)
                         Text(detail)
                             .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                             .opacity(BannerPalette.subtitleOpacity)
                     }
-                    Spacer(minLength: 0)
+                    .multilineTextAlignment(.leading)
                 }
-                .padding(.leading, 16)
-                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityHint(tr("הקישו כדי לבחור מיקרופון", "Tap to choose a microphone"))
             .accessibilityIdentifier("microphoneDropBanner")
+        } close: {
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.headline)

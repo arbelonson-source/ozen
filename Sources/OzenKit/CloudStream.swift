@@ -23,6 +23,17 @@ public protocol CloudStreamService {
     static func failure(closedWith code: Int, reason: String) -> CloudSpeechError?
     static func keyCheckRequest(apiKey: String) -> CloudHTTPRequest
     static func failure(from response: CloudHTTPResponse) -> CloudSpeechError
+    /// Whether the service confirms every piece of audio it has taken in,
+    /// which is what lets Ozen tell a stuck service from a quiet one.
+    static var confirmsAudio: Bool { get }
+    /// How many pieces of audio the service says it has taken in so far,
+    /// nil for any other message.
+    static func audioTaken(from frame: String) -> Int?
+}
+
+extension CloudStreamService {
+    public static var confirmsAudio: Bool { false }
+    public static func audioTaken(from frame: String) -> Int? { nil }
 }
 
 public struct CloudStreamToken: Equatable, Sendable {

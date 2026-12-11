@@ -58,10 +58,11 @@ jobs:
       # other than keys. A Swift release signed by a newer key needs the
       # copy refreshed.
       - name: Install Swift 6.1.3
+        timeout-minutes: 10
         run: |
           base=https://download.swift.org/swift-6.1.3-release/ubuntu2404/swift-6.1.3-RELEASE
           file=swift-6.1.3-RELEASE-ubuntu24.04.tar.gz
-          fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$@"; }
+          fetch() { curl -fsSL --connect-timeout 30 --speed-limit 10000 --speed-time 60 --retry 5 --retry-max-time 480 --retry-all-errors --retry-delay 5 -o "$@"; }
           fetch "$RUNNER_TEMP/$file" "$base/$file"
           fetch "$RUNNER_TEMP/$file.sig" "$base/$file.sig"
           gpg --import .github/swift-all-keys.asc
@@ -79,12 +80,12 @@ jobs:
       # bounds a home computer gets (numpy, qrcode for pairing, cryptography
       # for the home-network certificate, websockets for the encrypted-port
       # test).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Home server tests
         working-directory: server
-        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_pairing test_try_server test_lan_tls -v
+        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_pairing test_try_server test_lan_tls -v && python -m unittest test_wait_ready -v
 
   # The Android app. Its shared core is plain Kotlin, so its tests run on
   # the JVM in seconds, reading the same translations and test cases as
@@ -103,9 +104,41 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      # Compiling whisper.cpp for both processors takes about three and a
+      # half minutes of all four cores and never changes between runs, so
+      # its objects are kept (2026-12-05: the job took 10 to 15 minutes,
+      # twice cancelled at the 20-minute limit).
+      - name: Keep the compiled speech engine between runs
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
+          restore-keys: ccache-whisper-
+      - name: Install ccache
+        run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
+      - name: Point ccache at the saved folder
+        run: echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+      # Lint's release-only subset (lintVital, run by assembleRelease) is
+      # covered by the full lintDebug step below, so running both costs the
+      # job an extra minute and a half.
       - name: Core tests, debug and release APKs, device tests compiled
         working-directory: android
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+        env:
+          CCACHE_MAXSIZE: 1G
+          CCACHE_NOHASHDIR: "1"
+        run: ./gradlew -PozenCcache=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+      # Saved from master only, and only when the speech engine's own
+      # build files changed: one entry of at most 1 GB (CCACHE_MAXSIZE)
+      # instead of a new one for every branch and every source change.
+      - name: Save the compiled speech engine
+        if: github.ref == 'refs/heads/master' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
       - name: The APKs carry the speech code for every processor, and the release build is shrunk
         working-directory: android
         run: bash check-apk.sh && bash check-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
@@ -123,26 +156,28 @@ jobs:
 
   app:
     name: Ozen app (iOS Simulator)
-    runs-on: macos-15
+    runs-on: xcode-27
     # Normally about seven minutes; a hung test fails the run instead.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Use the newest Xcode 26, as the release build does
-        # The runner's default Xcode is 16.x, which ignores the app's
-        # SWIFT_DEFAULT_ACTOR_ISOLATION and skips the `#if compiler(>=6.2)`
-        # code. A 2026-09-29 release failed on a main-actor error that this
-        # job, on Xcode 16, had passed three times.
+      - name: Use Xcode 27.1, as the release build does
+        # Pinned to the Xcode the release build uses (27.1, the first with
+        # iPhone Duo support), so this job fails where the release would.
+        # Before, an Xcode 16 job passed three times in front of a release
+        # that failed on a main-actor error (2026-09-29).
         run: |
           set -euo pipefail
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          XCODE=$(ls -d /Applications/Xcode_27.1.app 2>/dev/null || true)
           if [ -z "$XCODE" ]; then
-            echo "No Xcode 26 on this runner; the release build would not match this one." >&2
+            echo "No Xcode 27.1 on this runner; the release build would not match this one." >&2
             ls -d /Applications/Xcode*.app >&2 || true
             exit 1
           fi
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      - name: The failed-run test finder works with this runner's awk
+        run: bash scripts/test-unfinished-tests.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -163,8 +198,19 @@ jobs:
         # simulator here, which only moved its two minutes from before the
         # tests into the build it competed with for the runner's cores.
         run: |
+          # An ordinary iPhone on the newest runtime the SDK being built with
+          # supports: the image also carries iPhone Duo simulators, and a
+          # runtime (27.2) newer than Xcode 27.1's own.
+          FAMILY="^iPhone (?!Duo)"
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
           DEVICE=$(xcrun simctl list devices available -j \
-            | jq -r '.devices | to_entries[] | .value[] | select(.name | test("iPhone")) | "\(.udid) \(.name)"' \
+            | jq -r --arg family "$FAMILY" --arg sdk "$SDK" '
+                ($sdk | split(".") | map(tonumber) | .[0] * 1000 + .[1]) as $max
+                | .devices | to_entries
+                | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
+                    | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
+                | map(select(.v <= $max)) | sort_by(.v) | reverse
+                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available iPhone simulator found" >&2
@@ -181,6 +227,10 @@ jobs:
             -project Ozen.xcodeproj \
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath Ozen-tests.xcresult \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 300 \
             2>&1 | tee xcodebuild-raw.log | xcpretty
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
@@ -191,28 +241,14 @@ jobs:
           APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
           plutil -lint "$APP/PrivacyInfo.xcprivacy"
           test "$(plutil -extract NSPrivacyAccessedAPITypes xml1 -o - "$APP/PrivacyInfo.xcprivacy" | grep -c NSPrivacyAccessedAPICategory)" -eq 4
-      - name: Show why it failed
-        # xcpretty prints nothing useful when a test fails in a way it
-        # doesn't recognise, or the test host crashes: the run just ends
-        # after "All tests" with exit code 65. The raw log has the answer.
-        if: failure()
+      - name: The app carries its two voice models compiled
+        # Declared with `.copy`, Xcode 27.1 put the raw .mlpackage in the
+        # app: no speaker labels and no voice check on a phone. `.process`
+        # has Xcode compile them; this stops any build that loses that.
         run: |
-          if [ -f xcodebuild-raw.log ]; then
-            # The failing test first: iOS's own voice-asset lookups also
-            # say "failed" and once filled all 80 lines before it.
-            grep -nE "recorded an issue|✘ Test|Fatal error|crashed|Terminating app|Restarting after unexpected exit" xcodebuild-raw.log | head -40 || true
-            echo "----- other errors -----"
-            grep -nE "error:|failed|Test session results" xcodebuild-raw.log | grep -vE "\] \[(catalog|asset)\]|passed after|started\.$" | head -60 || true
-            echo "----- last 80 lines -----"
-            tail -n 80 xcodebuild-raw.log
-          fi
-      - name: Keep the raw test log
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: xcodebuild-raw-log
-          path: xcodebuild-raw.log
-          if-no-files-found: ignore
+          set -euo pipefail
+          APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Ozen-*/Build/Products/Debug-iphonesimulator/Ozen.app | head -n1)
+          bash scripts/check-bundled-models.sh "$APP"
       - name: Verify tests actually ran (don't just trust a green exit code)
         # xcpretty's filtered output showed no per-test lines at all on an
         # earlier run, which turned out to hide a real gap (OzenPlatform's
@@ -232,3 +268,45 @@ jobs:
             exit 1
           fi
           grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
+      - name: Show why it failed
+        # xcpretty prints nothing useful when a test fails in a way it
+        # doesn't recognise, or the test host crashes: the run just ends
+        # after "All tests" with exit code 65. The raw log has the answer.
+        # Also on a cancel: a job cut off by timeout-minutes is "cancelled",
+        # not "failed", and that is when the running test needs naming.
+        if: failure() || cancelled()
+        run: |
+          if [ -f xcodebuild-raw.log ]; then
+            # Which test it was, or that none had started (a runner that
+            # hung before connecting, 2026-12-08, left only "exit code 65").
+            bash scripts/unfinished-tests.sh xcodebuild-raw.log
+            echo "----- failing tests -----"
+            # The failing test first: iOS's own voice-asset lookups also
+            # say "failed" and once filled all 80 lines before it.
+            grep -nE "recorded an issue|✘ Test|Fatal error|crashed|Terminating app|Restarting after unexpected exit" xcodebuild-raw.log | head -40 || true
+            echo "----- other errors -----"
+            grep -nE "error:|failed|Test session results" xcodebuild-raw.log | grep -vE "\] \[(catalog|asset)\]|passed after|started\.$" | head -60 || true
+            echo "----- last 80 lines -----"
+            tail -n 80 xcodebuild-raw.log
+          fi
+      - name: Keep the raw test log
+        # Every run, the cut-off ones included: it is a couple of MB, and a
+        # passing run's log is where the slow tests are found.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-raw-log
+          path: xcodebuild-raw.log
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 14
+      - name: Keep the result bundle of a failed or cut-off run
+        # Close to 100 MB, so not on a passing run.
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-result-bundle
+          path: Ozen-tests.xcresult
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7

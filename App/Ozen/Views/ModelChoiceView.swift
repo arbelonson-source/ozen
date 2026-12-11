@@ -11,6 +11,12 @@ struct ModelChoiceView: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if let note = PhoneModelLanguage.everyModelNote(for: settings.spokenLanguage) {
+                Text(note)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("modelLanguageNote")
+            }
             ForEach(DeviceModelAdvisor.ordered(for: settings.spokenLanguage, on: settings.deviceModelCheck)) { option in
                 row(for: option)
             }
@@ -41,6 +47,7 @@ struct ModelChoiceView: View {
     private func row(for option: WhisperModelOption) -> some View {
         let isSelected = option.variant == settings.whisperModelVariant
         let isRecommended = option.variant == settings.recommendedWhisperVariant
+            && PhoneModelLanguage.writes(option.variant, language: settings.spokenLanguage)
         return Button {
             onPick(option.variant)
         } label: {
@@ -68,6 +75,12 @@ struct ModelChoiceView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if PhoneModelLanguage.anyModelWrites(settings.spokenLanguage),
+                   let note = PhoneModelLanguage.note(for: option.variant, language: settings.spokenLanguage) {
+                    Text(note)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)

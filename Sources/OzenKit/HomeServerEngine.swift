@@ -23,6 +23,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     private let pingSeconds: Double
     private let pongSeconds: Double
     private let beam: Int?
+    /// Told what release the computer says it runs, at each hello it answers.
+    private let onRelease: @Sendable (_ address: String, _ release: String?) -> Void
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
     private var speechSinceReply: Int?
@@ -51,6 +53,13 @@ public actor HomeServerEngine: TranscriptionEngine {
     private let approvalSeconds: Double
     public static let defaultApprovalSeconds: Double = 30
     private var endSent = false
+    /// The clock the approval and the ping checks read, and the heartbeat's
+    /// wait between checks: the real ones, but a test can hold time still
+    /// and step it, so a busy machine can't make an answer look late.
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let heartbeatSleep: @Sendable (Duration) async throws -> Void
+    /// The wait for the server's answer to a hello; a test ends it itself.
+    private let handshakeSleep: @Sendable (Duration) async throws -> Void
 
     public init(
         address: String,
@@ -63,8 +72,15 @@ public actor HomeServerEngine: TranscriptionEngine {
         pongSeconds: Double = 8,
         beam: Int? = nil,
         approvalSeconds: Double = HomeServerEngine.defaultApprovalSeconds,
-        certificatePin: String? = nil
+        certificatePin: String? = nil,
+        onRelease: @escaping @Sendable (_ address: String, _ release: String?) -> Void = { _, _ in },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        handshakeSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.now = now
+        self.heartbeatSleep = heartbeatSleep
+        self.handshakeSleep = handshakeSleep
         self.certificatePin = certificatePin
         self.approvalSeconds = approvalSeconds
         self.address = address
@@ -76,6 +92,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         self.pingSeconds = pingSeconds
         self.pongSeconds = pongSeconds
         self.beam = beam
+        self.onRelease = onRelease
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -98,7 +115,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         case .failure(let why): return .unavailable(why)
         }
         if let verified, verified.url == target.url, verified.token == target.token, verifiedPin == certificatePin,
-           let lastHeardAt, ContinuousClock.now - lastHeardAt < .seconds(approvalSeconds) {
+           let lastHeardAt, now() - lastHeardAt < .seconds(approvalSeconds) {
             return .available
         }
         do {
@@ -106,7 +123,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             await socket.close()
             verified = target
             verifiedPin = certificatePin
-            lastHeardAt = .now
+            lastHeardAt = now()
             return .available
         } catch let why as EngineUnavailability {
             return .unavailable(why)
@@ -133,7 +150,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         else { return false }
         defer { Task { await socket.close() } }
         guard (try? await socket.send(text: HomeServer.report(text))) != nil,
-              let reply = try? await Self.firstReply(from: socket, within: handshakeSeconds),
+              let reply = try? await Self.firstReply(from: socket, within: handshakeSeconds, sleep: handshakeSleep),
               case .reportSaved? = HomeServerMessage(json: reply)
         else { return false }
         return true
@@ -169,7 +186,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         let run = UUID()
         liveSocket = socket
         liveSocketRun = run
-        lastHeardAt = .now
+        lastHeardAt = now()
         // A name added while the hello waited for its answer found no live
         // socket to send on; the server would keep the old list all session.
         if vocabulary != helloVocabulary {
@@ -201,7 +218,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         let heartbeat = Task {
             var nextCheck = Duration.seconds(self.pingSeconds)
             while !Task.isCancelled {
-                try? await Task.sleep(for: nextCheck)
+                try? await self.heartbeatSleep(nextCheck)
                 if Task.isCancelled { return }
                 nextCheck = .seconds(self.pingSeconds)
                 switch self.heartbeatStep() {
@@ -248,6 +265,9 @@ public actor HomeServerEngine: TranscriptionEngine {
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = Set<Int>()
+        // An error frame the computer sends before it closes: it answered,
+        // so the loss is not "can't be reached".
+        var closedBecause: String?
         while true {
             let frame: String
             do {
@@ -290,7 +310,11 @@ public actor HomeServerEngine: TranscriptionEngine {
                     // Checked again for real next time: the pipeline asks
                     // whether the computer is back.
                     verified = nil
-                    continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("connection lost: \(error)"))
+                    if let closedBecause {
+                        continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("\(HomeServer.answeredWronglyPrefix)server said \(closedBecause)"))
+                    } else {
+                        continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("connection lost: \(error)"))
+                    }
                 }
                 return
             }
@@ -299,6 +323,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             // the stall check from ever handing captions to the phone.
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
+            if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
             guard case .text(let number, let received, let isFinal, let confidence, let segments) = message,
                   !finished.contains(number)
             else { continue }
@@ -358,7 +383,7 @@ public actor HomeServerEngine: TranscriptionEngine {
 
     private func noteReply() {
         speechSinceReply = nil
-        lastHeardAt = .now
+        lastHeardAt = now()
     }
 
     /// A connection that died without closing (Wi-Fi dropped under a
@@ -369,12 +394,12 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// phone's own model takes over. A ping is only sent once the last
     /// one was answered.
     private func heartbeatStep() -> HeartbeatStep {
-        let now = ContinuousClock.now
+        let current = now()
         guard let sent = pingSentAt else {
-            pingSentAt = now
+            pingSentAt = current
             return .ping
         }
-        let overdueIn = Duration.seconds(pongSeconds) - sent.duration(to: now)
+        let overdueIn = Duration.seconds(pongSeconds) - sent.duration(to: current)
         guard overdueIn <= .zero else { return .wait(overdueIn) }
         pongLost = true
         return .lost
@@ -382,9 +407,13 @@ public actor HomeServerEngine: TranscriptionEngine {
 
     private enum HeartbeatStep { case ping, wait(Duration), lost }
 
+    /// Whether the last ping sent still waits for its answer to be taken
+    /// in, so a test moving its own clock can wait until it has been.
+    var pingOutstanding: Bool { pingSentAt != nil }
+
     private func notePong() {
         pingSentAt = nil
-        lastHeardAt = .now
+        lastHeardAt = now()
     }
 
     // MARK: - Connecting
@@ -408,7 +437,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             socket = try await connector.open(target.url, pinnedTo: certificatePin)
         } catch {
             if error is CertificateMismatch { throw EngineUnavailability.homeServerRejected(HomeServer.pairingChanged) }
-            throw EngineUnavailability.homeServerUnreachable("could not connect: \(error)")
+            throw HomeServer.connectionFailure(error, prefix: "could not connect: ")
         }
         do {
             // Sent inside the timed wait: a connection that never completes
@@ -417,9 +446,10 @@ public actor HomeServerEngine: TranscriptionEngine {
             let hello = HomeServer.hello(
                 token: target.token, languageCode: languageCode, vocabulary: terms, purpose: purpose, client: client, beam: beam
             )
-            let reply = try await Self.firstReply(from: socket, within: handshakeSeconds, after: hello)
+            let reply = try await Self.firstReply(from: socket, within: handshakeSeconds, after: hello, sleep: handshakeSleep)
             switch HomeServerMessage(json: reply) {
-            case .ready?:
+            case .ready(_, let release)?:
+                onRelease(address, release)
                 return socket
             case .refused(let code, let detail)? where code == "unauthorized":
                 throw EngineUnavailability.homeServerRejected("pairing code refused \(detail)")
@@ -433,18 +463,21 @@ public actor HomeServerEngine: TranscriptionEngine {
         } catch {
             await socket.close()
             if error is CertificateMismatch { throw EngineUnavailability.homeServerRejected(HomeServer.pairingChanged) }
-            throw error as? EngineUnavailability ?? .homeServerUnreachable("\(error)")
+            throw error as? EngineUnavailability ?? HomeServer.connectionFailure(error)
         }
     }
 
-    private static func firstReply(from socket: any HomeServerSocket, within seconds: Double, after message: String? = nil) async throws -> String {
+    private static func firstReply(
+        from socket: any HomeServerSocket, within seconds: Double, after message: String? = nil,
+        sleep: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
                 if let message { try await socket.send(text: message) }
                 return try await socket.receive()
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
+                try await sleep(.seconds(seconds))
                 // Closing is what makes a receive that ignores
                 // cancellation give up.
                 await socket.close()

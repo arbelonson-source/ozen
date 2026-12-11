@@ -20,7 +20,7 @@ struct ModelManagerView: View {
     /// A model still to download, picked while captions run: they stop
     /// until it has arrived, which can be minutes, so that is asked first.
     @State private var pendingSwitch: WhisperModelOption?
-    @State private var deleteError: String?
+    @State private var deleteFailed = false
     /// Downloads going on with no captions running, by variant.
     @State private var backgroundProgress: [String: Double] = [:]
     @State private var backgroundChecking: Set<String> = []
@@ -31,6 +31,10 @@ struct ModelManagerView: View {
         List {
             phoneSection
             Section {
+                if let note = PhoneModelLanguage.everyModelNote(for: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .accessibilityIdentifier("modelLanguageNote")
+                }
                 ForEach(DeviceModelAdvisor.ordered(for: viewModel.settings.spokenLanguage, on: viewModel.settings.deviceModelCheck)) { option in
                     row(for: option)
                 }
@@ -68,10 +72,10 @@ struct ModelManagerView: View {
             }
         }
         .asksBeforeSwitchingModel($pendingSwitch, viewModel: viewModel)
-        .alert(tr("המחיקה נכשלה", "Delete failed"), isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+        .alert(tr("המחיקה נכשלה", "Delete failed"), isPresented: $deleteFailed) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         } message: {
-            Text(deleteError ?? "")
+            Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
         }
     }
 
@@ -165,7 +169,8 @@ struct ModelManagerView: View {
                     nameLayout {
                         Text(option.displayName)
                             .font(.body.weight(isSelected ? .semibold : .regular))
-                        if option.variant == viewModel.settings.recommendedWhisperVariant {
+                        if option.variant == viewModel.settings.recommendedWhisperVariant,
+                           PhoneModelLanguage.writes(option.variant, language: viewModel.settings.spokenLanguage) {
                             RecommendedBadge(forThisPhone: viewModel.settings.deviceModelCheck != nil, language: viewModel.settings.spokenLanguage)
                         }
                     }
@@ -194,6 +199,15 @@ struct ModelManagerView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                // Where no phone model can write the language, the note
+                // above the list says it once.
+                if !hebrewOnly, PhoneModelLanguage.anyModelWrites(viewModel.settings.spokenLanguage),
+                   let note = PhoneModelLanguage.note(for: option.variant, language: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 statusLayout {
                     Text(option.sizeLabel)
@@ -326,7 +340,8 @@ struct ModelManagerView: View {
             do {
                 try await store.delete(variant: option.variant)
             } catch {
-                deleteError = error.localizedDescription
+                viewModel.noteDeleteFailure(error)
+                deleteFailed = true
             }
             refresh()
         }

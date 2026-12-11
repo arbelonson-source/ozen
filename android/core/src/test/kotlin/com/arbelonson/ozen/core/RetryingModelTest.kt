@@ -59,4 +59,18 @@ class RetryingModelTest {
         assertNull(big.get())
         assertEquals("voice model failed to load (try 1), trying again in 60 s", notes.single())
     }
+
+    @Test
+    fun `a released model is closed once and loaded again when next needed`() {
+        failTimes = 0
+        val closed = mutableListOf<String>()
+        model.release { closed += it }
+        assertEquals(emptyList(), closed)
+        assertEquals("ready", model.get())
+        model.release { closed += it }
+        model.release { closed += it }
+        assertEquals(listOf("ready"), closed)
+        assertEquals("ready", model.get())
+        assertEquals(2, loads)
+    }
 }

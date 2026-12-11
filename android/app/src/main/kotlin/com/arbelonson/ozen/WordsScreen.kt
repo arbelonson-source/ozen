@@ -54,7 +54,7 @@ import com.arbelonson.ozen.ui.GroupFootnote
 import com.arbelonson.ozen.ui.SectionHeader as GroupHeader
 
 @Composable
-internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChange: (List<String>) -> Unit, wordFixes: List<WordFix>, onWordFixes: (List<WordFix>) -> Unit, onClose: () -> Unit) {
+internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChange: ((List<String>) -> List<String>) -> Unit, wordFixes: List<WordFix>, onWordFixes: ((List<WordFix>) -> List<WordFix>) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     var draft by rememberSaveable { mutableStateOf("") }
     val listed = VocabularyHints.listedEntry(draft, words)
@@ -63,9 +63,15 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
     val context = LocalContext.current
     val add = {
         if (canAdd) {
-            onChange(listOf(draft) + words)
-            ScreenReader.saidAdded(context, draft.trim())
-            draft = ""
+            val added = draft
+            val watched = WatchedEdit<String>(refusedWhen = { it.size >= VocabularyHints.maximumTerms && VocabularyHints.listedEntry(added, it) == null }) { VocabularyHints.adding(added, it) }
+            onChange(watched::apply)
+            if (watched.accepted == false) {
+                ScreenReader.said(context, tr("הרשימה מלאה. מחקו מילה כדי להוסיף אחרת.", "The list is full. Delete a word to add another."))
+            } else {
+                ScreenReader.saidAdded(context, draft.trim())
+                draft = ""
+            }
         }
     }
     val typing = remember { FocusRequester() }
@@ -97,7 +103,7 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
         )
         if (VocabularyHints.normalized(words + speakerNames) != words) {
             SettingsGroup(dividerInset = 56.dp) {
-                item { SettingRow(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), icon = Icons.Rounded.PersonAdd, onClick = { onChange(words + speakerNames) }) }
+                item { SettingRow(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), icon = Icons.Rounded.PersonAdd, onClick = { onChange { it + speakerNames } }) }
             }
         }
         Row(verticalAlignment = Alignment.Bottom) {
@@ -114,9 +120,9 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
                         if (at > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         WordRow(
                             word,
-                            onMoveUp = { onChange(movingWord(word, -1, words)) }.takeIf { at > 0 },
-                            onMoveDown = { onChange(movingWord(word, 1, words)) }.takeIf { at < words.lastIndex },
-                            onDelete = { onChange(words - word) },
+                            onMoveUp = { onChange { movingWord(word, -1, it) } }.takeIf { at > 0 },
+                            onMoveDown = { onChange { movingWord(word, 1, it) } }.takeIf { at < words.lastIndex },
+                            onDelete = { onChange { it - word } },
                         )
                     }
                 }

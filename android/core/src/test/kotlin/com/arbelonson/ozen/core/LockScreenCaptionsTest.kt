@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -305,6 +306,20 @@ class LockScreenUpdateThrottleTest {
     }
 
     @Test
+    fun `how long new lines would wait is known from the status alone, and a new status or language is not made to wait`() {
+        val throttle = LockScreenUpdateThrottle(minimumInterval = 1.0)
+        val listening = LockScreenCaptionContent(lines = emptyList(), status = "Listening", language = UILanguage.English)
+        assertNull(throttle.linesWait(listening, now = 100.0), "nothing was sent yet")
+        throttle.sent(first.copy(status = "Listening", language = UILanguage.English), at = 100.0)
+        assertEquals(0.75, throttle.linesWait(listening, now = 100.25))
+        assertNull(throttle.linesWait(listening, now = 101.0), "the interval is over")
+        assertNull(throttle.linesWait(listening.copy(status = "Paused"), now = 100.25), "a new status goes at once")
+        assertNull(throttle.linesWait(listening.copy(language = UILanguage.Hebrew), now = 100.25), "a new language goes at once")
+        assertNull(throttle.linesWait(listening, now = 50.0), "the clock went backwards")
+        assertEquals(LockScreenUpdateThrottle.Decision.Wait(0.75), throttle.decide(second.copy(status = "Listening", language = UILanguage.English), now = 100.25))
+    }
+
+    @Test
     fun `a clock that went backwards sends rather than waiting for ever`() {
         val throttle = LockScreenUpdateThrottle(minimumInterval = 1.0)
         throttle.sent(first, at = 500.0)
@@ -318,6 +333,25 @@ class LockScreenUpdateThrottleTest {
         assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(second, now = 105.0, linesShown = false))
         assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(second.copy(ageNote = "1 min"), now = 160.0, linesShown = false))
         assertEquals(LockScreenUpdateThrottle.Decision.Send, throttle.decide(second.copy(status = "paused"), now = 105.0, linesShown = false))
+    }
+
+    // Drawn with its lines and then out of sight (the app in front), the
+    // notification is drawn again only for a new status, and once it can be
+    // seen again only if the lines moved on meanwhile.
+    @Test
+    fun `lines drawn and then out of sight are not drawn again for new words, and catch up once seen`() {
+        val throttle = LockScreenUpdateThrottle(minimumInterval = 1.0)
+        throttle.sent(first, at = 100.0, linesShown = true)
+        assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(second, now = 105.0, linesShown = false))
+        assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(second.copy(ageNote = "1 min"), now = 160.0, linesShown = false))
+        assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(first, now = 170.0, linesShown = true))
+        assertEquals(LockScreenUpdateThrottle.Decision.Send, throttle.decide(second, now = 170.0, linesShown = true))
+        val paused = second.copy(status = "paused")
+        assertEquals(LockScreenUpdateThrottle.Decision.Send, throttle.decide(paused, now = 170.0, linesShown = false))
+        throttle.sent(paused, at = 170.0, linesShown = true)
+        assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(paused.copy(lines = first.lines), now = 175.0, linesShown = false))
+        assertEquals(LockScreenUpdateThrottle.Decision.NothingNew, throttle.decide(paused, now = 175.0, linesShown = true))
+        assertEquals(LockScreenUpdateThrottle.Decision.Wait(0.5), throttle.decide(paused.copy(lines = first.lines), now = 170.5, linesShown = true))
     }
 
     @Test
