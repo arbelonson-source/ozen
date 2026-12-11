@@ -1708,7 +1708,7 @@ struct LiveCaptionView: View {
     private var isCoveredBySheet: Bool {
         openedConversation != nil || showingMicPicker || showingSettings || showingTypeToSpeak
             || showingBigText || namingSegment != nil || fixingWordFromSegment != nil
-            || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked
+            || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked || viewModel.backupOfferedAfterPairing
     }
 
     /// Once as the bar starts to move, and again when it has stopped: the
@@ -2092,7 +2092,7 @@ struct LiveCaptionView: View {
     /// vibration and the VoiceOver announcement still come from here, once.
     private var isCoveredByAlertScreen: Bool {
         showingMicPicker || showingSettings || showingTypeToSpeak || showingBigText || showingNameAlertForm
-            || openedConversation != nil || namingSegment != nil || fixingWordFromSegment != nil
+            || openedConversation != nil || namingSegment != nil || fixingWordFromSegment != nil || viewModel.backupOfferedAfterPairing
     }
 
     /// Vibrates for an alert while the sound classifier looks away, so the

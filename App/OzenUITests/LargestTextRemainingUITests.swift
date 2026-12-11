@@ -16,6 +16,7 @@ extension OzenScreenshotUITests {
             checkSecureConnectionStatus(language)
             checkBackupQuestion(language)
         }
+        checkBackupQuestionAfterPairing()
         for (language, _) in Self.remainingScreenLanguages {
             for spoken in ["amharic", "hindi", "arabic"] {
                 checkModelPage(language, spoken: spoken)
@@ -84,7 +85,7 @@ extension OzenScreenshotUITests {
 
     private func checkBackupQuestion(_ language: String) {
         let app = launchAtLargestText(language, ["-uiTestBackupQuestion"])
-        let alert = app.alerts.firstMatch
+        let alert = app.descendants(matching: .any)["backupQuestion"]
         XCTAssertTrue(alert.waitForExistence(timeout: 15), "\(language): the backup question never appeared")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-backup-question")
@@ -100,6 +101,7 @@ extension OzenScreenshotUITests {
             }
         }
         let message = alert.staticTexts.allElementsBoundByIndex.max { $0.label.count < $1.label.count }
+        XCTAssertNotNil(message?.label.range(of: "[0-9]+.{0,3}(MB|GB)", options: .regularExpression), "\(language): the message gives no download size (\(message?.label ?? "missing"))")
         if let message, let buttonsTop = buttons.map(\.frame.minY).min() {
             let origin = app.coordinate(withNormalizedOffset: .zero)
             for _ in 0..<6 where message.frame.maxY > buttonsTop {
@@ -111,6 +113,22 @@ extension OzenScreenshotUITests {
             keepPicture(app, "\(language)-largest-text-backup-question-end")
             XCTAssertLessThanOrEqual(message.frame.maxY, (alert.buttons.allElementsBoundByIndex.map(\.frame.minY).min() ?? 0) + 2, "\(language): the end of the question's message cannot be read (\(message.frame))")
         }
+        if let notNow = buttons.max(by: { $0.frame.minY < $1.frame.minY }) {
+            notNow.tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 10), "\(language): the question stays after its second button")
+        }
+        app.terminate()
+    }
+
+    private func checkBackupQuestionAfterPairing() {
+        let app = launchAtLargestText("english", ["-uiTestPairingLink"])
+        let connect = app.alerts.buttons["Connect"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 15), "pairing: the question about connecting never appeared")
+        connect.tap()
+        let question = app.descendants(matching: .any)["backupQuestion"]
+        XCTAssertTrue(question.waitForExistence(timeout: 15), "pairing: the backup question did not follow Connect")
+        Thread.sleep(forTimeInterval: 1)
+        keepPicture(app, "english-largest-text-backup-question-after-pairing")
         app.terminate()
     }
 
