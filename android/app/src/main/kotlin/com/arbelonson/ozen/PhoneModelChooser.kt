@@ -118,6 +118,8 @@ class PhoneModelChooser(
 
     private var queuedForLanguage: String? = null
 
+    private var pickedByHand = false
+
     private var stopDownload: AtomicBoolean? = null
 
     private var replaced: String? = null
@@ -150,6 +152,7 @@ class PhoneModelChooser(
     override fun choose(file: String, byHand: Boolean) {
         if (byHand) rememberChoiceAgainstWarning(file)
         queuedForLanguage = null
+        pickedByHand = byHand
         picks += 1
         following = false
         failures = 0
@@ -162,13 +165,16 @@ class PhoneModelChooser(
 
     override fun followLanguage(previous: AppSettings) {
         synchronized(lock) {
-            val dropped = queuedForLanguage
-            if (dropped != null) stopQueued()
-            else if (switchState.value != PhoneModelSwitch.Idle) return
             val current = settings.current.value
             val speed = current.gflopsOn(device)
-            if (dropped == null && previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
-            if (PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage)) return
+            val queued = queuedForLanguage
+            val running = switchState.value.runningFile
+            val another = running != null && running != queued
+            val stale = another && !pickedByHand && PhoneModelCatalog.byFile(running.orEmpty())?.let { PhoneModelLanguage.writes(it.variant, current.spokenLanguage) } == false
+            if (another && !stale) return
+            if (queued != null || stale) stopQueued()
+            else if (previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
+            if (!stale && PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage)) return
             val fitted = PhoneModelEstimate.recommend(current.spokenLanguage, speed, totalMemory())
             if (fitted == current.phoneModel) return
             choose(fitted.file)
@@ -188,6 +194,7 @@ class PhoneModelChooser(
 
     override fun replaceWith(file: String) {
         queuedForLanguage = null
+        pickedByHand = true
         picks += 1
         following = false
         failures = 0
@@ -332,8 +339,10 @@ class PhoneModelChooser(
                 runCatching {
                     downloader.pendingMegabytes()?.let { makeRoom(StorageSpaceGate.requiredMegabytes(it) * StorageSpaceGate.BYTES_PER_MEGABYTE) }
                     downloader.download(checking = {
-                        if (stopped.get()) throw IOException("stopped: another model was chosen")
-                        switchState.value = PhoneModelSwitch.Downloading(model.file, 1.0, checking = true)
+                        synchronized(lock) {
+                            if (stopped.get()) throw IOException("stopped: another model was chosen")
+                            switchState.value = PhoneModelSwitch.Downloading(model.file, 1.0, checking = true)
+                        }
                     }) { fraction ->
                         if (stopped.get()) throw IOException("stopped: another model was chosen")
                         if (ModelDownloadGate.decide(network(), settings.current.value.allowCellularModelDownload) == ModelDownloadGate.Decision.WaitForWiFi) {
@@ -341,8 +350,10 @@ class PhoneModelChooser(
                             throw IOException("Wi-Fi went, and downloads on cellular data are off")
                         }
                         val shown = (fraction * 100).toInt() / 100.0
-                        if (!stopped.get() && (switchState.value as? PhoneModelSwitch.Downloading)?.fraction != shown) {
-                            switchState.value = PhoneModelSwitch.Downloading(model.file, shown)
+                        synchronized(lock) {
+                            if (!stopped.get() && (switchState.value as? PhoneModelSwitch.Downloading)?.fraction != shown) {
+                                switchState.value = PhoneModelSwitch.Downloading(model.file, shown)
+                            }
                         }
                     }
                 }
@@ -448,6 +459,15 @@ class PhoneModelChooser(
         return true
     }
 }
+
+private val PhoneModelSwitch.runningFile: String?
+    get() = when (this) {
+        is PhoneModelSwitch.Downloading -> file
+        is PhoneModelSwitch.WaitingForWiFi -> file
+        is PhoneModelSwitch.Offline -> file
+        is PhoneModelSwitch.Retrying -> file
+        else -> null
+    }
 
 private val PhoneModelSwitch.retryingFile: String?
     get() = (this as? PhoneModelSwitch.Retrying)?.file

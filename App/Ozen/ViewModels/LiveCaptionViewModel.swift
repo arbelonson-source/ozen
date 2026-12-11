@@ -1511,10 +1511,11 @@ public final class LiveCaptionViewModel {
     /// them start again in the new one.
     public func setSpokenLanguage(_ language: UILanguage) async {
         guard settings.spokenLanguage != language else { return }
+        let dropped = deferredModel.supersede()
+        let request = deferredModel.request
         languageModelDownload?.cancel()
         let current = settings.whisperModelVariant
-        let follows = current == settings.recommendedWhisperVariant || current == modelKeptUntilDownload
-        modelKeptUntilDownload = nil
+        let follows = current == settings.recommendedWhisperVariant || current == dropped.kept
         var fetch: String?
         // A phone on the old language's recommended model takes the new
         // one's along; a model chosen by hand stays.
@@ -1529,30 +1530,38 @@ public final class LiveCaptionViewModel {
         }
         settings.spokenLanguage = language
         persist()
+        if let fetch { deferredModel.wait(for: fetch, keeping: current) }
+        await stopDownload(of: dropped.wanted, besides: fetch)
         await restartIfRunning()
-        if let fetch { downloadThenSwitch(to: fetch, from: current, for: language) }
+        if let fetch, deferredModel.isCurrent(request) { downloadThenSwitch(to: fetch, request: request) }
     }
 
-    private var modelKeptUntilDownload: String?
+    private var deferredModel = DeferredModelSwitch()
     private var languageModelDownload: Task<Void, Never>?
+
+    private func stopDownload(of abandoned: String?, besides fetch: String?) async {
+        let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
+        guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
+        await WhisperModelStore().cancelDownload(variant: variant)
+    }
 
     /// The model in use keeps running, with its note, until the one that can
     /// write the new language is on the phone: offline it stays, and the model
     /// screen offers the other.
-    private func downloadThenSwitch(to variant: String, from kept: String, for language: UILanguage) {
-        modelKeptUntilDownload = kept
+    private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
         languageModelDownload = Task { [weak self] in
             let fetched = try? await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { _ in }
             guard fetched != nil, let self, !Task.isCancelled,
-                  self.settings.spokenLanguage == language, self.settings.whisperModelVariant == kept
+                  self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
-            self.modelKeptUntilDownload = nil
             await self.setWhisperModel(variant)
         }
     }
 
     public func setWhisperModel(_ variant: String) async {
+        let dropped = deferredModel.supersede()
+        await stopDownload(of: dropped.wanted, besides: variant)
         guard settings.whisperModelVariant != variant else { return }
         modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,

@@ -1176,4 +1176,33 @@ class PhoneModelChooserTest {
         scope.runCurrent()
         assertTrue(fetched.isEmpty())
     }
+
+    private fun slowEnglishPhoneMovingToBase(byHand: Boolean) {
+        have("ggml-large-v3-turbo-q5_0.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+        }
+        network = NetworkConditions.offline
+        chooser.choose("ggml-base-q5_1.bin", byHand)
+    }
+
+    @Test
+    fun `a switch still running for the old language gives way to a model that can write the new one`() {
+        slowEnglishPhoneMovingToBase(byHand = false)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Offline("ggml-small-q5_1.bin"), chooser.switching.value)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a model picked by hand and still on its way stays picked when the language changes`() {
+        slowEnglishPhoneMovingToBase(byHand = true)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Offline("ggml-base-q5_1.bin"), chooser.switching.value)
+    }
 }
