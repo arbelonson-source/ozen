@@ -21,6 +21,10 @@ public enum UtteranceCut {
         return (min(end, maxSamples), true)
     }
 
+    public static func asksTheVoice(atPause: Int?, total: Int, maxSamples: Int) -> Bool {
+        atPause != nil || total < maxSamples
+    }
+
     public static func lineEndAtPause(pauses: [Int], speechEnd: Int, total: Int, pause: Int, pad: Int, maxSamples: Int, mostWaiting: Int, finished: Bool = false) -> Int? {
         let stopped = finished || total - speechEnd >= pause
         let ends = pauses + (stopped ? [speechEnd] : [])

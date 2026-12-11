@@ -94,6 +94,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     /// Audio kept while waiting in silence, so the first syllable of the
     /// next sentence is already in the buffer when speech is detected.
     private let leadingKeepSeconds = 0.5
+    private let quietVoiceMostSeconds = 3.0
     /// Whisper's window is 30 s; finalize before that so the model never
     /// sees a truncated utterance. Sooner when the line's words would not
     /// fit after the names (`WhisperKitDecodeRoom`).
@@ -498,6 +499,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         let speechFilter = filter.forSpeech(in: languageCode)
         let padSamples = Int(trailingPadSeconds * sampleRate)
         let keepSamples = Int(leadingKeepSeconds * sampleRate)
+        let quietVoiceMostSamples = Int(quietVoiceMostSeconds * sampleRate)
         let longCutLookBack = Int(longCutLookBackSeconds * sampleRate)
         let longCutFrame = Int(longCutFrameSeconds * sampleRate)
         var lastLivePassSeconds: Double?
@@ -553,6 +555,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let pauseReached = lineEndAtPause != nil
             let tooLong = total >= maxSamples
             let isFinal = pauseReached || tooLong || status.finished
+            if isFinal && UtteranceCut.asksTheVoice(atPause: lineEndAtPause, total: total, maxSamples: maxSamples)
+                && intake.holdForQuietVoice(lineEnd: lineEndAtPause ?? speechEnd, pad: padSamples, most: quietVoiceMostSamples) {
+                try await Task.sleep(for: .milliseconds(50))
+                continue
+            }
             let interval = InferenceCadence.secondsBetweenLivePasses(
                 heat: Self.currentHeat(),
                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,

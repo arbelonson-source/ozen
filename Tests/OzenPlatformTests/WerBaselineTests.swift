@@ -11,6 +11,8 @@ private final class ClipLog: @unchecked Sendable {
     struct Final: Codable {
         let at: Double
         let text: String
+        let start: Int?
+        let end: Int?
     }
 
     struct State {
@@ -56,7 +58,7 @@ private final class RecordingEngine: TranscriptionEngine, @unchecked Sendable {
                         log.update { state in
                             state.tokens += 1
                             if token.isFinal {
-                                state.finals.append(.init(at: uptime(), text: token.text))
+                                state.finals.append(.init(at: uptime(), text: token.text, start: token.speechStartSample, end: token.speechEndSample))
                                 state.openLines.remove(token.utteranceID)
                             } else {
                                 state.partials += 1
