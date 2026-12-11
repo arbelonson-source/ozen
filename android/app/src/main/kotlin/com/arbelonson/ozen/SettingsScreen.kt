@@ -1838,7 +1838,7 @@ internal fun Warning(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HomeComputerOutOfDateNote() {
+internal fun HomeComputerOutOfDateNote() {
     val uris = LocalUriHandler.current
     SettingsGroup {
         item {
