@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -228,6 +229,26 @@ class SonioxEngineTest {
         assertNull(heard.error)
         assertTrue(heard.tokens.all { !it.isFinal })
         assertTrue(waitUntil { socket.isClosed })
+    }
+
+    @Test
+    fun `a streaming key check still in flight cannot restore a cleared approval`() = runTest {
+        val reply = CompletableDeferred<CloudHTTPResponse>()
+        val http = FakeCloudHTTP(
+            keyChecks = listOf(FakeCloudHTTP.Answer.Delayed { reply.await() }, FakeCloudHTTP.Answer.Offline),
+            timeSource = testScheduler.timeSource,
+        )
+        val soniox = engine(StreamDialer(null), http = http)
+
+        val previous = launch { soniox.prepare("he") { } }
+        runCurrent()
+        soniox.forgetAvailability()
+        reply.complete(CloudHTTPResponse(200, """{"files":[],"next_page_cursor":null}""".toByteArray()))
+        previous.join()
+
+        val unavailable = assertIs<EngineAvailability.Unavailable>(soniox.prepare("he") { })
+        assertEquals(EngineUnavailability.Kind.NoInternet, unavailable.why.kind)
+        assertEquals(2, http.requests.size)
     }
 
     @Test
