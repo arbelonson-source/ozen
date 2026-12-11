@@ -9,7 +9,7 @@ struct HomeServerReturnTests {
     private let phone = FakeEngine(kind: .whisperKit)
     private let audio = FakeAudioCapturer()
 
-    private func captionsAtHome(checks: Int = 1_000, quiet: Double = 0) async -> CaptionPipeline {
+    private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
         let (computer, phone) = (computer, phone)
         let captions = CaptionPipeline(
             audio: audio,
@@ -22,7 +22,6 @@ struct HomeServerReturnTests {
         )
         captions.homeServerRecheckSeconds = 1_000
         captions.homeServerReturnCheckSeconds = 0.05
-        captions.homeServerReturnChecks = checks
         captions.homeServerSwitchBackQuietSeconds = quiet
         captions.switchBackBreathSeconds = 0.05
         var settings = AppSettings.default
@@ -92,6 +91,7 @@ struct HomeServerReturnTests {
     func waitsForTheReplay() async {
         let captions = await captionsAtHome()
         captions.switchBackAfterAnsweredChecks = 1_000
+        captions.homeServerReturnCheckSeconds = 0.2
         await computer.dropConnection()
         await waitForThePhone(captions)
         await pause(0.5)
@@ -102,16 +102,25 @@ struct HomeServerReturnTests {
         captions.stop()
     }
 
-    @Test("a computer that stays off is asked a limited number of times, then at the usual pace")
-    func askedALimitedNumberOfTimes() async {
-        let captions = await captionsAtHome(checks: 5)
-        let asked = computer.asked
-        await computer.kill()
-        await waitForThePhone(captions)
-        #expect(await eventually { computer.asked == asked + 5 })
-        await pause(0.5)
-        #expect(computer.asked == asked + 5)
-        captions.stop()
+    /// When checks start, in seconds after the fall-back, if each takes `timeout` to give up.
+    private func checkStarts(_ captions: CaptionPipeline, timeout: Int) -> [Int] {
+        var starts: [Int] = []
+        var time = Duration.zero
+        var last: Duration?
+        while starts.count < 20, time < .seconds(200) {
+            time += captions.homeServerCheckWait(sinceFallBack: time, sinceLastStart: last.map { time - $0 }, answered: 0)
+            last = time
+            starts.append(Int(time.components.seconds))
+            time += .seconds(timeout)
+        }
+        return starts
+    }
+
+    @Test("a computer that stays off is asked every five seconds for a minute, then once a minute, however long each check takes")
+    func askedOftenForAMinute() {
+        let captions = CaptionPipeline(audio: audio, engineFactory: { _ in phone }, embedder: FakeEmbedder(), recovery: .disabled)
+        #expect(Array(checkStarts(captions, timeout: 0).prefix(13)) == Array(stride(from: 5, through: 60, by: 5)) + [120])
+        #expect(Array(checkStarts(captions, timeout: 5).prefix(12)) == Array(stride(from: 5, through: 55, by: 5)) + [120])
     }
 
     @Test("a computer that dies again right after the return is not asked early")

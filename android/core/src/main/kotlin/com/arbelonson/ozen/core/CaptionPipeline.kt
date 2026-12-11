@@ -9,6 +9,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.log10
 import kotlin.time.DurationUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -268,14 +269,14 @@ class CaptionPipeline(
     /**
      * A computer that restarted is back within seconds, and talk that never
      * goes quiet needs answers in a row, a minute apart: after the phone's
-     * model takes over, the computer is asked this far apart,
-     * [homeServerReturnChecks] times (the first minute). Once it answers,
-     * the answers still missing for a switch at a breath are asked for this
-     * far apart too. Not for a computer that keeps dropping, which keeps its
+     * model takes over, checks start this far apart for
+     * [homeServerReturnSeconds], however long each one takes to give up.
+     * Once it answers, the answers still missing for a switch at a breath
+     * are asked for this far apart too. Not for a computer that keeps dropping, which keeps its
      * longer wait.
      */
     var homeServerReturnCheckSeconds: Double = 5.0
-    var homeServerReturnChecks = 12
+    var homeServerReturnSeconds: Double = 60.0
 
     /**
      * With no backup on the phone, captions stop when the home computer
@@ -3787,6 +3788,7 @@ class CaptionPipeline(
             prepareReplay()
             val owesWords = pendingReplay.isNotEmpty()
             val heardBefore = statsData.tokensReceived
+            val fellBack = timeSource.markNow()
             nextStartCoversCloud = true
             val homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == TranscriptionEngineKind.Cloud &&
                 settingsInUse?.engine == TranscriptionEngineKind.HomeServer
@@ -3807,7 +3809,7 @@ class CaptionPipeline(
                     homeServerFlaps = 0
                 }
                 homeServerSwitchedBackAt = null
-                recheckHomeServer(heardBefore.takeIf { owesWords })
+                recheckHomeServer(fellBack, heardBefore.takeIf { owesWords })
             }
             if ((coverReason == EngineUnavailability.Kind.NoInternet || coverReason == EngineUnavailability.Kind.TemporarilyUnavailable) &&
                 coveredSettings?.engine == TranscriptionEngineKind.Cloud
@@ -3878,19 +3880,19 @@ class CaptionPipeline(
      * would lose, until the computer has answered often enough that a model
      * still silent is not going to write.
      */
-    private fun recheckHomeServer(heardBefore: Int?) {
+    private fun recheckHomeServer(fellBack: TimeMark, heardBefore: Int?) {
         homeServerRecheck?.cancel()
         homeServerRecheck = scope.launch {
             var answered = 0
-            var soonChecks = if (homeServerFlaps == 0) homeServerReturnChecks else 0
+            var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(nextHomeServerCheckSeconds(soonChecks, answered).seconds)
+                delay(nextHomeServerCheckWait(fellBack, answered, checkStarted))
+                checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.HomeServer) return@launch
                 if (!coverCanBeReplaced) continue
-                val early = soonChecks > 0
-                if (early) soonChecks -= 1
+                val early = isHurryingHome(fellBack)
                 val server = probeEngine(chosen)
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
@@ -3902,7 +3904,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
-                if (early && answered < switchBackAfterAnsweredChecks && statsData.tokensReceived == heardBefore) continue
+                if (early && answered < minOf(switchBackAfterAnsweredChecks, 12) && statsData.tokensReceived == heardBefore) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -3921,10 +3923,18 @@ class CaptionPipeline(
         }
     }
 
-    private fun nextHomeServerCheckSeconds(soonChecks: Int, answered: Int): Double {
+    private fun isHurryingHome(fellBack: TimeMark): Boolean =
+        homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
+
+    /**
+     * The quick checks are timed from the start of the one before, so a
+     * computer that is off and takes seconds to give up on doesn't stretch them.
+     */
+    private fun nextHomeServerCheckWait(fellBack: TimeMark, answered: Int, started: TimeMark?): Duration {
         val confirming = homeServerFlaps == 0 && answered > 0 && answered < switchBackAfterAnsweredChecks
-        if (soonChecks <= 0 && !confirming) return currentHomeServerRecheckSeconds
-        return minOf(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds)
+        if (!isHurryingHome(fellBack) && !confirming) return currentHomeServerRecheckSeconds.seconds
+        val apart = minOf(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds).seconds
+        return (apart - (started?.elapsedNow() ?: Duration.ZERO)).coerceAtLeast(Duration.ZERO)
     }
 
     /**

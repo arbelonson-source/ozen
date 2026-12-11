@@ -18,10 +18,15 @@ private class RestartingComputer : HomeServerConnecting {
     var isUp = true
     var asked = 0
         private set
+    /** How long a computer that is off takes to be given up on. */
+    var timeoutSeconds = 0
+    var onAsked: () -> Unit = {}
     private var live: ScriptedSocket? = null
 
     override suspend fun open(url: URI): HomeServerSocket {
         asked += 1
+        onAsked()
+        if (!isUp) delay(timeoutSeconds.seconds)
         return if (isUp) ScriptedSocket(SCRIPTED_READY).also { live = it } else throw ScriptedClosed()
     }
 
@@ -148,6 +153,24 @@ class HomeServerReturnTest {
         println("off: asked $inTheFirstMinute times in the first minute, $inTheNextFive times in the next five")
         assertTrue(inTheFirstMinute in 10..14, "$inTheFirstMinute in the first minute")
         assertTrue(inTheNextFive <= 6, "$inTheNextFive in the next five")
+        captions.stop()
+    }
+
+    @Test
+    fun `checks that each wait out a timeout still start every five seconds, for one minute`() = runTest {
+        val captions = captionsAtHome()
+        computer.timeoutSeconds = 5
+        val checks = ArrayList<Long>()
+        computer.kill()
+        captions.waitForThePhone()
+        val fellBack = testScheduler.currentTime - 500
+        computer.onAsked = { checks.add((testScheduler.currentTime - fellBack) / 1000) }
+        delay(200.seconds)
+        println("slow checks started $checks s after the fall-back")
+        val soon = checks.filter { it <= 61 }
+        assertTrue(soon.size >= 11 && soon.zipWithNext().all { (a, b) -> b - a in 4..6 }, "$checks")
+        assertTrue(checks.none { it in 66..115 }, "still hurrying after a minute: $checks")
+        assertTrue(checks.size > soon.size, "no check at the usual pace: $checks")
         captions.stop()
     }
 
