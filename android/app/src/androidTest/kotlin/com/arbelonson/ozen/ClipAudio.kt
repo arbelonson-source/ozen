@@ -13,9 +13,13 @@ class ClipAudio(
     private val samples: FloatArray,
     private val after: FloatArray? = null,
     private val deadMicrophoneAfter: Boolean = false,
+    private val loop: Boolean = false,
 ) : AudioCapturing {
     @Volatile
     var fedAll = false
+
+    @Volatile
+    var fedSamples = 0L
 
     @Volatile
     private var stopped = false
@@ -32,11 +36,15 @@ class ClipAudio(
 
     override fun startCapture(): Flow<FloatArray> = flow {
         stopped = false
-        for (start in samples.indices step CHUNK) {
-            if (stopped) return@flow
-            emit(samples.copyOfRange(start, minOf(start + CHUNK, samples.size)))
-            delay(100)
-        }
+        do {
+            for (start in samples.indices step CHUNK) {
+                if (stopped) return@flow
+                val chunk = samples.copyOfRange(start, minOf(start + CHUNK, samples.size))
+                emit(chunk)
+                fedSamples += chunk.size
+                delay(100)
+            }
+        } while (loop)
         fedAll = true
         val room = Random(ROOM_SEED)
         while (!stopped) {
