@@ -90,6 +90,10 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         connectionReport = report
     }
 
+    public func forgetApproval() async {
+        approvedKey = nil
+    }
+
     public func prepare(
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void

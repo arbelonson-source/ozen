@@ -243,6 +243,11 @@ public protocol TranscriptionEngine: Sendable {
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
     ) async -> EngineAvailability
 
+    /// Makes the next `prepare` ask the service again instead of trusting
+    /// an approval from a moment ago, for the checks on whether a service
+    /// that failed is back. Engines that keep none ignore it.
+    func forgetApproval() async
+
     /// Consumes rolling PCM float buffers and yields tokens as they become
     /// available. `audio` is expected to be short, sequential chunks (a
     /// couple hundred ms to a couple seconds each) rather than one big
@@ -335,6 +340,8 @@ public protocol TranscriptionEngine: Sendable {
 
 public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
+
+    func forgetApproval() async {}
 
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {}
 

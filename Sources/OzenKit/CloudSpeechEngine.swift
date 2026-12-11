@@ -87,6 +87,10 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         phoneModelCheck = check
     }
 
+    public func forgetApproval() async {
+        approvedKey = nil
+    }
+
     public func prepare(
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
@@ -252,6 +256,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                         throw error
                     }
                     lastFailure = error
+                    if error == .offline || error == .timedOut { approvedKey = nil }
                     // No answer at all: the connection leads nowhere, and
                     // every further try costs the request's whole timeout
                     // while the screen sits empty. With the phone's model
