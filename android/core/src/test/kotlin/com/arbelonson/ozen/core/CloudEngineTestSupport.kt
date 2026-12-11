@@ -100,7 +100,7 @@ internal class StreamSocket(
     private val endsAudio: (String) -> Boolean = { it == SonioxSpeech.END },
 ) : HomeServerSocket {
     private val lock = Any()
-    private val answersPings = answersPings
+    private var answersPings = answersPings
     private var framesHeld = false
     private var confirmLimit = confirmsAudio
     private var unsettled = false
@@ -129,6 +129,10 @@ internal class StreamSocket(
     val heldAudio: Int get() = synchronized(lock) { heldSends.size }
 
     override val framesWaiting: Boolean get() = synchronized(lock) { queue.isNotEmpty() || unsettled }
+
+    fun stopAnsweringPings() {
+        synchronized(lock) { answersPings = false }
+    }
 
     fun stopConfirming() {
         synchronized(lock) { confirmLimit = 0 }
