@@ -34,7 +34,7 @@ Words wrong, fair count.
 | he-26 | 11 | 3 | 2 | 0 | two lines; the last three words are missing |
 | he-01 | 16 | 5 | 6 | 4 | two lines; the second breaks off inside a word |
 
-All five clips that came out as two lines are in this table. The reason, found later, is in the section below. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
+All five clips that came out as two lines are in this table. The section below shows what was found later: he-12, he-15, he-23 and he-26 mostly came right once a line was no longer ended under a soft voice. Why he-01 breaks off is still not known. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
 
