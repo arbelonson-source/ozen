@@ -72,7 +72,7 @@ tasks.register<Test>("homeServerKillTest") {
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("home-server-kill") }
     systemProperty("ozen.repo", rootProject.file("..").absolutePath)
-    listOf("lineGap", "failure", "recheck").forEach { name ->
+    listOf("lineGap", "failure", "recheck", "down").forEach { name ->
         providers.gradleProperty("ozen.kill.$name").orNull?.let { systemProperty("ozen.kill.$name", it) }
     }
     testLogging.showStandardStreams = true

@@ -32,13 +32,17 @@ private actor Connection: HomeServerSocket {
 }
 
 /// The real engine against a home computer that can be killed and started again.
-private final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
+final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     private let lock = NSLock()
     private var up = true
     private var latest: Connection?
+    private var opens = 0
+
+    var asked: Int { lock.withLock { opens } }
 
     func open(_ url: URL) async throws -> any HomeServerSocket {
         try lock.withLock {
+            opens += 1
             guard up else { throw Gone() }
             let connection = Connection()
             latest = connection
@@ -48,12 +52,14 @@ private final class KillableComputer: HomeServerConnecting, @unchecked Sendable 
 
     func start() { lock.withLock { up = true } }
 
-    func kill() async {
-        let connection = lock.withLock {
-            up = false
-            return latest
-        }
+    func dropConnection() async {
+        let connection = lock.withLock { latest }
         await connection?.close()
+    }
+
+    func kill() async {
+        lock.withLock { up = false }
+        await dropConnection()
     }
 
     func says(_ utterance: Int, _ words: String, final: Bool) async {

@@ -266,6 +266,18 @@ class CaptionPipeline(
     var homeServerRecheckSeconds: Double = 60.0
 
     /**
+     * A computer that restarted is back within seconds, and talk that never
+     * goes quiet needs answers in a row, a minute apart: after the phone's
+     * model takes over, the computer is asked this far apart,
+     * [homeServerReturnChecks] times (the first minute). Once it answers,
+     * the answers still missing for a switch at a breath are asked for this
+     * far apart too. Not for a computer that keeps dropping, which keeps its
+     * longer wait.
+     */
+    var homeServerReturnCheckSeconds: Double = 5.0
+    var homeServerReturnChecks = 12
+
+    /**
      * With no backup on the phone, captions stop when the home computer
      * can't be reached, and once the quick retries run out it is asked
      * this often at first. Shorter than the switch-back minute: here
@@ -3773,6 +3785,8 @@ class CaptionPipeline(
             }
             logEvent(PipelineEvent.Kind.Note("cloud unavailable, the phone's own model took over"))
             prepareReplay()
+            val owesWords = pendingReplay.isNotEmpty()
+            val heardBefore = statsData.tokensReceived
             nextStartCoversCloud = true
             val homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == TranscriptionEngineKind.Cloud &&
                 settingsInUse?.engine == TranscriptionEngineKind.HomeServer
@@ -3793,7 +3807,7 @@ class CaptionPipeline(
                     homeServerFlaps = 0
                 }
                 homeServerSwitchedBackAt = null
-                recheckHomeServer()
+                recheckHomeServer(heardBefore.takeIf { owesWords })
             }
             if ((coverReason == EngineUnavailability.Kind.NoInternet || coverReason == EngineUnavailability.Kind.TemporarilyUnavailable) &&
                 coveredSettings?.engine == TranscriptionEngineKind.Cloud
@@ -3858,19 +3872,29 @@ class CaptionPipeline(
 
     /**
      * See [homeServerRecheckSeconds]. Goes back to the chosen settings
-     * once the computer answers and nobody is mid-sentence.
+     * once the computer answers and nobody is mid-sentence. [heardBefore]
+     * is set when the phone's model was given audio to write again: an early
+     * check doesn't switch back before it wrote any of it, which a restart
+     * would lose, until the computer has answered often enough that a model
+     * still silent is not going to write.
      */
-    private fun recheckHomeServer() {
+    private fun recheckHomeServer(heardBefore: Int?) {
         homeServerRecheck?.cancel()
         homeServerRecheck = scope.launch {
             var answered = 0
+            var soonChecks = if (homeServerFlaps == 0) homeServerReturnChecks else 0
             while (isActive) {
-                delay(currentHomeServerRecheckSeconds.seconds)
+                delay(nextHomeServerCheckSeconds(soonChecks, answered).seconds)
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.HomeServer) return@launch
                 if (!coverCanBeReplaced) continue
+                val early = soonChecks > 0
+                if (early) soonChecks -= 1
                 val server = probeEngine(chosen)
+                // Answers this close together would come from the engine's
+                // memory of the last one, not from the computer.
+                (server as? HomeServerEngine)?.forgetVerified()
                 if (server.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
@@ -3878,6 +3902,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
+                if (early && answered < switchBackAfterAnsweredChecks && statsData.tokensReceived == heardBefore) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -3894,6 +3919,12 @@ class CaptionPipeline(
                 return@launch
             }
         }
+    }
+
+    private fun nextHomeServerCheckSeconds(soonChecks: Int, answered: Int): Double {
+        val confirming = homeServerFlaps == 0 && answered > 0 && answered < switchBackAfterAnsweredChecks
+        if (soonChecks <= 0 && !confirming) return currentHomeServerRecheckSeconds
+        return minOf(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds)
     }
 
     /**

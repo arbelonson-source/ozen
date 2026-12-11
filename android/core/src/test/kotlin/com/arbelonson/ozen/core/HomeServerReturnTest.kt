@@ -1,0 +1,175 @@
+package com.arbelonson.ozen.core
+
+import java.net.URI
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+
+/** Room noise: exact zeros read as a dead microphone. */
+private const val QUIET = 0.0002f
+
+private class RestartingComputer : HomeServerConnecting {
+    var isUp = true
+    var asked = 0
+        private set
+    private var live: ScriptedSocket? = null
+
+    override suspend fun open(url: URI): HomeServerSocket {
+        asked += 1
+        return if (isUp) ScriptedSocket(SCRIPTED_READY).also { live = it } else throw ScriptedClosed()
+    }
+
+    fun dropConnection() = live!!.drop()
+
+    fun kill() {
+        isUp = false
+        dropConnection()
+    }
+}
+
+class HomeServerReturnTest {
+    private val computer = RestartingComputer()
+    private val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
+    private val audio = FakeAudioCapturer()
+
+    private suspend fun TestScope.captionsAtHome(): CaptionPipeline {
+        val captions = captionPipeline(
+            audio = audio,
+            engineFactory = { settings ->
+                if (settings.engine == TranscriptionEngineKind.HomeServer) {
+                    HomeServerEngine(settings.homeServerAddress, { "code" }, computer, timeSource = testScheduler.timeSource)
+                } else {
+                    phone
+                }
+            },
+            embedder = FakeEmbedder(),
+            recovery = AutoRecoveryPolicy.disabled(),
+            timeSource = testScheduler.timeSource,
+        )
+        val settings = AppSettings.default
+        settings.engine = TranscriptionEngineKind.HomeServer
+        settings.homeServerAddress = "10.0.0.5"
+        captions.start(settings)
+        talk(1.0, QUIET)
+        talk(3.0)
+        return captions
+    }
+
+    private suspend fun talk(seconds: Double, level: Float = 0.3f) = repeat((seconds * 10).toInt()) {
+        audio.push(FloatArray(1_600) { i -> if (i % 2 == 0) level else -level })
+        delay(100.milliseconds)
+    }
+
+    private fun TestScope.phoneSays(words: String) =
+        phone.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = words, isFinal = true, timestamp = virtualNow()))
+
+    private val CaptionPipeline.onPhone get() = activeEngineKind == TranscriptionEngineKind.WhisperKit && phase == PipelinePhase.Listening
+    private val CaptionPipeline.onComputer get() = activeEngineKind == TranscriptionEngineKind.HomeServer && phase == PipelinePhase.Listening
+
+    private suspend fun CaptionPipeline.waitForThePhone() {
+        assertTrue(eventually { onPhone }, "$phase on $activeEngineKind")
+        talk(0.5, QUIET)
+    }
+
+    private suspend fun TestScope.secondsUntilBack(captions: CaptionPipeline): Double {
+        val from = testScheduler.currentTime
+        assertTrue(eventually(600.seconds) { captions.onComputer }, "never back on the computer")
+        return (testScheduler.currentTime - from) / 1000.0
+    }
+
+    /** Talk whose only pauses are breaths, each phrase written by the phone's model; seconds until captions are back. */
+    private suspend fun TestScope.secondsUntilBackWhileTalking(captions: CaptionPipeline): Double {
+        val from = testScheduler.currentTime
+        while (!captions.onComputer && testScheduler.currentTime - from < 600_000) {
+            talk(2.5)
+            talk(0.6, QUIET)
+            if (captions.onPhone) phoneSays("more words")
+        }
+        return (testScheduler.currentTime - from) / 1000.0
+    }
+
+    @Test
+    fun `a computer back soon after dying has the captions again within seconds`() = runTest {
+        val captions = captionsAtHome()
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("one two")
+        delay(20.seconds)
+        computer.isUp = true
+        val back = secondsUntilBack(captions)
+        println("dead 20 s, quiet room: back on the computer $back s after it answers")
+        assertTrue(back <= 8.0, "back after $back s")
+        captions.stop()
+    }
+
+    @Test
+    fun `talk with only short breaths still goes back soon`() = runTest {
+        val captions = captionsAtHome()
+        computer.kill()
+        captions.waitForThePhone()
+        computer.isUp = true
+        val back = secondsUntilBackWhileTalking(captions)
+        println("talk with breaths only: back on the computer $back s after it answers")
+        assertTrue(back <= 25.0, "back after $back s")
+        captions.stop()
+    }
+
+    @Test
+    fun `an early check waits for the phone's model to write what it was given`() = runTest {
+        val captions = captionsAtHome()
+        computer.dropConnection()
+        captions.waitForThePhone()
+        talk(8.0, QUIET)
+        assertTrue(captions.onPhone, "went back before the phone's model wrote the replayed sentence")
+        phoneSays("one two")
+        val back = secondsUntilBack(captions)
+        println("connection dropped, computer fine: back $back s after the phone's model wrote")
+        assertTrue(back <= 8.0, "back after $back s")
+        assertEquals(listOf("one two"), captions.segments.map { it.text })
+        captions.stop()
+    }
+
+    @Test
+    fun `a computer that stays off is asked often for a minute and then once a minute`() = runTest {
+        val captions = captionsAtHome()
+        computer.kill()
+        captions.waitForThePhone()
+        val first = computer.asked
+        delay(60.seconds)
+        val inTheFirstMinute = computer.asked - first
+        delay(300.seconds)
+        val inTheNextFive = computer.asked - first - inTheFirstMinute
+        println("off: asked $inTheFirstMinute times in the first minute, $inTheNextFive times in the next five")
+        assertTrue(inTheFirstMinute in 10..14, "$inTheFirstMinute in the first minute")
+        assertTrue(inTheNextFive <= 6, "$inTheNextFive in the next five")
+        captions.stop()
+    }
+
+    @Test
+    fun `a computer that dies again right after the return is not asked early`() = runTest {
+        val captions = captionsAtHome()
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("one")
+        computer.isUp = true
+        secondsUntilBack(captions)
+        talk(3.0)
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("two")
+        computer.isUp = true
+        val asked = computer.asked
+        delay(110.seconds)
+        assertEquals(asked, computer.asked, "asked early after a second death")
+        val back = 110.0 + secondsUntilBack(captions)
+        println("second death: back on the computer after $back s")
+        assertTrue(back in 115.0..125.0, "back after $back s")
+        captions.stop()
+    }
+}

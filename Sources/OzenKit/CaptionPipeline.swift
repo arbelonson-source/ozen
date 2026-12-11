@@ -145,6 +145,15 @@ public final class CaptionPipeline {
     /// dropped connection kept a phone that is never stopped on its own
     /// model for good.
     public var homeServerRecheckSeconds: Double = 60
+    /// A computer that restarted is back within seconds, and talk that never
+    /// goes quiet needs answers in a row, a minute apart: after the phone's
+    /// model takes over, the computer is asked this far apart,
+    /// `homeServerReturnChecks` times (the first minute). Once it
+    /// answers, the answers still missing for a switch at a breath are asked
+    /// for this far apart too. Not for a computer that keeps dropping, which
+    /// keeps its longer wait.
+    public var homeServerReturnCheckSeconds: Double = 5
+    public var homeServerReturnChecks = 12
     /// With no backup on the phone, captions stop when the home computer
     /// can't be reached, and once the quick retries run out it is asked
     /// this often. Shorter than the switch-back minute: here nothing is
@@ -3407,6 +3416,8 @@ public final class CaptionPipeline {
         }
         logEvent(.note("cloud unavailable, the phone's own model took over"))
         prepareReplay()
+        let owesWords = !pendingReplay.isEmpty
+        let heardBefore = stats.tokensReceived
         nextStartCoversCloud = true
         let homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
         if !homeCoversCloud {
@@ -3423,7 +3434,7 @@ public final class CaptionPipeline {
                 homeServerFlaps = 0
             }
             homeServerSwitchedBackAt = nil
-            recheckHomeServer()
+            recheckHomeServer(heardBefore: owesWords ? heardBefore : nil)
         }
         if coverReason == .noInternet || coverReason == .temporarilyUnavailable, coveredSettings?.engine == .cloud {
             if let back = cloudSwitchedBackAt, back.duration(to: .now) < .seconds(cloudFlapWindowSeconds) {
@@ -3668,19 +3679,29 @@ public final class CaptionPipeline {
     }
 
     /// See `homeServerRecheckSeconds`. Goes back to the chosen settings
-    /// once the computer answers and nobody is mid-sentence.
-    private func recheckHomeServer() {
+    /// once the computer answers and nobody is mid-sentence. `heardBefore`
+    /// is set when the phone's model was given audio to write again: an early
+    /// check doesn't switch back before it wrote any of it, which a restart
+    /// would lose, until the computer has answered often enough that a model
+    /// still silent is not going to write.
+    private func recheckHomeServer(heardBefore: Int?) {
         homeServerRecheck?.cancel()
         homeServerRecheck = Task { [weak self] in
             var answered = 0
+            var soonChecks = self.map { $0.homeServerFlaps == 0 ? $0.homeServerReturnChecks : 0 } ?? 0
             while !Task.isCancelled {
-                guard let seconds = self?.currentHomeServerRecheckSeconds else { return }
+                guard let seconds = self?.nextHomeServerCheckSeconds(soonChecks: soonChecks, answered: answered) else { return }
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
                 else { return }
                 guard self.coverCanBeReplaced else { continue }
+                let early = soonChecks > 0
+                if early { soonChecks -= 1 }
                 let server = self.probeEngine(for: chosen)
+                // Answers this close together would come from the engine's
+                // memory of the last one, not from the computer.
+                await (server as? HomeServerEngine)?.forgetApproval()
                 guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
                       !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
                 else {
@@ -3688,6 +3709,7 @@ public final class CaptionPipeline {
                     continue
                 }
                 answered += 1
+                if early, answered < self.switchBackAfterAnsweredChecks, self.stats.tokensReceived == heardBefore { continue }
                 guard await self.switchBackMomentCame(answeredChecks: answered) else { continue }
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -3703,6 +3725,12 @@ public final class CaptionPipeline {
                 return
             }
         }
+    }
+
+    private func nextHomeServerCheckSeconds(soonChecks: Int, answered: Int) -> Double {
+        let confirming = homeServerFlaps == 0 && answered > 0 && answered < switchBackAfterAnsweredChecks
+        guard soonChecks > 0 || confirming else { return currentHomeServerRecheckSeconds }
+        return min(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds)
     }
 
     /// See `cloudRecheckSeconds`. Only for a dropped connection: a key or

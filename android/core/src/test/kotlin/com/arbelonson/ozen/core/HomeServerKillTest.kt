@@ -31,7 +31,7 @@ private const val WORD = RATE * 3 / 10
 private const val WORD_GAP = RATE / 5
 private const val WORDS_PER_LINE = 6
 private const val BASE_HZ = 400
-private const val STEP_HZ = 25
+private const val STEP_HZ = 15
 
 /** Endless talk: each word is a tone whose pitch is its number, so a lost or doubled word shows. */
 private class ToneTalk(private val lineGap: Int) {
@@ -175,7 +175,7 @@ private class ToneServer(private val port: Int, private val code: String) {
     }
 }
 
-private data class Run(val lineGap: Int, val failure: String, val recheckSeconds: Double?)
+private data class Run(val lineGap: Int, val failure: String, val recheckSeconds: Double?, val downSeconds: Double)
 
 @Tag("home-server-kill")
 class HomeServerKillTest {
@@ -187,6 +187,7 @@ class HomeServerKillTest {
             lineGap = ((setting("lineGap")?.toDouble() ?: 3.0) * RATE).toInt(),
             failure = setting("failure") ?: "KILL",
             recheckSeconds = setting("recheck")?.toDouble(),
+            downSeconds = setting("down")?.toDouble() ?: 8.0,
         )
         val port = ServerSocket(0).use { it.localPort }
         val code = UUID.randomUUID().toString()
@@ -250,7 +251,7 @@ class HomeServerKillTest {
         val toPhone = waitFor("captions from the phone", 40) { listening(TranscriptionEngineKind.WhisperKit) }
         val wordsAtCover = talk.wordsSaid
         waitFor("the phone captioning what is said", 30) { words(captions).any { it >= wordsAtCover } }
-        delay(8.seconds)
+        delay(run.downSeconds.seconds)
         if (run.failure == "STOP") server.signal("CONT") else {
             server.end()
             server.start()
