@@ -2,6 +2,7 @@ package com.arbelonson.ozen.whisper
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.FramedVoiceScorer
 import com.arbelonson.ozen.core.VoiceEvidence
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -66,6 +67,23 @@ class SileroVoiceScorerDeviceTest {
         val measured = listOf(0.0472f, 0.1113f, 1f, 1f, 1f, 1f, 1f)
         assertEquals(measured.size, scores.size)
         for ((score, expected) in scores.zip(measured)) assertTrue("$scores", abs(score - expected) < 0.01f)
+    }
+
+    @Test
+    fun forgetsWhatItHeardOnceTheRoomGoesSilent() {
+        val speech = fixture("speakerB_clip1.wav")
+        val whole = speech.copyOf(speech.size - speech.size % VoiceEvidence.CHUNK_SAMPLES)
+        SileroVoiceScorer.fromAssets(instrumentation.targetContext)!!.use { scorer ->
+            val framed = scorer.framed()
+            val frames = ArrayList<Float>()
+            val evidence = VoiceEvidence(FramedVoiceScorer(framed.forget) { input -> framed(input)?.let { framed.lastFrames }?.also { frames.addAll(it.asList()) } })
+            evidence.append(whole)
+            val first = frames.toList()
+            frames.clear()
+            evidence.append(FloatArray(VoiceEvidence.CHUNK_SAMPLES * VoiceEvidence.SILENT_CHUNKS_BEFORE_FORGETTING))
+            evidence.append(whole)
+            assertEquals(first, frames)
+        }
     }
 
     @Test

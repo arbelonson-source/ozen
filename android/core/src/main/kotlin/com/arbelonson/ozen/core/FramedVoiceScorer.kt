@@ -1,6 +1,6 @@
 package com.arbelonson.ozen.core
 
-class FramedVoiceScorer(private val read: (FloatArray) -> FloatArray?) : (FloatArray) -> Float? {
+class FramedVoiceScorer(val forget: () -> Unit = {}, private val read: (FloatArray) -> FloatArray?) : (FloatArray) -> Float? {
     var lastFrames: FloatArray? = null
         private set
 

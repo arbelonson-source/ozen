@@ -173,6 +173,35 @@ class VoiceEvidenceTest {
         assertEquals(0f, recorder.inputs[0][VoiceEvidence.CONTEXT_SAMPLES - 1])
     }
 
+    private fun heardAround(silentChunks: IntArray): Int? {
+        var heard = 0
+        val scorer = FramedVoiceScorer(forget = { heard = 0 }) { floatArrayOf(if (heard++ == 0) 0.9f else 0.1f) }
+        val evidence = VoiceEvidence(scorer)
+        var length = 0
+        evidence.append(quiet(chunk * 2))
+        length += chunk * 2
+        for (count in silentChunks) {
+            evidence.append(FloatArray(chunk * count))
+            evidence.append(quiet(chunk))
+            length += chunk * (count + 1)
+        }
+        return evidence.voicedChunks(length)
+    }
+
+    @Test
+    fun `after a long silence the voice model starts afresh`() {
+        assertEquals(2, heardAround(intArrayOf(3)))
+        assertEquals(2, heardAround(intArrayOf(40)))
+        assertEquals(3, heardAround(intArrayOf(3, 3)))
+    }
+
+    @Test
+    fun `a short silence inside a sentence keeps the voice model's memory, and short ones do not add up`() {
+        assertEquals(1, heardAround(intArrayOf(1)))
+        assertEquals(1, heardAround(intArrayOf(2)))
+        assertEquals(1, heardAround(intArrayOf(2, 2)))
+    }
+
     @Test
     fun `a short quiet burst in an otherwise silent window is still scored`() {
         val recorder = Recorder(listOf(0.9f))
