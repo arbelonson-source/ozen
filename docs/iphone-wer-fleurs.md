@@ -34,9 +34,37 @@ Words wrong, fair count.
 | he-26 | 11 | 3 | 2 | 0 | two lines; the last three words are missing |
 | he-01 | 16 | 5 | 6 | 4 | two lines; the second breaks off inside a word |
 
-All five clips that came out as two lines are in this table. Why the endings are lost has not been looked into: the audio may have been cut before the engine saw it, or the model may have stopped early. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
+All five clips that came out as two lines are in this table. The reason, found later, is in the section below. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
+
+## Quiet sentence endings (2026-12-11)
+
+A finished line ended 0.3 s after the last sound the loudness detector heard, and audio after that was never transcribed. In the app, the finished passes got audio up to 5.9 s of he-12 (the voice model hears speech until about 7.4 s), 3.7 s of he-26 (about 4.9 s) and 2.3 s of he-34 (about 5.3 s). The engine now asks the voice model (Silero, already run on all the audio) where that voice stops before it ends a line, for at most 3 s past the loudness cut. A silence of 0.7 s or more, measured to 32 ms, still ends the line.
+
+Before is the code of the result above; clips 32 to 35 were run separately (run 48547614825). After is the same with the change (runs 48668477379 and 48668506344).
+
+| model | clips | fair WER | literal WER | clips better / worse | clips with no line | median delay, end of speech to finished line |
+|---|---|---|---|---|---|---|
+| Ozen Turbo Hebrew, before | all 36 | 26.8% | 28.9% | | 0 | 59.0 s (min 35.2, max 92.1) |
+| Ozen Turbo Hebrew, after | all 36 | 20.2% | 22.4% | 6 / 0 | 0 | 35.5 s (min 27.3, max 85.5) |
+
+Fair words wrong in the clips that changed:
+
+| clip | words | before | after |
+|---|---|---|---|
+| he-12 | 21 | 10 | 0 |
+| he-15 | 11 | 6 | 1 |
+| he-23 | 11 | 4 | 1 |
+| he-26 | 11 | 3 | 0 |
+| he-34 | 16 | 11 | 0 |
+| he-35 | 16 | 2 | 0 |
+
+he-01 still breaks off inside its last word (5 of 16 wrong both times); why has not been looked into.
+
+The two delays should not be read as a speed-up. The runners for the after runs were faster (a live pass took a median 21 s against 28 s), and these are simulator seconds. A line can now wait up to about 0.26 s more while the voice model reads past it, which these runs are far too coarse to show. When a soft voice follows a sentence (a quiet TV), the line can be finished up to about 3 s later and may include some of that voice. Not tried on a real phone.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run21-iphone-quiet-endings/`.
 
 ## Running it
 
