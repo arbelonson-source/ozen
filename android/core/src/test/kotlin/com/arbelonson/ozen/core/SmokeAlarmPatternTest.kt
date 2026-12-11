@@ -278,6 +278,142 @@ class SmokeAlarmPatternTest {
         assertTrue(heardAt(repeated(6, beeps(3))).size >= 2)
     }
 
+    private fun square(hertz: Double, seconds: Double): FloatArray {
+        val harmonics = (1..99 step 2).takeWhile { it * hertz < 7_800 }
+        return FloatArray((rate * seconds).toInt()) { i ->
+            (0.1 * harmonics.sumOf { sin(2 * PI * it * hertz * i / rate) / it }).toFloat()
+        }
+    }
+
+    private fun wobbling(hertz: Double, seconds: Double, perSecond: Double, from: Double): FloatArray {
+        var phase = 0.0
+        return FloatArray((rate * seconds).toInt()) {
+            phase += 2 * PI * hertz * (1 + 0.05 * sin(2 * PI * perSecond * (from + it.toDouble() / rate))) / rate
+            (0.1 * sin(phase)).toFloat()
+        }
+    }
+
+    private fun wobblingAlarm(hertz: Double, perSecond: Double) = joined(
+        *(0 until 4).flatMap { round ->
+            (0 until 3).flatMap { beep ->
+                listOf(wobbling(hertz, 0.5, perSecond, round * 4.0 + beep), quiet(0.5))
+            } + quiet(1.0)
+        }.toTypedArray(),
+    )
+
+    private fun squareAlarm(hertz: Double) =
+        repeated(4, joined(square(hertz, 0.5), quiet(0.5), square(hertz, 0.5), quiet(0.5), square(hertz, 0.5), quiet(1.5)))
+
+    private fun buzzer(loudest: List<Int>): FloatArray {
+        var at = 0
+        fun beep(): FloatArray {
+            val part = FloatArray(rate / 2) { i ->
+                val strong = loudest[(at + i / 1_600) % loudest.size]
+                (10..12).sumOf { (if (it == strong) 0.1 else 0.07) * sin(2 * PI * 218.75 * it * i / rate) }.toFloat()
+            }
+            at += 1
+            return part
+        }
+        return joined(*(0 until 4).flatMap { listOf(beep(), quiet(0.5), beep(), quiet(0.5), beep(), quiet(1.5)) }.toTypedArray())
+    }
+
+    @Test
+    fun `a low 520 Hz square-wave alarm, made for people who sleep through high beeps, is heard`() {
+        for (hertz in listOf(470.0, 520.0, 570.0)) {
+            val heard = heardAt(squareAlarm(hertz))
+            assertTrue(heard.isNotEmpty(), "$hertz Hz never heard")
+            assertTrue(heard.first() in 6.0..8.5, "$hertz Hz heard at ${heard.first()} s")
+        }
+    }
+
+    @Test
+    fun `a low alarm is still heard under noise that drowns its upper harmonics`() {
+        assertTrue(heardAt(withNoise(squareAlarm(520.0), 0.12)).isNotEmpty())
+    }
+
+    @Test
+    fun `a low hum, one long low beep, one round or even low beeps are not a smoke alarm`() {
+        assertEquals(emptyList(), heardAt(square(520.0, 14.0)), "hum")
+        assertEquals(emptyList(), heardAt(joined(quiet(1.0), square(520.0, 2.0), quiet(10.0))), "one long beep")
+        assertEquals(emptyList(), heardAt(joined(square(520.0, 0.5), quiet(0.5), square(520.0, 0.5), quiet(0.5), square(520.0, 0.5), quiet(10.0))), "one round")
+        assertEquals(emptyList(), heardAt(repeated(14, joined(square(520.0, 0.5), quiet(0.5)))), "even beeps")
+    }
+
+    @Test
+    fun `a pure low tone in the fire rhythm, without a square wave's overtones, is not taken for the low alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, hertz = 520.0))))
+    }
+
+    @Test
+    fun `three beeps spread further apart in pitch than a wobble leaves them are not a smoke alarm`() {
+        val notes = joined(tone(3_100.0, 0.5), quiet(0.5), tone(2_900.0, 0.5), quiet(0.5), tone(3_300.0, 0.5), quiet(1.5))
+        assertEquals(emptyList(), heardAt(repeated(6, notes)))
+    }
+
+    @Test
+    fun `two rounds whose six beeps drift more than 11 percent apart in pitch are not a smoke alarm`() {
+        fun round(vararg hertz: Double) =
+            joined(tone(hertz[0], 0.5), quiet(0.5), tone(hertz[1], 0.5), quiet(0.5), tone(hertz[2], 0.5), quiet(1.5))
+        val drifting = joined(round(3_000.0, 3_150.0, 3_300.0), round(3_000.0, 2_850.0, 2_750.0))
+        assertEquals(emptyList(), heardAt(repeated(3, drifting)))
+    }
+
+    @Test
+    fun `pulsed low beeps beside a steady tone at three times their pitch are not taken for a square wave`() {
+        val pulsed = repeated(4, beeps(3, hertz = 520.0))
+        val steady = tone(1_560.0, pulsed.size.toDouble() / rate, level = 0.03)
+        assertEquals(emptyList(), heardAt(FloatArray(pulsed.size) { pulsed[it] + steady[it] }))
+    }
+
+    @Test
+    fun `gliding low beeps between two steady tones near three times their pitch are not taken for a square wave`() {
+        val sound = tone(1_500.0, 10.0, level = 0.04)
+        val second = tone(1_650.0, 10.0, level = 0.015)
+        for (i in sound.indices) sound[i] += second[i]
+        for (start in listOf(0, 1, 2, 4, 5, 6)) {
+            sliding(500.0, 550.0, 0.5).forEachIndexed { i, value -> sound[start * rate + i] += value }
+        }
+        assertEquals(emptyList(), heardAt(sound))
+    }
+
+    @Test
+    fun `pulsed low beeps beside two steady tones that beat near three times their pitch are not a square wave`() {
+        val pulsed = repeated(3, beeps(3, hertz = 520.0))
+        val seconds = pulsed.size.toDouble() / rate
+        for ((low, high, level) in listOf(Triple(1_560.0, 1_580.0, 0.02), Triple(1_545.0, 1_576.25, -0.02))) {
+            val first = tone(low, seconds, level = 0.02)
+            val second = tone(high, seconds, level = level)
+            assertEquals(emptyList(), heardAt(FloatArray(pulsed.size) { pulsed[it] + first[it] + second[it] }), "$low and $high Hz")
+        }
+    }
+
+    @Test
+    fun `three notes 15 percent apart that take turns in the fire rhythm are not a smoke alarm`() {
+        fun round(a: Double, b: Double, c: Double) =
+            joined(tone(a, 0.5), quiet(0.5), tone(b, 0.5), quiet(0.5), tone(c, 0.5), quiet(1.5))
+        val turns = joined(round(2_236.0, 2_398.0, 2_571.0), round(2_398.0, 2_571.0, 2_236.0), round(2_571.0, 2_236.0, 2_398.0))
+        assertEquals(emptyList(), heardAt(repeated(2, turns)))
+    }
+
+    @Test
+    fun `a horn near 2 kHz whose pitch wavers is heard`() {
+        for ((hertz, perSecond) in listOf(2_050.0 to 3.0, 2_100.0 to 0.5, 2_200.0 to 0.37)) {
+            assertTrue(heardAt(wobblingAlarm(hertz, perSecond)).isNotEmpty(), "$hertz Hz wavering $perSecond times a second")
+        }
+    }
+
+    @Test
+    fun `beeps that start at 2 kHz and glide down to 1900 Hz are heard`() {
+        val glide = sliding(2_000.0, 1_900.0, 0.5)
+        val alarm = repeated(4, joined(glide, quiet(0.5), glide, quiet(0.5), glide, quiet(1.5)))
+        assertTrue(heardAt(alarm).isNotEmpty())
+    }
+
+    @Test
+    fun `a buzzing horn whose loudest overtone moves within a beep is heard`() {
+        assertTrue(heardAt(buzzer(listOf(11, 10, 12, 10, 12))).isNotEmpty())
+    }
+
     private fun held(pattern: SmokeAlarmPattern): Int {
         fun field(owner: Any, name: String) = owner.javaClass.getDeclaredField(name).also { it.isAccessible = true }.get(owner)
         var total = (field(pattern, "sounds") as List<*>).size
