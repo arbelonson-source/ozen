@@ -165,6 +165,19 @@ struct SpeechIntakeQuietEndingTests {
         #expect(lines.count == 2, "\(lines)")
     }
 
+    @Test("a voice model that fails partway through a soft tail leaves the line at the loudness cut, never at a made-up pause")
+    func failedScores() {
+        let sounds: [Sound] = [.silence(0.6), .loud(1.5), .soft(2.5), .silence(2)]
+        final class Calls: @unchecked Sendable { var count = 0 }
+        let calls = Calls()
+        let checked = lines(sounds, scorer: { input in
+            calls.count += 1
+            if (12...14).contains(calls.count) { return nil }
+            return EnergyVoiceDetector.rms(input) > 0.0006 ? Float(0.9) : 0
+        }, passChunks: 60)
+        #expect(checked.map(\.end) == lines(sounds, scorer: nil, passChunks: 60).map(\.end), "\(checked)")
+    }
+
     @Test("waiting for the voice model to read a pause costs a finished line a third of a second at most")
     func waitIsShort() throws {
         let sounds: [Sound] = [.hiss(0.6), .loud(1.5), .hiss(2)]

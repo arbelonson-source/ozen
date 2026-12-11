@@ -51,7 +51,8 @@ public struct VoiceEvidence {
     /// first one after. Each of those two may be almost all silence, so a
     /// silence two blocks short of `pause` already counts. A voiced chunk
     /// with no block above that level, soft speech under a louder hiss, is
-    /// taken as voice from edge to edge.
+    /// taken as voice from edge to edge. A failed score is unknown, never
+    /// silence: one within a pause of the voice leaves the end at `from`.
     public func voiceEnd(from: Int, pause: Int) -> Int {
         var end = from
         var heardIn: (end: Int, levels: [Float])?
@@ -59,6 +60,7 @@ public struct VoiceEvidence {
         for chunk in chunks {
             let chunkEnd = chunk.end - start
             guard chunk.voiced == true else {
+                if chunk.voiced == nil, chunkEnd > from, chunkEnd - Self.chunkSamples - end < pause { return from }
                 if let level = chunk.levels.min() { quietest = min(quietest ?? level, level) }
                 continue
             }
