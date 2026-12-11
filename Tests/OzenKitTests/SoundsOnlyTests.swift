@@ -570,6 +570,7 @@ struct SoundsOnlyTests {
             audio.push([Float](repeating: 0, count: 1_024))
             #expect(await eventually { pipeline.soundsOnlyChunksArrived == sent })
             #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         #expect(pipeline.stats.audioStalls == 0)
         #expect(pipeline.isListeningForSoundsOnly)

@@ -899,18 +899,23 @@ class Session:
         The energy detector loses soft words (the end of a sentence after a
         comma, in FLEURS he-34 and he-32), and audio after its last speech
         was never transcribed. Silero still hears them; a silence of `pause`
-        by its measure ends the voice here too. It reads only the audio the
-        answer can depend on, off the event loop, which goes on taking audio
-        meanwhile."""
+        by its measure ends the voice here too. That silence is counted from
+        where Silero last heard the voice, not from `line_end`, which the
+        detector rounds to the end of a reading: counted from there, a pause
+        a little over `pause` measured under it and two sentences ran into
+        one line. It reads only the audio the answer can depend on, off the
+        event loop, which goes on taking audio meanwhile."""
         most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
         start = max(0, line_end - int(self.quiet_lead * RATE))
         stamps = await asyncio.to_thread(speech_stamps, self.buf[start:most].copy())
-        end = line_end - start
-        for stamp in stamps:
-            if stamp["start"] - end >= int(self.pause * RATE):
+        cut = line_end - start
+        begun = [stamp for stamp in stamps if stamp["start"] < cut]
+        heard = begun[-1]["end"] if begun else cut
+        for stamp in stamps[len(begun):]:
+            if stamp["start"] - heard >= int(self.pause * RATE):
                 break
-            end = max(end, stamp["end"])
-        return min(start + end, most)
+            heard = stamp["end"]
+        return min(start + max(cut, heard), most)
 
     async def run(self):
         R = RATE

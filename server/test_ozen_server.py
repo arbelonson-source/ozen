@@ -1184,6 +1184,22 @@ class QuietEndOfASentence(unittest.TestCase):
         self.assertEqual(len(ends), 2, ends)
         self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
 
+    def test_a_real_pause_between_two_sentences_waiting_together_is_not_bridged(self):
+        session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+        # The first sentence ends just inside a detector reading, which rounds
+        # its end 40 ms later; the second starts too softly for the detector.
+        end_of_first = 48 * S.DETECTOR_BLOCK + 50
+        session.add_audio(pcm(0.6, self.NOTHING) + pcm(end_of_first / S.RATE - 0.6, self.LOUD)
+                          + pcm(S.Session.pause + 0.03, self.NOTHING) + pcm(0.4, self.SOFT) + pcm(1.5, self.LOUD)
+                          + pcm(1.6, self.NOTHING))
+        session.finished = True
+
+        with mock.patch.object(S, "get_speech_timestamps", silero_by_level):
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        ends = [f["end_s"] for f in map(json.loads, session.ws.sent) if f["final"]]
+        self.assertEqual(len(ends), 2, ends)
+        self.assertLess(ends[0], end_of_first / S.RATE + S.Session.pause, ends)
+
     def test_the_server_keeps_answering_while_silero_looks_for_the_end_of_the_voice(self):
         checking, answered = threading.Event(), threading.Event()
         waits = []
