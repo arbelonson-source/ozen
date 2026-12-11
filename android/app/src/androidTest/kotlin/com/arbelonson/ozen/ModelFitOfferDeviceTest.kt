@@ -188,11 +188,12 @@ class ModelFitOfferDeviceTest {
     fun theCardSaysTheSwitchIsWaitingForWiFiInsteadOfVanishing() {
         val networkBefore = app.captions.networkNow
         val cellularBefore = before.allowCellularModelDownload
+        val running = PhoneModelCatalog.recommended(UILanguage.Hebrew)
+        // The running model has to be on the phone, or a switch skips the
+        // download and simply changes the choice. Checked before anything
+        // changes, so a missing model leaves nothing to clean up.
+        assertTrue("put ${running.file} in ${app.filesDir}: without the running model the switch never waits for Wi-Fi", File(app.filesDir, running.file).isFile)
         try {
-            // The running model has to be on the phone, or a switch skips
-            // the download and simply changes the choice.
-            val running = PhoneModelCatalog.recommended(UILanguage.Hebrew)
-            assertTrue("put ${running.file} in ${app.filesDir}: without the running model the switch never waits for Wi-Fi", File(app.filesDir, running.file).isFile)
             modelFiles.hold(keep = running.file)
             app.captions.freeSpace = { 8_000_000_000L }
             app.captions.networkNow = { NetworkConditions.cellular }
@@ -205,6 +206,9 @@ class ModelFitOfferDeviceTest {
             compose.onNodeWithTag("model-fit-switch").assertDoesNotExist()
             compose.onNodeWithText(title).assertExists()
         } finally {
+            // The waiting switch is the app's, not this screen's, and the
+            // model list in a later test showed it as the choice.
+            compose.runOnUiThread { app.captions.phoneModels.choose(running.file) }
             app.captions.networkNow = networkBefore
             app.settings.change { it.allowCellularModelDownload = cellularBefore }
         }

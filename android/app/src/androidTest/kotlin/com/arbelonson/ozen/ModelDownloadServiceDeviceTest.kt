@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import java.io.File
@@ -75,12 +76,23 @@ class ModelDownloadServiceDeviceTest {
 
     @After
     fun putBack() {
+        // A download still waiting for Wi-Fi outlives the test in the app,
+        // and the model list in a later test showed it as the choice.
+        if (app.captions.phoneModels.switching.value != PhoneModelSwitch.Idle) {
+            compose.runOnUiThread { app.captions.phoneModels.choose(inUse.name) }
+        }
         release.countDown()
         app.getSystemService(NotificationManager::class.java).cancel(ModelDownloadService.ENDED_NOTIFICATION_ID)
         app.captions.networkNow = networkBefore
         app.captions.modelFetcher = fetcherBefore
-        File(app.filesDir, target.file).delete()
-        File(app.filesDir, target.file + ".part").delete()
+        // A fetch released just above can still write the .part file, so the
+        // files go once the download has let go of them.
+        compose.waitUntil(10_000) {
+            PhoneModelDownloader.ifNotDownloading(File(app.filesDir, target.file)) {
+                File(app.filesDir, target.file).delete()
+                File(app.filesDir, target.file + ".part").delete()
+            }
+        }
         inUse.delete()
         modelFiles.putBack()
         app.settings.change {
