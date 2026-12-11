@@ -34,6 +34,7 @@ class EngineSettings(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val http: CloudHTTP = UrlConnectionCloudHTTP(),
+    private val followLanguage: (AppSettings) -> Unit = {},
     private val restartIfRunning: () -> Unit,
 ) {
     private var beamRestart: Job? = null
@@ -57,7 +58,8 @@ class EngineSettings(
 
     /** Every engine is told the language, so captions running on any of them start again in the new one. */
     fun chooseSpokenLanguage(language: UILanguage) {
-        if (settings.current.value.spokenLanguage == language) return
+        val previous = settings.current.value
+        if (previous.spokenLanguage == language) return
         settings.change {
             // As on the iPhone: on the old language's recommended model, the
             // new one's comes along (its "may be misheard" cutoffs, and the
@@ -66,6 +68,7 @@ class EngineSettings(
             it.spokenLanguage = language
             if (followsPhoneModel) it.whisperModelVariant = it.phoneModel.variant
         }
+        followLanguage(previous)
         restart()
     }
 
