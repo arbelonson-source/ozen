@@ -644,6 +644,8 @@ struct SettingsView: View {
                 Link(HomeServerUpdateNotice.helpButton(), destination: HomeServerUpdateNotice.helpURL)
             }
             TextField(tr("כתובת המחשב", "Computer address"), text: $homeServerAddressDraft)
+                // A filled field is read as its value alone, with no name.
+                .accessibilityLabel(tr("כתובת המחשב", "Computer address"))
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
@@ -675,7 +677,9 @@ struct SettingsView: View {
                 Label(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), systemImage: "key.fill")
                     .foregroundStyle(.readable(.green))
             }
-            SecureField(hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer"), text: $homeServerCodeDraft)
+            let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
+            SecureField(codeFieldName, text: $homeServerCodeDraft)
+                .accessibilityLabel(codeFieldName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)

@@ -34,6 +34,7 @@ struct SoundAlertsNotWorkingBanner: View {
         .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+        .accessibilityAddTraits(.isHeader)
         .onAppear { if claim() { Announcement.post(spoken) } }
         .accessibilityIdentifier("soundAlertsNotWorkingBanner")
     }

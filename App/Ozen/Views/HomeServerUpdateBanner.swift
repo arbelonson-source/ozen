@@ -36,7 +36,7 @@ struct HomeServerUpdateBanner: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(HomeServerUpdateNotice.spoken())
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits([.isButton, .isHeader])
             .accessibilityHint(HomeServerUpdateNotice.helpButton())
             .accessibilityIdentifier("homeServerUpdateBanner")
         } close: {

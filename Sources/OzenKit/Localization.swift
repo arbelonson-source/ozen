@@ -86,6 +86,11 @@ public enum UILanguage: String, Codable, Sendable, CaseIterable {
         Locale(identifier: self == .chineseSimplified ? "zh-Hans" : languageCode.identifier)
     }
 
+    /// A language's name in this one: "he" is "Hebrew" in English.
+    public func name(ofLanguageCode code: String) -> String {
+        formattingLocale.localizedString(forLanguageCode: code) ?? code
+    }
+
     /// The code the phone's voice list is searched with.
     public var speechVoiceCode: String {
         switch self {

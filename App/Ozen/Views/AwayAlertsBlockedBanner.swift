@@ -43,7 +43,7 @@ struct AwayAlertsBlockedBanner: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits([.isButton, .isHeader])
         .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
         .onAppear { if claim() { Announcement.post(spoken) } }
         .accessibilityIdentifier("awayAlertsBlockedBanner")

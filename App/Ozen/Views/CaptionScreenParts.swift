@@ -172,6 +172,8 @@ struct NameSpeakerSheet: View {
                 }
                 Section {
                     TextField(tr("שם", "Name"), text: $name)
+                        // A filled field is read as its value alone, with no name.
+                        .accessibilityLabel(tr("שם", "Name"))
                         .textInputAutocapitalization(.words)
                         .focused($typing)
                         .submitLabel(.done)
@@ -282,6 +284,13 @@ struct SoundAlertBanner: View {
         TimeArticle.agreeing(tr("נשמע ב־%1, כשהאפליקציה לא הייתה על המסך", "Heard at %1, while the app wasn’t on the screen", args: ["\(time)"]), time: time)
     }
 
+    /// The banner and the announcement VoiceOver makes as it arrives.
+    static func spoken(_ alert: SoundAlert) -> String {
+        alert.event.importance == .critical
+            ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"])
+            : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"])
+    }
+
     var body: some View {
         Button(action: onDismiss) {
             HStack(spacing: 14) {
@@ -312,7 +321,7 @@ struct SoundAlertBanner: View {
             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]))
+        .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
 }
@@ -431,6 +440,9 @@ struct AlertFlashOverlay: View {
 struct KeywordHitPill: View {
     let hit: KeywordHit
     let speakerName: String?
+    /// The caption line the word was heard in, and its language.
+    let line: String?
+    let languageCode: String
     let onDismiss: () -> Void
 
     var body: some View {
@@ -445,9 +457,15 @@ struct KeywordHitPill: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(text)
+        .accessibilityLabel(Text(Self.spokenLabel(hit.match, speaker: speakerName, line: line, languageCode: languageCode)))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
         .accessibilityIdentifier("keywordHitPill")
+    }
+
+    static func spokenLabel(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> AttributedString {
+        let said = CaptionSpeechText.quote(match, speaker: speaker, line: line, in: language)
+        guard !said.quote.isEmpty else { return AttributedString(said.before) }
+        return CaptionSpeechText.label(before: said.before, caption: said.quote, after: said.after, languageCode: languageCode)
     }
 
     // A dash, not "X said" -- Hebrew's "said" is gendered and speakers
