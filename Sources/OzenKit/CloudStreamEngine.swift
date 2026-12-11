@@ -38,6 +38,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     /// its own: the checks for whether the cloud is back use this engine.
     private var approvedKey: String?
     private var approvedAt: ContinuousClock.Instant?
+    private var approvalGeneration = 0
 
     /// Starts the opening's one clock now and returns the wait for its end.
     public typealias OpeningTimer = @Sendable (_ seconds: Double) -> @Sendable () async throws -> Void
@@ -91,7 +92,13 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
     }
 
     public func forgetApproval() async {
+        invalidateApproval()
+    }
+
+    private func invalidateApproval() {
+        approvalGeneration += 1
         approvedKey = nil
+        approvedAt = nil
     }
 
     public func prepare(
@@ -108,6 +115,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         if approvedKey == key, let approvedAt, ContinuousClock.now - approvedAt < .seconds(approvalSeconds) {
             return .available
         }
+        let generation = approvalGeneration
         let response: CloudHTTPResponse
         do {
             response = try await http.send(Service.keyCheckRequest(apiKey: key))
@@ -116,6 +124,9 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
         }
         guard (200..<300).contains(response.status) else {
             return .unavailable(Service.failure(from: response).unavailability)
+        }
+        guard !Task.isCancelled, generation == approvalGeneration else {
+            return .unavailable(CloudSpeechError.offline.unavailability)
         }
         approvedKey = key
         approvedAt = .now
@@ -296,7 +307,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                     if let cut = lines.cutOff(at: Date().timeIntervalSince1970) {
                         continuation.yield(cut)
                     }
-                    approvedKey = nil
+                    invalidateApproval()
                     throw CloudSpeechError.timedOut
                 }
                 if liveness.endedCleanly {
@@ -308,7 +319,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 }
                 // Asked again for real next time: the pipeline checks
                 // whether the cloud is back.
-                approvedKey = nil
+                invalidateApproval()
                 throw failure(after: error)
             }
             // A connection of a stream that was stopped can still hand over
@@ -334,7 +345,7 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                 if let cut = lines.cutOff(at: now) {
                     continuation.yield(cut)
                 }
-                if error.needsPerson { approvedKey = nil }
+                if error.needsPerson || error == .secureLinkFailed { invalidateApproval() }
                 await socket.close()
                 throw error
             case .tokens(let tokens, let finished):

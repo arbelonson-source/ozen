@@ -49,6 +49,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
     /// (`CaptionPipeline.cloudRecheckSeconds`), so each one really asks.
     private var approvedKey: String?
     private var approvedAt: ContinuousClock.Instant?
+    private var approvalGeneration = 0
     private let approvalSeconds: Double
     private let now: @Sendable () -> ContinuousClock.Instant
     public static let defaultApprovalSeconds: Double = 30
@@ -88,7 +89,13 @@ public actor CloudSpeechEngine: TranscriptionEngine {
     }
 
     public func forgetApproval() async {
+        invalidateApproval()
+    }
+
+    private func invalidateApproval() {
+        approvalGeneration += 1
         approvedKey = nil
+        approvedAt = nil
     }
 
     public func prepare(
@@ -105,6 +112,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         if approvedKey == key, let approvedAt, now() - approvedAt < .seconds(approvalSeconds) {
             return .available
         }
+        let generation = approvalGeneration
         let response: CloudHTTPResponse
         do {
             response = try await http.send(provider.keyCheckRequest(apiKey: key))
@@ -116,6 +124,9 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         }
         guard provider.hasCreditLeft(keyCheck: response) else {
             return .unavailable(CloudSpeechError.outOfCredit.unavailability)
+        }
+        guard !Task.isCancelled, generation == approvalGeneration else {
+            return .unavailable(CloudSpeechError.offline.unavailability)
         }
         approvedKey = key
         approvedAt = now()
@@ -252,11 +263,11 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                     break
                 } catch let error as CloudSpeechError {
                     if error.needsPerson {
-                        approvedKey = nil
+                        invalidateApproval()
                         throw error
                     }
                     lastFailure = error
-                    if error == .offline || error == .timedOut { approvedKey = nil }
+                    if error == .offline || error == .timedOut || error == .secureLinkFailed { invalidateApproval() }
                     // No answer at all: the connection leads nowhere, and
                     // every further try costs the request's whole timeout
                     // while the screen sits empty. With the phone's model

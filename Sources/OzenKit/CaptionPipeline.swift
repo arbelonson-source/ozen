@@ -3330,6 +3330,7 @@ public final class CaptionPipeline {
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        let reportsAtFailure = connectionReports
         pendingCover = onPhone == nil ? nil : failure
         phase = .failed(failure)
         logEvent(.failed(failure))
@@ -3343,7 +3344,7 @@ public final class CaptionPipeline {
             break
         }
         if let onPhone {
-            Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure) }
+            Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure, reportsAtFailure: reportsAtFailure) }
             return
         }
         scheduleAutoRecovery(for: failure)
@@ -3360,9 +3361,13 @@ public final class CaptionPipeline {
     /// See `isCoveringForCloud`. Only a model that is already on the phone
     /// takes over: a surprise download of hundreds of megabytes is not a
     /// fair way to find out the cloud stopped.
-    private func coverForCloud(with settings: AppSettings, after failure: PipelineFailure, retryIfNotCovered: Bool = true) async {
+    private func coverForCloud(
+        with settings: AppSettings,
+        after failure: PipelineFailure,
+        reportsAtFailure: Int,
+        retryIfNotCovered: Bool = true
+    ) async {
         defer { coverSettled(after: failure) }
-        let reportsAtFailure = connectionReports
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
         guard case .failed(let before) = phase, before == failure else { return }
@@ -4420,8 +4425,11 @@ public final class CaptionPipeline {
               PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
+        let reportsAtFailure = connectionReports
         pendingCover = failure
-        Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false) }
+        Task { [weak self] in
+            await self?.coverForCloud(with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, retryIfNotCovered: false)
+        }
     }
 
     /// With no model on the phone to take over, an unreachable home
@@ -4588,7 +4596,7 @@ public final class CaptionPipeline {
         logEvent(.note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = nil
         recovery.reset()
-        await coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false)
+        await coverForCloud(with: onPhone, after: failure, reportsAtFailure: connectionReports, retryIfNotCovered: false)
         return true
     }
 
