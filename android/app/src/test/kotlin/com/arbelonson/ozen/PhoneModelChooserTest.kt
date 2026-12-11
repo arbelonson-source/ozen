@@ -1229,4 +1229,75 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
         assertEquals("base", saved().phoneModel.variant)
     }
+
+    private fun afterRestart(): Pair<SettingsHolder, PhoneModelChooser> {
+        settings.waitForWrites()
+        val reopened = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
+        return reopened to PhoneModelChooser(
+            settings = reopened,
+            modelFolder = models,
+            fetcher = { fetcher },
+            network = { network },
+            freeSpace = { free },
+            scope = scope,
+            measure = { measured },
+            applied = { applied += 1 },
+            totalMemory = { memory },
+            io = StandardTestDispatcher(scope.testScheduler),
+            device = "Pixel 7",
+        )
+    }
+
+    private fun modelAfterRestartInArabic(): String {
+        val (reopened, restarted) = afterRestart()
+        val previous = reopened.current.value
+        reopened.change { it.spokenLanguage = UILanguage.Arabic }
+        restarted.followLanguage(previous)
+        scope.runCurrent()
+        reopened.waitForWrites()
+        return reopened.current.value.phoneModel.variant
+    }
+
+    @Test
+    fun `a model picked by hand is still not replaced when the language changes after a restart`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        assertEquals("base", modelAfterRestartInArabic())
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a model picked by hand and downloaded is still not replaced after a restart`() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals("base", modelAfterRestartInArabic())
+    }
+
+    @Test
+    fun `a later automatic pick forgets the pick made by hand, also after a restart`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-base-q5_1.bin", byHand = false)
+        modelAfterRestartInArabic()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+    }
+
+    @Test
+    fun `keeping the recommended model during the phone test forgets the pick made by hand`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = false)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        modelAfterRestartInArabic()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+    }
 }

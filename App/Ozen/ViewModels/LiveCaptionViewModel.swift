@@ -1259,7 +1259,7 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelLoadCrashOffer() async {
         guard let lighter = modelLoadCrashOffer else { return }
-        await setWhisperModel(lighter)
+        await setWhisperModel(lighter, byHand: true)
         await start()
     }
 
@@ -1278,8 +1278,9 @@ public final class LiveCaptionViewModel {
     }
 
     public func chooseModel(_ variant: String) async {
-        if settings.whisperModelVariant != variant {
-            await setWhisperModel(variant)
+        let changes = settings.whisperModelVariant != variant
+        await setWhisperModel(variant, byHand: true)
+        if changes {
             if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
         } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
                   kind == .modelDownloadFailed || kind == .waitingForWiFi {
@@ -1515,11 +1516,13 @@ public final class LiveCaptionViewModel {
         let request = deferredModel.request
         languageModelDownload?.cancel()
         let current = settings.whisperModelVariant
-        let follows = current == settings.recommendedWhisperVariant || current == dropped.kept
+        let follows = !settings.keepsHandPick(in: language)
+            && (current == settings.recommendedWhisperVariant || current == dropped.kept)
         var fetch: String?
         // A phone on the old language's recommended model takes the new
         // one's along; a model chosen by hand stays.
         if follows {
+            settings.handPickedWhisperVariant = nil
             let fitted = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
             let store = WhisperModelStore()
             if PhoneModelLanguage.downloadsFirst(fitted, over: current, language: language, isInstalled: { store.isInstalled($0) }) {
@@ -1559,10 +1562,17 @@ public final class LiveCaptionViewModel {
         }
     }
 
-    public func setWhisperModel(_ variant: String) async {
+    public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
         let picked = deferredModel.pickByHand()
         await stopDownload(of: picked.wanted, besides: variant)
-        guard deferredModel.isLatestPick(picked.pick), settings.whisperModelVariant != variant else { return }
+        guard deferredModel.isLatestPick(picked.pick) else { return }
+        let hand = byHand ? variant : nil
+        let remembered = settings.handPickedWhisperVariant != hand
+        settings.handPickedWhisperVariant = hand
+        guard settings.whisperModelVariant != variant else {
+            if remembered { persist() }
+            return
+        }
         modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
@@ -1830,6 +1840,7 @@ public final class LiveCaptionViewModel {
             memoryBytes: DeviceModelTable.memoryBytes
         ), fitting != settings.whisperModelVariant else { return }
         settings.whisperModelVariant = fitting
+        settings.handPickedWhisperVariant = nil
     }
 
     public var backupModelOption: WhisperModelOption? {
@@ -2246,7 +2257,7 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelFitOffer() async {
         guard let variant = modelFitOfferVariant else { return }
-        await setWhisperModel(variant)
+        await setWhisperModel(variant, byHand: true)
     }
 
     public func dismissModelFitOffer() {

@@ -543,4 +543,33 @@ struct SavedSpeakerTests {
         let unknown = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "matchPhone", with: "sepia")
         #expect(try JSONDecoder().decode(DisplayPreferences.self, from: Data(unknown.utf8)).theme == DisplayPreferences.default.theme)
     }
+
+    @Test("a pick made by hand is saved, is absent from older settings, and keeps its model through a language change it can serve")
+    func handPickSaved() throws {
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"whisperModelVariant":"base"}"#.utf8))
+        #expect(older.handPickedWhisperVariant == nil)
+        #expect(!older.keepsHandPick(in: .arabic))
+
+        var picked = older
+        picked.handPickedWhisperVariant = "base"
+        let read = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(picked))
+        #expect(read.keepsHandPick(in: .arabic))
+
+        var other = read
+        other.whisperModelVariant = "small"
+        #expect(!other.keepsHandPick(in: .arabic))
+
+        var hebrewOnly = AppSettings.default
+        hebrewOnly.handPickedWhisperVariant = hebrewOnly.whisperModelVariant
+        #expect(hebrewOnly.keepsHandPick(in: .hebrew))
+        #expect(!hebrewOnly.keepsHandPick(in: .english))
+    }
+
+    @Test("a slow phone with Base and Small is recommended Base for English and Small for Arabic, the case the app's restart test relies on")
+    func slowPhoneRecommendations() {
+        let slow = LivePassMeasurement(variant: "base", averageSeconds: InferenceCadence.baseSeconds * 1.5, passes: DeviceModelAdvisor.minimumMeasuredPasses)
+        let check = DeviceModelCheck(deviceName: "iPhone", supported: ["openai_whisper-base", "openai_whisper-small"], measurement: slow, checkedAt: 5)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: check) == "base")
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .arabic, on: check) == "small")
+    }
 }
