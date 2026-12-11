@@ -283,7 +283,8 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                             utteranceID: utteranceID,
                             text: CaptionStabilizer.markingCutOff(shown),
                             isFinal: true,
-                            timestamp: Date().timeIntervalSince1970
+                            timestamp: Date().timeIntervalSince1970,
+                            isCutOff: true
                         ))
                     }
                     throw lastFailure

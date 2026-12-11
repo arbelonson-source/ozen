@@ -68,6 +68,8 @@ data class TranscriptToken(
     val uncertainWords: List<String> = emptyList(),
     /** Set by the pipeline, which knows which engine and model are running. */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /** A final for a line the lost connection cut short: shown as it stands, but not finished. */
+    val isCutOff: Boolean = false,
     /** Set by the pipeline: the spoken language the engine was listening in. */
     val languageCode: String? = null,
     /**
@@ -348,6 +350,9 @@ interface TranscriptionEngine {
      * engine takes from the stream when it does not.
      */
     val reportsDecodeProgress: Boolean get() = false
+
+    /** Whether its tokens say where in the audio they end ([TranscriptToken.speechEndSample]). */
+    val reportsSpeechPositions: Boolean get() = false
 
     /**
      * How the engine says how many input samples its decoding has got

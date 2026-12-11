@@ -88,7 +88,8 @@ class HomeServerEngine(
      * phone's model took over. Shorter than the minute between switch-back
      * checks (`CaptionPipeline.homeServerRecheckSeconds`), so each check
      * really asks the computer and the restart right after one trusts a
-     * fresh answer, not one from a check a minute before.
+     * fresh answer, not one from a check a minute before. The closer checks
+     * right after a fall-back call [forgetVerified] first.
      */
     private var lastHeardAt: TimeMark? = null
     private var endSent = false
@@ -181,7 +182,8 @@ class HomeServerEngine(
 
     private fun currentVocabulary(): List<String> = synchronized(lock) { vocabulary }
 
-    private fun forgetVerified() {
+    /** The next [prepare] asks the computer again however lately it answered. */
+    internal fun forgetVerified() {
         synchronized(lock) { verified = null }
     }
 
@@ -324,6 +326,7 @@ class HomeServerEngine(
                                 utteranceID = id,
                                 text = CaptionStabilizer.markingCutOff(words),
                                 isFinal = true,
+                                isCutOff = true,
                                 timestamp = nowSeconds(),
                             ),
                         )

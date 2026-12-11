@@ -48,7 +48,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// phone's model took over. Shorter than the minute between switch-back
     /// checks (`CaptionPipeline.homeServerRecheckSeconds`), so each check
     /// really asks the computer and the restart right after one trusts a
-    /// fresh answer, not one from a check a minute before.
+    /// fresh answer, not one from a check a minute before. The closer checks
+    /// right after a fall-back call `forgetApproval` first.
     private var lastHeardAt: ContinuousClock.Instant?
     private let approvalSeconds: Double
     public static let defaultApprovalSeconds: Double = 30
@@ -103,6 +104,9 @@ public actor HomeServerEngine: TranscriptionEngine {
             try? await liveSocket.send(text: HomeServer.vocabularyUpdate(terms))
         }
     }
+
+    /// The next `prepare` asks the computer again however lately it answered.
+    func forgetApproval() { verified = nil }
 
     public func prepare(
         languageCode: String,
@@ -293,7 +297,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                             utteranceID: id,
                             text: CaptionStabilizer.markingCutOff(words),
                             isFinal: true,
-                            timestamp: Date().timeIntervalSince1970
+                            timestamp: Date().timeIntervalSince1970,
+                            isCutOff: true
                         ))
                     }
                 }

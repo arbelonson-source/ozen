@@ -1,0 +1,186 @@
+import Foundation
+import Testing
+@testable import OzenKit
+
+@MainActor
+@Suite("The way back to a home computer that died")
+struct HomeServerReturnTests {
+    private let computer = KillableComputer()
+    private let phone = FakeEngine(kind: .whisperKit)
+    private let audio = FakeAudioCapturer()
+
+    private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
+        phone.reportsSpeechPositions = true
+        let (computer, phone) = (computer, phone)
+        let captions = CaptionPipeline(
+            audio: audio,
+            engineFactory: { settings -> any TranscriptionEngine in
+                if settings.engine != .homeServer { return phone }
+                return HomeServerEngine(address: settings.homeServerAddress, token: { "code" }, connector: computer)
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled
+        )
+        captions.homeServerRecheckSeconds = 1_000
+        captions.homeServerReturnCheckSeconds = 0.05
+        captions.homeServerSwitchBackQuietSeconds = quiet
+        captions.switchBackBreathSeconds = 0.05
+        var settings = AppSettings.default
+        settings.engine = .homeServer
+        settings.homeServerAddress = "10.0.0.5"
+        await captions.start(settings: settings)
+        await talk(captions, 1)
+        return captions
+    }
+
+    private func talk(_ captions: CaptionPipeline, _ seconds: Double) async {
+        let before = captions.stats.audioSecondsReceived
+        for _ in 0..<Int(seconds * 10) {
+            audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.3 : -0.3 })
+        }
+        #expect(await eventually { captions.stats.audioSecondsReceived >= before + seconds - 0.01 })
+    }
+
+    private func onPhone(_ captions: CaptionPipeline) -> Bool {
+        captions.activeEngineKind == .whisperKit && captions.phase == .listening
+    }
+
+    private func isBack(_ captions: CaptionPipeline) async -> Bool {
+        await eventually { captions.activeEngineKind == .homeServer && captions.phase == .listening }
+    }
+
+    private func waitForThePhone(_ captions: CaptionPipeline) async {
+        #expect(await eventually { onPhone(captions) })
+        audio.push([Float](repeating: 0.5, count: 1_600))
+        #expect(await eventually { phone.samplesSeen.contains(0.5) })
+    }
+
+    /// A finished line of the phone's model, ending at `end` in what it was given: by default, all of it.
+    private func phoneSays(_ words: String, end: Int? = nil) {
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: words, isFinal: true, timestamp: Date().timeIntervalSince1970,
+            speechEndSample: end ?? phone.samplesSeen.count
+        ))
+    }
+
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    @Test("a computer back soon after dying is asked again long before the usual minute")
+    func backSoonAfterDying() async {
+        let captions = await captionsAtHome()
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        await pause(0.3)
+        computer.start()
+        #expect(await isBack(captions))
+        captions.stop()
+    }
+
+    @Test("talk with no quiet moment, only breaths, still goes back after a few answers in a row")
+    func backWithoutAQuietMoment() async {
+        let captions = await captionsAtHome(quiet: 1_000)
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        let asked = computer.asked
+        computer.start()
+        #expect(await isBack(captions))
+        #expect(computer.asked - asked >= 3, "each answer in a row asks the computer, not a remembered yes")
+        captions.stop()
+    }
+
+    @Test("an early check waits for the phone's model to write what it was given")
+    func waitsForTheReplay() async {
+        let captions = await captionsAtHome()
+        captions.switchBackAfterAnsweredChecks = 1_000
+        captions.homeServerReturnCheckSeconds = 0.2
+        await computer.dropConnection()
+        await waitForThePhone(captions)
+        await pause(0.5)
+        #expect(onPhone(captions), "went back before the phone's model wrote the replayed sentence")
+        phoneSays("one two")
+        #expect(await isBack(captions))
+        #expect(captions.segments.map(\.text) == ["one two"])
+        captions.stop()
+    }
+
+    /// When checks start, in seconds after the fall-back, if each takes `timeout` to give up.
+    private func checkStarts(_ captions: CaptionPipeline, timeout: Int) -> [Int] {
+        var starts: [Int] = []
+        var time = Duration.zero
+        var last: Duration?
+        while starts.count < 20, time < .seconds(200) {
+            time += captions.homeServerCheckWait(sinceFallBack: time, sinceLastStart: last.map { time - $0 }, answered: 0)
+            last = time
+            starts.append(Int(time.components.seconds))
+            time += .seconds(timeout)
+        }
+        return starts
+    }
+
+    @Test("a line that ends before the replayed sentence does not let an early check switch back")
+    func anEarlierLineIsNotTheReplay() async {
+        let captions = await captionsAtHome()
+        captions.switchBackAfterAnsweredChecks = 1_000
+        captions.homeServerReturnCheckSeconds = 0.2
+        await talk(captions, 3)
+        await computer.dropConnection()
+        await waitForThePhone(captions)
+        phoneSays("earlier", end: 1_600)
+        let asked = computer.asked
+        #expect(await eventually { computer.asked >= asked + 4 })
+        #expect(onPhone(captions), "went back with the cut-off sentence still unwritten")
+        phoneSays("the cut off sentence")
+        #expect(await isBack(captions))
+        #expect(captions.segments.map(\.text) == ["earlier", "the cut off sentence"])
+        captions.stop()
+    }
+
+    @Test("the quick checks start when the phone's model is ready, however long it takes to load")
+    func quickChecksStartWhenTheModelIsReady() async {
+        let captions = await captionsAtHome()
+        let start = ContinuousClock.now
+        var loadTook = Duration.zero
+        captions.homeClock = { start + loadTook }
+        let loading = PrepareGate()
+        phone.prepareGate = loading
+        await computer.kill()
+        #expect(await eventually { phone.heldPrepares == 1 })
+        loadTook = .seconds(90)
+        computer.start()
+        await loading.open()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        #expect(await isBack(captions))
+        captions.stop()
+    }
+
+    @Test("a computer that stays off is asked every five seconds for a minute, then once a minute, however long each check takes")
+    func askedOftenForAMinute() {
+        let captions = CaptionPipeline(audio: audio, engineFactory: { _ in phone }, embedder: FakeEmbedder(), recovery: .disabled)
+        #expect(Array(checkStarts(captions, timeout: 0).prefix(13)) == Array(stride(from: 5, through: 60, by: 5)) + [120])
+        #expect(Array(checkStarts(captions, timeout: 5).prefix(12)) == Array(stride(from: 5, through: 55, by: 5)) + [120])
+    }
+
+    @Test("a computer that dies again right after the return is not asked early")
+    func notHurriedBackToADyingComputer() async {
+        let captions = await captionsAtHome()
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one")
+        computer.start()
+        #expect(await isBack(captions))
+        await talk(captions, 1)
+        await computer.kill()
+        #expect(await eventually { onPhone(captions) })
+        computer.start()
+        let asked = computer.asked
+        await pause(0.5)
+        #expect(computer.asked == asked)
+        #expect(onPhone(captions))
+        captions.stop()
+    }
+}
