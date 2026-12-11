@@ -389,6 +389,16 @@ class CaptionPipeline(
     var cloudFlapWindowSeconds: Double = 300.0
     private var cloudSwitchedBackAt: TimeMark? = null
     private var cloudFlaps = 0
+
+    /**
+     * A phone back online asks the cloud at once instead of at the next
+     * [cloudRecheckSeconds], and for a few checks after, this far apart:
+     * the first may come before the connection carries anything, and talk
+     * that never goes quiet needs answers in a row. Not for a connection
+     * that keeps dropping, which keeps its longer wait.
+     */
+    var cloudReturnCheckSeconds: Double = 5.0
+    private var connectionReports = 0
     private var homeComputerTriedAfterPhoneModel = false
     val currentCloudRecheckSeconds: Double
         get() = cloudRecheckSeconds * (1 shl cloudFlaps).toDouble()
@@ -3685,12 +3695,13 @@ class CaptionPipeline(
         val onPhone = settingsInUse?.let { CloudCover.phoneSettings(it, failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        val reportsAtFailure = connectionReports
         pendingCover = if (onPhone == null) null else failure
         val retryIn = if (onPhone == null) lineUpRetry(failure) else null
         phase = PipelinePhase.Failed(failure)
         logEvent(PipelineEvent.Kind.Failed(failure))
         if (onPhone != null) {
-            scope.launch { coverForCloud(onPhone, failure) }
+            scope.launch { coverForCloud(onPhone, failure, reportsAtFailure) }
             return
         }
         startRetry(failure, retryIn)
@@ -3712,7 +3723,12 @@ class CaptionPipeline(
      * takes over: a surprise download of hundreds of megabytes is not a
      * fair way to find out the cloud stopped.
      */
-    private suspend fun coverForCloud(phoneSettings: AppSettings, failure: PipelineFailure, retryIfNotCovered: Boolean = true) {
+    private suspend fun coverForCloud(
+        phoneSettings: AppSettings,
+        failure: PipelineFailure,
+        reportsAtFailure: Int,
+        retryIfNotCovered: Boolean = true,
+    ) {
         var settings = phoneSettings
         try {
             // Someone may have stopped, retried or restarted captions since
@@ -3793,7 +3809,7 @@ class CaptionPipeline(
                     cloudFlaps = 0
                 }
                 cloudSwitchedBackAt = null
-                recheckCloud()
+                recheckCloud(connectionBack = cloudFlaps == 0 && connectionReports != reportsAtFailure && lastNetwork?.isConnected == true)
             }
         } finally {
             coverSettled(failure)
@@ -3891,17 +3907,22 @@ class CaptionPipeline(
      * Goes back to the cloud once it can be reached again and nobody is
      * mid-sentence.
      */
-    private fun recheckCloud() {
+    private fun recheckCloud(connectionBack: Boolean = false) {
         cloudRecheck?.cancel()
         cloudRecheck = scope.launch {
             var answered = 0
+            var soonChecks = if (connectionBack) switchBackAfterAnsweredChecks + 2 else 0
+            var atOnce = connectionBack
             while (isActive) {
-                delay(currentCloudRecheckSeconds.seconds)
+                if (!atOnce) delay((if (soonChecks > 0) cloudReturnCheckSeconds else currentCloudRecheckSeconds).seconds)
+                atOnce = false
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.Cloud) return@launch
                 if (!coverCanBeReplaced) continue
+                if (soonChecks > 0) soonChecks -= 1
                 val cloud = probeEngine(chosen)
+                cloud.forgetAvailability()
                 if (cloud.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
@@ -4317,6 +4338,10 @@ class CaptionPipeline(
         lastNetwork = conditions
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
+        if (conditions.isConnected) {
+            connectionReports += 1
+            if (cloudRecheck?.isActive == true && cloudFlaps == 0) recheckCloud(connectionBack = true)
+        }
         if (networkRetryTask != null || systemInterrupted) return
         val kind = phase.failure?.engineUnavailability?.kind ?: return
         val returned = when (kind) {
@@ -4903,8 +4928,9 @@ class CaptionPipeline(
         if (!PhoneModelLanguage.anyModelWrites(chosen.spokenLanguage)) return
         val onPhone = chosen.copy()
         onPhone.engine = TranscriptionEngineKind.WhisperKit
+        val reportsAtFailure = connectionReports
         pendingCover = failure
-        scope.launch { coverForCloud(onPhone, failure, retryIfNotCovered = false) }
+        scope.launch { coverForCloud(onPhone, failure, reportsAtFailure, retryIfNotCovered = false) }
     }
 
     /**
@@ -5102,7 +5128,7 @@ class CaptionPipeline(
         logEvent(PipelineEvent.Kind.Note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = null
         recovery.reset()
-        coverForCloud(onPhone, failure, retryIfNotCovered = false)
+        coverForCloud(onPhone, failure, connectionReports, retryIfNotCovered = false)
         return true
     }
 
