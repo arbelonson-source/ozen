@@ -225,7 +225,7 @@ private fun ModelRow(
                 TextButton(
                     onClick = { asking = true },
                     modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("phone-model-delete-" + model.file).semantics { contentDescription = action },
-                ) { Text(tr("מחיקה", "Delete")) }
+                ) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
             }
         }
         // Outside the row's merged radio button, so TalkBack reads it out when

@@ -154,9 +154,10 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                             )
                         }
                     }
-                    // Whose: a screen reader otherwise hears "Delete" once per person.
+                    // Whose: a screen reader otherwise hears "Delete" once per person. The word
+                    // on the button has no semantics of its own, or it was said again after the name.
                     val deleteWho = tr("מחיקת %1", "Delete %1", listOf(speaker.name))
-                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete")) }
+                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
                 }
             }
         }

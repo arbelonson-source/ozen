@@ -371,8 +371,8 @@ class SettingsScreenDeviceTest {
         val print = FloatArray(512) { 0.1f }
         app.settings.change { it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Yossi", embedding = print)) }
         compose.onNodeWithText("Settings").performClick()
-        compose.onNode(hasText("Delete") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma"))).performScrollTo().assert(hasContentDescription("Delete Grandma"))
-        compose.onNode(hasText("Delete") and hasAnyAncestor(hasTestTag("savedSpeaker:Yossi"))).performScrollTo().assert(hasContentDescription("Delete Yossi"))
+        compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma")) and hasContentDescription("Delete Grandma")).performScrollTo().assertExists()
+        compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("savedSpeaker:Yossi")) and hasContentDescription("Delete Yossi")).performScrollTo().assertExists()
     }
 
     @Test
@@ -382,7 +382,7 @@ class SettingsScreenDeviceTest {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Yossi", embedding = print), SpeakerProfile(name = "Grandma", embedding = print))
         }
         compose.onNodeWithText("Settings").performClick()
-        val delete = compose.onNode(hasText("Delete") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma")))
+        val delete = compose.onNode(hasContentDescription("Delete Grandma") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma")))
         delete.performScrollTo().performClick()
         compose.onNodeWithText("Delete Grandma from saved speakers?").assertExists()
         compose.onNodeWithText("To be recognized by name again, their voice needs to be recorded again.").assertExists()
