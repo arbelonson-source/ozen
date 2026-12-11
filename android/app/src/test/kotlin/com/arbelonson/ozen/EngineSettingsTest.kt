@@ -4,12 +4,17 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServerCheck
+import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.PhoneModelSwitch
+import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -43,6 +48,26 @@ class EngineSettingsTest {
     private val codes = HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher())
     private var restarts = 0
     private var addressWhenChecked: String? = null
+    private var phoneMemory: Long? = null
+    private var phoneNetwork = NetworkConditions.wifi
+    private val modelFolder = File(folder, "models").also { it.mkdirs() }
+    private val chooser = PhoneModelChooser(
+        settings = settings,
+        modelFolder = modelFolder,
+        fetcher = {
+            object : ReleaseFileFetching {
+                override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) = error("nothing is fetched here")
+                override fun sha256(file: File): String = error("nothing is fetched here")
+            }
+        },
+        network = { phoneNetwork },
+        freeSpace = { 100_000_000_000 },
+        scope = TestScope(),
+        measure = { null },
+        applied = {},
+        totalMemory = { phoneMemory },
+        device = "Pixel 7",
+    )
     private val scope = TestScope()
     private val engineSettings = EngineSettings(
         settings,
@@ -53,6 +78,7 @@ class EngineSettingsTest {
             HomeServerCheck.Connected(12)
         },
         scope = scope,
+        followLanguage = { chooser.followLanguage(it) },
     ) { restarts += 1 }
 
     @AfterTest
@@ -694,5 +720,48 @@ class EngineSettingsTest {
         save.join()
         assertTrue(file.exists())
         assertTrue(racing.pairingCodeHeld.value)
+    }
+
+    @Test
+    fun `a slow phone on the recommended Base moves to a model that can write Arabic when Arabic is chosen`() {
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        settings.change {
+            it.phoneSpeed = PhoneSpeed(5.0, 2, 0.0)
+            it.phoneModelFile = "ggml-base-q5_1.bin"
+            it.whisperModelVariant = "base"
+        }
+        engineSettings.chooseSpokenLanguage(UILanguage.Arabic)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals("small", saved().whisperModelVariant)
+    }
+
+    @Test
+    fun `choosing Arabic offline keeps the model in use until the one that can write it is on the phone`() {
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        settings.change {
+            it.phoneSpeed = PhoneSpeed(5.0, 2, 0.0)
+            it.phoneModelFile = "ggml-base-q5_1.bin"
+            it.whisperModelVariant = "base"
+        }
+        File(modelFolder, "ggml-base-q5_1.bin").writeBytes(ByteArray(4))
+        phoneNetwork = NetworkConditions.offline
+        engineSettings.chooseSpokenLanguage(UILanguage.Arabic)
+        assertEquals("base", saved().phoneModel.variant)
+        assertEquals("base", saved().whisperModelVariant)
+        assertEquals(PhoneModelSwitch.Offline("ggml-small-q5_1.bin"), chooser.switching.value)
+    }
+
+    @Test
+    fun `another phone's speed has no say in the model a new language gets`() {
+        phoneMemory = 2_000_000_000
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        settings.change {
+            it.phoneSpeed = PhoneSpeed(200.0, 4, 0.0, "Another phone")
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+        engineSettings.chooseSpokenLanguage(UILanguage.Hindi)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals("small", saved().whisperModelVariant)
     }
 }

@@ -172,6 +172,32 @@ The rule used to decide what the app says (`PhoneModelLanguage`): the doc's own 
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run12-hindi-after-patch/` (`turbo`, `small-base`); the ten clips are in `.../test-speech/other-hi/`.
 
+## Arabic after the patch
+
+Run on 2026-12-09 on builder-24gb's emulator with the patched engine, in the whole app pipeline, over the 10 Arabic clips (107 s, 187 words), one run each, with today's defaults (Turbo reads at least 15 s for a finished line, Small and Base have no minimum). "Before" is the first run's cell for the same setting. Words wrong, fair / literal:
+
+| model | plain whisper.cpp | before the patch | now | empty clips now | clips at least 40% wrong | letters written |
+|---|---|---|---|---|---|---|
+| Turbo | 15.0% / 19.8% | 26.2% / 29.9% | 17.1% / 23.0% | 0 | 2 of 10 | Arabic only |
+| Small | 24.6% / 28.3% | 41.7% / 45.5% | 28.3% / 31.0% | 0 | 3 of 10 | Arabic only |
+| Base | 47.6% / 49.2% | 58.3% / 62.0% | 51.9% / 55.1% | 0 | 8 of 10 | Arabic only |
+
+Fair words wrong per clip, in order ar-00 to ar-09:
+
+| model | per clip |
+|---|---|
+| Turbo | 55, 14, 14, 0, 6, 5, 41, 31, 9, 11% |
+| Small | 64, 19, 36, 14, 18, 10, 41, 54, 22, 33% |
+| Base | 91, 57, 50, 36, 41, 38, 63, 62, 48, 50% |
+
+The bar is the one used for Hindi: a clip fails with at least 40% of its words wrong, and a model that fails most of a language's clips, or writes the wrong letters, cannot write that language yet. Base writes Arabic letters but fails 8 of 10 clips. Small and Turbo fail 3 and 2, so they are left as they were. Tiny, which only the iPhone offers, was not measured; it is smaller than Base and is treated like it there, as for Hindi.
+
+What the app does with this: Base on both phones, and Tiny on the iPhone, say "This model can’t write Arabic well yet. For Arabic captions, use a larger model, your home computer or the cloud." Android rates Base 0 for Arabic. It is not shown as recommended and is not offered as an unasked backup download. The iPhone's models are different files from the ones measured on Android; this follows the Android numbers.
+
+The automatic choice takes a model that writes the language when one fits the phone's memory and keeps up with the speech or is only a little behind, even over a lighter model that keeps up. When none is fast enough, it takes a writing model no heavier than Small if one fits the memory: that is Small for Arabic, which then lags behind the speech, and nor is Base offered when Small falls behind. On Android only Turbo writes Hindi (the iPhone's Medium and Large v3 count as writing it too, but the automatic choice never takes them), so a phone too slow for Turbo gets the usual lighter choice with the note: on Android at 4 GB of memory, Base at 10 GFLOPS, but Turbo at 200 GFLOPS, where it is a little behind. Where no Arabic-writing model fits the memory (on Android, 500 MB of reported memory is too little for Small), Base with the note is the fallback. A phone on the recommended Base that changes to Arabic moves to the Arabic recommendation, except that on Android a Base picked by hand stays (the iPhone does not record a hand pick and moves it too). The move happens only once that model is on the phone: Base keeps captioning, with the note, while it downloads. Offline, Android fetches it when a connection that the download settings allow returns while the app is still running (mobile data alone does not count while downloads over it are off); the iPhone does not retry by itself and offers it on the model screen. An iPhone whose memory holds only Tiny and Base still gets one of them, with the note. Where only Turbo can write a language and the phone cannot keep up with it, a lighter model is chosen as before, with the note.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run16-arabic-after-patch/`.
+
 ## Scoring changes, 2026-12-09
 
 `wer.py` got three changes after these runs, and one new score. All saved transcripts of the runs above (`run8-other-languages`, `run9-d35-small-hebrew`, `run10-minimum-after-patch`, 239 sets of clips counting each model, language and variant) were scored again with the old and the new script.
@@ -217,6 +243,8 @@ What a person sees while a finished line is being read: the engine runs one pass
 Decided 2026-12-09, after the Hindi run: Small gets the Hindi note too (see above); Turbo does not.
 
 Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base for Hindi, with a plain note beside them; neither is shown as recommended there, and their accuracy is rated 0. The home computer writes languages other than Hebrew with `large-v3-turbo`, the same weights that failed Amharic here, so the Amharic note does not point to it. No home computer or cloud service was measured on Amharic.
+
+Decided 2026-12-09: Base gets the same kind of note for Arabic ([Arabic after the patch](#arabic-after-the-patch)).
 
 Still open:
 
