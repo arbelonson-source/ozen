@@ -57,7 +57,8 @@ struct SpeechIntakeQuietEndingTests {
                 pause: pause, pad: pad, maxSamples: maxSamples, mostWaiting: 2, finished: status.finished
             )
             guard atPause != nil || status.finished else { continue }
-            if intake.holdForQuietVoice(lineEnd: atPause ?? speechEnd, pad: pad, most: 3 * 16_000) {
+            if UtteranceCut.asksTheVoice(atPause: atPause, total: status.count, maxSamples: maxSamples),
+               intake.holdForQuietVoice(lineEnd: atPause ?? speechEnd, pad: pad, most: 3 * 16_000) {
                 waiting = true
                 continue
             }
@@ -122,6 +123,13 @@ struct SpeechIntakeQuietEndingTests {
         #expect(lines.count == 1)
         #expect((lines.first?.end ?? 99) <= 2.5, "\(lines)")
         #expect((lines.first?.decidedAt ?? 99) <= 3, "\(lines)")
+    }
+
+    @Test("soft words stay in a line that ended at a pause, however much silence a slow pass left waiting")
+    func longBacklog() {
+        let lines = lines([.silence(0.6), .loud(1.5), .soft(1.5), .silence(40)], passChunks: 300)
+        #expect(lines.count == 1)
+        #expect(lines.first.map { (3.6...4.2).contains($0.end) } == true, "\(lines)")
     }
 
     @Test("a pause a slow pass left waiting still ends the line after its soft tail")

@@ -555,7 +555,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let pauseReached = lineEndAtPause != nil
             let tooLong = total >= maxSamples
             let isFinal = pauseReached || tooLong || status.finished
-            if isFinal && !tooLong && intake.holdForQuietVoice(lineEnd: lineEndAtPause ?? speechEnd, pad: padSamples, most: quietVoiceMostSamples) {
+            if isFinal && UtteranceCut.asksTheVoice(atPause: lineEndAtPause, total: total, maxSamples: maxSamples)
+                && intake.holdForQuietVoice(lineEnd: lineEndAtPause ?? speechEnd, pad: padSamples, most: quietVoiceMostSamples) {
                 try await Task.sleep(for: .milliseconds(50))
                 continue
             }
