@@ -391,6 +391,29 @@ class Main(unittest.TestCase):
                 sys.argv = argv
             return out.getvalue()
 
+    def test_present_scores_only_the_clips_that_ran_against_their_own_references(self):
+        ran = REFS[-1:]
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / f"{ran[0]['file']}.json").write_text(json.dumps({"text": ran[0]["ref"]}))
+            out = io.StringIO()
+            argv, sys.argv = sys.argv, ["wer.py", temp, "--present"]
+            try:
+                with contextlib.redirect_stdout(out):
+                    wer.main()
+            finally:
+                sys.argv = argv
+        words = len(wer.normalize(ran[0]["ref"]))
+        self.assertIn(f"total: 0.0% of {words} words wrong (fair)", out.getvalue())
+        self.assertIn(f"{len(REFS) - 1} of {len(REFS)} clips left out, no report: {REFS[0]['file']}", out.getvalue())
+
+    def test_without_present_a_missing_report_still_fails(self):
+        with self.assertRaisesRegex(SystemExit, "no report for"):
+            self.check([REFS[0]["ref"]])
+
+    def test_present_with_no_report_at_all_fails(self):
+        with self.assertRaisesRegex(SystemExit, "no clip"):
+            self.check([], "--present")
+
     def test_the_reference_itself_scores_zero(self):
         self.assertIn("total: 0.0% of", self.check([r["ref"] for r in REFS]))
 
