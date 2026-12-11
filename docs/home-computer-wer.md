@@ -30,3 +30,23 @@ The server is level with the phone: 22.2% against 22.4% to 22.8%, a difference o
 ## Possible bug, not changed here
 
 The tail of a sentence after a comma can be missing from the screen (both clips above): in he-32 the last piece comes back as an empty finished line, in he-34 no line is sent for it at all. This task changes no server behaviour; it needs its own test with a clip that has a comma pause followed by a soft-ending phrase. Not confirmed on a GPU machine.
+
+## How much audio the finished-line pass reads (Q213, 2026-12-10)
+
+On Android the finished line reads at least 15 s with some models ([why](android-wer-fleurs.md)), because whisper.cpp there is asked to encode only part of its 30 s window. **The server has no such rule and needs none.** It cuts the line's audio and hands it to faster-whisper, which (version 1.2.1, pinned in `server/requirements.txt`) pads the sound features of every pass to the full 30 s before the model's encoder reads them.
+
+Measured on the 36 clips with the server as it is after [the quiet-endings fix](https://github.com/arbelonson-source/ozen/pull/980), same machine and models as above:
+
+- All 36 live passes and 36 finished passes that reached a model gave its encoder 3000 frames (30 s), from audio as short as 0.5 s. The other passes were dropped by the voice gate and never reached a model.
+- Nothing is left over from one line to the next: the 37 finished-line inputs, transcribed again in the opposite order, gave the same 37 texts as in the first order.
+
+The one difference left from other Whisper runners is that faster-whisper pads with empty features, not with the features of silence. So each saved finished-line input was also transcribed with silence added to the sound itself. Live words were the same in every row.
+
+| finished-line input | fair words wrong | literal words wrong | median finished-line pass |
+|---|---|---|---|
+| the server as it is, streamed at real time | 17.9% (93 of 519) | 20.5% (107 of 523) | |
+| the same inputs transcribed again | 18.1% (94 of 519) | 20.7% (108 of 523) | 16.8 s |
+| with silence added up to 15 s | 18.9% (98 of 519) | 21.4% (112 of 523) | 16.6 s |
+| with silence added up to 30 s | 18.7% (97 of 519) | 21.2% (111 of 523) | 17.0 s |
+
+Neither does better, so the server was not changed. The one word between the first two rows is a clip (he-08) whose opening noise the model writes differently from run to run. The times are for a processor, int8; nothing here was run on a graphics card, and only Hebrew was measured. Inputs and raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run20-home-window/`.
