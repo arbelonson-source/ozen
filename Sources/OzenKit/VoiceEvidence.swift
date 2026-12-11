@@ -48,7 +48,8 @@ public struct VoiceEvidence {
     /// longer than a quarter of a pause, so two voiced chunks can sit close
     /// around a real one: across unvoiced chunks the silence is measured to
     /// the block, from the last one above their own quietest level to the
-    /// first one after.
+    /// first one after. Each of those two may be almost all silence, so a
+    /// silence two blocks short of `pause` already counts.
     public func voiceEnd(from: Int, pause: Int) -> Int {
         var end = from
         var heardIn: (end: Int, levels: [Float])?
@@ -66,7 +67,7 @@ public struct VoiceEvidence {
                 } ?? from
                 let next = chunk.levels.firstIndex { $0 > floor }
                     .map { chunkEnd - Self.chunkSamples + $0 * Self.quietBlockSamples } ?? chunkEnd
-                if next - max(heard, from) >= pause { break }
+                if next - max(heard, from) >= pause - 2 * Self.quietBlockSamples { break }
             }
             heardIn = (chunkEnd, chunk.levels)
             quietest = nil

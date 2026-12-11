@@ -133,7 +133,7 @@ struct SpeechIntakeQuietEndingTests {
 
     @Test("a real pause inside one buffered pass is not bridged, wherever the voice model's chunks fall", arguments: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
     func realPauseInOnePass(lead: Double) {
-        for pause in [0.8, 0.9, 1.0] {
+        for pause in [0.7, 0.8, 0.9, 1.0] {
             let sounds: [Sound] = [.silence(lead), .loud(1.5), .silence(pause), .loud(1.5), .silence(2)]
             let checked = lines(sounds, passChunks: 30)
             #expect(checked.count == 2, "pause \(pause): \(checked)")
@@ -143,7 +143,7 @@ struct SpeechIntakeQuietEndingTests {
 
     @Test("a real pause after a soft tail is not bridged either", arguments: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
     func softTailThenRealPause(lead: Double) {
-        for pause in [0.8, 0.9, 1.0] {
+        for pause in [0.7, 0.8, 0.9, 1.0] {
             let lines = lines([.silence(lead), .loud(1.5), .soft(0.8), .silence(pause), .loud(1.5), .silence(2)], passChunks: 30)
             #expect(lines.count == 2, "pause \(pause): \(lines)")
             #expect(lines.first.map { (lead + 2.2...lead + 2.9).contains($0.end) } == true, "pause \(pause): \(lines)")

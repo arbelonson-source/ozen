@@ -13,6 +13,7 @@ public final class SpeechIntake: @unchecked Sendable {
     private var samples: [Float] = []
     private var speechStarts: [Int] = []
     private var lastSpeechEnd: Int?
+    private var lastLoudEnd: Int?
     private var pauses: [(end: Int, resume: Int)] = []
     private var held: (from: Int, to: Int)?
     private var finished = false
@@ -31,11 +32,17 @@ public final class SpeechIntake: @unchecked Sendable {
             let start = samples.count
             samples.append(contentsOf: chunk)
             if detector.isSpeech(chunk) {
-                if let pauseSamples, let end = lastSpeechEnd, start - end >= pauseSamples {
+                // A held line ends at the voice model's chunk, up to a chunk
+                // after the voice really stopped, so the pause is measured
+                // from the last loud sound and `holdForQuietVoice` decides
+                // whether the voice carried on through it.
+                if let pauseSamples, let end = lastSpeechEnd, start - (lastLoudEnd ?? end) >= pauseSamples,
+                   start - end >= pauseSamples - VoiceEvidence.chunkSamples {
                     pauses.append((end, start))
                 }
                 speechStarts.append(start)
                 lastSpeechEnd = samples.count
+                lastLoudEnd = samples.count
             }
             evidence?.append(chunk)
         }
@@ -67,7 +74,7 @@ public final class SpeechIntake: @unchecked Sendable {
             }
             let resume = pauses.last { $0.end <= end }?.resume
             pauses.removeAll { $0.end <= end }
-            if let resume, end <= resume { pauses.insert((end, resume), at: 0) }
+            if let resume, voice <= resume { pauses.insert((end, resume), at: 0) }
             lastSpeechEnd = max(lastSpeechEnd ?? end, end)
             held = (loudEnd, end)
             return true
@@ -100,6 +107,9 @@ public final class SpeechIntake: @unchecked Sendable {
             held = nil
             if let end = lastSpeechEnd {
                 lastSpeechEnd = end > dropped ? end - dropped : nil
+            }
+            if let end = lastLoudEnd {
+                lastLoudEnd = end > dropped ? end - dropped : nil
             }
         }
     }

@@ -40,7 +40,7 @@ Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`
 
 ## Quiet sentence endings (2026-12-11)
 
-A finished line ended 0.3 s after the last sound the loudness detector heard, and audio after that was never transcribed. In the app, the finished passes got audio up to 5.9 s of he-12 (the voice model hears speech until about 7.4 s), 3.7 s of he-26 (about 4.9 s) and 2.3 s of he-34 (about 5.3 s). The engine now asks the voice model (Silero, already run on all the audio) where that voice stops before it ends a line, for at most 3 s past the loudness cut. A silence of 0.7 s or more, measured to 32 ms, still ends the line.
+A finished line ended 0.3 s after the last sound the loudness detector heard, and audio after that was never transcribed. In the app, the finished passes got audio up to 5.9 s of he-12, 3.7 s of he-26 and 2.3 s of he-34, while Silero hears speech until about 7.4 s, 4.9 s and 5.3 s. Those three times are not from the app: they come from the home computer's copy of Silero run on the same files, not from the app's Core ML copy. The engine now asks the voice model (Silero, already run on all the audio) where that voice stops before it ends a line, for at most 3 s past the loudness cut. A silence of 0.7 s or more between two stretches of voice still ends the line. It is measured in 32 ms blocks, so one from about 0.64 s can too.
 
 Before is the code of the result above; clips 32 to 35 were run separately (run 48547614825). After is the same with the change (runs 48668477379 and 48668506344).
 
@@ -63,6 +63,8 @@ Fair words wrong in the clips that changed:
 he-01 still breaks off inside its last word (5 of 16 wrong both times); why has not been looked into.
 
 The two delays should not be read as a speed-up. The runners for the after runs were faster (a live pass took a median 21 s against 28 s), and these are simulator seconds. A line can now wait up to about 0.26 s more while the voice model reads past it, which these runs are far too coarse to show. When a soft voice follows a sentence (a quiet TV), the line can be finished up to about 3 s later and may include some of that voice. Not tried on a real phone.
+
+After the after runs, two cases that could still lose a real pause were fixed: the allowance for the blocks, and a pause after a soft ending, which was measured from the end of a 256 ms chunk and could be missed up to about 0.95 s. The clips were not run again: the home computer's Silero finds no silence of 0.6 s or more inside any of the 36, so neither change has a pause in them to act on.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run21-iphone-quiet-endings/`.
 
