@@ -439,9 +439,14 @@ struct CaptionPipelineRecoveryTests {
         let pipeline = makeRecoveringPipeline(
             engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []), clock: TestClock()
         )
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        #expect(retries.asked == [0.01])
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
         engine.endStream(throwing: TestError())
         #expect(await eventually { pipeline.phase.failure != nil })
@@ -450,6 +455,9 @@ struct CaptionPipelineRecoveryTests {
         pipeline.systemInterruptionChanged(active: true)
         pipeline.systemInterruptionChanged(active: false)
         #expect(pipeline.scheduledRetry != nil)
+        #expect(await eventually { retries.sleepers == 1 })
+        #expect(retries.asked == [0.01, 0.01])
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
     }
 
