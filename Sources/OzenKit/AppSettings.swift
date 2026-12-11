@@ -365,6 +365,16 @@ public struct AppSettings: Codable, Sendable, Equatable {
             && (language == .hebrew || WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly != true)
     }
 
+    /// Whether a change to `language` takes that language's recommended
+    /// model: the model in use is the old one's recommendation, or the one
+    /// kept while that downloads, and was not picked by hand; or it was
+    /// trained for Hebrew alone and Hebrew is no longer spoken.
+    public func followsRecommendation(into language: UILanguage, kept: String?) -> Bool {
+        if language != .hebrew, WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly == true { return true }
+        return !keepsHandPick(in: language)
+            && (whisperModelVariant == recommendedWhisperVariant || whisperModelVariant == kept)
+    }
+
     /// The Whisper model recommended for the spoken language.
     public var recommendedWhisperVariant: String {
         DeviceModelAdvisor.recommendedVariant(for: spokenLanguage, on: deviceModelCheck)

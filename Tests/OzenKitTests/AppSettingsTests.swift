@@ -572,4 +572,14 @@ struct SavedSpeakerTests {
         #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: check) == "base")
         #expect(DeviceModelAdvisor.recommendedVariant(for: .arabic, on: check) == "small")
     }
+
+    @Test("a Hebrew-only model is replaced when the language leaves Hebrew, recommended or not, hand-picked or not")
+    func hebrewOnlyNeverStaysOutsideHebrew() {
+        var settings = AppSettings.default
+        settings.whisperModelVariant = "ivrit-large-v3-turbo-8bit"
+        #expect(settings.followsRecommendation(into: .english, kept: nil))
+        settings.handPickedWhisperVariant = settings.whisperModelVariant
+        #expect(settings.followsRecommendation(into: .english, kept: nil))
+        #expect(!settings.followsRecommendation(into: .hebrew, kept: nil))
+    }
 }

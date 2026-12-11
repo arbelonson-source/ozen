@@ -1311,4 +1311,21 @@ class PhoneModelChooserTest {
         modelAfterRestartInArabic()
         assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
     }
+
+    @Test
+    fun `keeping the recommended model also unmarks a download picked by hand that is still on its way`() {
+        slowEnglishPhoneMovingToBase(byHand = true)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = false)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        busy.value = true
+        scope.runCurrent()
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        settings.waitForWrites()
+        assertEquals("base", saved().phoneModel.variant)
+        assertNull(saved().handPickedModelFile)
+    }
 }

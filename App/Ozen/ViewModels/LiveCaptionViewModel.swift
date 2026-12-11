@@ -1516,8 +1516,7 @@ public final class LiveCaptionViewModel {
         let request = deferredModel.request
         languageModelDownload?.cancel()
         let current = settings.whisperModelVariant
-        let follows = !settings.keepsHandPick(in: language)
-            && (current == settings.recommendedWhisperVariant || current == dropped.kept)
+        let follows = settings.followsRecommendation(into: language, kept: dropped.kept)
         var fetch: String?
         // A phone on the old language's recommended model takes the new
         // one's along; a model chosen by hand stays.

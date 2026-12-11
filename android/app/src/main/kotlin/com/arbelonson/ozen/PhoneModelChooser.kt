@@ -461,6 +461,7 @@ class PhoneModelChooser(
     override fun followTheTest(): Boolean {
         if (checkState.value !is PhoneCheckState.Running) return false
         following = true
+        pickedByHand = false
         forgetHandPick()
         return true
     }
