@@ -69,6 +69,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private var decodeProgress: (@Sendable (Int, Int) -> Void)?
 
     public nonisolated var reportsDecodeProgress: Bool { true }
+    public nonisolated var reportsSpeechPositions: Bool { true }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report

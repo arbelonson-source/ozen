@@ -10,6 +10,7 @@ struct HomeServerReturnTests {
     private let audio = FakeAudioCapturer()
 
     private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
+        phone.reportsSpeechPositions = true
         let (computer, phone) = (computer, phone)
         let captions = CaptionPipeline(
             audio: audio,
@@ -54,8 +55,12 @@ struct HomeServerReturnTests {
         #expect(await eventually { phone.samplesSeen.contains(0.5) })
     }
 
-    private func phoneSays(_ words: String) {
-        phone.emit(TranscriptToken(utteranceID: UUID(), text: words, isFinal: true, timestamp: Date().timeIntervalSince1970))
+    /// A finished line of the phone's model, ending at `end` in what it was given: by default, all of it.
+    private func phoneSays(_ words: String, end: Int? = nil) {
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: words, isFinal: true, timestamp: Date().timeIntervalSince1970,
+            speechEndSample: end ?? phone.samplesSeen.count
+        ))
     }
 
     private func pause(_ seconds: Double) async {
@@ -114,6 +119,43 @@ struct HomeServerReturnTests {
             time += .seconds(timeout)
         }
         return starts
+    }
+
+    @Test("a line that ends before the replayed sentence does not let an early check switch back")
+    func anEarlierLineIsNotTheReplay() async {
+        let captions = await captionsAtHome()
+        captions.switchBackAfterAnsweredChecks = 1_000
+        captions.homeServerReturnCheckSeconds = 0.2
+        await talk(captions, 3)
+        await computer.dropConnection()
+        await waitForThePhone(captions)
+        phoneSays("earlier", end: 1_600)
+        let asked = computer.asked
+        #expect(await eventually { computer.asked >= asked + 4 })
+        #expect(onPhone(captions), "went back with the cut-off sentence still unwritten")
+        phoneSays("the cut off sentence")
+        #expect(await isBack(captions))
+        #expect(captions.segments.map(\.text) == ["earlier", "the cut off sentence"])
+        captions.stop()
+    }
+
+    @Test("the quick checks start when the phone's model is ready, however long it takes to load")
+    func quickChecksStartWhenTheModelIsReady() async {
+        let captions = await captionsAtHome()
+        let start = ContinuousClock.now
+        var loadTook = Duration.zero
+        captions.homeClock = { start + loadTook }
+        let loading = PrepareGate()
+        phone.prepareGate = loading
+        await computer.kill()
+        #expect(await eventually { phone.heldPrepares == 1 })
+        loadTook = .seconds(90)
+        computer.start()
+        await loading.open()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        #expect(await isBack(captions))
+        captions.stop()
     }
 
     @Test("a computer that stays off is asked every five seconds for a minute, then once a minute, however long each check takes")

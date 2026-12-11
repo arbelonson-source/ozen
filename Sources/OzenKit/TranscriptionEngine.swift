@@ -297,6 +297,8 @@ public protocol TranscriptionEngine: Sendable {
     /// the replay's grace by that report when it does, and by the audio the
     /// engine takes from the stream when it does not.
     var reportsDecodeProgress: Bool { get }
+    /// Whether its tokens say where in the audio they end (`speechEndSample`).
+    var reportsSpeechPositions: Bool { get }
 
     /// How the engine says how many input samples its decoding has got
     /// through, counted from the first sample of the stream: audio it read
@@ -339,6 +341,7 @@ public protocol TranscriptionEngine: Sendable {
 
 public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
+    var reportsSpeechPositions: Bool { false }
 
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {}
 

@@ -862,6 +862,13 @@ class CaptionPipeline(
     /** Samples of replay the engine hears before the live audio, which the voice reader never gets. */
     private var replayedSamples = 0L
 
+    /**
+     * Where the speech ends in the audio replayed to the engine, until a
+     * finished line of its own reaches there (within half a second).
+     */
+    private var replayOwedUntil: Int? = null
+    private var pendingReplayOwed: Int? = null
+
     private fun noteSpan(token: TranscriptToken): AudioSpan? {
         val start = token.speechStartSample ?: return null
         val end = token.speechEndSample ?: return null
@@ -1289,6 +1296,7 @@ class CaptionPipeline(
         // The engine call above can suspend; a stop meanwhile must not start a stale stream.
         if (runID != run) return abandon(fan)
         replayedSamples = replay.size.toLong()
+        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
         heardVoices.clear()
         lineSpans.clear()
         awaitedVoices = null
@@ -2758,6 +2766,9 @@ class CaptionPipeline(
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
+        val owed = replayOwedUntil
+        val end = arrived.speechEndSample
+        if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
@@ -3786,9 +3797,6 @@ class CaptionPipeline(
             }
             logEvent(PipelineEvent.Kind.Note("cloud unavailable, the phone's own model took over"))
             prepareReplay()
-            val owesWords = pendingReplay.isNotEmpty()
-            val heardBefore = statsData.tokensReceived
-            val fellBack = timeSource.markNow()
             nextStartCoversCloud = true
             val homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == TranscriptionEngineKind.Cloud &&
                 settingsInUse?.engine == TranscriptionEngineKind.HomeServer
@@ -3809,7 +3817,7 @@ class CaptionPipeline(
                     homeServerFlaps = 0
                 }
                 homeServerSwitchedBackAt = null
-                recheckHomeServer(fellBack, heardBefore.takeIf { owesWords })
+                recheckHomeServer()
             }
             if ((coverReason == EngineUnavailability.Kind.NoInternet || coverReason == EngineUnavailability.Kind.TemporarilyUnavailable) &&
                 coveredSettings?.engine == TranscriptionEngineKind.Cloud
@@ -3874,25 +3882,26 @@ class CaptionPipeline(
 
     /**
      * See [homeServerRecheckSeconds]. Goes back to the chosen settings
-     * once the computer answers and nobody is mid-sentence. [heardBefore]
-     * is set when the phone's model was given audio to write again: an early
-     * check doesn't switch back before it wrote any of it, which a restart
-     * would lose, until the computer has answered often enough that a model
-     * still silent is not going to write.
+     * once the computer answers and nobody is mid-sentence. The quick checks
+     * count from here, with the phone's model ready. None of them switches
+     * back while [replayOwedUntil] is set, since a restart would lose the
+     * sentence; after 12 answers a model that still hasn't written it is not
+     * going to.
      */
-    private fun recheckHomeServer(fellBack: TimeMark, heardBefore: Int?) {
+    private fun recheckHomeServer() {
+        val ready = timeSource.markNow()
         homeServerRecheck?.cancel()
         homeServerRecheck = scope.launch {
             var answered = 0
             var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(nextHomeServerCheckWait(fellBack, answered, checkStarted))
+                delay(nextHomeServerCheckWait(ready, answered, checkStarted))
                 checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.HomeServer) return@launch
                 if (!coverCanBeReplaced) continue
-                val early = isHurryingHome(fellBack)
+                val early = isHurryingHome(ready)
                 val server = probeEngine(chosen)
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
@@ -3904,7 +3913,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
-                if (early && answered < minOf(switchBackAfterAnsweredChecks, 12) && statsData.tokensReceived == heardBefore) continue
+                if (early && replayOwedUntil != null && answered < 12) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -5276,6 +5285,7 @@ class CaptionPipeline(
         }
         tail = tail.copyOfRange(skipped * step, tail.size)
         pendingReplay = tail
+        pendingReplayOwed = (speech.lastIndexOf(true) - skipped + 1) * step
         val windowStart = tailEnd - tail.size
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.

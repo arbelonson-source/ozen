@@ -88,6 +88,7 @@ private fun toneWords(audio: FloatArray): List<String> {
 /** The phone's own model, standing in: it ends a line at a 0.7 s pause, as the real one does. */
 private class TonePhoneEngine : TranscriptionEngine {
     override val kind = TranscriptionEngineKind.WhisperKit
+    override val reportsSpeechPositions = true
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         delay(LOAD_SECONDS.seconds)
@@ -107,11 +108,12 @@ private class TonePhoneEngine : TranscriptionEngine {
         var heard = FloatArray(0)
         var id = UUID.randomUUID()
         var shown = ""
+        var gone = 0
         suspend fun say(words: FloatArray, final: Boolean) {
             val text = toneWords(words).joinToString(" ")
             if (text.isNotEmpty() && (final || text != shown)) {
                 shown = text
-                send(TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = System.currentTimeMillis() / 1000.0))
+                send(TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = System.currentTimeMillis() / 1000.0, speechEndSample = gone + words.size))
             }
         }
         for (first in waiting) {
@@ -121,6 +123,7 @@ private class TonePhoneEngine : TranscriptionEngine {
                 val end = pauseEnd(heard) ?: break
                 say(heard.copyOfRange(0, end), final = true)
                 heard = heard.copyOfRange(end, heard.size)
+                gone += end
                 id = UUID.randomUUID()
                 shown = ""
             }

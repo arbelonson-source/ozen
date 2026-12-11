@@ -154,6 +154,7 @@ public final class CaptionPipeline {
     /// keeps its longer wait.
     public var homeServerReturnCheckSeconds: Double = 5
     public var homeServerReturnSeconds: Double = 60
+    var homeClock: () -> ContinuousClock.Instant = { .now }
     /// With no backup on the phone, captions stop when the home computer
     /// can't be reached, and once the quick retries run out it is asked
     /// this often. Shorter than the switch-back minute: here nothing is
@@ -574,6 +575,10 @@ public final class CaptionPipeline {
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
     private var replayedSamples = 0
+    /// Where the speech ends in the audio replayed to the engine, until a
+    /// finished line of its own reaches there (within half a second).
+    private var replayOwedUntil: Int?
+    private var pendingReplayOwed: Int?
     /// Every `start()` gets a fresh run id; async continuations from an
     /// earlier run (a progress callback arriving after a restart, say)
     /// compare against it and drop themselves instead of clobbering state.
@@ -979,6 +984,7 @@ public final class CaptionPipeline {
             guard runID == run else { return }
         }
         replayedSamples = replay.count
+        replayOwedUntil = replay.isEmpty || !engine.reportsSpeechPositions ? nil : pendingReplayOwed
         forgetHeardVoices()
         let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if awaitsConnection {
@@ -2458,6 +2464,9 @@ public final class CaptionPipeline {
     func handle(token incoming: TranscriptToken) {
         defer { finishCrossedOverlap() }
         stats.tokensReceived += 1
+        if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
+            replayOwedUntil = nil
+        }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
@@ -3416,9 +3425,6 @@ public final class CaptionPipeline {
         }
         logEvent(.note("cloud unavailable, the phone's own model took over"))
         prepareReplay()
-        let owesWords = !pendingReplay.isEmpty
-        let heardBefore = stats.tokensReceived
-        let fellBack = ContinuousClock.now
         nextStartCoversCloud = true
         let homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
         if !homeCoversCloud {
@@ -3435,7 +3441,7 @@ public final class CaptionPipeline {
                 homeServerFlaps = 0
             }
             homeServerSwitchedBackAt = nil
-            recheckHomeServer(fellBack: fellBack, heardBefore: owesWords ? heardBefore : nil)
+            recheckHomeServer()
         }
         if coverReason == .noInternet || coverReason == .temporarilyUnavailable, coveredSettings?.engine == .cloud {
             if let back = cloudSwitchedBackAt, back.duration(to: .now) < .seconds(cloudFlapWindowSeconds) {
@@ -3520,6 +3526,7 @@ public final class CaptionPipeline {
         }
         let tail = Array(heardTail.dropFirst(skipped * step))
         pendingReplay = tail
+        pendingReplayOwed = speech.lastIndex(of: true).map { ($0 - skipped + 1) * step }
         let windowStart = tailEnd - tail.count
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.
@@ -3680,19 +3687,19 @@ public final class CaptionPipeline {
     }
 
     /// See `homeServerRecheckSeconds`. Goes back to the chosen settings
-    /// once the computer answers and nobody is mid-sentence. `heardBefore`
-    /// is set when the phone's model was given audio to write again: an early
-    /// check doesn't switch back before it wrote any of it, which a restart
-    /// would lose, until the computer has answered often enough that a model
-    /// still silent is not going to write.
-    private func recheckHomeServer(fellBack: ContinuousClock.Instant, heardBefore: Int?) {
+    /// once the computer answers and nobody is mid-sentence. The quick checks
+    /// count from here, with the phone's model ready. None of them switches back
+    /// while `replayOwedUntil` is set, since a restart would lose the sentence;
+    /// after 12 answers a model that still hasn't written it is not going to.
+    private func recheckHomeServer() {
+        let ready = homeClock()
         homeServerRecheck?.cancel()
         homeServerRecheck = Task { [weak self] in
             var answered = 0
             var checkStarted: ContinuousClock.Instant?
             while !Task.isCancelled {
                 guard let wait = self?.homeServerCheckWait(
-                    sinceFallBack: fellBack.duration(to: .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
+                    sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
                 ) else { return }
                 try? await Task.sleep(for: wait)
                 checkStarted = .now
@@ -3700,7 +3707,7 @@ public final class CaptionPipeline {
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
                 else { return }
                 guard self.coverCanBeReplaced else { continue }
-                let early = self.isHurryingHome(fellBack.duration(to: .now))
+                let early = self.isHurryingHome(ready.duration(to: self.homeClock()))
                 let server = self.probeEngine(for: chosen)
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
@@ -3712,7 +3719,7 @@ public final class CaptionPipeline {
                     continue
                 }
                 answered += 1
-                if early, answered < min(self.switchBackAfterAnsweredChecks, 12), self.stats.tokensReceived == heardBefore { continue }
+                if early, self.replayOwedUntil != nil, answered < 12 { continue }
                 guard await self.switchBackMomentCame(answeredChecks: answered) else { continue }
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not

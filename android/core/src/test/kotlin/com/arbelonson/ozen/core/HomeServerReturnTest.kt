@@ -40,7 +40,7 @@ private class RestartingComputer : HomeServerConnecting {
 
 class HomeServerReturnTest {
     private val computer = RestartingComputer()
-    private val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
+    private val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).also { it.reportsSpeechPositions = true }
     private val audio = FakeAudioCapturer()
 
     private suspend fun TestScope.captionsAtHome(): CaptionPipeline {
@@ -71,8 +71,10 @@ class HomeServerReturnTest {
         delay(100.milliseconds)
     }
 
-    private fun TestScope.phoneSays(words: String) =
-        phone.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = words, isFinal = true, timestamp = virtualNow()))
+    /** A finished line of the phone's model, ending at [end] in what it was given: by default, all of it. */
+    private fun TestScope.phoneSays(words: String, end: Int = phone.samplesSeen.size) = phone.emit(
+        TranscriptToken(utteranceID = UUID.randomUUID(), text = words, isFinal = true, timestamp = virtualNow(), speechEndSample = end),
+    )
 
     private val CaptionPipeline.onPhone get() = activeEngineKind == TranscriptionEngineKind.WhisperKit && phase == PipelinePhase.Listening
     private val CaptionPipeline.onComputer get() = activeEngineKind == TranscriptionEngineKind.HomeServer && phase == PipelinePhase.Listening
@@ -137,6 +139,39 @@ class HomeServerReturnTest {
         println("connection dropped, computer fine: back $back s after the phone's model wrote")
         assertTrue(back <= 8.0, "back after $back s")
         assertEquals(listOf("one two"), captions.segments.map { it.text })
+        captions.stop()
+    }
+
+    @Test
+    fun `a line that ends before the replayed sentence does not let an early check switch back`() = runTest {
+        val captions = captionsAtHome()
+        computer.dropConnection()
+        captions.waitForThePhone()
+        phoneSays("earlier", end = 1_600)
+        talk(8.0, QUIET)
+        assertTrue(captions.onPhone, "went back with the cut-off sentence still unwritten")
+        phoneSays("the cut off sentence")
+        val back = secondsUntilBack(captions)
+        assertTrue(back <= 8.0, "back after $back s")
+        assertEquals(listOf("earlier", "the cut off sentence"), captions.segments.map { it.text })
+        captions.stop()
+    }
+
+    @Test
+    fun `the quick checks start when the phone's model is ready, however long it takes to load`() = runTest {
+        val captions = captionsAtHome()
+        val loading = PrepareGate()
+        phone.prepareGate = loading
+        computer.kill()
+        assertTrue(eventually { phone.heldPrepares == 1 })
+        delay(90.seconds)
+        computer.isUp = true
+        loading.open()
+        captions.waitForThePhone()
+        phoneSays("one two")
+        val back = secondsUntilBack(captions)
+        println("model loaded in 90 s: back on the computer $back s after it")
+        assertTrue(back <= 8.0, "back after $back s")
         captions.stop()
     }
 
