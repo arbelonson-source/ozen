@@ -172,7 +172,7 @@ What this says: no clip loses its line to the result filter, and normalisation m
 
 ### iPhone
 
-The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here.
+The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here. The iPhone app's own pipeline was measured in the iOS Simulator on 2026-12-10: [iphone-wer-fleurs.md](iphone-wer-fleurs.md).
 
 ## Line-end pad and the pause that ends a line (run14)
 
@@ -245,6 +245,21 @@ Raw output, the driver script and the scoring table: `/srv/nas/Agents/night-shif
 
 Raw hypotheses, token logs and per-clip reports of every run: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/` (run2: the three pause values, run3: the two cutoffs-off variants, tagged `nofilter` there, run4-fullwindow).
 
+## Quiet sentence endings (2026-12-10)
+
+A finished line ended 0.3 s after the last sound the loudness detector heard, and audio after that was never transcribed. These clips are very quiet, and words after a comma fall under that detector. In he-34 the finished passes got 0-2.67 s and 2.67-4.51 s of a clip where the voice model hears speech until about 5.12 s. The engine now asks the voice model (Silero, already run on every 256 ms of audio) where that voice stops before it ends a line, for at most 3 s past the loudness cut. The line-end pad (run14 above) is added after the voice end Silero finds, still cut down to the pause; the runs below used its default of 0.3 s.
+
+The voice is followed in the model's own 32 ms readings and the line stops at the first silence as long as the pause, so a real pause is not jumped even when a slow pass holds both sentences. Before is master `a18a93c69`, after is `416f98bef`, both on builder-48gb's emulator, one run each. The wait is from the end of the clip to its last finished line; the seconds are the emulator's, not a phone's.
+
+| model | fair wrong (519) | literal wrong (523) | clips better / worse | median wait |
+|---|---|---|---|---|
+| Ozen Hebrew, before | 22.5% | 24.5% | | 36.8 s |
+| Ozen Hebrew, after | 20.4% | 22.4% | 5 / 0 | 36.8 s |
+| Base, before | 78.2% | 79.0% | | 2.5 s |
+| Base, after | 77.5% | 79.3% | 4 / 4 | 2.6 s |
+
+Ozen Hebrew, fair words wrong in the clips that changed: he-34 4 to 0, he-12 7 to 5, he-26 2 to 0, he-01 6 to 4, he-32 5 to 4. Base's worse clips are he-10 (11 to 12 of 12), he-23 (11 to 13 of 11), he-26 (6 to 7 of 11) and he-32 (11 to 13 of 18), where Base gets most words wrong either way. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run19-android-quiet-endings/`.
+
 ## The nightly guard
 
 No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
@@ -260,7 +275,7 @@ It prints every clip that got worse, with the words expected and heard, and the 
 
 The clips are never committed. `scripts/device-tests/provision-wer-clips.sh` makes them from the FLEURS archive with `fetch-test-speech.sh`, which checks the SHA-256 of every source recording, and keeps them in `~/ozen-wer-clips` (cached on the runner like the models; the model files are the device tests' cache, made by `provision-assets.sh`). On a builder laptop: `bash scripts/device-tests/provision-wer-clips.sh` (needs ffmpeg), or point `OZEN_WER_CLIPS` at an existing copy such as `/srv/nas/Agents/night-shift/ozen/test-speech/he`.
 
-Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-09, master `4c3bc79be`, builder-48gb emulator, 42 minutes): Ozen Hebrew 22.5% fair (519 words) / 24.5% literal, 36 of 36 clips with a line. It differs from the 22.8% / 24.7% above by 0.3 points: a later master and a clip count of 519 fair words against 518.
+Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, builder-48gb emulator): Ozen Hebrew 20.4% fair (519 words) / 22.4% literal, 36 of 36 clips with a line. The baseline before it was 22.5% / 24.5% (2026-12-09, master `4c3bc79be`). The quiet-endings "before" run above, on master `a18a93c69`, measured the same 22.5% / 24.5%: the commits between the two change cloud captions, the model notes and the ivrit.ai file's minimum, not how the phone engine runs the Ozen Hebrew model. So the difference is the quiet sentence endings above.
 
 ### Changing the baseline on purpose
 
