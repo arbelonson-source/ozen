@@ -6,6 +6,7 @@ final class FakeCloudHTTP: CloudHTTP, @unchecked Sendable {
     enum Answer {
         case text(String)
         case status(Int, String)
+        case delayed(@Sendable () async -> CloudHTTPResponse)
         case offline
         case timeout
     }
@@ -52,6 +53,8 @@ final class FakeCloudHTTP: CloudHTTP, @unchecked Sendable {
             return CloudHTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: reply))
         case .status(let status, let body):
             return CloudHTTPResponse(status: status, body: Data(body.utf8))
+        case .delayed(let respond):
+            return await respond()
         case .offline:
             throw URLError(.notConnectedToInternet)
         case .timeout:
@@ -566,6 +569,27 @@ struct CloudSpeechEngineTests {
         #expect(await engine.checkAvailability(languageCode: "he") == .available)
         #expect(http.requests.count == 2)
         #expect(http.requests.last?.headers["Authorization"] == "Bearer sk-two")
+    }
+
+    @Test("a key check still in flight cannot restore a cleared approval")
+    func clearingApprovalWhileChecking() async {
+        let (requestStarted, started) = AsyncStream<Void>.makeStream()
+        let (requestCanFinish, finish) = AsyncStream<Void>.makeStream()
+        let http = FakeCloudHTTP(keyChecks: [.delayed {
+            started.finish()
+            for await _ in requestCanFinish {}
+            return CloudHTTPResponse(status: 200, body: Data("{}".utf8))
+        }, .offline])
+        let engine = CloudSpeechEngine(http: http, apiKey: { "sk-test" })
+
+        async let previous = engine.checkAvailability(languageCode: "he")
+        for await _ in requestStarted {}
+        await engine.forgetApproval()
+        finish.finish()
+        _ = await previous
+
+        #expect(await engine.checkAvailability(languageCode: "he").unavailability?.kind == .noInternet)
+        #expect(http.requests.count == 2)
     }
 
     @Test("an old approval is not trusted: a check after the internet dropped really asks")

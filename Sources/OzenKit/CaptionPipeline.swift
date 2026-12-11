@@ -215,6 +215,9 @@ public final class CaptionPipeline {
     /// How long a breath is looked for after a check that allows that
     /// switch, before waiting for the next check a minute later.
     public var switchBackBreathWaitSeconds: Double = 10
+    /// How the cloud checks and that breath are waited for, so a test
+    /// decides when the time has passed.
+    public var cloudRecheckSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// A computer that answers the check but drops again soon after
     /// captions went back to it (one that hangs on audio stalls for 35 s
     /// first) would otherwise be switched to every minute, each time
@@ -232,6 +235,14 @@ public final class CaptionPipeline {
     public var cloudFlapWindowSeconds: Double = 300
     private var cloudSwitchedBackAt: ContinuousClock.Instant?
     private var cloudFlaps = 0
+    /// A phone back online asks the cloud at once instead of at the next
+    /// `cloudRecheckSeconds`, and for a few checks after, this far apart:
+    /// the first may come before the connection carries anything, and talk
+    /// that never goes quiet needs answers in a row. Not for a connection
+    /// that keeps dropping, which keeps its longer wait.
+    public var cloudReturnCheckSeconds: Double = 5
+    private var connectionReports = 0
+    private var lastCloudNetworkReturn: TimeInterval?
     private var homeComputerTriedAfterPhoneModel = false
     public var currentCloudRecheckSeconds: Double {
         cloudRecheckSeconds * Double(1 << cloudFlaps)
@@ -978,6 +989,7 @@ public final class CaptionPipeline {
             await engine.setConnectionReport(nil)
             guard runID == run else { return }
         }
+        lastCloudNetworkReturn = nil
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -3315,11 +3327,15 @@ public final class CaptionPipeline {
     }
 
     private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
+        let networkAlreadyReturned = activeSettings?.engine == .cloud &&
+            lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
+        lastCloudNetworkReturn = nil
         tearDownSession()
         let failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        let reportsAtFailure = connectionReports
         pendingCover = onPhone == nil ? nil : failure
         phase = .failed(failure)
         logEvent(.failed(failure))
@@ -3333,7 +3349,11 @@ public final class CaptionPipeline {
             break
         }
         if let onPhone {
-            Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure) }
+            Task { [weak self] in
+                await self?.coverForCloud(
+                    with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, networkAlreadyReturned: networkAlreadyReturned
+                )
+            }
             return
         }
         scheduleAutoRecovery(for: failure)
@@ -3350,7 +3370,13 @@ public final class CaptionPipeline {
     /// See `isCoveringForCloud`. Only a model that is already on the phone
     /// takes over: a surprise download of hundreds of megabytes is not a
     /// fair way to find out the cloud stopped.
-    private func coverForCloud(with settings: AppSettings, after failure: PipelineFailure, retryIfNotCovered: Bool = true) async {
+    private func coverForCloud(
+        with settings: AppSettings,
+        after failure: PipelineFailure,
+        reportsAtFailure: Int,
+        networkAlreadyReturned: Bool = false,
+        retryIfNotCovered: Bool = true
+    ) async {
         defer { coverSettled(after: failure) }
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
@@ -3420,7 +3446,8 @@ public final class CaptionPipeline {
                 cloudFlaps = 0
             }
             cloudSwitchedBackAt = nil
-            recheckCloud()
+            let networkReturned = networkAlreadyReturned || connectionReports != reportsAtFailure
+            recheckCloud(connectionBack: cloudFlaps == 0 && networkReturned && lastNetwork?.isConnected == true)
         }
     }
 
@@ -3685,18 +3712,28 @@ public final class CaptionPipeline {
     /// `PhasePresentation` already gives them a way to Settings for those.
     /// Goes back to the cloud once it can be reached again and nobody is
     /// mid-sentence.
-    private func recheckCloud() {
+    private func recheckCloud(connectionBack: Bool = false) {
         cloudRecheck?.cancel()
+        let hurried = connectionBack ? switchBackAfterAnsweredChecks + 2 : 0
         cloudRecheck = Task { [weak self] in
             var answered = 0
+            var soonChecks = hurried
+            var atOnce = connectionBack
             while !Task.isCancelled {
-                guard let seconds = self?.currentCloudRecheckSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                if !atOnce {
+                    guard let seconds = soonChecks > 0 ? self?.cloudReturnCheckSeconds : self?.currentCloudRecheckSeconds,
+                          let sleep = self?.cloudRecheckSleep
+                    else { return }
+                    await sleep(seconds)
+                }
+                atOnce = false
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .cloud
                 else { return }
                 guard self.coverCanBeReplaced else { continue }
+                if soonChecks > 0 { soonChecks -= 1 }
                 let cloud = self.probeEngine(for: chosen)
+                await cloud.forgetApproval()
                 guard await cloud.checkAvailability(languageCode: chosen.languageCode) == .available,
                       !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
                 else {
@@ -3758,7 +3795,7 @@ public final class CaptionPipeline {
         if canSwitchBack(answeredChecks: answeredChecks) { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         for _ in 0..<Int(switchBackBreathWaitSeconds * 10) {
-            try? await Task.sleep(for: .milliseconds(100))
+            await cloudRecheckSleep(0.1)
             guard !Task.isCancelled, isCoveringForCloud, coverCanBeReplaced else { return false }
             if canSwitchBack(answeredChecks: answeredChecks) { return true }
         }
@@ -3997,6 +4034,13 @@ public final class CaptionPipeline {
         let previous = lastNetwork
         lastNetwork = conditions
         getWaitingModelReadyIfAllowed(on: conditions)
+        if conditions.isConnected {
+            if let previous, previous != conditions, activeEngineKind == .cloud, phase.isListening {
+                lastCloudNetworkReturn = now()
+            }
+            connectionReports += 1
+            if cloudRecheck != nil, cloudFlaps == 0 { recheckCloud(connectionBack: true) }
+        }
         guard networkRetryTask == nil, !systemInterrupted, let kind = phase.failure?.engineUnavailability?.kind else { return }
         let returned: Bool
         switch kind {
@@ -4395,8 +4439,11 @@ public final class CaptionPipeline {
               PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
+        let reportsAtFailure = connectionReports
         pendingCover = failure
-        Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false) }
+        Task { [weak self] in
+            await self?.coverForCloud(with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, retryIfNotCovered: false)
+        }
     }
 
     /// With no model on the phone to take over, an unreachable home
@@ -4563,7 +4610,7 @@ public final class CaptionPipeline {
         logEvent(.note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = nil
         recovery.reset()
-        await coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false)
+        await coverForCloud(with: onPhone, after: failure, reportsAtFailure: connectionReports, retryIfNotCovered: false)
         return true
     }
 
