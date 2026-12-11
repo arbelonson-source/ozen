@@ -244,7 +244,7 @@ Run on 2026-12-10 and 11 with the patched engine (`whisper-stale-window.patch`) 
 | nine languages together (without am, hi) | 2057 | 23.2 / 23.4 | 39.7 / 40.1 | 27.5 / 27.8 | all eleven: 0 → 0 | 28 of 90 |
 
 - **Most of the gap to plain whisper.cpp is gone.** Over the nine languages Turbo went from 22.1% to 6.6% (plain 4.9%), Small from 30.2% to 17.1% (13.9%) and Base from 39.7% to 27.5% (23.2%).
-- **Long lines no longer fail with Turbo.** Over the nine languages it gets 7.9% on the 34 clips of 10 s or shorter and 5.9% on the 56 longer ones (before: 9.5% and 28.7%).
+- **Long lines mostly stop failing with Turbo.** Over the nine languages it gets 7.9% on the 34 clips of 10 s or shorter and 5.9% on the 56 longer ones (before: 9.5% and 28.7%). Two of the 90 clips are still at least 40% wrong, both Arabic: ar-00 (6.1 s, 6 of 11 words) and ar-06 (12.3 s, 11 of 27).
 - Amharic still does not work: Turbo now ends every clip with no line, Small and Base write more wrong words than the sentences have.
 - Arabic gets 17.1%, 28.3% and 51.9% with Turbo, Small and Base, the same, clip for clip, as in a run of 2026-12-09 (`.../app-wer/run16-arabic-after-patch/`). Hindi moved by a little between the two runs (Turbo 50.4% then, 53.2% now; Small 79.3%, 77.5%; Base 103.6% both): one run of 280 words is only good to a few points.
 - Median time from the end of speech to the last finished line: Base 1.7 s, Small 9.8 s, Turbo 64.5 s (over the 99 clips that got one: no Amharic clip and one Hindi clip had none). Emulator seconds on two cores, with the caveats under [Delay](#delay); Small's laptop was also busy with other work.
