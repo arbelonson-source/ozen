@@ -293,7 +293,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                             utteranceID: id,
                             text: CaptionStabilizer.markingCutOff(words),
                             isFinal: true,
-                            timestamp: Date().timeIntervalSince1970
+                            timestamp: Date().timeIntervalSince1970,
+                            isCutOff: true
                         ))
                     }
                 }

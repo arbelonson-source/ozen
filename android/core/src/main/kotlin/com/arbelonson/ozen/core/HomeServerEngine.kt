@@ -324,6 +324,7 @@ class HomeServerEngine(
                                 utteranceID = id,
                                 text = CaptionStabilizer.markingCutOff(words),
                                 isFinal = true,
+                                isCutOff = true,
                                 timestamp = nowSeconds(),
                             ),
                         )

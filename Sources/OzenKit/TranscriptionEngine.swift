@@ -63,6 +63,8 @@ public struct TranscriptToken: Sendable, Equatable {
     public var speechEndSample: Int?
     /// Set by the pipeline, which knows which engine and model are running.
     public var scoredBy: CaptionConfidence.Scorer? = nil
+    /// A final for a line the lost connection cut short: shown as it stands, but not finished.
+    public var isCutOff = false
     /// Set by the pipeline: the spoken language the engine was listening in.
     public var languageCode: String? = nil
 
@@ -77,7 +79,8 @@ public struct TranscriptToken: Sendable, Equatable {
         uncertainWords: [String] = [],
         voicedChunks: Int? = nil,
         speechStartSample: Int? = nil,
-        speechEndSample: Int? = nil
+        speechEndSample: Int? = nil,
+        isCutOff: Bool = false
     ) {
         self.utteranceID = utteranceID
         self.text = text
@@ -90,6 +93,7 @@ public struct TranscriptToken: Sendable, Equatable {
         self.voicedChunks = voicedChunks
         self.speechStartSample = speechStartSample
         self.speechEndSample = speechEndSample
+        self.isCutOff = isCutOff
     }
 }
 
