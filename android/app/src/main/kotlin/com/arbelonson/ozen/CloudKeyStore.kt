@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.CloudProvider
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class CloudKeyStore(private val folder: File, private val cipher: CodeCipher) {
     fun read(provider: CloudProvider): String? = sealedFile(provider).read()
@@ -12,5 +13,7 @@ class CloudKeyStore(private val folder: File, private val cipher: CodeCipher) {
 
     fun remove(provider: CloudProvider) = sealedFile(provider).remove()
 
-    private fun sealedFile(provider: CloudProvider) = HomeServerCodeStore(File(folder, provider.keychainService), cipher)
+    private val stores = ConcurrentHashMap<CloudProvider, HomeServerCodeStore>()
+
+    private fun sealedFile(provider: CloudProvider) = stores.getOrPut(provider) { HomeServerCodeStore(File(folder, provider.keychainService), cipher) }
 }

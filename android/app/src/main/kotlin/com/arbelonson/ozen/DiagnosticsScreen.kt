@@ -67,7 +67,9 @@ import com.arbelonson.ozen.ui.TonalButton
 import java.io.File
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,20 +83,15 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    val facts = { source.diagnostics() }
-    var now by remember { mutableStateOf(facts()) }
+    var now by remember { mutableStateOf(source.diagnostics(source.lastJournal())) }
     // Bumped by a button that changed what the screen shows, so a refresh
     // still reading the journal is dropped instead of putting back the one
     // from before.
     var reread by remember { mutableIntStateOf(0) }
-    val refresh = {
-        now = facts()
-        reread += 1
-    }
     // The journal is a file read and most of a refresh's time, a tenth of
     // a second and more once it fills up: read on the main thread every
     // two seconds, the screen stopped drawing that long each time. Read
-    // first right away, as free space is only read here.
+    // first right away: only here are the disk and the free space read.
     LaunchedEffect(Unit) { source.checkBuiltInRecognition() }
     LaunchedEffect(reread) {
         while (true) {
@@ -117,16 +114,27 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     var sentHome by remember { mutableStateOf<Boolean?>(null) }
     var marked by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
+    val report = suspend { DiagnosticsReport.text(source.diagnostics(withContext(Dispatchers.IO) { source.readJournal() })) }
+    // A write the person asked for is finished even if the screen closes first.
+    val change = { write: () -> Unit ->
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + Dispatchers.IO) { write() }
+            reread += 1
+        }
+        Unit
+    }
     val context = LocalContext.current
     val stats = now.stats
     SettingsPageFrame(tr("אבחון", "Diagnostics"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         Spacer(Modifier.height(OzenSpacing.Unit))
-        PrimaryButton(tr("שליחת הדוח", "Send report"), onClick = { context.startActivity(reportSheet(DiagnosticsReport.text(facts()))) }, icon = Icons.Rounded.Share, modifier = Modifier.fillMaxWidth())
+        PrimaryButton(tr("שליחת הדוח", "Send report"), onClick = { scope.launch { context.startActivity(reportSheet(report())) } }, icon = Icons.Rounded.Share, modifier = Modifier.fillMaxWidth())
         TonalButton(
             if (copied) tr("הועתק", "Copied") else tr("העתקת הדוח", "Copy report"),
             onClick = {
-                copyReport(context, DiagnosticsReport.text(facts()))
-                copied = true
+                scope.launch {
+                    copyReport(context, report())
+                    copied = true
+                }
             },
             icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
             modifier = Modifier.fillMaxWidth(),
@@ -140,10 +148,9 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                 },
                 onClick = {
                     sendingHome = true
-                    val report = DiagnosticsReport.text(facts())
                     scope.launch {
                         try {
-                            sentHome = source.sendReportHome(report)
+                            sentHome = source.sendReportHome(report())
                         } finally {
                             sendingHome = false
                         }
@@ -246,8 +253,10 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
         TonalButton(
             tr("לסמן בעיה עכשיו", "Mark a problem now"),
             onClick = {
-                marked = source.markProblem()
-                refresh()
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    marked = source.markProblem()
+                    reread += 1
+                }
             },
             icon = Icons.Rounded.Flag,
             modifier = Modifier.align(Alignment.Start),
@@ -267,10 +276,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             if (now.hasMarkedCaptionLines) {
                 item {
                     TextButton(
-                        onClick = {
-                            source.deleteMarkedCaptionLines()
-                            refresh()
-                        },
+                        onClick = { change { source.deleteMarkedCaptionLines() } },
                         modifier = Modifier.padding(horizontal = 8.dp),
                     ) {
                         Text(tr("מחיקת שורות הכתוביות שנשמרו כאן", "Delete the caption lines kept here"), color = MaterialTheme.colorScheme.error)
@@ -287,11 +293,8 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                     item {
                         ClipRow(
                             DiagnosticsReport.clipLabel(clip.name),
-                            onSend = { context.startActivity(clipSheet(context, clip)) },
-                            onDelete = {
-                                source.deleteProblemClip(clip)
-                                refresh()
-                            },
+                            onSend = { scope.launch { context.startActivity(withContext(Dispatchers.IO) { clipSheet(context, clip) }) } },
+                            onDelete = { change { source.deleteProblemClip(clip) } },
                         )
                     }
                 }
@@ -303,7 +306,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
 
         SectionHeader(tr("מודל ומילים", "Model and words"))
         SettingsGroup {
-            value(tr("מצב המודל", "Model state"), if (now.modelInstalled) tr("מותקן (לא אומת)", "Installed (unverified)") else tr("לא הורד", "Not downloaded"))
+            value(tr("מצב המודל", "Model state"), now.modelInstalled?.let { if (it) tr("מותקן (לא אומת)", "Installed (unverified)") else tr("לא הורד", "Not downloaded") } ?: "—")
             value(tr("שמות ומילים", "Names and words"), "${now.settings.vocabulary.size}")
             value(tr("התראות על מילים", "Word alerts"), "${now.settings.keywordAlerts.count { it.isEnabled }}")
         }

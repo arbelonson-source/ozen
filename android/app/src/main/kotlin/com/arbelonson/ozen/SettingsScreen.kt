@@ -203,6 +203,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -579,7 +581,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
 @Composable
 private fun PhoneModelSection(current: AppSettings, models: PhoneModels) {
     SectionHeader(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
-    LaunchedEffect(Unit) { models.refreshInstalled() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { models.refreshInstalled() } }
     Column(modifier = Modifier.padding(horizontal = 16.dp)) { PhoneModelPicker(current, models, chooseBestAfterTest = false) }
     GroupFootnote(
         tr(

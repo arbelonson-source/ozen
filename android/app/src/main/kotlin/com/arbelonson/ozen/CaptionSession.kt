@@ -49,6 +49,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionsStopAnnouncer
 import com.arbelonson.ozen.core.HomeServerEngine
 import com.arbelonson.ozen.core.StoppedCaptionsNotice
+import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.TorchFlash
 import com.arbelonson.ozen.core.TorchRunner
@@ -222,7 +223,7 @@ class CaptionSession(
         engineFactory = ::engine,
         embedder = CamPlusPlusEmbedder(context, note = { note(it) }),
         soundDetector = YamnetSoundDetector(context),
-        availableStorageBytes = { freeSpace() },
+        availableStorageBytes = { withContext(Dispatchers.IO) { freeSpace() } },
         network = network,
         retryWait = RetryWait(SystemClock::elapsedRealtime, retryAwake::keepAwake),
     )
@@ -680,6 +681,7 @@ class CaptionSession(
             summary?.let { gone ->
                 val next = summaries.filter { it.startedAt > gone.startedAt }.minOfOrNull { it.startedAt }
                 journal.removeCaptionLines(gone, running, next)
+                lastRead = null
             }
             forgetSharedCopy()
             // The caption screen is drawn on the main thread, at every word.
@@ -697,6 +699,7 @@ class CaptionSession(
             forgetSharedCopy()
             deleteMarkedCaptionLines()
             problemAudio.deleteAll()
+            lastRead = null
             onMainThread {
                 dismissRecentConversation()
                 publish()
@@ -805,6 +808,7 @@ class CaptionSession(
         pipeline.onPhaseChange = {
             phaseChanges.phaseChanged(it)
             backgroundStateChanged()
+            if ((it as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable) refreshBackup()
         }
         pipeline.onSoundAlertsAvailabilityChange = {
             CaptionState.soundAlertsNotWorking(pipeline.soundAlertsNotWorking, pipeline.soundAlertsMicrophoneSilent)
@@ -1536,13 +1540,20 @@ class CaptionSession(
         journal.entries().any { ProblemSnapshot.isCaptionLine(it.text) },
         freeBytes,
         lastExits,
+        modelFile(settings.current.value).exists(),
+        problemAudio.clips(),
     )
+
+    @Volatile
+    private var lastRead: DiagnosticsJournal? = null
+
+    override fun lastJournal() = lastRead ?: DiagnosticsJournal(emptyList(), false, lastFreeBytes, lastExits)
 
     private fun readExits() {
         lastExits = recentExits()
     }
 
-    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() })
+    override fun readJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }).also { lastRead = it }
 
     override fun readHelperJournal() = journalNow(freeSpace().also { lastFreeBytes = it }.also { readExits() }, forHelper = true)
 
@@ -1575,7 +1586,7 @@ class CaptionSession(
             notificationsAllowed = AlertNotifier.allowed(context),
             canVibrate = phoneVibrator(context)?.hasVibrator() == true,
             network = pipeline.networkConditions,
-            modelInstalled = modelFile(settings.current.value).exists(),
+            modelInstalled = read.modelInstalled,
             thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) power.currentThermalStatus else null,
             batterySaver = power.isPowerSaveMode,
             batteryPercent = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }?.takeIf { it >= 0 },
@@ -1585,7 +1596,7 @@ class CaptionSession(
             memoryAvailableBytes = memory.availMem,
             memoryTotalBytes = memory.totalMem,
             builtInRecognition = BuiltInRecognition.answer,
-            problemClips = problemAudio.clips(),
+            problemClips = read.problemClips,
             inputLevel = pipeline.inputLevel,
             speakersIdentified = pipeline.speakerClusters.size,
             soundNearMisses = pipeline.soundNearMisses.copy(),
@@ -1597,7 +1608,11 @@ class CaptionSession(
         )
     }
 
-    override fun markProblem(): Boolean = markProblem(heldLine = null)
+    override suspend fun markProblem(): Boolean {
+        val note = noteProblem(heldLine = null)
+        if (note.sound.isEmpty()) return note.keep()
+        return withContext(NonCancellable + Dispatchers.IO) { note.keep() }
+    }
 
     override fun checkBuiltInRecognition() = BuiltInRecognition.check(context, listOf("he", settings.current.value.languageCode))
 
@@ -1609,7 +1624,11 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
-    fun markProblem(heldLine: UUID?): Boolean {
+    fun markProblem(heldLine: UUID?): Boolean = noteProblem(heldLine).keep()
+
+    private class ProblemNote(val sound: FloatArray, val keep: () -> Boolean)
+
+    private fun noteProblem(heldLine: UUID?): ProblemNote {
         checkBuiltInRecognition()
         val now = System.currentTimeMillis() / 1_000.0
         val lines = ProblemSnapshot.lines(
@@ -1629,15 +1648,24 @@ class CaptionSession(
         )
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
-        val clip = if (settings.current.value.saveHistory) problemAudio.save(pipeline.recentAudioSamples, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong())) else null
-        clip?.let { journal.append("  sound saved: ${it.name}", now) }
-        scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
-        return clip != null
+        val sound = if (settings.current.value.saveHistory) pipeline.recentAudioSamples else FloatArray(0)
+        return ProblemNote(sound) {
+            val clip = problemAudio.save(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
+            clip?.let { journal.append("  sound saved: ${it.name}", now) }
+            scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
+            clip != null
+        }
     }
 
-    override fun deleteMarkedCaptionLines() = journal.removeEntries(ProblemSnapshot::isCaptionLine)
+    override fun deleteMarkedCaptionLines() {
+        journal.removeEntries(ProblemSnapshot::isCaptionLine)
+        lastRead = null
+    }
 
-    override fun deleteProblemClip(clip: File) = problemAudio.remove(clip)
+    override fun deleteProblemClip(clip: File) {
+        problemAudio.remove(clip)
+        lastRead = null
+    }
 
     override suspend fun sendReportHome(text: String) = reportSender(text)
 
@@ -2171,33 +2199,63 @@ class CaptionSession(
     private var backupLanguage: UILanguage? = null
     private var backupFailedLanguage: UILanguage? = null
 
+    private class BackupFiles(val model: File, val installed: Boolean, val shortfallMegabytes: Int?)
+
+    private var backupFiles: BackupFiles? = null
+    private var backupLooks = 0
+
     override fun refreshBackup() {
+        showBackup()
+        if (BackupModel.appliesTo(settings.current.value.engine)) scope.launch { lookAtBackupFiles() }
+    }
+
+    /** The model's file and the room for it are read off the main thread: this runs on every return to the app. */
+    private suspend fun lookAtBackupFiles() {
         val current = settings.current.value
-        val language = current.spokenLanguage
-        val source = current.phoneModel.source
         val model = modelFile(current)
-        backupState.value = run {
-            BackupModel.status(
-                engine = current.engine,
-                installed = model.isFile,
-                sizeMegabytes = ((source.bytes + 999_999) / 1_000_000).toInt(),
-                downloading = backupProgress.takeIf { backupLanguage == language },
-                failed = backupFailedLanguage == language,
-                shortfallMegabytes = PhoneModelDownloader(model, source, modelFetcher).shortfallMegabytes(freeSpace()),
-                network = pipeline.networkConditions,
-                allowCellular = current.allowCellularModelDownload,
-                // As the loader checks it: a model this phone cannot run is
-                // neither downloaded nor counted on.
-                runsHere = current.phoneModel.runsIn(totalMemory()),
-            )
+        val download = PhoneModelDownloader(model, current.phoneModel.source, modelFetcher)
+        val room = freeSpace
+        val look = ++backupLooks
+        val found = withContext(Dispatchers.IO) {
+            BackupFiles(model, model.isFile, download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) })
         }
+        if (look != backupLooks) return
+        backupFiles = found
+        val before = backupState.value
+        showBackup()
+        if (backupState.value != before) publish()
+    }
+
+    private fun showBackup() {
+        val current = settings.current.value
+        // Until this model's file has been looked at, the row stays as it was.
+        if (BackupModel.appliesTo(current.engine) && backupFiles?.model != modelFile(current)) return
+        backupState.value = backupFor(current)
+    }
+
+    private fun backupFor(current: AppSettings): BackupModelStatus {
+        val language = current.spokenLanguage
+        val files = backupFiles?.takeIf { it.model == modelFile(current) }
+        return BackupModel.status(
+            engine = current.engine,
+            installed = files?.installed == true,
+            sizeMegabytes = ((current.phoneModel.source.bytes + 999_999) / 1_000_000).toInt(),
+            downloading = backupProgress.takeIf { backupLanguage == language },
+            failed = backupFailedLanguage == language,
+            shortfallMegabytes = files?.shortfallMegabytes,
+            network = pipeline.networkConditions,
+            allowCellular = current.allowCellularModelDownload,
+            // As the loader checks it: a model this phone cannot run is
+            // neither downloaded nor counted on.
+            runsHere = current.phoneModel.runsIn(totalMemory()),
+        )
     }
 
     /** As on the iPhone: with the computer out of reach and nothing on the phone to carry on, the status points to the backup. */
     private fun offersBackup(): Boolean {
         val unreachable = (pipeline.phase as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind
         if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
-        refreshBackup()
+        showBackup()
         val current = settings.current.value
         return BackupModel.shouldOffer(unreachable, backupState.value, current.spokenLanguage, current.phoneModel.variant)
     }
@@ -2205,17 +2263,31 @@ class CaptionSession(
     override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()
 
     override fun downloadBackup(): Boolean {
-        refreshBackup()
-        if (!BackupModel.canStart(backupState.value)) return false
         val current = settings.current.value
+        if (!BackupModel.canStart(backupFor(current))) return false
+        // Not looked at yet: the row still says at once that it is downloading.
+        val model = modelFile(current)
+        if (backupFiles?.model != model) backupFiles = BackupFiles(model, installed = false, shortfallMegabytes = null)
         val language = current.spokenLanguage
         val download = PhoneModelDownloader(modelFile(current), current.phoneModel.source, modelFetcher)
         backupFailedLanguage = null
         backupProgress = 0.0
         backupLanguage = language
-        refreshBackup()
+        showBackup()
         var stoppedForWiFi = false
+        val room = freeSpace
         scope.launch {
+            // A tap can come before the row's own look at the room has answered.
+            val short = withContext(Dispatchers.IO) { download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) } }
+            if (short != null) {
+                backupFiles = BackupFiles(model, installed = false, shortfallMegabytes = short)
+                if (backupLanguage == language) {
+                    backupProgress = null
+                    backupLanguage = null
+                }
+                showBackup()
+                return@launch
+            }
             val done = withContext(Dispatchers.IO) {
                 runCatching {
                     download.download { fraction ->
@@ -2233,18 +2305,19 @@ class CaptionSession(
                         scope.launch {
                             if (backupLanguage == language && backupProgress != null && shown != backupProgress) {
                                 backupProgress = shown
-                                refreshBackup()
+                                showBackup()
                             }
                         }
                     }
                 }.isSuccess
             }
+            lookAtBackupFiles()
             if (backupLanguage == language) {
                 backupProgress = null
                 backupLanguage = null
             }
             if (!done && !stoppedForWiFi) backupFailedLanguage = language
-            refreshBackup()
+            showBackup()
         }
         return true
     }

@@ -3,6 +3,9 @@ package com.arbelonson.ozen
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,6 +68,37 @@ class HomeServerCodeStoreTest {
         HomeServerCodeStore(file, ReversingCipher()).save("firstcode")
         assertFalse(HomeServerCodeStore(file, ReversingCipher(failsToSeal = true)).save("secondcode"))
         assertEquals("firstcode", HomeServerCodeStore(file, ReversingCipher()).read())
+    }
+
+    private fun readOverlapping(change: (HomeServerCodeStore) -> Unit): HomeServerCodeStore {
+        HomeServerCodeStore(file, ReversingCipher()).save("oldcode")
+        val opening = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray = ReversingCipher().open(sealed).also {
+                opening.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+        }
+        val store = HomeServerCodeStore(file, slow)
+        val reading = thread { store.read() }
+        assertTrue(opening.await(10, TimeUnit.SECONDS))
+        val changing = thread { change(store) }
+        changing.join(500)
+        release.countDown()
+        reading.join(10_000)
+        changing.join(10_000)
+        return store
+    }
+
+    @Test
+    fun `a read still under way when the code is replaced does not bring the old one back`() {
+        assertEquals("newcode", readOverlapping { it.save("newcode") }.read())
+    }
+
+    @Test
+    fun `a read still under way when the code is removed does not bring it back`() {
+        assertNull(readOverlapping { it.remove() }.read())
     }
 
     @Test

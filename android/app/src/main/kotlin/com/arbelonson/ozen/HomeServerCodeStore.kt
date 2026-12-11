@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.StartupResources
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.arbelonson.ozen.core.PrivateFileWrites
@@ -17,13 +18,31 @@ interface CodeCipher {
 }
 
 class HomeServerCodeStore(private val file: File, private val cipher: CodeCipher) {
-    fun read(): String? = try {
+    @Volatile
+    private var held: String? = null
+
+    private val oneAtATime = Any()
+
+    fun read(): String? = held ?: StartupResources.awayFromMain { synchronized(oneAtATime) { held ?: open().also { held = it } } }
+
+    private fun open(): String? = try {
         String(cipher.open(file.readBytes()), Charsets.UTF_8).ifEmpty { null }
     } catch (_: Exception) {
         null
     }
 
-    fun save(code: String): Boolean {
+    fun save(code: String): Boolean = synchronized(oneAtATime) {
+        held = null
+        write(code)
+    }
+
+    fun remove() = synchronized(oneAtATime) {
+        held = null
+        file.delete()
+        Unit
+    }
+
+    private fun write(code: String): Boolean {
         val trimmed = code.trim()
         if (trimmed.isEmpty()) {
             remove()
@@ -35,10 +54,6 @@ class HomeServerCodeStore(private val file: File, private val cipher: CodeCipher
         } catch (_: Exception) {
             false
         }
-    }
-
-    fun remove() {
-        file.delete()
     }
 }
 

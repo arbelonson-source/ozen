@@ -36,7 +36,7 @@ class DiagnosticsScreenDeviceTest {
         val savingBefore = app.settings.current.value.saveHistory
         var marks = 0
         val source = object : DiagnosticsSource by app.captions {
-            override fun markProblem(): Boolean {
+            override suspend fun markProblem(): Boolean {
                 marks += 1
                 return false
             }
@@ -79,6 +79,7 @@ class DiagnosticsScreenDeviceTest {
         val title = DiagnosticsReport.clipLabel(clip.name)
         try {
             compose.runOnUiThread { compose.activity.setContent { DiagnosticsScreen(app.captions, onClose = {}) } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
             // "Send report" shares the text only: beside it, while a sound is
             // kept, the page says so, above the technical rows.
             val note = compose.onNodeWithText("Sound clips aren’t sent with the report. To send one, tap it under “Sound from marked problems”.")

@@ -1717,7 +1717,7 @@ class SettingsScreenDeviceTest {
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(false) }
 
             compose.onNodeWithText("Copy report").performScrollTo().performClick()
-            compose.onNodeWithText("Copied").assertExists()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Copied").fetchSemanticsNodes().isNotEmpty() }
             var copied = ""
             copied = copiedText().toString()
             assertTrue(copied, copied.startsWith("Ozen diagnostics\nphase: "))
@@ -1857,6 +1857,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("OK") and hasAnyAncestor(isDialog())).performClick()
         assertTrue(since(marked).any { it.startsWith("PROBLEM MARKED: engine ") })
         val problem = compose.runOnUiThread { app.captions.diagnostics().journal.last { it.contains(" PROBLEM MARKED: engine ") } }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(problem) and journal).fetchSemanticsNodes().isNotEmpty() }
         val problemAt = compose.onAllNodes(hasText(problem) and journal).fetchSemanticsNodes().minOf { it.positionInRoot.y }
         val backAt = compose.onAllNodes(hasText(backOnScreen) and journal).fetchSemanticsNodes().minOf { it.positionInRoot.y }
         assertTrue("the journal is not newest first", problemAt < backAt)
@@ -1895,6 +1896,7 @@ class SettingsScreenDeviceTest {
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Sound from marked problems").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Sound from marked problems").performScrollTo()
             val newerAt = compose.onNodeWithText(newerTitle).fetchSemanticsNode().positionInRoot.y
             val olderAt = compose.onNodeWithText(olderTitle).fetchSemanticsNode().positionInRoot.y
@@ -1946,7 +1948,9 @@ class SettingsScreenDeviceTest {
             val connection = DiagnosticsReport.network(app.captions.pipeline.networkConditions)
             assertNotEquals("—", connection)
             row("Internet connection", connection)
-            row("Model state", if (File(app.filesDir, CaptionSession.MODEL_FILE).exists()) "Installed (unverified)" else "Not downloaded")
+            val state = if (File(app.filesDir, CaptionSession.MODEL_FILE).exists()) "Installed (unverified)" else "Not downloaded"
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Model state") and hasText(state)).fetchSemanticsNodes().isNotEmpty() }
+            row("Model state", state)
             row("Names and words", "3")
             row("Word alerts", "1")
 
@@ -2021,6 +2025,7 @@ class SettingsScreenDeviceTest {
             app.settings.change { it.languageCode = "en" }
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Model state") and hasText("Not downloaded")).fetchSemanticsNodes().isNotEmpty() }
             row("Model state", "Not downloaded")
         } finally {
             app.settings.change { it.languageCode = before }
