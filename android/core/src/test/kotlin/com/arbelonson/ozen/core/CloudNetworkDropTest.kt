@@ -142,7 +142,7 @@ class CloudNetworkDropTest {
         println("silent=$silent talking=$talkingAtReturn: to the phone ${handover} s, back to the cloud ${returned} s, lines ${rig.lines}")
         assertEquals(soFar + "cherries taste sweet" + "dates keep long", rig.lines)
         assertTrue(handover <= if (silent) 13.5 else 1.0, "handover took $handover s")
-        assertTrue(returned <= if (talkingAtReturn) 25.0 else 1.0, "back on the cloud after $returned s")
+        assertTrue(returned <= if (talkingAtReturn) 12.0 else 1.0, "back on the cloud after $returned s")
         rig.captions.stop()
     }
 
