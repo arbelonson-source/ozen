@@ -66,8 +66,8 @@ class HomeServerKilledTest {
     private suspend fun CaptionPipeline.killAndWaitForThePhone() {
         computer.kill()
         assertTrue(eventually { activeEngineKind == TranscriptionEngineKind.WhisperKit && phase == PipelinePhase.Listening })
-        audio.push(FloatArray(1_600) { 0.5f })
-        assertTrue(eventually { phone.samplesSeen.any { it == 0.5f } })
+        audio.push(FloatArray(1_600) { 0.7f })
+        assertTrue(eventually { phone.samplesSeen.any { it == 0.7f } })
     }
 
     private fun TestScope.phoneSays(words: String) =
@@ -113,6 +113,62 @@ class HomeServerKilledTest {
         computer.says(0, "one two three", false)
         captions.shows("one two three")
         captions.hears(30.0, 0.2f)
+
+        captions.killAndWaitForThePhone()
+        phoneSays("two three four")
+        captions.shows("one two three" + CaptionStabilizer.CUT_OFF_MARK, "four")
+        captions.stop()
+    }
+
+    @Test
+    fun `a cut-off sentence split between two speakers is rewritten as a whole`() = runTest {
+        val captions = captions()
+        captions.startAtHome()
+        audio.push(FloatArray(1_600) { 0.5f })
+        assertTrue(eventually { captions.stats.audioSecondsReceived >= 0.09 })
+        computer.says(0, "are you coming tonight", false)
+        captions.shows("are you coming tonight")
+        audio.push(FloatArray(24_000) { 0.5f })
+        assertTrue(eventually { captions.segments.firstOrNull()?.speakerClusterID != null })
+
+        val fullPreview = "are you coming tonight yes I will be there at eight"
+        computer.says(0, fullPreview, false)
+        captions.shows(fullPreview)
+        audio.push(FloatArray(24_000) { -0.5f })
+        audio.push(FloatArray(24_000) { -0.5f })
+        captions.shows("are you coming tonight", "yes I will be there at eight")
+
+        captions.killAndWaitForThePhone()
+        phoneSays("are you coming tonight yes I will be there at eight")
+        captions.shows("are you coming tonight yes I will be there at eight")
+        captions.stop()
+    }
+
+    @Test
+    fun `a first preview that comes after a short pause inside the sentence does not start the replay there`() = runTest {
+        val captions = captions()
+        captions.startAtHome()
+        captions.hears(3.0, 0.3f)
+        captions.hears(0.5, 0f)
+        captions.hears(0.5, 0.2f)
+        computer.says(0, "alpha beta gamma", true)
+        captions.shows("alpha beta gamma")
+        captions.hears(1.0, 0f)
+        captions.hears(2.0, 0.1f)
+
+        captions.killAndWaitForThePhone()
+        assertTrue(phone.samplesSeen.any { abs(it) == 0.3f }, "the start of the last finished sentence is not replayed")
+        captions.stop()
+    }
+
+    @Test
+    fun `a sentence first previewed long after it began keeps its words when the replay cannot show where it began`() = runTest {
+        val captions = captions()
+        captions.startAtHome()
+        captions.hears(33.0, 0.2f)
+        computer.says(0, "one two three", false)
+        captions.shows("one two three")
+        captions.hears(5.0, 0.2f)
 
         captions.killAndWaitForThePhone()
         phoneSays("two three four")

@@ -78,7 +78,8 @@ struct HomeServerKilledTests {
                 return HomeServerEngine(address: settings.homeServerAddress, token: { "code" }, connector: computer)
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            audioWatchdog: .disabled
         )
         captions.homeServerRecheckSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = 0
@@ -104,8 +105,8 @@ struct HomeServerKilledTests {
     private func killAndWaitForThePhone(_ captions: CaptionPipeline) async {
         await computer.kill()
         #expect(await eventually { captions.activeEngineKind == .whisperKit && captions.phase == .listening })
-        audio.push([Float](repeating: 0.5, count: 1_600))
-        #expect(await eventually { phone.samplesSeen.contains(0.5) })
+        audio.push([Float](repeating: 0.7, count: 1_600))
+        #expect(await eventually { phone.samplesSeen.contains(0.7) })
     }
 
     private func phoneSays(_ words: String) {
@@ -150,6 +151,63 @@ struct HomeServerKilledTests {
         await computer.says(0, "one two three", final: false)
         await shows(captions, ["one two three"])
         await hears(captions, 30, 0.2)
+
+        await killAndWaitForThePhone(captions)
+        phoneSays("two three four")
+        await shows(captions, ["one two three" + CaptionStabilizer.cutOffMark, "four"])
+        captions.stop()
+    }
+
+    @Test("a cut-off sentence split between two speakers is rewritten as a whole")
+    func splitSentenceIsRewritten() async throws {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        try #require(await eventually { captions.activeEngineKind == .homeServer && captions.phase == .listening })
+        audio.push([Float](repeating: 0.5, count: 1_600))
+        try #require(await eventually { captions.stats.audioSecondsReceived >= 0.09 })
+        await computer.says(0, "are you coming tonight", final: false)
+        try #require(await eventually { captions.segments.first?.text == "are you coming tonight" })
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        try #require(await eventually { captions.segments.first?.speakerClusterID != nil })
+
+        let fullPreview = "are you coming tonight yes I will be there at eight"
+        await computer.says(0, fullPreview, final: false)
+        try #require(await eventually { captions.segments.first?.text == fullPreview })
+        let secondVoice = [Float](repeating: -0.5, count: 24_000)
+        audio.push(secondVoice)
+        audio.push(secondVoice)
+        try #require(await eventually {
+            captions.segments.map(\.text) == ["are you coming tonight", "yes I will be there at eight"]
+        }, "The home server preview must split before its connection is closed")
+
+        await killAndWaitForThePhone(captions)
+        phoneSays("are you coming tonight yes I will be there at eight")
+        await shows(captions, ["are you coming tonight yes I will be there at eight"])
+    }
+
+    @Test("a first preview that comes after a short pause inside the sentence does not start the replay there")
+    func latePreviewAfterAShortPause() async {
+        let captions = await captionsAtHome()
+        await hears(captions, 3, 0.3)
+        await hears(captions, 0.5, 0)
+        await hears(captions, 0.5, 0.2)
+        await computer.says(0, "alpha beta gamma", final: true)
+        await shows(captions, ["alpha beta gamma"])
+        await hears(captions, 1, 0)
+        await hears(captions, 2, 0.1)
+
+        await killAndWaitForThePhone(captions)
+        #expect(phone.samplesSeen.contains { abs($0) == 0.3 }, "the start of the last finished sentence is not replayed")
+        captions.stop()
+    }
+
+    @Test("a sentence first previewed long after it began keeps its words when the replay cannot show where it began")
+    func lateFirstPreviewKeepsTheWords() async {
+        let captions = await captionsAtHome()
+        await hears(captions, 33, 0.2)
+        await computer.says(0, "one two three", final: false)
+        await shows(captions, ["one two three"])
+        await hears(captions, 5, 0.2)
 
         await killAndWaitForThePhone(captions)
         phoneSays("two three four")
