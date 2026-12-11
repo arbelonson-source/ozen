@@ -22,6 +22,7 @@ step pinned-libraries python3 scripts/check-pinned-libraries.py
 step android-regex python3 scripts/check-android-regex.py
 step android-regex-test python3 scripts/test_check_android_regex.py
 step unfinished-tests bash scripts/test-unfinished-tests.sh
+step run-on-emulator bash scripts/test-run-on-emulator.sh
 step release-scripts python3 -m unittest discover -s scripts/model-release -p "test_*.py"
 step cloud-trial python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
 step swift-test swift test

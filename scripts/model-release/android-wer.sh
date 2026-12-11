@@ -74,7 +74,7 @@ started=$(date +%s)
 if [ -n "${OZEN_DEVICE_TEST:-}" ]; then
   $OZEN_DEVICE_TEST "$TESTS" "$MINUTES"
 else
-  /home/shrek/ozen-tools/env ozen-device-test "$TESTS" "$MINUTES"
+  /home/shrek/ozen-tools/env bash "$ROOT/scripts/device-tests/run-on-emulator.sh" "$TESTS" "$MINUTES"
 fi
 status=$?
 echo "== device run took $(( $(date +%s) - started )) s, exit $status"
@@ -88,6 +88,7 @@ mkdir -p "$OUT"
 [ -s "$OUT/hypotheses.jsonl" ] || { echo "no hypotheses in the log (exit $status)"; exit 1; }
 
 grep -h ' OzenWerTok *: {' "$BUILD/logcat.txt" 2> /dev/null | sed 's/^.* OzenWerTok *: //' > "$OUT/tokens.jsonl"
+[ $status = 0 ] || { echo "the device run failed (exit $status): not scoring it"; exit $status; }
 
 expected=()
 set -- "${MODELS[@]}"
@@ -136,4 +137,3 @@ scored=("${PIPESTATUS[@]}")
 [ "${scored[1]}" = 0 ] || { echo "writing wer-table.txt failed (exit ${scored[1]})"; exit "${scored[1]}"; }
 scored=${scored[0]}
 [ "$scored" = 0 ] || { echo "scoring failed (exit $scored)"; exit "$scored"; }
-exit $status

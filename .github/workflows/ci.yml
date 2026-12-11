@@ -46,6 +46,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/model-release -p "test_*.py"
       - name: Cloud trial script
         run: python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
+      - name: The device-test runner stops only what it started
+        run: bash scripts/test-run-on-emulator.sh
       # Swift from swift.org, checked against swift.org's own signing keys.
       # Not setup-swift: it also refreshes those keys from
       # keyserver.ubuntu.com and gives up when that server is down, which
