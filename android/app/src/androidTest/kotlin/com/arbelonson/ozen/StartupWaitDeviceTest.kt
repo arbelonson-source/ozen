@@ -6,9 +6,14 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.StartupResources
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.UILanguage
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -47,7 +52,11 @@ class StartupWaitDeviceTest {
             SystemClock.sleep(15_000)
             val report = "${StartupWait.waits.size} waits: " + StartupWait.waits.joinToString("; ") { "%.1f ms %s".format(it.first / 1e6, it.second) }
             Log.i("OzenStartupWait", report)
-            assertTrue(report, StartupWait.waits.sumOf { it.first } < LIMIT_NANOS)
+            // No wait only says something if the screen came up in French and captions got as far as the code.
+            assertEquals(UILanguage.French, Localization.language)
+            // Any phase past Idle means the home computer's engine was set up, which reads the code first.
+            assertNotEquals(PipelinePhase.Idle, CaptionState.screen.value.phase)
+            assertTrue(report, StartupWait.waits.isEmpty())
         } finally {
             StartupResources.onMainThreadWaited = null
             app.stopService(Intent(app, ListeningService::class.java))
@@ -59,9 +68,5 @@ class StartupWaitDeviceTest {
             }
             app.settings.waitForWrites()
         }
-    }
-
-    private companion object {
-        const val LIMIT_NANOS = 0L
     }
 }
