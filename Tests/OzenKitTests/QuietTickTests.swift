@@ -70,17 +70,27 @@ struct QuietTickTests {
         let clock = VirtualClock()
         let engine = FakeEngine()
         let pipeline = makeQuietPipeline(clock: clock, engine: engine, watchdog: .disabled)
+        // The test ends each sleep itself: sleeping real time, a busy
+        // machine let the line commit before the test had looked.
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { seconds in
+            clock.begin(seconds)
+            await ticks.sleep(seconds)
+            if !Task.isCancelled { clock.advance(seconds) }
+        }
         await pipeline.start(settings: .default)
-        #expect(await eventually { clock.sleeps.count >= 2 })
+        await ticks.tick()
+        #expect(await eventually { clock.sleeps.count >= 2 && ticks.sleepers == 1 })
         let opened = clock.now
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "hello", isFinal: false, timestamp: opened))
         #expect(await eventually { pipeline.stats.hasOpenLine })
-        // Once the line commits the loop goes back to one second sleeps;
-        // held, the clock stays at the tick that committed it however late
-        // a busy machine lets this test look (it read 7 s, one idle second on).
-        clock.holdsIdleSleeps = true
+        #expect(await eventually { clock.sleeps.last?.seconds == 0.25 && ticks.sleepers == 1 })
         let sleepsBefore = clock.sleeps.count
-        #expect(await eventually { pipeline.segments.first?.isCommitted == true })
+        for _ in 0..<40 where pipeline.segments.first?.isCommitted != true {
+            await ticks.tick()
+            #expect(await eventually { ticks.sleepers == 1 })
+        }
+        #expect(pipeline.segments.first?.isCommitted == true)
         let committedAt = clock.now
         pipeline.stop()
         let during = clock.sleeps.dropFirst(sleepsBefore + 1).filter { $0.at < opened + CaptionStabilizer.defaultSilenceCommitThreshold }

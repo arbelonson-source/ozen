@@ -5310,12 +5310,18 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a real change of network after the long wait still retries the download at once", .timeLimit(.minutes(1)))
     func returnAfterTheWaitRetries() async {
         let clock = ReturnClock()
-        let (pipeline, engine, network) = await flappingPipeline(clock)
+        // Retry timers are held, so only the change of network can start the
+        // download again.
+        let retries = ManualTicks()
+        let (pipeline, engine, network) = await flappingPipeline(clock, retries: retries)
         defer { pipeline.stop() }
-        defer { withExtendedLifetime(pipeline) {} }
         network.change(to: .offline)
         network.change(to: .wifi)
-        #expect(await eventually { engine.prepareCount >= 2 })
+        // A change while the first retry still runs is ignored.
+        #expect(await eventually {
+            engine.prepareCount >= 2 && pipeline.networkRetryTask == nil
+                && pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed
+        })
         let afterFirstReturn = engine.prepareCount
 
         clock.seconds += 601
@@ -5910,11 +5916,14 @@ struct CaptionPipelineOpenLineTests {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
-            audioWatchdog: .disabled
+            audioWatchdog: .disabled,
+            // Held still: on a busy machine the check for stale lines closed
+            // the line before the test had paused or stopped anything.
+            now: { 1_000 }
         )
         await pipeline.start(settings: .default)
         let utterance = UUID()
-        engine.emit(TranscriptToken(utteranceID: utterance, text: "הרופא אמר ש", isFinal: false, timestamp: Date().timeIntervalSince1970))
+        engine.emit(TranscriptToken(utteranceID: utterance, text: "הרופא אמר ש", isFinal: false, timestamp: 1_000))
         _ = await eventually { pipeline.segments.count == 1 }
         return (pipeline, engine, utterance)
     }
@@ -5937,7 +5946,7 @@ struct CaptionPipelineOpenLineTests {
     func stopFinishesLine() async {
         let (pipeline, engine, _) = await startWithOpenLine()
         defer { pipeline.stop() }
-        engine.emit(TranscriptToken(utteranceID: UUID(), text: "כן", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "כן", isFinal: true, timestamp: 1_000))
         _ = await eventually { pipeline.segments.count == 2 }
         #expect(pipeline.stats.segmentsCommitted == 1)
 
@@ -6231,7 +6240,10 @@ private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-@Suite("CaptionPipeline splits a line when another person starts talking in it")
+// Two minutes, not one: the tests here wait for the main thread at every
+// step, and with the whole suite starting at once one ran past a minute with
+// nothing wrong. Every wait inside still gives up on its own.
+@Suite("CaptionPipeline splits a line when another person starts talking in it", .timeLimit(.minutes(2)))
 @MainActor
 struct CaptionPipelineSpeakerSplitTests {
     private let voiceA = [Float](repeating: 0.5, count: 24_000)
@@ -6244,7 +6256,7 @@ struct CaptionPipelineSpeakerSplitTests {
         return (pipeline, engine, audio)
     }
 
-    @Test("an answer right after the question, with no pause, becomes its own line for the other person", .timeLimit(.minutes(1)))
+    @Test("an answer right after the question, with no pause, becomes its own line for the other person")
     func answerWithoutPause() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6272,7 +6284,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 1]?.speakerClusterID != first)
     }
 
-    @Test("someone cutting in mid-sentence takes the words said after, once two windows agree", .timeLimit(.minutes(1)))
+    @Test("someone cutting in mid-sentence takes the words said after, once two windows agree")
     func cutOffMidSentence() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6314,7 +6326,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await eventually { pipeline.segments[safe: 3]?.speakerClusterID == b })
     }
 
-    @Test("one stray window of another voice neither splits a line nor renames it", .timeLimit(.minutes(1)))
+    @Test("one stray window of another voice neither splits a line nor renames it")
     func strayWindowChangesNothing() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6363,7 +6375,7 @@ struct CaptionPipelineSpeakerSplitTests {
         return id
     }
 
-    @Test("a revised sentence after a split does not put the first person's words in the second line", .timeLimit(.minutes(1)))
+    @Test("a revised sentence after a split does not put the first person's words in the second line")
     func revisedSentenceKeepsWordsOnce() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6378,7 +6390,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["how are", "fine thanks a lot"])
     }
 
-    @Test("a sentence the engine rewrites from the start is not shown twice after a split", .timeLimit(.minutes(1)))
+    @Test("a sentence the engine rewrites from the start is not shown twice after a split")
     func rewrittenSentenceNotShownTwice() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6405,7 +6417,7 @@ struct CaptionPipelineSpeakerSplitTests {
         return (a, b)
     }
 
-    @Test("a reply shorter than one window, known voice, mixed with the end of the question, still gets its own line", .timeLimit(.minutes(1)))
+    @Test("a reply shorter than one window, known voice, mixed with the end of the question, still gets its own line")
     func quickReplyInsideOneWindow() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6425,7 +6437,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 3]?.speakerClusterID == b)
     }
 
-    @Test("a reply of one window of the second voice ending the line is split off when the engine finishes it", .timeLimit(.minutes(1)))
+    @Test("a reply of one window of the second voice ending the line is split off when the engine finishes it")
     func quickReplyOneWholeWindow() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6442,7 +6454,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 3]?.speakerClusterID == b)
     }
 
-    @Test("a stray window of another voice right before the engine finishes a line with no words in it changes nothing", .timeLimit(.minutes(1)))
+    @Test("a stray window of another voice right before the engine finishes a line with no words in it changes nothing")
     func strayWindowWithNoWordsBeforeFinal() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6457,7 +6469,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
     }
 
-    @Test("one person talking keeps their lines and ids exactly", .timeLimit(.minutes(1)))
+    @Test("one person talking keeps their lines and ids exactly")
     func onePersonUnchanged() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6477,7 +6489,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(Set(pipeline.segments.map(\.speakerClusterID)).count == 1)
     }
 
-    @Test("one window of a very different sound in the middle of a line does not split it or open a speaker for good", .timeLimit(.minutes(1)))
+    @Test("one window of a very different sound in the middle of a line does not split it or open a speaker for good")
     func loneNewSoundDoesNotSplit() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6497,7 +6509,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 0]?.speakerClusterID == a)
     }
 
-    @Test("a short reply that fills only part of a window still names its own line after the person stops", .timeLimit(.minutes(1)))
+    @Test("a short reply that fills only part of a window still names its own line after the person stops")
     func shortReplyLineGetsItsVoice() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6513,7 +6525,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.last?.speakerClusterID == b)
     }
 
-    @Test("a word fix that adds a word to the first line does not eat a word of the second", .timeLimit(.minutes(1)))
+    @Test("a word fix that adds a word to the first line does not eat a word of the second")
     func fixAddingAWordKeepsTheCutRight() async {
         var settings = AppSettings.default
         settings.wordFixes = [WordFix(heard: "cannot", written: "can not")]
@@ -6534,7 +6546,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["I can not go", "but he said yes please"])
     }
 
-    @Test("a confirmed change waits for the engine's words and still splits when they come", .timeLimit(.minutes(1)))
+    @Test("a confirmed change waits for the engine's words and still splits when they come")
     func confirmedChangeWaitsForWords() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6554,7 +6566,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 1]?.speakerClusterID != a)
     }
 
-    @Test("a confirmed change whose words never come leaves the line with the voice heard most", .timeLimit(.minutes(1)))
+    @Test("a confirmed change whose words never come leaves the line with the voice heard most")
     func confirmedChangeWithoutWords() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6570,7 +6582,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 0]?.speakerClusterID != a)
     }
 
-    @Test("a line the engine went quiet on still splits when the second voice is heard and the words come", .timeLimit(.minutes(1)))
+    @Test("a line the engine went quiet on still splits when the second voice is heard and the words come")
     func provisionallyFinishedLineStillSplits() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6591,7 +6603,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["how are", "fine thanks a lot"])
     }
 
-    @Test("a final that brings the first words past a confirmed boundary still splits the line", .timeLimit(.minutes(1)))
+    @Test("a final that brings the first words past a confirmed boundary still splits the line")
     func finalBringsTheWords() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6608,7 +6620,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 1]?.speakerClusterID != a)
     }
 
-    @Test("a doubtful window between two windows of another voice breaks the run", .timeLimit(.minutes(1)))
+    @Test("a doubtful window between two windows of another voice breaks the run")
     func doubtfulWindowBreaksTheRun() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6626,7 +6638,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
     }
 
-    @Test("a doubtful window the voices match only loosely does not count as a second window of that voice", .timeLimit(.minutes(1)))
+    @Test("a doubtful window the voices match only loosely does not count as a second window of that voice")
     func doubtfulWindowOfAKnownVoiceIsNotAMatch() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6642,7 +6654,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 2]?.speakerClusterID == a)
     }
 
-    @Test("a revised word count in the first part (can not / cannot) keeps the second person's first words", .timeLimit(.minutes(1)))
+    @Test("a revised word count in the first part (can not / cannot) keeps the second person's first words")
     func joinedWordsInTheFirstPart() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6656,7 +6668,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["can not", "go tomorrow"])
     }
 
-    @Test("a window embedded after its line was split does not relabel the first part", .timeLimit(.minutes(1)))
+    @Test("a window embedded after its line was split does not relabel the first part")
     func lateWindowAfterSplit() async {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
@@ -6684,7 +6696,7 @@ struct CaptionPipelineSpeakerSplitTests {
         pipeline.stop()
     }
 
-    @Test("a rewritten final that drops one of the spoken words does not take the second person's first word", .timeLimit(.minutes(1)))
+    @Test("a rewritten final that drops one of the spoken words does not take the second person's first word")
     func finalDroppingASpokenWord() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6698,7 +6710,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["we will see you soon", "ok bye now"])
     }
 
-    @Test("a rewrite of the first speaker's words does not swallow the whole second reply", .timeLimit(.minutes(1)))
+    @Test("a rewrite of the first speaker's words does not swallow the whole second reply")
     func rewriteDoesNotSwallowTheReply() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6712,7 +6724,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 1]?.text == "water")
     }
 
-    @Test("a final much shorter than the words already said does not stop the captions", .timeLimit(.minutes(1)))
+    @Test("a final much shorter than the words already said does not stop the captions")
     func finalShorterThanSpokenWords() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6726,7 +6738,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.count == 2)
     }
 
-    @Test("a line whose words were cleared from the screen is not split afterwards", .timeLimit(.minutes(1)))
+    @Test("a line whose words were cleared from the screen is not split afterwards")
     func clearedSuccessorIsNotSplit() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6746,7 +6758,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.count == 1)
     }
 
-    @Test("a revision before the cut moves the cut with it", .timeLimit(.minutes(1)))
+    @Test("a revision before the cut moves the cut with it")
     func revisionBeforeTheCut() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6761,7 +6773,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments.map(\.text) == ["cannot", "go tomorrow"])
     }
 
-    @Test("a keyword on the second person's part moves its highlight and does not alert again", .timeLimit(.minutes(1)))
+    @Test("a keyword on the second person's part moves its highlight and does not alert again")
     func keywordFollowsTheSplit() async {
         var settings = AppSettings.default
         settings.languageCode = "en"
@@ -6782,7 +6794,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.keywordHits.count == 1)
     }
 
-    @Test("a keyword that arrives with the words that complete a waiting split is read on the lines after the split", .timeLimit(.minutes(1)))
+    @Test("a keyword that arrives with the words that complete a waiting split is read on the lines after the split")
     func keywordScanAfterRetriedSplit() async {
         var settings = AppSettings.default
         settings.languageCode = "en"
@@ -6802,7 +6814,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.keywordHitSegmentIDs.contains(pipeline.segments[1].id))
     }
 
-    @Test("a different known voice starting a new run moves the cut to its own start", .timeLimit(.minutes(1)))
+    @Test("a different known voice starting a new run moves the cut to its own start")
     func newRunMovesTheBoundary() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6824,7 +6836,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 4]?.text == "and on now yes")
     }
 
-    @Test("the first part of a split line keeps the speaker the screen shows, not an older one", .timeLimit(.minutes(1)))
+    @Test("the first part of a split line keeps the speaker the screen shows, not an older one")
     func keptPartKeepsTheShownSpeaker() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
@@ -6842,7 +6854,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.segments[safe: 3]?.speakerClusterID != a)
     }
 
-    @Test("a window of a third voice while a change waits for words does not replace the voice stored for the new line", .timeLimit(.minutes(1)))
+    @Test("a window of a third voice while a change waits for words does not replace the voice stored for the new line")
     func thirdVoiceDuringAWait() async {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }

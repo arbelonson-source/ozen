@@ -2,7 +2,10 @@ import Testing
 @testable import OzenKit
 import Foundation
 
-@Suite("CaptionPipeline voice for a line that appears late")
+// Two minutes, not one: each step waits for a turn on the main thread, and
+// with the whole suite starting at once a test here has taken 78 s with
+// nothing wrong. Every wait inside still gives up on its own.
+@Suite("CaptionPipeline voice for a line that appears late", .timeLimit(.minutes(2)))
 @MainActor
 struct LateLineVoiceTests {
     private final class Clock: @unchecked Sendable {
@@ -113,7 +116,7 @@ struct LateLineVoiceTests {
         }
     }
 
-    @Test("a line that appears long after its words takes the voice heard during them", .timeLimit(.minutes(1)))
+    @Test("a line that appears long after its words takes the voice heard during them")
     func lateLineKeepsItsVoice() async {
         let room = await Room()
         let a = await room.hear(0.5)
@@ -124,7 +127,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a late line does not take the voice of the person who spoke after it", .timeLimit(.minutes(1)))
+    @Test("a late line does not take the voice of the person who spoke after it")
     func lateLineNotTheNextSpeaker() async {
         let room = await Room()
         let a = await room.hear(0.5)
@@ -137,7 +140,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a later voice that runs past the line does not outvote the voice heard through it", .timeLimit(.minutes(1)))
+    @Test("a later voice that runs past the line does not outvote the voice heard through it")
     func overlapDecides() async {
         let room = await Room()
         let a = await room.hear(0.5)
@@ -147,7 +150,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a voice still being read when a late line appears stays off it when it was said later", .timeLimit(.minutes(1)))
+    @Test("a voice still being read when a late line appears stays off it when it was said later")
     func laterVoiceNotClaimed() async {
         let room = await Room()
         await room.silence()
@@ -158,7 +161,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a voice read late goes to its own line, not to the line open by then", .timeLimit(.minutes(1)))
+    @Test("a voice read late goes to its own line, not to the line open by then")
     func lateReadingGoesToItsLine() async {
         let room = await Room()
         await room.startWindow(0.5)
@@ -172,7 +175,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a line still open while the next person talks does not take their voice", .timeLimit(.minutes(1)))
+    @Test("a line still open while the next person talks does not take their voice")
     func openLineNotTheNextSpeaker() async {
         let room = await Room()
         let first = UUID()
@@ -186,7 +189,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a named line still open while the next person talks keeps its own voice", .timeLimit(.minutes(1)))
+    @Test("a named line still open while the next person talks keeps its own voice")
     func namedOpenLineKeepsItsVoice() async {
         let room = await Room()
         let first = UUID()
@@ -202,7 +205,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a voice heard past an open line counts once the line's audio reaches it", .timeLimit(.minutes(1)))
+    @Test("a voice heard past an open line counts once the line's audio reaches it")
     func openLineTakesItsVoiceWhenItsAudioGetsThere() async {
         let room = await Room()
         let first = UUID()
@@ -216,7 +219,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a line too short at first to hold its voice takes it when its audio grows", .timeLimit(.minutes(1)))
+    @Test("a line too short at first to hold its voice takes it when its audio grows")
     func grownLineTakesItsVoice() async {
         let room = await Room()
         await room.silence()
@@ -249,7 +252,7 @@ struct LateLineVoiceTests {
         return (a, b)
     }
 
-    @Test("a held voice that splits a line leaves the voices held after it to the new line", .timeLimit(.minutes(1)))
+    @Test("a held voice that splits a line leaves the voices held after it to the new line")
     func splitKeepsTheOtherHeldVoices() async {
         let room = await Room()
         let id = UUID()
@@ -261,7 +264,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("voices still waiting when a line splits move on to the new line", .timeLimit(.minutes(1)))
+    @Test("voices still waiting when a line splits move on to the new line")
     func splitCarriesTheVoicesStillWaiting() async {
         let room = await Room()
         let id = UUID()
@@ -274,7 +277,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a held voice said before the cut stays on the first half", .timeLimit(.minutes(1)))
+    @Test("a held voice said before the cut stays on the first half")
     func heldVoiceBeforeTheCutStaysFirst() async {
         let room = await Room()
         let id = UUID()
@@ -291,7 +294,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a held voice with no words of its own does not rename the new half", .timeLimit(.minutes(1)))
+    @Test("a held voice with no words of its own does not rename the new half")
     func heldVoiceWithoutWordsDoesNotRenameTheNewHalf() async {
         let room = await Room()
         let id = UUID()
@@ -308,7 +311,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("voices with no words of their own do not take the new half when the line ends", .timeLimit(.minutes(1)))
+    @Test("voices with no words of their own do not take the new half when the line ends")
     func heldVoicesWithoutWordsDoNotWinAtTheEnd() async {
         let room = await Room()
         let id = UUID()
@@ -333,7 +336,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a held voice still splits after its own words when the sentence is rewritten", .timeLimit(.minutes(1)))
+    @Test("a held voice still splits after its own words when the sentence is rewritten")
     func rewrittenSentenceKeepsTheHeldVoicesPlace() async {
         let room = await Room()
         let id = UUID()
@@ -354,7 +357,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("held voices with no words of their own do not rename a half that is still open", .timeLimit(.minutes(1)))
+    @Test("held voices with no words of their own do not rename a half that is still open")
     func heldVoicesWithoutWordsDoNotWinWhileOpen() async {
         let room = await Room()
         let id = UUID()
@@ -371,7 +374,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a voice heard right after a split is not put on a new half whose audio ends before it", .timeLimit(.minutes(1)))
+    @Test("a voice heard right after a split is not put on a new half whose audio ends before it")
     func newHalfHasAnAudioRangeAtOnce() async {
         let room = await Room()
         let id = UUID()
@@ -406,7 +409,7 @@ struct LateLineVoiceTests {
         return (a, b)
     }
 
-    @Test("a voice still being read when its line splits counts on the new half", .timeLimit(.minutes(1)))
+    @Test("a voice still being read when its line splits counts on the new half")
     func voiceBeingReadFollowsTheSplit() async {
         let room = await Room()
         let id = UUID()
@@ -418,7 +421,7 @@ struct LateLineVoiceTests {
         await room.close()
     }
 
-    @Test("a voice still being read at a split waits until the new half's audio reaches it", .timeLimit(.minutes(1)))
+    @Test("a voice still being read at a split waits until the new half's audio reaches it")
     func voiceBeingReadWaitsForTheNewHalf() async {
         let room = await Room()
         let id = UUID()
