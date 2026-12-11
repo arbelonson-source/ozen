@@ -31,7 +31,7 @@ struct OzenApp: App {
         if !Self.isRunningTests { MetricKitDiagnostics.shared.start() }
         #if DEBUG
         if let variant = Self.screenshotVariant {
-            _viewModel = State(initialValue: ScreenshotFixtures.viewModel(variant: variant))
+            _viewModel = State(initialValue: LargestTextFixtures.viewModel(variant: variant))
             return
         }
         #endif
@@ -124,24 +124,7 @@ struct OzenApp: App {
             } message: { pairing in
                 Text(pairing.confirmationText())
             }
-            .alert(
-                tr("לשמור גיבוי גם בטלפון?", "Keep a backup on the phone too?"),
-                isPresented: Binding(
-                    get: { viewModel.backupOfferedAfterPairing },
-                    set: { viewModel.backupOfferedAfterPairing = $0 }
-                )
-            ) {
-                Button(tr("להוריד גיבוי", "Download the backup")) {
-                    if !viewModel.downloadBackupModel() { viewModel.backupOfferRefused = true }
-                }
-                Button(tr("לא עכשיו", "Not now"), role: .cancel) {}
-            } message: {
-                Text(tr(
-                    "הטלפון מחובר למחשב בבית. אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
-                    "The phone is connected to the home computer. If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
-                    args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupOfferMegabytes))"]
-                ))
-            }
+            .modifier(BackupQuestion(viewModel: viewModel))
             .alert(
                 tr("הגיבוי לא יורד", "The backup isn’t downloading"),
                 isPresented: Binding(

@@ -14,9 +14,13 @@ enum BannerIconLayout {
 
     static func titleFont(_ title: String, room: CGFloat, at size: DynamicTypeSize) -> Font {
         let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size)))
-        let widest = words(of: title).map { ($0 as NSString).size(withAttributes: [.font: base]).width }.max() ?? 0
-        guard room > 0, widest > room * 0.97 else { return .headline }
-        return .system(size: base.pointSize * room * 0.97 / widest, weight: .semibold)
+        return fitted(words(of: title), room: room, base: base) ?? .headline
+    }
+
+    static func fitted(_ words: [String], room: CGFloat, base: UIFont) -> Font? {
+        let widest = words.map { ($0 as NSString).size(withAttributes: [.font: base]).width }.max() ?? 0
+        guard room > 0, widest > room * 0.97 else { return nil }
+        return .system(size: base.pointSize * room * 0.97 / widest, weight: base.fontDescriptor.symbolicTraits.contains(.traitBold) ? .semibold : .regular)
     }
 
     static func words(of title: String) -> [String] {
