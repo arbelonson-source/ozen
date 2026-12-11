@@ -474,7 +474,10 @@ class OnDeviceWhisperEngine(
             val pauseReached = lineEndAtPause != null
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
-            if (isFinal && !tooLong && intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)) continue
+            val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
+            if (isFinal && !stillTalkingAtCap &&
+                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
+            ) continue
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
@@ -498,7 +501,7 @@ class OnDeviceWhisperEngine(
                 speechEnd = lineEndAtPause ?: speechEnd,
                 pad = padSamples,
                 maxSamples = maxSamples,
-                stillTalkingAtCap = tooLong && !pauseReached && !status.finished,
+                stillTalkingAtCap = stillTalkingAtCap,
             )
             // Copied where the model runs, as the audio is taken in (see
             // `runStreaming`): up to 28 s of it, every pass.

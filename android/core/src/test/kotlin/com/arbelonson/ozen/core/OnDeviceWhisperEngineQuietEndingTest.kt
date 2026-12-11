@@ -147,4 +147,14 @@ class OnDeviceWhisperEngineQuietEndingTest {
         assertEquals(2, lines.size, "lines ending at ${ends(lines)} s")
         assertTrue(lines[0].endSeconds in 2.7..3.3, "the first line ended at ${lines[0].endSeconds} s; its voice stops at 2.7 s")
     }
+
+    @Test
+    fun a_full_buffer_after_a_slow_pass_keeps_the_soft_tail_before_a_pause() = runTest {
+        val lines = lines(
+            silence(0.6), loud(1.5), soft(0.6), silence(1.2), loud(28.0), silence(2.0),
+            passMillis = 30_000L,
+        )
+        assertTrue(lines.isNotEmpty())
+        assertTrue(lines.first().endSeconds in 2.7..3.3, "lines ending at ${ends(lines)} s; the first voice stops at 2.7 s")
+    }
 }
