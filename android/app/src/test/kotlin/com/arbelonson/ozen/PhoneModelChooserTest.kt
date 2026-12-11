@@ -1281,6 +1281,17 @@ class PhoneModelChooserTest {
     }
 
     @Test
+    fun `a refused pick keeps the earlier pick made by hand, also after a restart`() {
+        memory = 1_000_000_000
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-large-v3-turbo-q5_0.bin", byHand = true)
+        assertEquals(PhoneModelSwitch.TooLittleMemory("ggml-large-v3-turbo-q5_0.bin"), chooser.switching.value)
+        assertEquals("base", modelAfterRestartInArabic())
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
     fun `a later automatic pick forgets the pick made by hand, also after a restart`() {
         slowEnglishPhoneOnBase()
         chooser.choose("ggml-base-q5_1.bin", byHand = true)
