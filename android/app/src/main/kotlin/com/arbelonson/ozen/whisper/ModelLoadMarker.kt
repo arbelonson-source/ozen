@@ -1,7 +1,11 @@
 package com.arbelonson.ozen.whisper
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.arbelonson.ozen.core.ModelLoadCrash
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 interface MarkerStore {
     fun read(): String?
@@ -11,21 +15,22 @@ interface MarkerStore {
     fun clear()
 }
 
-class PreferencesMarkerStore(context: Context) : MarkerStore {
-    private val preferences = context.getSharedPreferences("ozen-model-load", Context.MODE_PRIVATE)
+class PreferencesMarkerStore(private val preferences: SharedPreferences) : MarkerStore {
+    constructor(context: Context) : this(context.getSharedPreferences("ozen-model-load", Context.MODE_PRIVATE))
 
-    override fun read(): String? = preferences.getString(KEY, null)
+    override fun read(): String? = inTurn.submit(Callable { preferences.getString(KEY, null) }).get()
 
     override fun write(value: String) {
-        preferences.edit().putString(KEY, value).commit()
+        inTurn.submit(Callable { preferences.edit().putString(KEY, value).commit() }).get()
     }
 
     override fun clear() {
-        preferences.edit().remove(KEY).commit()
+        inTurn.execute { preferences.edit().remove(KEY).commit() }
     }
 
     private companion object {
         const val KEY = "loading"
+        val inTurn: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "ozen-load-marker").apply { isDaemon = true } }
     }
 }
 

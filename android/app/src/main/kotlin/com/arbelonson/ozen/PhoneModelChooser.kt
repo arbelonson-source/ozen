@@ -43,6 +43,9 @@ interface PhoneModels {
 
     fun refreshInstalled()
 
+    /** [refreshInstalled] with the files read off the main thread. */
+    suspend fun lookAgain() = refreshInstalled()
+
     /** Megabytes the phone lacks to hold [file], counting an unfinished download; null when it fits or is already there. */
     fun shortfallMegabytes(file: String): Int?
 
@@ -124,10 +127,27 @@ class PhoneModelChooser(
 
     private fun leftovers(): Map<String, Long> = PhoneModelShelf.partials(PhoneModelStorage(modelFolder, "").list())
 
+    // A look read off the main thread is published only while nothing newer
+    // was asked for: a model deleted meanwhile would come back on the list.
+    private val looks = Latest()
+
     override fun refreshInstalled() {
+        looks.supersede()
         PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
         installedState.value = onDisk()
         partialState.value = leftovers()
+    }
+
+    // Published from the screens' own thread, so nothing watching is carried onto the one that read.
+    override suspend fun lookAgain() = withContext(scope.coroutineContext.minusKey(Job)) {
+        val newest = looks.ask()
+        val (there, left) = withContext(io) {
+            PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
+            onDisk() to leftovers()
+        }
+        if (!newest()) return@withContext
+        installedState.value = there
+        partialState.value = left
     }
 
     override fun shortfallMegabytes(file: String): Int? {

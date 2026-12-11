@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -128,6 +129,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppLanguage
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.DrawnCaptionSize
 import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
@@ -167,6 +169,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Told each time one of the facts read off the main thread reaches the screen, and for which settings; for device tests. */
+internal var onModelFactPublished: ((String, AppSettings) -> Unit)? = null
+
+/**
+ * [read] off the main thread, with the caller never carried onto the reading thread: the older device-test
+ * rule applies the screen's changes wherever a screen coroutine resumes, and composed there at random.
+ */
+private suspend fun <T> readAside(read: () -> T): T = withContext(Dispatchers.Main.immediate) { withContext(Dispatchers.IO) { read() } }
 
 class MainActivity : ComponentActivity() {
     private val showingSettings = mutableStateOf(false)
@@ -500,8 +511,16 @@ private fun OzenApp(
     val modelSwitch by app.captions.phoneModels.switching.collectAsStateWithLifecycle()
     var comebacks by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { comebacks++ }
-    val fitOffer = remember(current, comebacks) { app.captions.modelFitOffer() }
-    val inUseModelBytes = remember(current, comebacks) { app.captions.phoneModels.inUseBytes() }
+    // Model files and free space are read off the main thread; both are asked again on every return to the app.
+    val fitOffer by produceState<PhoneModel?>(null, current, comebacks) {
+        value = readAside { app.captions.modelFitOffer() }
+        onModelFactPublished?.invoke("offer", current)
+    }
+    val phoneModels = app.captions.phoneModels
+    val inUseModelBytes by produceState<Long?>(null, current, comebacks) {
+        value = readAside { phoneModels.inUseBytes() }
+        onModelFactPublished?.invoke("inUse", current)
+    }
     val loadCrash by app.captions.loadCrash.showing.collectAsStateWithLifecycle()
     val listeningCut by app.captions.listeningCut.collectAsStateWithLifecycle()
     var repeatSilentNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -891,7 +910,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
+internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -945,17 +964,14 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken
     // that worked looks like nothing happened, to TalkBack too. A newer
     // link's question goes first, so this can't cover it.
     if (paired && pending == null) {
-        var offer by remember { mutableStateOf<BackupModelStatus?>(null) }
         var refused by remember { mutableStateOf(false) }
         val status by backup.backupStatus.collectAsStateWithLifecycle()
         val refusal = if (refused) backupMessage(status) else null
         val context = LocalContext.current
         LaunchedEffect(refusal) { if (refusal != null) ScreenReader.said(context, refusal) }
-        LaunchedEffect(Unit) {
-            backup.refreshBackup()
-            offer = backup.backupStatus.value.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
-        }
-        val offered = offer
+        LaunchedEffect(Unit) { backup.refreshBackup() }
+        // Follows the status: the answer from before the look at the phone's files may no longer hold.
+        val offered = status.takeIf { BackupModel.shouldOfferAfterPairing(it, spoken, phoneVariant) }
         AlertDialog(
             onDismissRequest = { pairing.paired.value = false },
             text = {

@@ -7,7 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +27,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import com.arbelonson.ozen.core.UILanguage
 import org.junit.After
 import org.junit.Before
@@ -49,6 +50,7 @@ class ModelFitOfferDeviceTest {
 
     @Before
     fun readEnglish() {
+        onModelFactPublished = { fact, settings -> published += fact to settings }
         app.settings.change { it.appLanguage = AppLanguage.English }
         compose.activityRule.scenario.recreate()
         compose.waitUntil(10_000) { Localization.language == UILanguage.English }
@@ -56,6 +58,7 @@ class ModelFitOfferDeviceTest {
 
     @After
     fun restore() {
+        onModelFactPublished = null
         app.captions.freeSpace = freeSpaceBefore
         modelFiles.putBack()
         app.settings.change {
@@ -88,34 +91,51 @@ class ModelFitOfferDeviceTest {
         }
     }
 
+    // The phone's files and free space are read off the main thread, so the card comes and goes a moment later.
+    private fun awaitCard() = compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun awaitNoCard() = compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+
+    private val published = CopyOnWriteArrayList<Pair<String, AppSettings>>()
+
+    // Looking for nothing proves nothing until the answer for these settings is on the screen.
+    private fun awaitAnswer(fact: String) {
+        compose.waitUntil(10_000) { published.any { it.first == fact && it.second === app.settings.current.value } }
+        compose.waitForIdle()
+    }
+
+    private fun offeredWhileStopped() {
+        captionsStopped()
+        awaitCard()
+    }
+
     @Test
     fun aModelThatFellBehindOffersTheLighterOneAndSwitchChoosesIt() {
         assertTrue("put ${small.file} in ${app.filesDir}: without it the switch starts a download the test runner blocks", File(app.filesDir, small.file).isFile)
         modelFiles.hold(keep = small.file)
         fallBehindOnTurbo()
-        captionsStopped()
+        offeredWhileStopped()
         compose.onNodeWithText(title).assertExists()
         compose.onNodeWithText("Small (190\u00A0MB) is lighter and keeps up better here.").assertExists()
         compose.onNodeWithTag("model-fit-switch").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.phoneModelFile == "ggml-small-q5_1.bin" }
-        compose.onNodeWithText(title).assertDoesNotExist()
+        awaitNoCard()
     }
 
     @Test
     fun aScreenReaderHearsSwitchAsAButton() {
         fallBehindOnTurbo()
-        captionsStopped()
+        offeredWhileStopped()
         compose.onNodeWithTag("model-fit-switch").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 
     @Test
     fun notNowRemembersTheModelOnThisPhoneAndTheCardDoesNotComeBack() {
         fallBehindOnTurbo()
-        captionsStopped()
-        compose.onNodeWithText(title).assertExists()
+        offeredWhileStopped()
         compose.onNodeWithContentDescription("Not now").performClick()
         compose.waitUntil(5_000) { ModelFitWatch.dismissalKey(small.variant, Build.MODEL.orEmpty()) in app.settings.current.value.modelFitDismissed }
-        compose.onNodeWithText(title).assertDoesNotExist()
+        awaitNoCard()
         assertEquals(null, app.settings.current.value.phoneModelFile)
         captionsStopped()
         compose.onNodeWithText(title).assertDoesNotExist()
@@ -124,6 +144,7 @@ class ModelFitOfferDeviceTest {
     @Test
     fun noCardWhileCaptionsAreRunning() {
         fallBehindOnTurbo()
+        offeredWhileStopped()
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         }
@@ -141,6 +162,7 @@ class ModelFitOfferDeviceTest {
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = lastConversation())
         }
+        awaitCard()
         compose.onNodeWithText("Newest line said.").assertIsDisplayed()
         compose.onNodeWithText(title).assertIsDisplayed()
         val newest = compose.onNodeWithText("Newest line said.").fetchSemanticsNode().boundsInRoot
@@ -151,6 +173,7 @@ class ModelFitOfferDeviceTest {
     @Test
     fun noCardWhileACallHoldsTheAudio() {
         fallBehindOnTurbo()
+        offeredWhileStopped()
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = true, scheduledRetry = null, segments = emptyList())
         }
@@ -164,6 +187,7 @@ class ModelFitOfferDeviceTest {
     @Test
     fun noCardWhileCaptionsRunOverTheLastConversation() {
         fallBehindOnTurbo()
+        offeredWhileStopped()
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = lastConversation())
         }
@@ -176,6 +200,7 @@ class ModelFitOfferDeviceTest {
         app.captions.freeSpace = { 0L }
         fallBehindOnTurbo()
         captionsStopped()
+        awaitAnswer("offer")
         compose.onNodeWithText(title).assertDoesNotExist()
         app.captions.freeSpace = { 8_000_000_000L }
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -198,7 +223,7 @@ class ModelFitOfferDeviceTest {
             app.captions.networkNow = { NetworkConditions.cellular }
             fallBehindOnTurbo(UILanguage.Hebrew)
             app.settings.change { it.allowCellularModelDownload = false }
-            captionsStopped()
+            offeredWhileStopped()
             compose.onNodeWithTag("model-fit-switch").performClick()
             compose.waitUntil(5_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.WaitingForWiFi }
             compose.onNodeWithTag("model-fit-waiting").assertExists()
@@ -217,10 +242,9 @@ class ModelFitOfferDeviceTest {
         running.writeBytes(ByteArray(3_000_000))
         try {
             fallBehindOnTurbo()
-            captionsStopped()
-            compose.onNodeWithText(title).assertExists()
+            offeredWhileStopped()
             val line = "The model in use now (${ByteSize.text(3_000_000)}) is then removed from the phone to free up space."
-            compose.onNodeWithText(line).assertExists()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty() }
         } finally {
             running.delete()
         }
@@ -230,8 +254,8 @@ class ModelFitOfferDeviceTest {
     fun theCardSaysNothingAboutRemovalWhenTheModelInUseIsNotOnThePhone() {
         modelFiles.hold()
         fallBehindOnTurbo()
-        captionsStopped()
-        compose.onNodeWithText(title).assertExists()
+        offeredWhileStopped()
+        awaitAnswer("inUse")
         compose.onNodeWithTag("model-replaced-line").assertDoesNotExist()
     }
 }

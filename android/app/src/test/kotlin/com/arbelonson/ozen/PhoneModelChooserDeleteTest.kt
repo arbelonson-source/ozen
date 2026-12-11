@@ -10,11 +10,13 @@ import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +89,45 @@ class PhoneModelChooserDeleteTest {
         deleting.join()
         val chosen = settings.current.value.phoneModelFile
         assertFalse(chosen == target && !File(models, target).isFile, "chosen=$chosen but the file is gone")
+    }
+
+    @Test
+    fun `a look at the phone's files that a deletion overtook does not bring the model back`() {
+        val onScreen = Queued()
+        val reading = Queued()
+        File(models, target).writeBytes(ByteArray(4))
+        File(models, keep).writeBytes(ByteArray(4))
+        settings.change { it.phoneModelFile = keep }
+        val chooser = PhoneModelChooser(
+            settings = settings,
+            modelFolder = models,
+            fetcher = { fetcher },
+            network = { NetworkConditions.wifi },
+            freeSpace = { 100_000_000_000 },
+            scope = CoroutineScope(onScreen),
+            measure = { null },
+            applied = {},
+            io = reading,
+        )
+        CoroutineScope(onScreen).launch { chooser.lookAgain() }
+        onScreen.runAll()
+        reading.runAll()
+        assertTrue(File(models, target).delete())
+        chooser.refreshInstalled()
+        onScreen.runAll()
+        assertEquals(setOf(keep), chooser.installed.value)
+    }
+
+    private class Queued : CoroutineDispatcher() {
+        private val waiting = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting.add(block)
+        }
+
+        fun runAll() {
+            while (waiting.isNotEmpty()) waiting.removeFirst().run()
+        }
     }
 
     @Test
