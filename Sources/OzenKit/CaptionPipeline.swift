@@ -2468,11 +2468,6 @@ public final class CaptionPipeline {
             } else if finished {
                 cutOffHeard = nil
             }
-            if incoming.isCutOff, !cleaned.isEmpty {
-                cutOffHeard = (heardAt, cleaned)
-            } else if finished {
-                cutOffHeard = nil
-            }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
         var incoming = incoming
