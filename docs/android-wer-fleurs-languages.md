@@ -258,6 +258,19 @@ One thing the numbers raise and this report does not decide: by the bar used for
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run22-fleurs-110-after-patch/` (`turbo`, `small`, `base`).
 
+### Ukrainian with Base, run again, 2026-12-11
+
+Base ran once more on the 10 Ukrainian clips only, the same way (`WerBaselineDeviceTest`, app defaults), on builder-48gb's emulator at master `1f6dc786d`. **The bar was not met a second time**: 5 of 10 clips are at least 40% wrong, which is not most of them. So the app gets no note for Ukrainian, and no app code changed. Tiny was not measured.
+
+| run | master | words wrong, fair / literal | clips at least 40% wrong | percent wrong, uk-00 to uk-09 |
+|---|---|---|---|---|
+| first | `d22a8af56` | 45.1 / 45.1 | 6 of 10 | 47, 47, 61, 71, 52, 17, 26, 38, 64, 38 |
+| second | `1f6dc786d` | 39.7 / 39.7 | 5 of 10 | 47, 47, 52, 65, 33, 17, 26, 38, 64, 25 |
+
+The two runs are not at the same commit: master took engine changes in between, and the runs do not separate what those did from what one run to the next does. Four clips came out differently (uk-02, uk-03, uk-04, uk-09), and one of them, uk-04, moved from over the line to under it. Base is still weak in Ukrainian by either run, next to 23.0% with Small and 6.9% with Turbo in the first.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run24-fleurs-uk-base-again/`.
+
 ## Delay
 
 From the first run.
