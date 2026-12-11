@@ -135,6 +135,21 @@ Synthetic three-beep signals, each alone, in 14 equal-loudness mixes and in 14 m
 
 False alerts, before and after, on both phones: none on the 590 non-alarm tests (62 kitchen timers, 101 microwaves, 42 other beepers and the rest), on the 66 clips of `sound-alerts-q3d-recordings.md`, or on 1,174 speech recordings in several languages (3.1 hours of the speech test sets).
 
+### Held out, not used to choose settings
+
+The settings of the low alarm's overtone rule were chosen on the same synthetic signals and sweeps that check them, so two further sets of 4,500 synthetic clips were made afterwards, with their own random seeds and with frequencies, beat rates, loudness and beep timings drawn between and beyond the ones used before, over speech and appliance recordings never mixed with an alarm here, white noise and pink noise. Each set has 2,700 sounds that are not alarms (pure low beeps beside steady or beating tones, beating pairs near 520 Hz, 1.56 kHz and 3 kHz, three notes 14% to 35% apart in the fire rhythm) and 1,800 alarms (520 Hz square waves, some beside a steady tone, and wavering tones near 2 kHz).
+
+The first set found a fault: notes 15% apart raised an alert, because the pitch list of a beep also named the bins beside each overtone, which let beeps be about 14% apart instead of 11%. It was fixed, so only the second set has had no say in the final code.
+
+| both phones | master | before the beating-tone rule | now |
+|---|---|---|---|
+| first set, false alerts of 2,700 | 0 | 222 | 0 |
+| first set, alarms heard of 1,800 | 1,018 | 1,622 | 1,635 |
+| second set, false alerts of 2,700 | 0 | 224 | 0 |
+| second set, alarms heard of 1,800 | 1,082 | 1,609 | 1,622 |
+
+No alarm that master hears is silent now. Against the detector before the beating-tone rule, which raised the false alerts above, a few are: 4 in the first set and 2 in the second (a square wave in loud background or beside a steady tone at its overtone, and one slow 5% waver, which sits at the 11% limit).
+
 No real recording of a 520 Hz alarm is in the set, so the low alarm rests on synthetic signals alone.
 
 ## Limits

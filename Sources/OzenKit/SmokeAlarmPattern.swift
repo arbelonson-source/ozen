@@ -71,6 +71,7 @@ public final class SmokeAlarmPattern {
         var last = -1
         var bins: [Int]
         var framesWith: [Int]
+        var framesOn: [Int]
         var overtones = 0
         var overtoneBins: [Int]
         var overtonePowers: [Double]
@@ -81,6 +82,7 @@ public final class SmokeAlarmPattern {
             self.shortest = shortest
             bins = [Int](repeating: 0, count: capacity)
             framesWith = [Int](repeating: 0, count: held)
+            framesOn = [Int](repeating: 0, count: held)
             overtoneBins = [Int](repeating: 0, count: capacity)
             overtonePowers = [Double](repeating: 0, count: capacity)
         }
@@ -98,6 +100,7 @@ public final class SmokeAlarmPattern {
             count = 0
             overtones = 0
             for i in framesWith.indices { framesWith[i] = 0 }
+            for i in framesOn.indices { framesOn[i] = 0 }
         }
 
         func sortedBins() -> [Int] {
@@ -291,6 +294,7 @@ public final class SmokeAlarmPattern {
         for i in peaks.indices { peaks[i] = false }
         for bin in Self.bandFirst...Self.bandLast
         where power[bin] > least && power[bin] >= power[bin - 1] && power[bin] >= power[bin + 1] {
+            run.framesOn[bin] += 1
             for near in (bin - 1)...(bin + 1) { peaks[near] = true }
         }
         for bin in peaks.indices where peaks[bin] { run.framesWith[bin] += 1 }
@@ -355,7 +359,11 @@ public final class SmokeAlarmPattern {
         if steadyPitch(bins) && inBand { pitches.append(median) }
         for bin in Self.lowestBeepBin..<run.framesWith.count
         where Double(run.framesWith[bin]) >= Self.partialFrames * Double(run.count) {
-            pitches.append(bin)
+            // Named by the bin the peak sat on, not its neighbours, which would
+            // stretch how far apart two beeps may be.
+            let own = run.framesOn[bin]
+            let above = bin + 1 < run.framesOn.count ? run.framesOn[bin + 1] : 0
+            if own > 0 && own >= run.framesOn[bin - 1] && own >= above { pitches.append(bin) }
         }
         return pitches
     }

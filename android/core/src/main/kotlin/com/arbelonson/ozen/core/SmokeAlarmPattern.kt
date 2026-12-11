@@ -78,6 +78,7 @@ class SmokeAlarmPattern {
         var last = -1L
         val bins = IntArray(capacity)
         val framesWith = IntArray(held)
+        val framesOn = IntArray(held)
         var overtones = 0
         val overtoneBins = IntArray(capacity)
         val overtonePowers = DoubleArray(capacity)
@@ -96,6 +97,7 @@ class SmokeAlarmPattern {
             count = 0
             overtones = 0
             framesWith.fill(0)
+            framesOn.fill(0)
         }
     }
 
@@ -234,6 +236,7 @@ class SmokeAlarmPattern {
         peaks.fill(false)
         for (bin in BAND_FIRST..BAND_LAST) {
             if (power[bin] > least && power[bin] >= power[bin - 1] && power[bin] >= power[bin + 1]) {
+                run.framesOn[bin]++
                 for (near in bin - 1..bin + 1) peaks[near] = true
             }
         }
@@ -296,7 +299,14 @@ class SmokeAlarmPattern {
         val inBand = median >= LOWEST_BEEP_BIN || bins.count { it >= BAND_FIRST } >= GLIDE_IN_BAND_FRAMES
         if (steadyPitch(bins) && inBand) pitches.add(median)
         for (bin in LOWEST_BEEP_BIN until run.framesWith.size) {
-            if (run.framesWith[bin] >= PARTIAL_FRAMES * run.count) pitches.add(bin)
+            // Named by the bin the peak sat on, not its neighbours, which would
+            // stretch how far apart two beeps may be.
+            val own = run.framesOn[bin]
+            if (run.framesWith[bin] >= PARTIAL_FRAMES * run.count && own > 0 &&
+                own >= run.framesOn[bin - 1] && own >= run.framesOn.getOrElse(bin + 1) { 0 }
+            ) {
+                pitches.add(bin)
+            }
         }
         return pitches.toIntArray()
     }

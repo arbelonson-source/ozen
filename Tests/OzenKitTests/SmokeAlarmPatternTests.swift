@@ -453,6 +453,15 @@ struct SmokeAlarmPatternTests {
         }
     }
 
+    @Test("three notes 15 percent apart that take turns in the fire rhythm are not a smoke alarm")
+    func notesTakingTurns() {
+        func round(_ a: Double, _ b: Double, _ c: Double) -> [Float] {
+            joined(tone(a, 0.5), quiet(0.5), tone(b, 0.5), quiet(0.5), tone(c, 0.5), quiet(1.5))
+        }
+        let turns = joined(round(2_236.0, 2_398.0, 2_571.0), round(2_398.0, 2_571.0, 2_236.0), round(2_571.0, 2_236.0, 2_398.0))
+        #expect(heardAt(repeated(2, turns)).isEmpty)
+    }
+
     @Test("a horn near 2 kHz whose pitch wavers is heard")
     func waveringHorn() {
         for (hertz, perSecond) in [(2_050.0, 3.0), (2_100.0, 0.5), (2_200.0, 0.37)] {

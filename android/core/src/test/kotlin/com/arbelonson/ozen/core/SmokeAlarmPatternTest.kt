@@ -388,6 +388,14 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `three notes 15 percent apart that take turns in the fire rhythm are not a smoke alarm`() {
+        fun round(a: Double, b: Double, c: Double) =
+            joined(tone(a, 0.5), quiet(0.5), tone(b, 0.5), quiet(0.5), tone(c, 0.5), quiet(1.5))
+        val turns = joined(round(2_236.0, 2_398.0, 2_571.0), round(2_398.0, 2_571.0, 2_236.0), round(2_571.0, 2_236.0, 2_398.0))
+        assertEquals(emptyList(), heardAt(repeated(2, turns)))
+    }
+
+    @Test
     fun `a horn near 2 kHz whose pitch wavers is heard`() {
         for ((hertz, perSecond) in listOf(2_050.0 to 3.0, 2_100.0 to 0.5, 2_200.0 to 0.37)) {
             assertTrue(heardAt(wobblingAlarm(hertz, perSecond)).isNotEmpty(), "$hertz Hz wavering $perSecond times a second")
