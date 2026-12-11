@@ -41,7 +41,20 @@ The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job 
 - a real alarm test that alerted in the baseline no longer does,
 - a test has no result or changed between alarm and non-alarm, or the set of tests differs from the baseline's.
 
-A test that got better is listed and does not fail. The guard does not cover the iPhone's classifier, the higher-sensitivity floor of 0.4, or the Q3d recordings.
+A test that got better is listed and does not fail. The guard does not cover the higher-sensitivity floor of 0.4 or the Q3d recordings.
+
+### The iPhone's sound classifier
+
+Apple's classifier only runs on a Mac, so the second job, "Smoke alarm alert, iPhone classifier", takes the mixed tests of the first and plays each into the app's own `SoundAnalysisDetector` (classifier and beat detector together, as on the phone) and `SoundEventPolicy` at its default settings, in an iOS Simulator (`Tests/OzenPlatformTests/SoundAlertReplayTests.swift`). Its baseline is `scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv`, one `iphone-app` column. This one fails on any change, a better result too (`NOW HEARD`, `NO LONGER FALSE`), so that the file always says what the phone hears. A newer Xcode or simulator on GitHub's Macs can bring a newer classifier and change it with no change in Ozen.
+
+It cannot be run on the Linux builders. To change its baseline, download the artifact `sound-alert-results-iphone-classifier` of the run that has the new results and, from the repository root:
+
+```
+python3 -I scripts/sound-alerts/sound_guard.py write <index.tsv> <iphone-classifier.tsv> \
+  scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv --column iphone-app --exact --reason "why"
+```
+
+The two files sit in folders of their own inside the artifact. The rest of this section is about the first job.
 
 Run it by hand on a builder laptop, from the repository root:
 

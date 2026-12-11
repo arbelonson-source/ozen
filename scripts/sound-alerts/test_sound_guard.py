@@ -85,6 +85,22 @@ class SoundGuardTest(unittest.TestCase):
         self.assertEqual(2, len(notes))
         self.assertTrue(notes[0].endswith("first") and notes[1].endswith("second"))
 
+    def run_exact(self, command, heard, *extra):
+        result = self.folder / "classifier.tsv"
+        result.write_text(lines(("name", "alerted"), *[(name, value) for (name, _), value in zip(INDEX, heard)]))
+        files = [str(self.index), str(result), str(self.folder / "exact.tsv")]
+        options = ["--column", "iphone-app", "--exact", *extra]
+        return subprocess.run([sys.executable, str(HERE / "sound_guard.py"), command, *files, *options], capture_output=True, text=True)
+
+    def test_exact_comparison_fails_on_a_change_either_way(self):
+        self.assertEqual(0, self.run_exact("write", (1, 0, 1, 0), "--reason", "first").returncode)
+        self.assertEqual(0, self.run_exact("compare", (1, 0, 1, 0)).returncode)
+        done = self.run_exact("compare", (0, 1, 0, 1))
+        self.assertEqual(1, done.returncode)
+        for wanted in ("NOW MISSED iphone-app: fire-alone", "NOW HEARD iphone-app: fire-tap-6",
+                       "NO LONGER FALSE iphone-app: egg-alone", "NEW FALSE ALERT iphone-app: egg-tap-0"):
+            self.assertIn(wanted, done.stdout)
+
     def test_classifier_windows_are_the_apps(self):
         kotlin = (ROOT / "android/core/src/main/kotlin/com/arbelonson/ozen/core/YamnetSounds.kt").read_text()
         python = (HERE / "replay-yamnet.py").read_text()

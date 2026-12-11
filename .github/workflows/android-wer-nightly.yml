@@ -199,6 +199,19 @@ jobs:
           cat sound-guard.txt
           { echo '### Smoke alarm alert, recorded clips'; echo; echo '```'; tail -n 40 sound-guard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Mix the same tests for the iPhone classifier job
+        if: ${{ !cancelled() }}
+        run: |
+          ~/.cache/ozen-sound-guard/bin/python -I scripts/sound-alerts/mix-alarm-set.py \
+            ~/ozen-alarm-set/clips scripts/sound-alerts/alarm-set.tsv "$RUNNER_TEMP/mixed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: sound-alert-mixed
+          path: ${{ runner.temp }}/mixed
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -206,4 +219,81 @@ jobs:
           path: |
             sound-guard.txt
             android/core/build/sound-guard
+          if-no-files-found: ignore
+
+  # The other half of the iPhone's smoke alert: Apple's sound classifier,
+  # which only runs on a Mac. The same tests as above (mixed there, so both
+  # jobs hear the same samples) go through the app's SoundAnalysisDetector
+  # and SoundEventPolicy in an iOS Simulator. Fails on any change from
+  # scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv, either way.
+  sound-alerts-iphone:
+    name: Smoke alarm alert, iPhone classifier
+    needs: sound-alerts
+    # The Android half failing its own comparison must not skip this one.
+    if: ${{ !cancelled() }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Use Xcode 27.1, as the release build does
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sound-alert-mixed
+          path: ${{ runner.temp }}/mixed
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Find an available iOS Simulator
+        id: sim
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          DEVICE=$(xcrun simctl list devices available -j \
+            | jq -r --arg sdk "$SDK" '
+                ($sdk | split(".") | map(tonumber) | .[0] * 1000 + .[1]) as $max
+                | .devices | to_entries
+                | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
+                    | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
+                | map(select(.v <= $max)) | sort_by(.v) | reverse
+                | .[] | .value[] | select(.name | test("^iPhone (?!Duo)")) | .udid' \
+            | head -n1)
+          test -n "$DEVICE"
+          echo "udid=$DEVICE" >> "$GITHUB_OUTPUT"
+      - name: Build the tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Ozen.xcodeproj -scheme Ozen \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            2>&1 | tee build-raw.log | xcpretty || { grep -n "error:" build-raw.log | head -40; exit 1; }
+      - name: Play the tests to the app's detector
+        env:
+          TEST_RUNNER_OZEN_ALERT_CLIPS: ${{ runner.temp }}/mixed
+          TEST_RUNNER_OZEN_ALERT_OUT: ${{ runner.temp }}/iphone-classifier.tsv
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Ozen.xcodeproj -scheme Ozen \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:OzenTests/SoundAlertReplayTests -parallel-testing-enabled NO \
+            2>&1 | tee sound-xcodebuild.log | grep --line-buffered -E "OZENALERT|recorded an issue|error:|Test run|TEST "
+      - name: Compare with the baseline
+        run: |
+          status=0
+          python3 -I scripts/sound-alerts/sound_guard.py compare "$RUNNER_TEMP/mixed/index.tsv" \
+            "$RUNNER_TEMP/iphone-classifier.tsv" scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv \
+            --column iphone-app --exact > sound-guard-iphone.txt 2>&1 || status=$?
+          cat sound-guard-iphone.txt
+          { echo '### Smoke alarm alert, iPhone classifier'; echo; echo '```'; tail -n 40 sound-guard-iphone.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sound-alert-results-iphone-classifier
+          path: |
+            sound-guard-iphone.txt
+            sound-xcodebuild.log
+            ${{ runner.temp }}/iphone-classifier.tsv
+            ${{ runner.temp }}/mixed/index.tsv
           if-no-files-found: ignore
