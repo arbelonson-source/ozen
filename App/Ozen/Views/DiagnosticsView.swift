@@ -387,6 +387,11 @@ private struct DiagnosticsRow: View {
                 Text(label)
                     .accessibilityIdentifier(identifier.map { $0 + "Label" } ?? "")
             }
+            // One stop: read apart, a right-to-left screen gave the value
+            // before its name.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
         }
     }
 }

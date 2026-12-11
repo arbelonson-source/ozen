@@ -431,6 +431,9 @@ struct AlertFlashOverlay: View {
 struct KeywordHitPill: View {
     let hit: KeywordHit
     let speakerName: String?
+    /// The caption line the word was heard in, and its language.
+    let line: String?
+    let languageCode: String
     let onDismiss: () -> Void
 
     var body: some View {
@@ -445,9 +448,15 @@ struct KeywordHitPill: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(text)
+        .accessibilityLabel(Text(Self.spokenLabel(hit.match, speaker: speakerName, line: line, languageCode: languageCode)))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
         .accessibilityIdentifier("keywordHitPill")
+    }
+
+    static func spokenLabel(_ match: KeywordMatch, speaker: String?, line: String?, languageCode: String, in language: UILanguage = Localization.language) -> AttributedString {
+        let said = CaptionSpeechText.quote(match, speaker: speaker, line: line, in: language)
+        guard !said.quote.isEmpty else { return AttributedString(said.before) }
+        return CaptionSpeechText.label(before: said.before, caption: said.quote, after: said.after, languageCode: languageCode)
     }
 
     // A dash, not "X said" -- Hebrew's "said" is gendered and speakers

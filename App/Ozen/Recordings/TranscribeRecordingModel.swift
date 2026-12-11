@@ -95,6 +95,20 @@ final class TranscribeRecordingModel {
         language = host.spokenLanguage
     }
 
+    #if DEBUG
+    func seedForScreenshots(partway: Bool) {
+        guard let option = WhisperModelCatalog.option(for: "large-v3-v20240930_626MB") else { return }
+        let lines = [
+            TranscribedLine(startSeconds: 0, endSeconds: 4, text: tr("אני יכולה לקחת אותך, אין בעיה.", "I can take you, no problem.")),
+            TranscribedLine(startSeconds: 65, endSeconds: 70, text: tr(
+                "די טוב, תודה. יש לי תור לרופא ב־10:30, ואני צריכה לקחת שני כדורים לפני כן.",
+                "Pretty good, thanks. I have a doctor’s appointment at 10:30 and I need to take two pills before."
+            )),
+        ]
+        state = .done(.init(name: displayName, language: language, model: option, lines: lines, history: .off, stoppedBy: partway ? .couldNotRead : nil))
+    }
+    #endif
+
     var isWorking: Bool {
         if case .working = state { return true }
         return false
