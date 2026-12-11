@@ -105,7 +105,7 @@ Synthetic signals (made by a script for this measurement, not recordings):
 - A beep that has started may glide down to 1.9 kHz, and still counts when most of it is below 2 kHz as long as three of its frames are not. A 1.9 or 1.95 kHz tone still cannot start one.
 - An overtone that is within 10 dB of the loudest for at least 80% of a beep also counts as the beep's pitch.
 - All six beeps of the two rounds must be within 11% of each other in pitch (a round's three beeps had to be within 6%, and only the first beep of each round was compared with the other round).
-- A second listener takes beeps from 470 to 600 Hz that carry the square wave's third harmonic (1.4 to 1.8 kHz), which has to die away when the beep stops, so a steady tone at that pitch does not stand in for it. It keeps its own beat, with the same timing rules.
+- A second listener takes beeps from 470 to 600 Hz that carry the square wave's third harmonic (1.4 to 1.8 kHz), which has to die away when the beep stops: in enough of the beep it must be 4 dB above what the same frequency held in about two thirds of the last 1.8 s of quiet. So a steady tone at that pitch, or two that beat against each other, does not stand in for it. It keeps its own beat, with the same timing rules.
 
 ### Result
 

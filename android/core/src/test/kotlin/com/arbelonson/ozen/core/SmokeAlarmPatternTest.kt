@@ -377,6 +377,17 @@ class SmokeAlarmPatternTest {
     }
 
     @Test
+    fun `pulsed low beeps beside two steady tones that beat near three times their pitch are not a square wave`() {
+        val pulsed = repeated(3, beeps(3, hertz = 520.0))
+        val seconds = pulsed.size.toDouble() / rate
+        for ((low, high, level) in listOf(Triple(1_560.0, 1_580.0, 0.02), Triple(1_545.0, 1_576.25, -0.02))) {
+            val first = tone(low, seconds, level = 0.02)
+            val second = tone(high, seconds, level = level)
+            assertEquals(emptyList(), heardAt(FloatArray(pulsed.size) { pulsed[it] + first[it] + second[it] }), "$low and $high Hz")
+        }
+    }
+
+    @Test
     fun `a horn near 2 kHz whose pitch wavers is heard`() {
         for ((hertz, perSecond) in listOf(2_050.0 to 3.0, 2_100.0 to 0.5, 2_200.0 to 0.37)) {
             assertTrue(heardAt(wobblingAlarm(hertz, perSecond)).isNotEmpty(), "$hertz Hz wavering $perSecond times a second")

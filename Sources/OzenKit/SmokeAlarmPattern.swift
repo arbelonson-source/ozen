@@ -29,8 +29,10 @@ import Foundation
 /// Low-frequency alarms, made for people who sleep through high beeps, sound a
 /// 520 Hz square wave in the same beat. They are listened for separately, from
 /// 470 to 600 Hz, and a beep there must carry the square wave's third harmonic,
-/// which stops with the beep, so a hum, a pure low tone, or a pure tone beside
-/// a steady one at three times its pitch is not taken for one.
+/// which stops with the beep: it must stand clear of what that pitch held in
+/// most of the last two seconds between beeps, not just dip once, so a hum, a pure
+/// low tone, or a pure tone beside steady or beating ones at three times its
+/// pitch is not taken for one.
 ///
 /// All six beeps of the two rounds must share a pitch.
 ///
@@ -72,7 +74,6 @@ public final class SmokeAlarmPattern {
         var overtones = 0
         var overtoneBins: [Int]
         var overtonePowers: [Double]
-        var gapPowers = [Double](repeating: Double.infinity, count: SmokeAlarmPattern.overtoneBinCount)
         var count = 0
 
         init(capacity: Int, shortest: Double, held: Int = 0) {
@@ -87,7 +88,6 @@ public final class SmokeAlarmPattern {
         mutating func extend(_ now: Int, _ bin: Int) {
             if start < 0 { start = now }
             last = now
-            for i in gapPowers.indices { gapPowers[i] = Double.infinity }
             if count < capacity { bins[count] = bin }
             count += 1
         }
@@ -97,12 +97,34 @@ public final class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
-            for i in gapPowers.indices { gapPowers[i] = Double.infinity }
             for i in framesWith.indices { framesWith[i] = 0 }
         }
 
         func sortedBins() -> [Int] {
             Array(bins[0..<min(count, capacity)]).sorted()
+        }
+    }
+
+    private struct Quiet {
+        private var frames = [[Double]](
+            repeating: [Double](repeating: 0, count: SmokeAlarmPattern.overtoneBinCount), count: SmokeAlarmPattern.quietFrames)
+        private var count = 0
+
+        mutating func hear(_ power: [Double]) {
+            let slot = count % SmokeAlarmPattern.quietFrames
+            for bin in 0..<SmokeAlarmPattern.overtoneBinCount { frames[slot][bin] = power[bin] }
+            count += 1
+        }
+
+        mutating func clear() {
+            count = 0
+        }
+
+        func standsClear(_ bin: Int, _ level: Double) -> Bool {
+            let held = min(count, SmokeAlarmPattern.quietFrames)
+            var loud = 0
+            for i in 0..<held where frames[i][bin] * SmokeAlarmPattern.overtoneGapRatio >= level { loud += 1 }
+            return Double(loud) <= Double(held) * SmokeAlarmPattern.quietLoudShare
         }
     }
 
@@ -112,12 +134,14 @@ public final class SmokeAlarmPattern {
         var toneRun = Run(capacity: 0, shortest: SmokeAlarmPattern.otherSoundSeconds)
         var lowRun = Run(capacity: 0, shortest: SmokeAlarmPattern.lowSoundSeconds)
         var sounds: [Sound] = []
+        var quiet = Quiet()
 
         init(beepBinsHeld: Int) {
             beepRun = Run(capacity: SmokeAlarmPattern.maximumBeepFrames, shortest: SmokeAlarmPattern.otherSoundSeconds, held: beepBinsHeld)
         }
 
         mutating func clear() {
+            quiet.clear()
             for i in levels.indices { levels[i] = -Double.infinity }
             beepRun.clear()
             toneRun.clear()
@@ -227,7 +251,11 @@ public final class SmokeAlarmPattern {
         deep.levels[now % Self.levelFrames] = level
         beep = isTone(deepBin, lowFloor, Self.deepProminenceDb) && level > loudest - Self.levelDropDb
         let fine = finePitch(deepBin)
-        if beep { countOvertone(&deep.beepRun, fine, level, floor) }
+        if beep {
+            countOvertone(&deep.beepRun, fine, level, floor)
+        } else {
+            deep.quiet.hear(power)
+        }
         track(&deep, now, beep, fine, floor, lowFloor, loudest, wideBin, lowBin, deepPath: true)
 
         let heardHigh = heardTwoRounds(&high, seconds)
@@ -246,9 +274,9 @@ public final class SmokeAlarmPattern {
     ) {
         let tone = !beep && isTone(wideBin, floor, Self.prominenceDb) && decibels(wideBin) > loudest - Self.otherToneDropDb
         let low = !beep && isTone(lowBin, lowFloor, Self.lowProminenceDb) && decibels(lowBin) > loudest - Self.otherToneDropDb
-        follow(&beat.beepRun, &beat.sounds, beep, now, beepBin, beeps: true, deepPath: deepPath)
-        follow(&beat.toneRun, &beat.sounds, tone, now, wideBin, beeps: false, deepPath: deepPath)
-        follow(&beat.lowRun, &beat.sounds, low, now, lowBin, beeps: false, deepPath: deepPath)
+        follow(&beat.beepRun, &beat.sounds, beep, now, beepBin, beeps: true, deepPath: deepPath, quiet: beat.quiet)
+        follow(&beat.toneRun, &beat.sounds, tone, now, wideBin, beeps: false, deepPath: deepPath, quiet: beat.quiet)
+        follow(&beat.lowRun, &beat.sounds, low, now, lowBin, beeps: false, deepPath: deepPath, quiet: beat.quiet)
     }
 
     private func decibels(_ bin: Int) -> Double {
@@ -290,32 +318,23 @@ public final class SmokeAlarmPattern {
         }
     }
 
-    private func follow(_ run: inout Run, _ sounds: inout [Sound], _ on: Bool, _ now: Int, _ bin: Int, beeps: Bool, deepPath: Bool) {
+    private func follow(_ run: inout Run, _ sounds: inout [Sound], _ on: Bool, _ now: Int, _ bin: Int, beeps: Bool, deepPath: Bool, quiet: Quiet) {
         if on {
             run.extend(now, bin)
             return
         }
-        // The overtone is the beep's own only if it dies away when the beep
-        // does; a steady tone at the same pitch stays. A gliding beep moves from
-        // bin to bin, so every bin it used is listened to in the gap.
-        if run.start >= 0 {
-            for i in 0..<run.overtones {
-                let used = run.overtoneBins[i]
-                run.gapPowers[used] = min(run.gapPowers[used], power[used])
-            }
-        }
         if run.start >= 0 && now - run.last >= Self.bridgedFrames {
-            close(&run, &sounds, beeps: beeps, deepPath: deepPath)
+            close(&run, &sounds, beeps: beeps, deepPath: deepPath, quiet: quiet)
         }
     }
 
-    private func close(_ run: inout Run, _ sounds: inout [Sound], beeps: Bool, deepPath: Bool) {
+    private func close(_ run: inout Run, _ sounds: inout [Sound], beeps: Bool, deepPath: Bool, quiet: Quiet) {
         let frames = run.last - run.start + 1
         let seconds = Double(frames) * Self.secondsPerHop
         let start = Double(run.start) * Self.secondsPerHop
         var pitches: [Int] = []
         if beeps && frames <= run.capacity && Self.beepSeconds.contains(seconds) {
-            pitches = deepPath ? deepPitches(run) : highPitches(run)
+            pitches = deepPath ? deepPitches(run, quiet) : highPitches(run)
         }
         if !pitches.isEmpty || seconds >= run.shortest {
             let sound = Sound(start: start, end: start + seconds, pitches: pitches)
@@ -341,9 +360,12 @@ public final class SmokeAlarmPattern {
         return pitches
     }
 
-    private func deepPitches(_ run: Run) -> [Int] {
+    // The overtone is the beep's own only if it dies away when the beep does; a
+    // steady tone at the same pitch stays, and two that beat only dip. A gliding
+    // beep moves from bin to bin, so each frame is held to its own bin.
+    private func deepPitches(_ run: Run, _ quiet: Quiet) -> [Int] {
         let bins = run.sortedBins()
-        let faded = (0..<run.overtones).filter { run.gapPowers[run.overtoneBins[$0]] * Self.overtoneGapRatio < run.overtonePowers[$0] }.count
+        let faded = (0..<run.overtones).filter { quiet.standsClear(run.overtoneBins[$0], run.overtonePowers[$0]) }.count
         let square = Double(faded) >= Self.overtoneFrames * Double(run.count)
         return square && steadyPitch(bins) ? [bins[run.count / 2]] : []
     }
@@ -447,9 +469,11 @@ public final class SmokeAlarmPattern {
     private static let deepProminenceDb = 17.0
     private static let overtoneProminenceDb = 12.0
     private static let overtoneDropDb = 20.0
-    private static let overtoneFrames = 0.5
-    private static let overtoneGapRatio = 2.0
+    private static let overtoneFrames = 0.35
+    private static let overtoneGapRatio = 2.5
     private static let overtoneBinCount = 3 * deepLast + 4
+    private static let quietFrames = 112
+    private static let quietLoudShare = 0.35
     private static let fineSteps = 16
     private static let lowFirst = 300 * frame / rate
     private static let contextFirst = 1_000 * frame / rate

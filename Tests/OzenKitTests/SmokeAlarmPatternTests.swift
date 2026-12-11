@@ -440,6 +440,19 @@ struct SmokeAlarmPatternTests {
         #expect(heardAt(sound).isEmpty)
     }
 
+    @Test("pulsed low beeps beside two steady tones that beat near three times their pitch are not a square wave")
+    func beatingTones() {
+        let pulsed = repeated(3, beeps(3, hertz: 520.0))
+        let seconds = Double(pulsed.count) / Double(rate)
+        for (low, high, level) in [(1_560.0, 1_580.0, 0.02), (1_545.0, 1_576.25, -0.02)] {
+            let first = tone(low, seconds, level: 0.02)
+            let second = tone(high, seconds, level: level)
+            var sound = pulsed
+            for i in 0..<min(sound.count, first.count, second.count) { sound[i] += first[i] + second[i] }
+            #expect(heardAt(sound).isEmpty, "\(low) and \(high) Hz")
+        }
+    }
+
     @Test("a horn near 2 kHz whose pitch wavers is heard")
     func waveringHorn() {
         for (hertz, perSecond) in [(2_050.0, 3.0), (2_100.0, 0.5), (2_200.0, 0.37)] {

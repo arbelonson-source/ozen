@@ -37,8 +37,10 @@ import kotlin.math.sin
  * Low-frequency alarms, made for people who sleep through high beeps, sound a
  * 520 Hz square wave in the same beat. They are listened for separately, from
  * 470 to 600 Hz, and a beep there must carry the square wave's third harmonic,
- * which stops with the beep, so a hum, a pure low tone, or a pure tone beside
- * a steady one at three times its pitch is not taken for one.
+ * which stops with the beep: it must stand clear of what that pitch held in
+ * most of the last two seconds between beeps, not just dip once, so a hum, a pure
+ * low tone, or a pure tone beside steady or beating ones at three times its
+ * pitch is not taken for one.
  *
  * All six beeps of the two rounds must share a pitch.
  *
@@ -79,13 +81,11 @@ class SmokeAlarmPattern {
         var overtones = 0
         val overtoneBins = IntArray(capacity)
         val overtonePowers = DoubleArray(capacity)
-        val gapPowers = DoubleArray(OVERTONE_BINS) { Double.POSITIVE_INFINITY }
         var count = 0
 
         fun extend(now: Long, bin: Int) {
             if (start < 0) start = now
             last = now
-            gapPowers.fill(Double.POSITIVE_INFINITY)
             if (count < bins.size) bins[count] = bin
             count++
         }
@@ -95,15 +95,29 @@ class SmokeAlarmPattern {
             last = -1
             count = 0
             overtones = 0
-            gapPowers.fill(Double.POSITIVE_INFINITY)
             framesWith.fill(0)
         }
     }
 
     private class Beat(val beepRun: Run, val toneRun: Run, val lowRun: Run, val sounds: ArrayList<Sound>) {
         val levels = DoubleArray(LEVEL_FRAMES) { Double.NEGATIVE_INFINITY }
+        val quiet = Array(QUIET_FRAMES) { DoubleArray(OVERTONE_BINS) }
+        var quietCount = 0
+
+        fun hear(power: DoubleArray) {
+            power.copyInto(quiet[quietCount % QUIET_FRAMES], 0, 0, OVERTONE_BINS)
+            quietCount++
+        }
+
+        fun standsClear(bin: Int, level: Double): Boolean {
+            val held = minOf(quietCount, QUIET_FRAMES)
+            var loud = 0
+            for (i in 0 until held) if (quiet[i][bin] * OVERTONE_GAP_RATIO >= level) loud++
+            return loud <= held * QUIET_LOUD_SHARE
+        }
 
         fun clear() {
+            quietCount = 0
             levels.fill(Double.NEGATIVE_INFINITY)
             beepRun.clear()
             toneRun.clear()
@@ -188,7 +202,7 @@ class SmokeAlarmPattern {
         deep.levels[(now % LEVEL_FRAMES).toInt()] = level
         beep = isTone(deepBin, lowFloor, DEEP_PROMINENCE_DB) && level > loudest - LEVEL_DROP_DB
         val fine = finePitch(deepBin)
-        if (beep) countOvertone(deep.beepRun, fine, level, floor)
+        if (beep) countOvertone(deep.beepRun, fine, level, floor) else deep.hear(power)
         track(deep, now, beep, fine, floor, lowFloor, loudest, wideBin, lowBin)
 
         val heardHigh = heardTwoRounds(high, seconds)
@@ -253,15 +267,6 @@ class SmokeAlarmPattern {
             run.extend(now, bin)
             return
         }
-        // The overtone is the beep's own only if it dies away when the beep
-        // does; a steady tone at the same pitch stays. A gliding beep moves from
-        // bin to bin, so every bin it used is listened to in the gap.
-        if (run.start >= 0) {
-            for (i in 0 until run.overtones) {
-                val used = run.overtoneBins[i]
-                run.gapPowers[used] = minOf(run.gapPowers[used], power[used])
-            }
-        }
         if (run.start >= 0 && now - run.last >= BRIDGED_FRAMES) {
             close(beat, run)
         }
@@ -272,7 +277,7 @@ class SmokeAlarmPattern {
         val seconds = frames * SECONDS_PER_HOP
         val start = run.start * SECONDS_PER_HOP
         val beeps = run === beat.beepRun && frames <= run.bins.size && seconds in BEEP_SECONDS
-        val pitches = if (!beeps) NO_PITCH else if (beat === deep) deepPitches(run) else highPitches(run)
+        val pitches = if (!beeps) NO_PITCH else if (beat === deep) deepPitches(beat, run) else highPitches(run)
         if (pitches.isNotEmpty() || seconds >= run.shortest) {
             val sound = Sound(start, start + seconds, pitches)
             var at = beat.sounds.size
@@ -296,9 +301,12 @@ class SmokeAlarmPattern {
         return pitches.toIntArray()
     }
 
-    private fun deepPitches(run: Run): IntArray {
+    // The overtone is the beep's own only if it dies away when the beep does; a
+    // steady tone at the same pitch stays, and two that beat only dip. A gliding
+    // beep moves from bin to bin, so each frame is held to its own bin.
+    private fun deepPitches(beat: Beat, run: Run): IntArray {
         val bins = sortedBins(run)
-        val faded = (0 until run.overtones).count { run.gapPowers[run.overtoneBins[it]] * OVERTONE_GAP_RATIO < run.overtonePowers[it] }
+        val faded = (0 until run.overtones).count { beat.standsClear(run.overtoneBins[it], run.overtonePowers[it]) }
         val square = faded >= OVERTONE_FRAMES * run.count
         return if (square && steadyPitch(bins)) intArrayOf(bins[run.count / 2]) else NO_PITCH
     }
@@ -389,9 +397,11 @@ class SmokeAlarmPattern {
         private const val DEEP_PROMINENCE_DB = 17.0
         private const val OVERTONE_PROMINENCE_DB = 12.0
         private const val OVERTONE_DROP_DB = 20.0
-        private const val OVERTONE_FRAMES = 0.5
-        private const val OVERTONE_GAP_RATIO = 2.0
+        private const val OVERTONE_FRAMES = 0.35
+        private const val OVERTONE_GAP_RATIO = 2.5
         private const val OVERTONE_BINS = 3 * DEEP_LAST + 4
+        private const val QUIET_FRAMES = 112
+        private const val QUIET_LOUD_SHARE = 0.35
         private const val FINE_STEPS = 16
         private const val LOW_FIRST = 300 * FRAME / RATE
         private const val CONTEXT_FIRST = 1_000 * FRAME / RATE
