@@ -54,7 +54,8 @@ struct BackupQuestionSheet: View {
             if !buttonsScrollToo {
                 buttons
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
             }
         }
         .accessibilityElement(children: .contain)
