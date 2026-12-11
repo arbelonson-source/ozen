@@ -3695,12 +3695,13 @@ class CaptionPipeline(
         val onPhone = settingsInUse?.let { CloudCover.phoneSettings(it, failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        val reportsAtFailure = connectionReports
         pendingCover = if (onPhone == null) null else failure
         val retryIn = if (onPhone == null) lineUpRetry(failure) else null
         phase = PipelinePhase.Failed(failure)
         logEvent(PipelineEvent.Kind.Failed(failure))
         if (onPhone != null) {
-            scope.launch { coverForCloud(onPhone, failure) }
+            scope.launch { coverForCloud(onPhone, failure, reportsAtFailure) }
             return
         }
         startRetry(failure, retryIn)
@@ -3722,9 +3723,13 @@ class CaptionPipeline(
      * takes over: a surprise download of hundreds of megabytes is not a
      * fair way to find out the cloud stopped.
      */
-    private suspend fun coverForCloud(phoneSettings: AppSettings, failure: PipelineFailure, retryIfNotCovered: Boolean = true) {
+    private suspend fun coverForCloud(
+        phoneSettings: AppSettings,
+        failure: PipelineFailure,
+        reportsAtFailure: Int,
+        retryIfNotCovered: Boolean = true,
+    ) {
         var settings = phoneSettings
-        val reportsAtFailure = connectionReports
         try {
             // Someone may have stopped, retried or restarted captions since
             // the failure; then the engine cache is theirs to fill, not ours.
@@ -4923,8 +4928,9 @@ class CaptionPipeline(
         if (!PhoneModelLanguage.anyModelWrites(chosen.spokenLanguage)) return
         val onPhone = chosen.copy()
         onPhone.engine = TranscriptionEngineKind.WhisperKit
+        val reportsAtFailure = connectionReports
         pendingCover = failure
-        scope.launch { coverForCloud(onPhone, failure, retryIfNotCovered = false) }
+        scope.launch { coverForCloud(onPhone, failure, reportsAtFailure, retryIfNotCovered = false) }
     }
 
     /**
@@ -5122,7 +5128,7 @@ class CaptionPipeline(
         logEvent(PipelineEvent.Kind.Note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = null
         recovery.reset()
-        coverForCloud(onPhone, failure, retryIfNotCovered = false)
+        coverForCloud(onPhone, failure, connectionReports, retryIfNotCovered = false)
         return true
     }
 

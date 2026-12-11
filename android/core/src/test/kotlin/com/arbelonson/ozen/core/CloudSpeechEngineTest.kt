@@ -16,6 +16,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -522,6 +523,22 @@ class CloudSpeechEngineTest {
         assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
         assertEquals(2, http.requests.size)
         assertEquals("Bearer sk-two", http.requests.last().headers["Authorization"])
+    }
+
+    @Test
+    fun `a key check still in flight cannot restore a cleared approval`() = runTest {
+        val reply = CompletableDeferred<CloudHTTPResponse>()
+        val http = http(keyChecks = listOf(FakeCloudHTTP.Answer.Delayed { reply.await() }, FakeCloudHTTP.Answer.Offline))
+        val engine = CloudSpeechEngine(http = http, timeSource = testScheduler.timeSource, apiKey = { "sk-test" })
+
+        val previous = launch { engine.checkAvailability("he") }
+        runCurrent()
+        engine.forgetAvailability()
+        reply.complete(CloudHTTPResponse(200, "{}".toByteArray()))
+        previous.join()
+
+        assertEquals(EngineUnavailability.Kind.NoInternet, engine.checkAvailability("he").unavailability?.kind)
+        assertEquals(2, http.requests.size)
     }
 
     @Test
