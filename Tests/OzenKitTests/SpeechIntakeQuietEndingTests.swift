@@ -166,6 +166,14 @@ struct SpeechIntakeQuietEndingTests {
         #expect((0...0.35).contains(checked.decidedAt - unchecked.decidedAt), "\(checked) \(unchecked)")
     }
 
+    @Test("soft words after a comma's short silence are still in the line when the room's hiss is louder than they are", arguments: [0.3, 0.4, 0.5])
+    func commaInAHiss(comma: Double) {
+        let hearsAboveTheHiss: VoiceEvidence.Scorer = { EnergyVoiceDetector.rms($0) > 0.0007 ? Float(0.9) : 0 }
+        let lines = lines([.hiss(0.6), .loud(1.5), .soft(0.8), .hiss(comma), .soft(1.5), .hiss(2)], scorer: hearsAboveTheHiss)
+        #expect(lines.count == 1)
+        #expect((lines.first?.end ?? 0) >= 4.4 + comma, "\(lines)")
+    }
+
     @Test("soft words after a comma's short silence are still in the line", arguments: [0.3, 0.4, 0.5])
     func commaThenSoftTail(comma: Double) {
         let lines = lines([.silence(0.6), .loud(1.5), .silence(comma), .soft(1.5), .silence(2)])

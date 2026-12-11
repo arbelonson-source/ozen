@@ -45,17 +45,19 @@ dump_stacks() {
     echo "the app process was not found" > "$STACKS"
     return
   fi
-  timeout 120 adb shell debuggerd -j "$pid" > "$STACKS" 2>&1
-  if [ ! -s "$STACKS" ] || grep -q "not found" "$STACKS"; then
-    timeout 30 adb root > /dev/null 2>&1
-    timeout 30 adb shell kill -3 "$pid"
-    sleep 5
-    trace=$(timeout 30 adb shell 'ls -t /data/anr/* 2>/dev/null | head -n 1' | tr -d '\r')
-    if [ -n "$trace" ]; then
-      timeout 60 adb shell cat "$trace" > "$STACKS" 2>&1
-    else
-      echo "no thread dump could be taken (debuggerd -j and SIGQUIT both gave nothing)" > "$STACKS"
-    fi
+  sent=$(timeout 30 adb shell date +%s | tr -d '\r')
+  timeout 30 adb shell run-as $APP kill -3 "$pid"
+  sleep 10
+  timeout 30 adb root > /dev/null 2>&1
+  timeout 30 adb wait-for-device
+  trace=$(timeout 30 adb shell 'ls -t /data/anr/* 2>/dev/null | head -n 1' | tr -d '\r')
+  if [ -n "$trace" ] && [ "$(timeout 30 adb shell stat -c %Y "$trace" | tr -d '\r')" -lt "${sent:-0}" ] 2>/dev/null; then
+    trace=""
+  fi
+  if [ -n "$trace" ]; then
+    timeout 60 adb shell cat "$trace" > "$STACKS" 2>&1
+  else
+    echo "no thread dump could be taken (SIGQUIT left no trace file)" > "$STACKS"
   fi
   {
     echo
