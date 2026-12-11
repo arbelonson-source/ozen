@@ -15,7 +15,8 @@ struct BuiltInWhileWaitingPipelineTests {
         builtIn: FakeEngine,
         built: Built = Built(),
         soundDetector: FakeSoundDetector? = nil,
-        storage: FakeStorage? = nil
+        storage: FakeStorage? = nil,
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
     ) -> CaptionPipeline {
         var freeSpace: (@Sendable () -> Int64?)?
         if let storage {
@@ -32,7 +33,8 @@ struct BuiltInWhileWaitingPipelineTests {
             recovery: .disabled,
             audioWatchdog: .disabled,
             network: network,
-            availableStorageBytes: freeSpace
+            availableStorageBytes: freeSpace,
+            now: now
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
         pipeline.handOverCheckSeconds = 0.02
@@ -54,8 +56,8 @@ struct BuiltInWhileWaitingPipelineTests {
         return settings
     }
 
-    private func line(_ id: UUID, _ text: String, final: Bool) -> TranscriptToken {
-        TranscriptToken(utteranceID: id, text: text, isFinal: final, timestamp: Date().timeIntervalSince1970)
+    private func line(_ id: UUID, _ text: String, final: Bool, at time: TimeInterval = Date().timeIntervalSince1970) -> TranscriptToken {
+        TranscriptToken(utteranceID: id, text: text, isFinal: final, timestamp: time)
     }
 
     private func onBuiltIn(_ pipeline: CaptionPipeline) async {
@@ -153,22 +155,29 @@ struct BuiltInWhileWaitingPipelineTests {
     }
 
     @Test("the switch waits for the line being said to finish", .timeLimit(.minutes(1)))
-    func handOverWaitsForThePause() async throws {
+    func handOverWaitsForThePause() async {
         let network = FakeNetworkMonitor(.cellular)
         let model = waitingModel()
         let builtIn = FakeEngine(kind: .appleSpeech)
-        let pipeline = makePipeline(network: network, model: model, builtIn: builtIn)
+        let pipeline = makePipeline(network: network, model: model, builtIn: builtIn, now: { 1_000 })
+        defer { pipeline.stop() }
+        let waits = ManualTicks()
+        pipeline.switchBackSleep = { await waits.sleep($0) }
+        pipeline.switchBackBreathWaitSeconds = 0.1
         await onBuiltIn(pipeline)
         let id = UUID()
-        builtIn.emit(line(id, "still talking", final: false))
+        builtIn.emit(line(id, "still talking", final: false, at: 1_000))
         #expect(await eventually { pipeline.segments.count == 1 })
 
         network.change(to: .wifi)
         #expect(await eventually { model.prepareCount == 1 && !pipeline.waitingModelGettingReady })
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await waits.tick(2) == 2)
+        #expect(waits.asked.contains(0.1) && waits.asked.contains(0.02), "the switch never looked for a pause")
         #expect(pipeline.activeEngineKind == .appleSpeech, "switched in the middle of a line")
 
-        builtIn.emit(line(id, "still talking, and done", final: true))
+        builtIn.emit(line(id, "still talking, and done", final: true, at: 1_000))
+        #expect(await eventually { pipeline.segments.first?.text == "still talking, and done" && waits.sleepers == 1 })
+        waits.releaseOldest()
         #expect(await eventually { pipeline.activeEngineKind == .whisperKit && pipeline.phase == .listening })
         #expect(pipeline.builtInHandOvers == 1)
     }

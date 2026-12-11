@@ -1997,9 +1997,9 @@ struct CaptionPipelineLifecycleTests {
         var lastSettings = AppSettings.default
         lastSettings.whisperModelVariant = "last"
         let second = Task { await pipeline.restart(settings: middleSettings) }
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually { pipeline.preparationWaiters.count == 1 })
         let third = Task { await pipeline.restart(settings: lastSettings) }
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually { pipeline.preparationWaiters.count == 2 })
         await gate.open()
         await first.value
         await second.value
@@ -2118,9 +2118,9 @@ struct CaptionPipelineLifecycleTests {
         var lastSettings = AppSettings.default
         lastSettings.whisperModelVariant = "last"
         let second = Task { await pipeline.restart(settings: middleSettings) }
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually { pipeline.preparationWaiters.count == 1 })
         let third = Task { await pipeline.restart(settings: lastSettings) }
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually { pipeline.preparationWaiters.count == 2 })
         await gate.open()
         await first.value
         await second.value

@@ -459,6 +459,7 @@ public final class CaptionPipeline {
     /// was held back; a test ends them itself.
     var retrySleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     var networkReturnSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    var switchBackSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
     private var soundsOnlyArrivals: ArrivalCounter?
     var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
@@ -580,7 +581,7 @@ public final class CaptionPipeline {
     private var isPreparingEngine = false
     /// The model the phone is preparing, and its engine, while it does.
     private var preparing: (variant: String, engine: any TranscriptionEngine)?
-    private var preparationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private(set) var preparationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// The newest start waiting on an abandoned load. Two model switches in
     /// a row both waited, and the older one, a model she had already
     /// switched away from, went ahead while her last choice was dropped.
@@ -3758,7 +3759,7 @@ public final class CaptionPipeline {
         if canSwitchBack(answeredChecks: answeredChecks) { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
         for _ in 0..<Int(switchBackBreathWaitSeconds * 10) {
-            try? await Task.sleep(for: .milliseconds(100))
+            await switchBackSleep(0.1)
             guard !Task.isCancelled, isCoveringForCloud, coverCanBeReplaced else { return false }
             if canSwitchBack(answeredChecks: answeredChecks) { return true }
         }
@@ -3916,7 +3917,7 @@ public final class CaptionPipeline {
                 if phase.isListening, activeEngineKind == latest.engine { builtInHandOvers += 1 }
                 return
             }
-            try? await Task.sleep(for: .seconds(handOverCheckSeconds))
+            await switchBackSleep(handOverCheckSeconds)
         }
     }
 
