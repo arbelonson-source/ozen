@@ -1205,4 +1205,15 @@ class PhoneModelChooserTest {
         speak(UILanguage.Arabic)
         assertEquals(PhoneModelSwitch.Offline("ggml-base-q5_1.bin"), chooser.switching.value)
     }
+
+    @Test
+    fun `an installed model picked by hand is not replaced when the language changes`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        speak(UILanguage.Arabic)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
 }

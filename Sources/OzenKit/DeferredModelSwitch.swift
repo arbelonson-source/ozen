@@ -2,6 +2,7 @@ public struct DeferredModelSwitch: Sendable {
     public private(set) var kept: String?
     public private(set) var wanted: String?
     public private(set) var request = 0
+    private var picks = 0
 
     public init() {}
 
@@ -12,6 +13,13 @@ public struct DeferredModelSwitch: Sendable {
         wanted = nil
         return dropped
     }
+
+    public mutating func pickByHand() -> (pick: Int, wanted: String?) {
+        picks += 1
+        return (picks, supersede().wanted)
+    }
+
+    public func isLatestPick(_ pick: Int) -> Bool { pick == picks }
 
     public mutating func wait(for wanted: String, keeping kept: String) {
         self.wanted = wanted

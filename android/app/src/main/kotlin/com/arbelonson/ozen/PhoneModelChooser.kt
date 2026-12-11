@@ -120,6 +120,8 @@ class PhoneModelChooser(
 
     private var pickedByHand = false
 
+    private var handPickedFile: String? = null
+
     private var stopDownload: AtomicBoolean? = null
 
     private var replaced: String? = null
@@ -153,6 +155,7 @@ class PhoneModelChooser(
         if (byHand) rememberChoiceAgainstWarning(file)
         queuedForLanguage = null
         pickedByHand = byHand
+        handPickedFile = file.takeIf { byHand }
         picks += 1
         following = false
         failures = 0
@@ -174,7 +177,7 @@ class PhoneModelChooser(
             if (another && !stale) return
             if (queued != null || stale) stopQueued()
             else if (previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
-            if (!stale && PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage)) return
+            if (!stale && (current.phoneModel.file == handPickedFile || PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage))) return
             val fitted = PhoneModelEstimate.recommend(current.spokenLanguage, speed, totalMemory())
             if (fitted == current.phoneModel) return
             choose(fitted.file)
@@ -195,6 +198,7 @@ class PhoneModelChooser(
     override fun replaceWith(file: String) {
         queuedForLanguage = null
         pickedByHand = true
+        handPickedFile = file
         picks += 1
         following = false
         failures = 0

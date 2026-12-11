@@ -48,4 +48,26 @@ struct DeferredModelSwitchTests {
         #expect(DeferredModelSwitch.toStop("small", stillNeeded: ["base", "small"]) == nil)
         #expect(DeferredModelSwitch.toStop(nil, stillNeeded: ["base"]) == nil)
     }
+
+    @Test("a pick by hand is overtaken by a newer pick, not by a change of language")
+    func newerPickWins() {
+        var deferred = DeferredModelSwitch()
+        let older = deferred.pickByHand()
+        _ = deferred.supersede()
+        #expect(deferred.isLatestPick(older.pick))
+        let newer = deferred.pickByHand()
+        #expect(!deferred.isLatestPick(older.pick))
+        #expect(deferred.isLatestPick(newer.pick))
+    }
+
+    @Test("a pick by hand drops the waiting switch and is told what was waiting")
+    func pickDropsTheSwitch() {
+        var deferred = DeferredModelSwitch()
+        _ = deferred.supersede()
+        let request = deferred.request
+        deferred.wait(for: "small", keeping: "base")
+        let picked = deferred.pickByHand()
+        #expect(picked.wanted == "small")
+        #expect(!deferred.isCurrent(request))
+    }
 }

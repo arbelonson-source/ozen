@@ -1280,7 +1280,7 @@ public final class LiveCaptionViewModel {
     public func chooseModel(_ variant: String) async {
         if settings.whisperModelVariant != variant {
             await setWhisperModel(variant)
-            downloadPickedModel(variant)
+            if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
         } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
                   kind == .modelDownloadFailed || kind == .waitingForWiFi {
             await retry()
@@ -1560,9 +1560,9 @@ public final class LiveCaptionViewModel {
     }
 
     public func setWhisperModel(_ variant: String) async {
-        let dropped = deferredModel.supersede()
-        await stopDownload(of: dropped.wanted, besides: variant)
-        guard settings.whisperModelVariant != variant else { return }
+        let picked = deferredModel.pickByHand()
+        await stopDownload(of: picked.wanted, besides: variant)
+        guard deferredModel.isLatestPick(picked.pick), settings.whisperModelVariant != variant else { return }
         modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
