@@ -399,6 +399,7 @@ class CaptionPipeline(
      */
     var cloudReturnCheckSeconds: Double = 5.0
     private var connectionReports = 0
+    private var lastCloudNetworkReturn: Double? = null
     private var homeComputerTriedAfterPhoneModel = false
     val currentCloudRecheckSeconds: Double
         get() = cloudRecheckSeconds * (1 shl cloudFlaps).toDouble()
@@ -1289,6 +1290,7 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        lastCloudNetworkReturn = null
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -3690,6 +3692,9 @@ class CaptionPipeline(
         engineUnavailability: EngineUnavailability? = null,
         inputName: String? = null,
     ) {
+        val networkAlreadyReturned = settingsInUse?.engine == TranscriptionEngineKind.Cloud &&
+            lastCloudNetworkReturn?.let { now() - it < currentCloudRecheckSeconds } == true
+        lastCloudNetworkReturn = null
         tearDownSession()
         val failure = PipelineFailure(kind, detail, engineUnavailability, inputName)
         val onPhone = settingsInUse?.let { CloudCover.phoneSettings(it, failure) }
@@ -3701,7 +3706,7 @@ class CaptionPipeline(
         phase = PipelinePhase.Failed(failure)
         logEvent(PipelineEvent.Kind.Failed(failure))
         if (onPhone != null) {
-            scope.launch { coverForCloud(onPhone, failure, reportsAtFailure) }
+            scope.launch { coverForCloud(onPhone, failure, reportsAtFailure, networkAlreadyReturned) }
             return
         }
         startRetry(failure, retryIn)
@@ -3727,6 +3732,7 @@ class CaptionPipeline(
         phoneSettings: AppSettings,
         failure: PipelineFailure,
         reportsAtFailure: Int,
+        networkAlreadyReturned: Boolean = false,
         retryIfNotCovered: Boolean = true,
     ) {
         var settings = phoneSettings
@@ -3809,7 +3815,8 @@ class CaptionPipeline(
                     cloudFlaps = 0
                 }
                 cloudSwitchedBackAt = null
-                recheckCloud(connectionBack = cloudFlaps == 0 && connectionReports != reportsAtFailure && lastNetwork?.isConnected == true)
+                val networkReturned = networkAlreadyReturned || connectionReports != reportsAtFailure
+                recheckCloud(connectionBack = cloudFlaps == 0 && networkReturned && lastNetwork?.isConnected == true)
             }
         } finally {
             coverSettled(failure)
@@ -4339,6 +4346,9 @@ class CaptionPipeline(
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (conditions.isConnected) {
+            if (previous != null && previous != conditions && activeEngineKind == TranscriptionEngineKind.Cloud && phase.isListening) {
+                lastCloudNetworkReturn = now()
+            }
             connectionReports += 1
             if (cloudRecheck?.isActive == true && cloudFlaps == 0) recheckCloud(connectionBack = true)
         }

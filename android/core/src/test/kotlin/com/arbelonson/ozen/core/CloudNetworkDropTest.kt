@@ -162,6 +162,27 @@ class CloudNetworkDropTest {
     }
 
     @Test
+    fun `a network return before the old cloud stream reports failure still triggers a quick retry`() = runTest {
+        val rig = Rig(this)
+        try {
+            rig.start()
+            rig.speakLineAThenHalfOfLineB()
+            rig.loseNetwork()
+            delay(1_000)
+            rig.level = 0f
+            rig.regainNetwork()
+            delay(1_000)
+            assertTrue(rig.onCloud)
+
+            rig.first.drop(IOException("Software caused connection abort"))
+            assertTrue(eventually { rig.onPhone })
+            assertTrue(eventually(15.0) { rig.onCloud && rig.dialer.dialed == 2 })
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
     fun `a network back while the phone's model is still getting ready is not forgotten`() = runTest {
         val rig = Rig(this)
         rig.start()
