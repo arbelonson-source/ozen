@@ -8,7 +8,7 @@ import numpy as np
 RATE = 16_000
 FRAME = 320
 BASE_HZ = 400
-STEP_HZ = 15
+STEP_HZ = 10
 
 
 def tone_words(audio):

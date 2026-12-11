@@ -31,7 +31,7 @@ private const val WORD = RATE * 3 / 10
 private const val WORD_GAP = RATE / 5
 private const val WORDS_PER_LINE = 6
 private const val BASE_HZ = 400
-private const val STEP_HZ = 15
+private const val STEP_HZ = 10
 
 /** Endless talk: each word is a tone whose pitch is its number, so a lost or doubled word shows. */
 private class ToneTalk(private val lineGap: Int) {
@@ -53,6 +53,7 @@ private class ToneTalk(private val lineGap: Int) {
         if (slot >= WORDS_PER_LINE || inWord >= WORD) return@FloatArray 0f
         val word = (position - 1) / line * WORDS_PER_LINE + slot
         wordsSaid = maxOf(wordsSaid, word + 1)
+        check(BASE_HZ + STEP_HZ * word < RATE / 2) { "word $word has no tone of its own at $RATE Hz" }
         (0.3 * sin(2 * PI * (BASE_HZ + STEP_HZ * word) * inWord / RATE)).toFloat()
     }
 

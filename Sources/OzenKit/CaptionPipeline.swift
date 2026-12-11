@@ -281,7 +281,7 @@ public final class CaptionPipeline {
     private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
-    static let replayPauseSteps = 5
+    static let replayPauseSteps = 7
     nonisolated static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
@@ -507,7 +507,7 @@ public final class CaptionPipeline {
     /// later update the engine sends for `engineID` carries the whole
     /// sentence, so the words already said (`spoken`) are cut off and the
     /// remainder goes to the line `target`.
-    private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
+    private var splitRoutes: [UUID: (target: UUID, spoken: [String], parts: [UUID])] = [:]
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -2507,6 +2507,8 @@ public final class CaptionPipeline {
             if incoming.isFinal {
                 splitRoutes[incoming.utteranceID] = nil
                 splitRouteOwner[route.target] = nil
+                // A cut-off sentence is replayed, and every line it was split into goes with it.
+                if !incoming.isCutOff { route.parts.forEach { utteranceFirstHeard[$0] = nil } }
             }
             guard let rest = Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
                 if incoming.isFinal { commitWithoutNewWords(route.target) }
@@ -2986,7 +2988,8 @@ public final class CaptionPipeline {
         let rest = cutLine.rest
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
-        splitRoutes[engineID] = (newID, spoken)
+        splitRoutes[engineID] = (newID, spoken, (splitRoutes[engineID]?.parts ?? []) + [newID])
+        if let heard = utteranceFirstHeard[engineID] { utteranceFirstHeard[newID] = heard }
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID
         if splitSuccessors.count > 32 { splitSuccessors = [:] }
@@ -3514,10 +3517,8 @@ public final class CaptionPipeline {
         // The margin can reach back into the line before the last finished one,
         // which would then show again: start at the first pause in it instead.
         var skipped = 0
-        if let heardAt = from.heardAt, slack == 0, speech.count >= Self.replayPauseSteps {
-            let pause = (0...(speech.count - Self.replayPauseSteps)).first { first in
-                !speech[first..<(first + Self.replayPauseSteps)].contains(true)
-            }
+        if let heardAt = from.heardAt, slack == 0 {
+            let pause = Self.firstPause(speech[...])
             if let pause, tailEnd - heardTail.count + pause * step < heardAt { skipped = pause }
         }
         guard speech.dropFirst(skipped).contains(true) else {
@@ -3531,12 +3532,26 @@ public final class CaptionPipeline {
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.
         if windowStart > begin, let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
+        var inside = from.firstHeard.filter { $0.value >= windowStart + slack }
         // An unfinished line that began before the replayed audio stays on screen: trim against its words.
-        if let cut = from.cutOff, cut.position < windowStart + slack {
-            pendingReplayDedupe = Self.comparableWords(cut.text)
+        // Its first preview can come long after it began, so in a window the cap cut
+        // short only a pause before that preview shows that the line starts inside.
+        if let cut = from.cutOff {
+            let before = max((cut.position - windowStart) / step, 0)
+            if cut.position < windowStart + slack || slack > 0 && Self.firstPause(speech.prefix(before)) == nil {
+                pendingReplayDedupe = Self.comparableWords(cut.text)
+                inside = inside.filter { $0.value != cut.position }
+            }
         }
-        let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
-        pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
+        pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside[$0.id] != nil }.map(\.id))
+    }
+
+    /// Where the first quiet as long as the one that ends a line starts, in steps of `speech`.
+    private static func firstPause(_ speech: ArraySlice<Bool>) -> Int? {
+        guard speech.count >= replayPauseSteps else { return nil }
+        return (0...(speech.count - replayPauseSteps)).first { first in
+            !speech.dropFirst(first).prefix(replayPauseSteps).contains(true)
+        }
     }
 
     private func replayFromNow() -> ReplayFrom {

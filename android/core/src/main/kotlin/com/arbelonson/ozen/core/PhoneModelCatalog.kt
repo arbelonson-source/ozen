@@ -199,6 +199,12 @@ object PhoneModelEstimate {
     }
 
     /**
+     * A model that can write the language is picked over one that can't
+     * ([PhoneModelLanguage.writes]): among those that keep up or are only a
+     * little behind, and failing that the lightest of them, as long as it is
+     * no heavier than Small and the memory runs it, so a slow phone that
+     * speaks Arabic gets Small and not Base.
+     *
      * Only a model that keeps up is recommended; one that is a little behind
      * is picked only when none keeps up. A real mid-range phone (an octa-core
      * Snapdragon 7s Gen 3 class chip, one A720 at 2.5 GHz, three at 2.4 GHz
@@ -217,13 +223,22 @@ object PhoneModelEstimate {
     fun recommend(language: UILanguage, measuredGflops: Double?, totalMemoryBytes: Long? = null): PhoneModel {
         if (measuredGflops == null || !(measuredGflops > 0)) return heldBy(language, totalMemoryBytes)
         val offered = PhoneModelCatalog.offered(language)
-        for (wanted in listOf(PhoneModelFit.KeepsUp, PhoneModelFit.ALittleBehind)) {
-            offered.filter { fit(it, measuredGflops, totalMemoryBytes) == wanted }
-                .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.passGflop })
+        val writers = offered.filter { PhoneModelLanguage.writes(it.variant, language) }
+        if (writers.isNotEmpty() && writers.size < offered.size) {
+            bestThatRuns(writers, language, measuredGflops, totalMemoryBytes)?.let { return it }
+            val small = PhoneModelCatalog.all.first { it.variant == "small" }
+            writers.filter { it.passGflop <= small.passGflop && it.runsIn(totalMemoryBytes) }
+                .minByOrNull { it.passGflop }
                 ?.let { return it }
         }
-        return offered.minBy { it.passGflop }
+        return bestThatRuns(offered, language, measuredGflops, totalMemoryBytes) ?: offered.minBy { it.passGflop }
     }
+
+    private fun bestThatRuns(models: List<PhoneModel>, language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long?): PhoneModel? =
+        listOf(PhoneModelFit.KeepsUp, PhoneModelFit.ALittleBehind).firstNotNullOfOrNull { wanted ->
+            models.filter { fit(it, measuredGflops, totalMemoryBytes) == wanted }
+                .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.passGflop })
+        }
 
     /**
      * A 2 or 3 GB phone: one of 3 GB reports about 2.8 GB to the app, one of
@@ -244,7 +259,8 @@ object PhoneModelEstimate {
         val offered = PhoneModelCatalog.offered(language)
         val small = PhoneModelCatalog.all.first { it.variant == "small" }
         val runnable = if (totalMemoryBytes < LIGHT_WITHOUT_SPEED_BELOW_BYTES) offered.filter { it.passGflop <= small.passGflop } else offered
-        return runnable.filter { it.comfortableRamBytes <= totalMemoryBytes }
+        val held = runnable.filter { it.comfortableRamBytes <= totalMemoryBytes }
+        return held.filter { PhoneModelLanguage.writes(it.variant, language) }.ifEmpty { held }
             .maxWithOrNull(compareBy<PhoneModel> { it.rank(language) }.thenBy { -it.bytes })
             ?: offered.minBy { it.bytes }
     }
@@ -258,6 +274,9 @@ object PhoneModelEstimate {
      * will have many mistakes: a home computer or a cloud service would
      * write better ones.
      */
-    fun onlyLightModelsFit(language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long? = null): Boolean =
-        recommend(language, measuredGflops, totalMemoryBytes).rank(language) <= LIGHT_QUALITY
+    fun onlyLightModelsFit(language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long? = null): Boolean {
+        val offered = PhoneModelCatalog.offered(language)
+        val fitting = bestThatRuns(offered, language, measuredGflops, totalMemoryBytes) ?: offered.minBy { it.passGflop }
+        return fitting.rank(language) <= LIGHT_QUALITY
+    }
 }
