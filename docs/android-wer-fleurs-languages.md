@@ -2,6 +2,8 @@
 
 10 FLEURS test clips each in Amharic, Arabic, German, English, Spanish, French, Hindi, Portuguese, Russian, Ukrainian and Chinese (110 clips, 20.9 minutes, CC BY 4.0, listed with their checksums in `scripts/model-release/test-speech/other-clips.jsonl`). Run on 2026-12-08. The question is the one [the Hebrew report](android-wer-fleurs.md) raised: does the shortened encoder window, which broke the Ozen Hebrew model, also hurt the models used for other languages? It does.
 
+**All 110 clips were run again after the patch, on 2026-12-11: [see below](#all-110-clips-again-2026-12-11).**
+
 **Today a finished line reads at least 15 s of encoder window with Turbo and the ivrit.ai file only**; Ozen Hebrew, Small and Base read the line's own length plus 5 s (a phone fast and cool enough reads the full 30 s window instead, see `FinalPassWindow`), in live captions and in turning a recording into text ([the second run](#second-run-after-the-patch), 2026-12-09). Live passes read the short window with every model. The tables just below are the first run, made before whisper.cpp was patched: they overstate what the minimum gains. In them, "no minimum" is how the app behaved when they were run. Pooled over the nine readable languages, words wrong, plain / no minimum / 15 s: Turbo 4.9 / 54.7 / 22.1, Small 13.9 / 30.2 / 21.0, Base 23.2 / 39.7 / 33.3.
 
 Three ways of reading the same clips:
@@ -151,7 +153,7 @@ The rule: drop a model's minimum if that costs no more than about 1 point of wor
 - **The ivrit.ai file: kept.** On the 36 Hebrew clips it loses 2.3 points of words wrong without the minimum (22.4% to 24.7% fair, 24.5% to 26.8% literal) and waits about 7 s less ([the Hebrew report](android-wer-fleurs.md#after-the-stale-window-fix-the-ivritai-file-keeps-the-minimum)).
 - Ozen Hebrew and Small were run on Hebrew: [the Hebrew report](android-wer-fleurs.md#after-the-stale-window-fix-ozen-hebrew-drops-the-minimum). Ozen Hebrew's minimum was dropped too.
 
-The 110-clip tables above were not run again. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
+The 110-clip tables above were not run again then. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run10-minimum-after-patch/short/`; the clips are in `.../test-speech/other-short/`.
 
 ## Hindi after the patch
 
@@ -183,6 +185,78 @@ Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run12-hindi-af
 **No fair or literal number in this report or in [the Hebrew report](android-wer-fleurs.md) moved**, in any language, model or variant. The clips hold no Han character outside the basic block, no space-grouped number in French, Russian or Ukrainian and no lakh-grouped number in Hindi, so the three rules change nothing here; they are tested in `test_wer.py` instead. No table above needed an edit.
 
 The new **numbers-normalised** score counts a digit number and the same number in words as one word (what it covers: [the Hebrew report](android-wer-fleurs.md#how-the-clips-are-scored)). Here it applies to English only; the other languages score the same as fair. Of all 239 sets only one differs from fair: English, Turbo, 15 s finished line, 6.9% numbers-normalised against 7.4% fair (one clip, "two behaviors" heard as "2 behaviors"). Over the nine languages together, Turbo with the 15 s finished line stays at 22.1%. Every other cell of the tables on this page is the same in numbers-normalised and fair, and so are all Hebrew sets (Small and Ozen Hebrew, with and without the minimum).
+
+## All 110 clips again, 2026-12-11
+
+Run on 2026-12-10 and 11 with the patched engine (`whisper-stale-window.patch`) at master `d22a8af56`, through the whole app pipeline as in the first run (`WerBaselineDeviceTest`, real time), with today's defaults: Turbo reads at least 15 s for a finished line, Small and Base have no minimum. **One run per model.** Turbo and Base ran on builder-24gb's emulator, Small on builder-48gb's, 3.7 hours of emulator time in all.
+
+"Before the patch" is the first run's cell for the same setting: the 15 s column for Turbo, the "no minimum" column for Small and Base. "Plain whisper.cpp" is copied from the first run. Percent of words wrong.
+
+**Turbo**
+
+| language | words | plain whisper.cpp | before the patch, fair / literal | now, fair / literal | empty clips: before → now | clips at least 40% wrong now |
+|---|---|---|---|---|---|---|
+| Amharic (am) | 177 | 197.2 / 197.2 | 100.0 / 100.0 | 100.0 / 100.0 | 5 → 10 | 10 of 10 |
+| Arabic (ar) | 187 | 15.0 / 19.8 | 26.2 / 29.9 | 17.1 / 23.0 | 0 → 0 | 2 of 10 |
+| German (de) | 208 | 6.7 / 6.7 | 26.0 / 26.0 | 7.2 / 7.2 | 0 → 0 | 0 of 10 |
+| English (en) | 216 | 3.2 / 3.2 | 7.4 / 7.4 | 6.0 / 6.0 | 0 → 0 | 0 of 10 |
+| Spanish (es) | 240 | 2.9 / 2.9 | 16.7 / 16.7 | 5.8 / 5.8 | 0 → 0 | 0 of 10 |
+| French (fr) | 226 | 4.4 / 4.4 | 32.3 / 32.3 | 6.6 / 6.6 | 0 → 0 | 0 of 10 |
+| Hindi (hi) | 280 | 32.5 / 32.5 | 72.9 / 72.9 | 53.2 / 53.2 | 1 → 1 | 5 of 10 |
+| Portuguese (pt) | 237 | 1.7 / 1.7 | 10.1 / 10.1 | 3.4 / 3.4 | 0 → 0 | 0 of 10 |
+| Russian (ru) | 195 | 4.1 / 4.6 | 39.5 / 39.5 | 4.6 / 5.1 | 0 → 0 | 0 of 10 |
+| Ukrainian (uk) | 204 | 4.4 / 4.4 | 29.4 / 29.4 | 6.9 / 6.9 | 0 → 0 | 0 of 10 |
+| Chinese (zh) | 344 | 3.8 / 3.8 | 18.0 / 18.0 | 4.4 / 4.4 | 0 → 0 | 0 of 10 |
+| nine languages together (without am, hi) | 2057 | 4.9 / 5.3 | 22.1 / 22.5 | 6.6 / 7.1 | all eleven: 6 → 11 | 2 of 90 |
+
+**Small**
+
+| language | words | plain whisper.cpp | before the patch, fair / literal | now, fair / literal | empty clips: before → now | clips at least 40% wrong now |
+|---|---|---|---|---|---|---|
+| Amharic (am) | 177 | 111.9 / 111.9 | 107.3 / 107.3 | 116.4 / 116.4 | 1 → 2 | 10 of 10 |
+| Arabic (ar) | 187 | 24.6 / 28.3 | 41.7 / 45.5 | 28.3 / 31.0 | 0 → 0 | 3 of 10 |
+| German (de) | 208 | 10.6 / 10.6 | 19.2 / 19.2 | 12.0 / 12.0 | 0 → 0 | 0 of 10 |
+| English (en) | 216 | 5.1 / 5.1 | 19.4 / 19.4 | 8.8 / 8.8 | 0 → 0 | 0 of 10 |
+| Spanish (es) | 240 | 5.4 / 5.4 | 8.3 / 8.3 | 5.4 / 5.4 | 0 → 0 | 0 of 10 |
+| French (fr) | 226 | 13.7 / 13.7 | 41.6 / 41.6 | 16.8 / 16.8 | 0 → 0 | 1 of 10 |
+| Hindi (hi) | 280 | 59.6 / 59.6 | 96.8 / 96.8 | 77.5 / 77.5 | 1 → 3 | 10 of 10 |
+| Portuguese (pt) | 237 | 8.0 / 8.0 | 16.0 / 16.0 | 7.6 / 7.6 | 0 → 0 | 0 of 10 |
+| Russian (ru) | 195 | 14.4 / 14.9 | 43.6 / 43.6 | 15.4 / 15.9 | 0 → 0 | 0 of 10 |
+| Ukrainian (uk) | 204 | 13.7 / 13.7 | 45.1 / 45.1 | 23.0 / 23.0 | 0 → 0 | 1 of 10 |
+| Chinese (zh) | 344 | 25.6 / 25.6 | 38.4 / 38.4 | 31.7 / 31.7 | 0 → 0 | 3 of 10 |
+| nine languages together (without am, hi) | 2057 | 13.9 / 14.3 | 30.2 / 30.5 | 17.1 / 17.4 | all eleven: 2 → 5 | 8 of 90 |
+
+**Base**
+
+| language | words | plain whisper.cpp | before the patch, fair / literal | now, fair / literal | empty clips: before → now | clips at least 40% wrong now |
+|---|---|---|---|---|---|---|
+| Amharic (am) | 177 | 137.3 / 137.3 | 124.9 / 124.9 | 123.7 / 123.7 | 0 → 0 | 10 of 10 |
+| Arabic (ar) | 187 | 47.6 / 49.2 | 58.3 / 62.0 | 51.9 / 55.1 | 0 → 0 | 8 of 10 |
+| German (de) | 208 | 23.6 / 23.6 | 39.9 / 39.9 | 23.6 / 23.6 | 0 → 0 | 2 of 10 |
+| English (en) | 216 | 6.9 / 6.9 | 12.5 / 12.5 | 12.5 / 12.5 | 0 → 0 | 0 of 10 |
+| Spanish (es) | 240 | 9.2 / 9.2 | 18.3 / 18.3 | 8.8 / 8.8 | 0 → 0 | 0 of 10 |
+| French (fr) | 226 | 20.8 / 20.8 | 59.7 / 59.7 | 32.3 / 32.3 | 0 → 0 | 4 of 10 |
+| Hindi (hi) | 280 | 107.1 / 107.1 | 102.9 / 102.9 | 103.6 / 103.6 | 0 → 0 | 10 of 10 |
+| Portuguese (pt) | 237 | 8.4 / 8.4 | 23.2 / 23.2 | 15.2 / 15.2 | 0 → 0 | 1 of 10 |
+| Russian (ru) | 195 | 23.6 / 24.1 | 45.1 / 45.1 | 31.3 / 31.8 | 0 → 0 | 3 of 10 |
+| Ukrainian (uk) | 204 | 35.8 / 35.8 | 57.4 / 57.4 | 45.1 / 45.1 | 0 → 0 | 6 of 10 |
+| Chinese (zh) | 344 | 33.7 / 33.7 | 46.2 / 46.2 | 31.7 / 31.7 | 0 → 0 | 4 of 10 |
+| nine languages together (without am, hi) | 2057 | 23.2 / 23.4 | 39.7 / 40.1 | 27.5 / 27.8 | all eleven: 0 → 0 | 28 of 90 |
+
+- **Most of the gap to plain whisper.cpp is gone.** Over the nine languages Turbo went from 22.1% to 6.6% (plain 4.9%), Small from 30.2% to 17.1% (13.9%) and Base from 39.7% to 27.5% (23.2%).
+- **Long lines mostly stop failing with Turbo.** Over the nine languages it gets 7.9% on the 34 clips of 10 s or shorter and 5.9% on the 56 longer ones (before: 9.5% and 28.7%). Two of the 90 clips are still at least 40% wrong, both Arabic: ar-00 (6.1 s, 6 of 11 words) and ar-06 (12.3 s, 11 of 27).
+- Amharic still does not work: Turbo now ends every clip with no line, Small and Base write more wrong words than the sentences have.
+- Arabic gets 17.1%, 28.3% and 51.9% with Turbo, Small and Base, the same, clip for clip, as in a run of 2026-12-09 (`.../app-wer/run16-arabic-after-patch/`). Hindi moved by a little between the two runs (Turbo 50.4% then, 53.2% now; Small 79.3%, 77.5%; Base 103.6% both): one run of 280 words is only good to a few points.
+- Median time from the end of speech to the last finished line: Base 1.7 s, Small 9.8 s, Turbo 64.5 s (over the 99 clips that got one: no Amharic clip and one Hindi clip had none). Emulator seconds on two cores, with the caveats under [Delay](#delay); Small's laptop was also busy with other work.
+- Chinese: of the Han characters heard, 22% with Small, 18% with Base and none with Turbo are outside the Simplified GB2312 set, and count as errors.
+
+### What this means for which model a person gets
+
+The order the app already uses, Turbo, then Small, then Base, holds in every language that can be read, within the 1-point margin that #997 counts as a tie. Turbo beats Small by more than 1 point everywhere but Spanish, where Small is 0.4 points ahead (5.4% against 5.8%), inside that margin. Small beats Base by more than 1 point everywhere but Chinese, where they tie (31.7% both). So a phone fast enough for Turbo should get it, and the others lose accuracy in proportion: over the nine languages 17 words in 100 are wrong with Small and 28 with Base, against 7 with Turbo. How much that matters depends on the language. English and Spanish stay under 13% with all three and Portuguese under 16%; Chinese with Small or Base, and French, Russian and Ukrainian with Base, are about 31% to 45%.
+
+One thing the numbers raise and this report does not decide: by the bar used for Hindi (a model that gets at least 40% of the words wrong on most of a language's clips cannot write it yet), Base fails Ukrainian, with 6 of 10 clips (45.1% of words wrong). That is one clip over the line, from one run. The app has no note for it today.
+
+Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run22-fleurs-110-after-patch/` (`turbo`, `small`, `base`).
 
 ## Delay
 
@@ -221,8 +295,7 @@ Decided 2026-12-08 (D36): the phone models stay offered for Amharic, and Base fo
 Still open:
 
 1. Time a real phone.
-2. Run the 110 clips again with the whisper.cpp patch above.
-3. Measure Turbo on longer clips cut into short lines before changing its minimum.
+2. Measure Turbo on longer clips cut into short lines before changing its minimum.
 
 ## Running it
 
