@@ -383,6 +383,12 @@ interface TranscriptionEngine {
     suspend fun checkAvailability(languageCode: String): EngineAvailability = prepare(languageCode) {}
 
     /**
+     * An engine that remembers a good answer for a while forgets it, so the
+     * next [checkAvailability] really asks.
+     */
+    suspend fun forgetAvailability() {}
+
+    /**
      * Gives back what the engine holds outside Kotlin's memory, the
      * on-phone model above all, for the pipeline to call on an engine it
      * drops. On the iPhone the model goes with the last reference to its

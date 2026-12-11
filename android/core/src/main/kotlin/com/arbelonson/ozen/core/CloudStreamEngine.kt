@@ -433,6 +433,8 @@ class CloudStreamEngine(
         return CloudSpeechError.Offline
     }
 
+    override suspend fun forgetAvailability() = forgetApproval()
+
     private fun forgetApproval() {
         synchronized(lock) { approvedKey = null }
     }
