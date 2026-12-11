@@ -20,7 +20,7 @@ def main(listing, dest):
         split = row["split"]
         if row["url"]:
             request = urllib.request.Request(row["url"], headers=fsd50k.AGENT)
-            data = urllib.request.urlopen(request, timeout=120).read()
+            data = fsd50k.fetch(request, 120)
         else:
             if split not in archives:
                 archives[split] = fsd50k.archive(split)

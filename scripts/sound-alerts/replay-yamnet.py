@@ -27,7 +27,7 @@ def main(model, labels, mixed, out):
                 interpreter.set_tensor(source, sound[start:start + WINDOW])
                 interpreter.invoke()
                 scores = interpreter.get_tensor(target).reshape(-1)
-                values = "\t".join("%.4f" % scores[column] for column in columns)
+                values = "\t".join("%.9g" % scores[column] for column in columns)
                 handle.write("%s\t%.4f\t%s\n" % (file[:-4], start / 16000, values))
 
 

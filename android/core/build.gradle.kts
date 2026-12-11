@@ -74,3 +74,15 @@ tasks.register<JavaExec>("replaySmokeAlarm") {
     mainClass.set("com.arbelonson.ozen.core.SmokeAlarmReplay")
     args(providers.gradleProperty("replayDir").getOrElse(""), providers.gradleProperty("replayOut").getOrElse(""))
 }
+
+tasks.register<JavaExec>("replaySoundAlerts") {
+    group = "verification"
+    description = "Smoke alert decision over mixed clips: -PreplayDir=<clips> -PreplayScores=<yamnet.tsv> -PreplayOut=<result.tsv>"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.arbelonson.ozen.core.SoundAlertReplay")
+    args(
+        providers.gradleProperty("replayDir").getOrElse(""),
+        providers.gradleProperty("replayScores").getOrElse(""),
+        providers.gradleProperty("replayOut").getOrElse(""),
+    )
+}

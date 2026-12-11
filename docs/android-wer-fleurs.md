@@ -262,7 +262,7 @@ Ozen Hebrew, fair words wrong in the clips that changed: he-34 4 to 0, he-12 7 t
 
 ## The nightly guard
 
-No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
+No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Nightly guards"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
 
 - the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
 - a clip has no result (the run never got to it, or a test crashed), or
@@ -281,7 +281,7 @@ Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, bu
 
 Only for a change whose effect on the words-wrong score was measured and reviewed: a new Hebrew model file, a change to the engine's windows, filter or pauses, or to the scoring in `wer.py` (which also changes the clip counts the guard checks). A drop of 2.0 points or more is never "updated away" to make a run green: find the change that did it, or measure and review it as a deliberate trade, and say so in the pull request.
 
-1. Run the same step on the change's branch: dispatch "Android words wrong" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
+1. Run the same step on the change's branch: dispatch "Nightly guards" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
 2. Write the new baseline from that run's output:
 
        python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)
