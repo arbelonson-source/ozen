@@ -15,18 +15,26 @@ on:
   push:
     branches: ['**', '!release/verified-**']
     paths-ignore: ['docs/**', '**/*.md', 'LICENSE']
+  # The iPhone job alone, with every test: a push leaves the slow suites of
+  # the portable code to this run (see "Build and test"). A failure opens an
+  # issue (the last job below).
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
 
 # A newer push to the same branch tests everything an older run would
 # have, so the older one is cancelled: a morning of small commits
 # otherwise queues one macOS runner after another and the result for the
 # latest commit arrives an hour late.
 concurrency:
-  group: ci-${{ github.ref }}
+  # A push and the nightly run of master don't cancel each other.
+  group: ci-${{ github.ref }}${{ github.event_name != 'push' && '-nightly' || '' }}
   cancel-in-progress: true
 
 jobs:
   ozenkit-linux:
     name: OzenKit (Linux, portable core)
+    if: github.event_name == 'push'
     # Not ubuntu-latest: that label moves to Ubuntu 26 from 19 October 2026,
     # and Swift 6.1 comes from swift.org builds that stop at Ubuntu 24.04,
     # so the move would turn this job red on its own.
@@ -95,6 +103,7 @@ jobs:
   # otherwise stay hidden until the next emulator run.
   android:
     name: Android (core tests, debug APK)
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -193,8 +202,9 @@ jobs:
     # "!= false", not "== true": if the job above breaks, test anyway.
     if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
-    # Normally about seven minutes; a hung test fails the run instead.
-    timeout-minutes: 30
+    # A push takes about 20 to 25 minutes, most of it the build and the
+    # simulator's first start. The nightly run has every test and more room.
+    timeout-minutes: ${{ github.event_name == 'push' && 30 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Use Xcode 27.1, as the release build does
@@ -257,8 +267,25 @@ jobs:
           echo "Using simulator: ${DEVICE#* } ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Build and test
+        # Ends the nightly run as a failure, where the job's own limit would
+        # end it as "cancelled".
+        timeout-minutes: ${{ github.event_name == 'push' && 30 || 50 }}
         run: |
           set -o pipefail
+          # The slowest suites of OzenKit, which a push already runs on Linux
+          # (the OzenKit job). A push skips them here; the nightly run does
+          # not. Only suites whose code has no Apple-only part belong here.
+          SKIP=()
+          if [ "${{ github.event_name }}" = push ]; then
+            for suite in SmokeAlarmPattern CloudSpeechEngine HomeServerCover \
+              CaptionPipelineAudioStall WhisperPassText CloudCover HomeServerEngine \
+              LongLineReading ReplayHalfLine LockScreenCaptionsCoordinator CloudWait \
+              SoundsOnly AlertBuzzGuard; do
+              grep -rqwE "(struct|class) ${suite}Tests" Tests/OzenKitTests \
+                || { echo "No suite ${suite}Tests in Tests/OzenKitTests: fix this list." >&2; exit 1; }
+              SKIP+=("-skip-testing:OzenTests/${suite}Tests")
+            done
+          fi
           xcodebuild test \
             -project Ozen.xcodeproj \
             -scheme Ozen \
@@ -267,6 +294,7 @@ jobs:
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
+            ${SKIP[@]+"${SKIP[@]}"} \
             2>&1 | tee xcodebuild-raw.log | xcpretty
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
@@ -346,3 +374,31 @@ jobs:
           if-no-files-found: ignore
           compression-level: 9
           retention-days: 7
+
+  # GitHub's failure email for a scheduled run goes to whoever last changed
+  # the cron line, which may be nobody who reads it. Its own job, so it also
+  # runs when the iPhone job never got a runner.
+  nightly-failed:
+    name: Report a failed nightly iPhone run
+    needs: app
+    if: always() && github.event_name != 'push' && needs.app.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or add to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="The nightly iPhone tests failed"
+          OPEN=$(gh issue list --state open --limit 100 --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" --body "Failed again: $RUN"
+          else
+            gh issue create --title "$TITLE" --body "The run with every iPhone test did not pass: $RUN"
+          fi
