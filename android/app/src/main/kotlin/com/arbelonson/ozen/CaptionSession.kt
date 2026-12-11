@@ -2176,7 +2176,7 @@ class CaptionSession(
     private class BackupFiles(val model: File, val installed: Boolean, val shortfallMegabytes: Int?)
 
     private var backupFiles: BackupFiles? = null
-    private var backupLooks = 0
+    private val backupLooks = Latest()
 
     override fun refreshBackup() {
         showBackup()
@@ -2184,20 +2184,21 @@ class CaptionSession(
     }
 
     /** The model's file and the room for it are read off the main thread: this runs on every return to the app. */
-    private suspend fun lookAtBackupFiles() {
-        val current = settings.current.value
+    private suspend fun lookAtBackupFiles(current: AppSettings = settings.current.value): BackupFiles {
         val model = modelFile(current)
         val download = PhoneModelDownloader(model, current.phoneModel.source, modelFetcher)
         val room = freeSpace
-        val look = ++backupLooks
+        val newest = backupLooks.ask()
         val found = withContext(Dispatchers.IO) {
             BackupFiles(model, model.isFile, download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) })
         }
-        if (look != backupLooks) return
+        // A newer look publishes its own answer.
+        if (!newest()) return found
         backupFiles = found
         val before = backupState.value
         showBackup()
         if (backupState.value != before) publish()
+        return found
     }
 
     private fun showBackup() {
@@ -2249,12 +2250,10 @@ class CaptionSession(
         backupLanguage = language
         showBackup()
         var stoppedForWiFi = false
-        val room = freeSpace
         scope.launch {
             // A tap can come before the row's own look at the room has answered.
-            val short = withContext(Dispatchers.IO) { download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) } }
-            if (short != null) {
-                backupFiles = BackupFiles(model, installed = false, shortfallMegabytes = short)
+            // It is the newest look, so an older one still under way cannot take its answer back.
+            if (lookAtBackupFiles(current).shortfallMegabytes != null) {
                 if (backupLanguage == language) {
                     backupProgress = null
                     backupLanguage = null

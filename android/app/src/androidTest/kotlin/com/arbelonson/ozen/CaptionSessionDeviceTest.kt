@@ -432,6 +432,50 @@ class CaptionSessionDeviceTest {
         }
     }
 
+    // The look made as the app came back saw room; the tap's own look, later, did not.
+    @Test
+    fun anEarlierLookAtTheRoomDoesNotTakeBackThatThereIsNone(): Unit = runBlocking {
+        val work = File(context.cacheDir, "backup-old-look-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = "127.0.0.1:9"
+            it.spokenLanguage = UILanguage.English
+            it.allowCellularModelDownload = true
+        }
+        val looking = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "models"), historyFolder = File(work, "history"))
+                .also {
+                    it.freeSpace = {
+                        looking.countDown()
+                        answer.await(20, TimeUnit.SECONDS)
+                        answered.countDown()
+                        100_000_000_000
+                    }
+                }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.refreshBackup() }
+            assertTrue("the first look never asked for the room", looking.await(10, TimeUnit.SECONDS))
+            withContext(Dispatchers.Main) {
+                session.freeSpace = { 1_000_000 }
+                session.downloadBackup()
+            }
+            assertNotNull("never said there is no room: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
+            answer.countDown()
+            assertTrue(answered.await(10, TimeUnit.SECONDS))
+            delay(1_000)
+            assertTrue("the earlier look took it back: ${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.NotEnoughRoom)
+        } finally {
+            answer.countDown()
+            withContext(Dispatchers.Main) { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
     @Test
     fun theBackupDownloadStopsWhenWiFiGoesWithCellularDownloadsOffAndIsNotCalledFailed(): Unit = runBlocking {
         val work = File(context.cacheDir, "backup-wifi-test").apply { deleteRecursively(); mkdirs() }

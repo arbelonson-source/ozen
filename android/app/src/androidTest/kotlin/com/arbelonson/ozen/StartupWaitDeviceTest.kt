@@ -7,13 +7,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.Localization
-import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.StartupResources
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -22,13 +25,18 @@ import org.junit.runner.RunWith
 object StartupWait {
     val waits = CopyOnWriteArrayList<Pair<Long, String>>()
     var prepared = false
+    var computer: ServerSocket? = null
+    val dialled = CountDownLatch(1)
 
     fun prepare(app: OzenApplication) {
+        // Stands where the home computer would: the engine dials only once it holds the pairing code.
+        val listening = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).also { computer = it }
+        thread(isDaemon = true) { runCatching { listening.accept().also { dialled.countDown() }.close() } }
         app.settings.change {
             it.hasCompletedOnboarding = true
             it.appLanguage = AppLanguage.French
             it.engine = TranscriptionEngineKind.HomeServer
-            it.homeServerAddress = "127.0.0.1:9"
+            it.homeServerAddress = "127.0.0.1:${listening.localPort}"
         }
         app.settings.waitForWrites()
         app.homeServerCode.save("code-for-the-test")
@@ -54,11 +62,14 @@ class StartupWaitDeviceTest {
             Log.i("OzenStartupWait", report)
             // No wait only says something if the screen came up in French and captions got as far as the code.
             assertEquals(UILanguage.French, Localization.language)
-            // Any phase past Idle means the home computer's engine was set up, which reads the code first.
-            assertNotEquals(PipelinePhase.Idle, CaptionState.screen.value.phase)
+            assertTrue(
+                "the home computer was never dialled, so the code was never asked for: ${CaptionState.screen.value.phase}",
+                StartupWait.dialled.await(0, TimeUnit.SECONDS),
+            )
             assertTrue(report, StartupWait.waits.isEmpty())
         } finally {
             StartupResources.onMainThreadWaited = null
+            StartupWait.computer?.close()
             app.stopService(Intent(app, ListeningService::class.java))
             app.homeServerCode.remove()
             app.settings.change {

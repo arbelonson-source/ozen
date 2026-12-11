@@ -89,12 +89,16 @@ class StrictModeSessionDeviceTest {
     @Test
     fun aScreenThatIsLeakedIsReportedAsOzens() {
         val held = mutableListOf<Activity>()
+        // What the app did as it started is already in there when this runs first; a later session reports it.
+        val earlier = StrictModeWatch.Seen("DiskReadViolation", "OzenApplication.startingBeforeThisTest", "")
+        StrictModeWatch.seen += earlier
+        val before = StrictModeWatch.seen.size
         try {
             onMain { StrictModeWatch.install() }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 // Android counts the screens it expects only while a watch is on, so screens closed
                 // between sessions are never taken off: after other tests it takes more than a few.
-                fun reported() = StrictModeWatch.seen.any { it.kind == "InstanceCountViolation" && it.where?.startsWith("MainActivity") == true }
+                fun reported() = StrictModeWatch.seen.drop(before).any { it.kind == "InstanceCountViolation" && it.where?.startsWith("MainActivity") == true }
                 while (!reported() && held.size < 60) {
                     scenario.onActivity { held += it }
                     scenario.recreate()
@@ -105,8 +109,9 @@ class StrictModeSessionDeviceTest {
         } finally {
             onMain { StrictModeWatch.stop() }
             held.clear()
-            StrictModeWatch.seen.clear()
+            StrictModeWatch.seen.subList(before, StrictModeWatch.seen.size).clear()
         }
+        assertTrue("the leak test threw away what was seen before it", StrictModeWatch.seen.remove(earlier))
     }
 
     @Test

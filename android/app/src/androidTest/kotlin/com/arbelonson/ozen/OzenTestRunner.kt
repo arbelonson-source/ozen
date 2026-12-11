@@ -25,8 +25,9 @@ class OzenTestRunner : AndroidJUnitRunner() {
         CaptionSession.newModelFetcher = { NoDownloads }
         if (timeStartup) StartupWait.prepare(app as OzenApplication)
         super.callApplicationOnCreate(app)
-        if (timeStartup) StartupWait.launch(app as OzenApplication)
         for (permission in ListeningPermissions.wanted(Build.VERSION.SDK_INT)) uiAutomation.grantRuntimePermission(app.packageName, permission)
+        // After the permissions: captions started without the microphone never reach the home computer.
+        if (timeStartup) StartupWait.launch(app as OzenApplication)
         (app as OzenApplication).settings.change { it.hasCompletedOnboarding = true }
         app.captions.launchHandled = !timeStartup
         app.captions.modelFetcher = NoDownloads

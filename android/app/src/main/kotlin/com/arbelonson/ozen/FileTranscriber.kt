@@ -40,6 +40,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -74,6 +75,12 @@ class FileTranscriber(
     private var chosenModel: String? = null
     // Which models are on the phone, as last looked at off the main thread: the page is built on it.
     @Volatile private var installed: Set<String> = emptySet()
+    private val modelLooks = Latest()
+
+    /** Reads which models are on the phone; device tests put one in that answers when told. */
+    internal var modelsOnPhone: () -> Set<String> = {
+        PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+    }
     private val work = FileTranscriptionJob(shown, scope, Dispatchers.Default)
 
     internal val busyNotice = BusyNotice()
@@ -132,10 +139,8 @@ class FileTranscriber(
         duration = null
         scope.launch {
             // The name is asked of the app that shared it, which can read its own disk to answer.
-            val (probe, called) = withContext(Dispatchers.IO) {
-                lookForModels()
-                AudioFileDecoder.probe(context, uri) to displayName(uri)
-            }
+            lookForModels()
+            val (probe, called) = withContext(Dispatchers.IO) { AudioFileDecoder.probe(context, uri) to displayName(uri) }
             if (source != uri) return@launch
             name = called
             when (probe) {
@@ -208,7 +213,7 @@ class FileTranscriber(
                 shown.value = FileTranscription.Failed(name, FileTranscriptionProblem.Unexpected, textKept)
             } finally {
                 // A download may have landed, or a damaged file gone, before the page comes back.
-                lookForModels()
+                withContext(NonCancellable + scope.coroutineContext.minusKey(Job)) { lookForModels() }
                 captions.recordingTranscriptionDone()
             }
         }
@@ -219,9 +224,7 @@ class FileTranscriber(
         readyPage()?.let { shown.value = it }
         val asked = source ?: return
         scope.launch {
-            val before = installed
-            withContext(Dispatchers.IO) { lookForModels() }
-            if (source == asked && installed != before && shown.value is FileTranscription.Ready) readyPage()?.let { shown.value = it }
+            if (lookForModels() && source == asked && shown.value is FileTranscription.Ready) readyPage()?.let { shown.value = it }
         }
     }
 
@@ -235,8 +238,14 @@ class FileTranscriber(
         return FileTranscription.Ready(name, language, model, downloaded, toDownload, duration, captions.captionsActive())
     }
 
-    private fun lookForModels() {
-        installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+    /** True when this is still the newest look and it found other models than were known. */
+    private suspend fun lookForModels(): Boolean {
+        val newest = modelLooks.ask()
+        val scan = modelsOnPhone
+        val found = withContext(Dispatchers.IO) { scan() }
+        if (!newest() || found == installed) return false
+        installed = found
+        return true
     }
 
     private fun totalMemory(): Long? =
