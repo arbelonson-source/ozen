@@ -3917,6 +3917,7 @@ class CaptionPipeline(
                 if (!coverCanBeReplaced) continue
                 if (soonChecks > 0) soonChecks -= 1
                 val cloud = probeEngine(chosen)
+                cloud.forgetAvailability()
                 if (cloud.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {

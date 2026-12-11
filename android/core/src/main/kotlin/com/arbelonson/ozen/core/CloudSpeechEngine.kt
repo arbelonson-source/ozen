@@ -73,8 +73,8 @@ class CloudSpeechEngine(
      * them after the first said yes without asking, so captions went back
      * to a cloud still out of reach and lost what was said until the phone
      * took over again.
-     * Shorter than the minute between those checks
-     * (`CaptionPipeline.cloudRecheckSeconds`), so each one really asks.
+     * Those checks come seconds apart once the phone is back online, so
+     * each one forgets it first ([forgetAvailability]).
      */
     private var approvedKey: String? = null
     private var approvedAt: TimeMark? = null
@@ -135,6 +135,8 @@ class CloudSpeechEngine(
         val at = approvedAt
         approvedKey == key && at != null && at.elapsedNow() < approvalSeconds.seconds
     }
+
+    override suspend fun forgetAvailability() = forgetApproval()
 
     private fun forgetApproval() {
         synchronized(lock) { approvedKey = null }

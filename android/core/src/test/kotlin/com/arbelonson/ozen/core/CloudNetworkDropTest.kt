@@ -184,6 +184,52 @@ class CloudNetworkDropTest {
     }
 
     @Test
+    fun `a service that stops answering after the first check is not switched back to on that one answer`() = runTest {
+        val rig = Rig(this)
+        rig.start()
+        rig.speakLineAThenHalfOfLineB()
+        rig.loseNetwork()
+        rig.first.drop(IOException("Software caused connection abort"))
+        assertTrue(eventually(30.0) { rig.onPhone }, "no handover")
+        delay(2_000)
+        rig.phoneLine("bananas grow yellow")
+        rig.pausesEveryTwoSeconds = true
+        delay(30_000)
+
+        val asked = rig.http.requests.size
+        rig.regainNetwork()
+        assertTrue(eventually(2.0) { rig.http.requests.size > asked }, "the cloud was not asked")
+        rig.http.blackHole = true
+        val back = rig.seconds
+        assertTrue(!eventually(150.0) { !rig.onPhone }, "left the phone ${rig.seconds - back} s after the network returned")
+        assertEquals(1, rig.dialer.dialed)
+        rig.phoneLine("figs ripen late")
+        assertTrue(eventually { rig.lines == listOf("apples are red", "bananas grow…", "yellow", "figs ripen late") }, "${rig.lines}")
+
+        rig.http.blackHole = false
+        assertTrue(eventually(200.0) { rig.onCloud }, "never back once the service answers again")
+        rig.captions.stop()
+    }
+
+    @Test
+    fun `both kinds of cloud engine keep a good answer for a start and drop it when told to`() = runTest {
+        val http = FakeCloudHTTP(timeSource = testScheduler.timeSource)
+        val engines = listOf(
+            SonioxEngine(http = http, connector = Dialer(emptyList()), timeSource = testScheduler.timeSource, apiKey = { "sx-test" }),
+            CloudSpeechEngine(http = http, timeSource = testScheduler.timeSource, apiKey = { "or-test" }),
+        )
+        for (engine in engines) {
+            val before = http.requests.size
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            assertEquals(before + 1, http.requests.size)
+            engine.forgetAvailability()
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            assertEquals(before + 2, http.requests.size)
+        }
+    }
+
+    @Test
     fun `a connection that keeps dropping is not hurried back by the network returning`() = runTest {
         val rig = Rig(this)
         rig.start()
