@@ -552,6 +552,53 @@ class HungUpMidPass(unittest.TestCase):
         self.assertEqual(state["peak"], 1, "two passes were on the card at once")
 
 
+def warm_the_shared_threads(threads=8):
+    together = threading.Barrier(threads, timeout=10)
+    return asyncio.gather(*(asyncio.to_thread(together.wait) for _ in range(threads)))
+
+
+class ThreadsThatKeepMemory(unittest.TestCase):
+    def test_passes_stay_on_the_same_two_threads_however_many_the_server_has_used(self):
+        t = S.Transcriber.__new__(S.Transcriber)
+        t.speech_gate, t.beam, t.context = 0.0, 5, False
+        t.failures, t.failures_before_exit, t.model_ran = 0, 3, False
+        ran_on = set()
+
+        def run(*args):
+            ran_on.add(threading.get_ident())
+            return "", None, []
+
+        t._run = run
+
+        async def scenario():
+            t.lock = asyncio.Lock()
+            await warm_the_shared_threads()
+            for _ in range(40):
+                await t.transcribe(np.zeros(1600, dtype=np.float32), "he", None, True)
+
+        asyncio.run(scenario())
+        self.assertLessEqual(len(ran_on), 2, "each new thread keeps memory of its own")
+
+    def test_the_line_end_voice_check_stays_on_one_thread(self):
+        ran_on = set()
+
+        def stamps(audio):
+            ran_on.add(threading.get_ident())
+            return []
+
+        async def scenario():
+            session = S.Session(None, SlowGPU(0), "he", [], 0.3)
+            session.buf = np.zeros(S.RATE, dtype=np.float32)
+            session.detector_speech_end = S.RATE
+            await warm_the_shared_threads()
+            for _ in range(40):
+                await session.quiet_voice_end(S.RATE // 2)
+
+        with mock.patch.object(S, "speech_stamps", stamps):
+            asyncio.run(scenario())
+        self.assertEqual(len(ran_on), 1, "each new thread keeps memory of its own")
+
+
 class StuckPass(unittest.TestCase):
     def machine(self, run, floor=0.2, factor=1.0):
         t = S.Transcriber.__new__(S.Transcriber)

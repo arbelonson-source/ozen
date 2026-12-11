@@ -52,6 +52,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
 """
 import argparse
 import asyncio
+import concurrent.futures
 import contextlib
 import gc
 import hmac
@@ -181,6 +182,13 @@ LOAD_RETRY_SECONDS = 60
 # the card than float16.
 SMALLER_COMPUTE_TYPE = "int8_float16"
 IDLE_CHECK_SECONDS = 30
+# Speech work has threads of its own. asyncio.to_thread's shared pool adds
+# threads for as long as it runs, up to the processors plus 4, and on Linux
+# each keeps memory of its own: two hours of two phones took the server from
+# 26 threads and 283 MB to 38 and 472, still climbing. Passes run one at a
+# time per model and there are two models; the voice check takes SILERO_LOCK.
+PASS_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ozen-pass")
+VOICE_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="ozen-voice")
 # A phone gives up on a computer that answers nothing for 35 s of speech.
 PHONE_GIVES_UP_AFTER = 35.0
 STILL_LOADING_EVERY = 10.0
@@ -420,7 +428,8 @@ class Transcriber:
             return result
 
     async def _pass(self, audio, language, prompt, final, hotwords, gate, beam):
-        work = asyncio.ensure_future(asyncio.to_thread(self._run, audio, language, prompt, final, hotwords, gate, beam))
+        work = asyncio.get_running_loop().run_in_executor(
+            PASS_THREADS, self._run, audio, language, prompt, final, hotwords, gate, beam)
         limit = self.pass_allowance(len(audio) / RATE, final)
         deadline = time.monotonic() + limit
         try:
@@ -907,7 +916,8 @@ class Session:
         event loop, which goes on taking audio meanwhile."""
         most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
         start = max(0, line_end - int(self.quiet_lead * RATE))
-        stamps = await asyncio.to_thread(speech_stamps, self.buf[start:most].copy())
+        stamps = await asyncio.get_running_loop().run_in_executor(
+            VOICE_THREAD, speech_stamps, self.buf[start:most].copy())
         cut = line_end - start
         begun = [stamp for stamp in stamps if stamp["start"] < cut]
         heard = begun[-1]["end"] if begun else cut

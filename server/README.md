@@ -350,3 +350,7 @@ it, and prints each finished line and how long after it was said it
 arrived. Give it a text file with what is said in the recording as a
 fourth argument and it also prints the share of words it got wrong
 (punctuation doesn't count).
+
+Whether the server stays steady over hours (memory, threads, open files,
+delay) is checked by `scripts/server-soak.py`; see
+[docs/home-computer-soak.md](../docs/home-computer-soak.md).
