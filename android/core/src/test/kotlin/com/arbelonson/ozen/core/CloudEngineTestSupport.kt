@@ -30,6 +30,8 @@ internal class FakeCloudHTTP(
 
         class Status(val status: Int, val body: String) : Answer()
 
+        class Delayed(val response: suspend () -> CloudHTTPResponse) : Answer()
+
         data object Offline : Answer()
 
         data object Timeout : Answer()
@@ -73,6 +75,7 @@ internal class FakeCloudHTTP(
                 CloudHTTPResponse(200, reply.toString().toByteArray(Charsets.UTF_8))
             }
             is Answer.Status -> CloudHTTPResponse(answer.status, answer.body.toByteArray(Charsets.UTF_8))
+            is Answer.Delayed -> answer.response()
             Answer.Offline -> throw IOException("not connected to the internet")
             Answer.Timeout -> throw java.net.SocketTimeoutException("timed out")
         }

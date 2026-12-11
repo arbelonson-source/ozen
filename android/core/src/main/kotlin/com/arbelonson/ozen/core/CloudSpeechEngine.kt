@@ -78,6 +78,7 @@ class CloudSpeechEngine(
      */
     private var approvedKey: String? = null
     private var approvedAt: TimeMark? = null
+    private var approvalGeneration = 0
 
     @Volatile
     private var phoneModelCheck: (suspend () -> Boolean)? = null
@@ -102,7 +103,13 @@ class CloudSpeechEngine(
             )
         }
         val key = currentKey() ?: return EngineAvailability.Unavailable(CloudSpeechError.KeyMissing.unavailability)
-        if (isApproved(key)) return EngineAvailability.Available
+        val generation = synchronized(lock) {
+            val at = approvedAt
+            if (approvedKey == key && at != null && at.elapsedNow() < approvalSeconds.seconds) {
+                return EngineAvailability.Available
+            }
+            approvalGeneration
+        }
         val response = try {
             http.send(provider.keyCheckRequest(key))
         } catch (error: CancellationException) {
@@ -116,7 +123,11 @@ class CloudSpeechEngine(
         if (!provider.hasCreditLeft(response)) {
             return EngineAvailability.Unavailable(CloudSpeechError.OutOfCredit.unavailability)
         }
+        currentCoroutineContext().ensureActive()
         synchronized(lock) {
+            if (generation != approvalGeneration) {
+                return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
+            }
             approvedKey = key
             approvedAt = timeSource.markNow()
         }
@@ -131,15 +142,14 @@ class CloudSpeechEngine(
         return if (key.isNullOrEmpty()) null else key
     }
 
-    private fun isApproved(key: String): Boolean = synchronized(lock) {
-        val at = approvedAt
-        approvedKey == key && at != null && at.elapsedNow() < approvalSeconds.seconds
-    }
-
     override suspend fun forgetAvailability() = forgetApproval()
 
     private fun forgetApproval() {
-        synchronized(lock) { approvedKey = null }
+        synchronized(lock) {
+            approvalGeneration += 1
+            approvedKey = null
+            approvedAt = null
+        }
     }
 
     private fun renewApproval(key: String) {
@@ -255,6 +265,9 @@ class CloudSpeechEngine(
                             throw error
                         }
                         lastFailure = error
+                        if (error == CloudSpeechError.Offline || error == CloudSpeechError.TimedOut ||
+                            error == CloudSpeechError.SecureLinkFailed
+                        ) forgetApproval()
                         // No answer at all: the connection leads nowhere, and
                         // every further try costs the request's whole timeout
                         // while the screen sits empty. With the phone's model
