@@ -373,6 +373,7 @@ class CaptionPipeline(
      */
     private var sessionAudioStart = 0L
     private var lastFinalHeard: HeardLine? = null
+    private var cutOffHeard: HeardLine? = null
     private val utteranceFirstHeard = HashMap<UUID, Long>()
     private var pendingReplay = FloatArray(0)
     private var pendingReplayDedupe: List<String> = emptyList()
@@ -747,6 +748,7 @@ class CaptionPipeline(
         runID = run
         sessionAudioStart = recentAudio.totalAppended
         lastFinalHeard = null
+        cutOffHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
         replayDedupe = pendingReplayDedupe
@@ -2237,8 +2239,11 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) {
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
-            if (incoming.isFinal) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned)
+            // A line cut off by a lost connection was never finished: the replay hears it again.
+            val finished = incoming.isFinal && !incoming.isCutOff
+            if (finished) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
+            if (finished && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned)
+            if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned) else if (finished) cutOffHeard = null
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A sentence cleared from the screen mid-way keeps arriving with all
@@ -3917,17 +3922,30 @@ class CaptionPipeline(
             pendingReplayDedupe = comparableWords(heard.text)
         }
         val tailEnd = recentAudio.totalAppended
-        val tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        var tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        val slack = if (tailEnd - tail.size > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
         val detector = EnergyVoiceDetector()
         val step = (SAMPLE_RATE / 10).toInt()
-        val heardSpeech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }.any { it }
-        if (!heardSpeech) {
+        val speech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }
+        // The margin can reach back into the line before the last finished one,
+        // which would then show again: start at the first pause in it instead.
+        var skipped = 0
+        val heard = lastFinalHeard
+        if (heard != null && slack == 0L) {
+            val pause = (0..speech.size - REPLAY_PAUSE_STEPS).firstOrNull { first ->
+                (first until first + REPLAY_PAUSE_STEPS).none { speech[it] }
+            }
+            if (pause != null && tailEnd - tail.size + pause * step < heard.position) skipped = pause
+        }
+        if (speech.drop(skipped).none { it }) {
             pendingReplayDedupe = emptyList()
             return
         }
+        tail = tail.copyOfRange(skipped * step, tail.size)
         pendingReplay = tail
         val windowStart = tailEnd - tail.size
-        val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
+        // An unfinished line that began before the replayed audio stays on screen: trim against its words.
+        cutOffHeard?.let { if (it.position < windowStart + slack) pendingReplayDedupe = comparableWords(it.text) }
         val inside = utteranceFirstHeard.filterValues { it >= windowStart + slack }.keys
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
     }
@@ -4030,6 +4048,7 @@ class CaptionPipeline(
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
         private const val SAMPLE_RATE = 16_000.0
         private const val REPLAY_MARGIN_SECONDS = 2.0
+        private const val REPLAY_PAUSE_STEPS = 5
         private const val REPLAY_MAX_SECONDS = 20.0
         private const val REPLAY_WORDS_GRACE_SECONDS = 8.0
         private const val MAX_KEYWORD_HITS = 50

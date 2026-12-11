@@ -123,7 +123,8 @@ struct CloudStreamLines {
             text: CaptionStabilizer.markingCutOff(shown),
             isFinal: true,
             timestamp: timestamp,
-            startsNewSpeakerTurn: newTurn
+            startsNewSpeakerTurn: newTurn,
+            isCutOff: true
         )
         startLine()
         return cut

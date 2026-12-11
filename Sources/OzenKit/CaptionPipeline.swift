@@ -208,6 +208,7 @@ public final class CaptionPipeline {
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
     private var lastFinalHeard: (position: Int, text: String)?
+    private var cutOffHeard: (position: Int, text: String)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
     private var replayDedupe: [String] = []
@@ -218,6 +219,7 @@ public final class CaptionPipeline {
     private var utteranceFirstHeard: [UUID: Int] = [:]
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
+    static let replayPauseSteps = 5
     static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
@@ -560,6 +562,7 @@ public final class CaptionPipeline {
         runID = run
         sessionAudioStart = recentAudio.totalAppended
         lastFinalHeard = nil
+        cutOffHeard = nil
         utteranceFirstHeard = [:]
         let replay = pendingReplay
         replayDedupe = pendingReplayDedupe
@@ -2047,9 +2050,16 @@ public final class CaptionPipeline {
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
             let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
-            utteranceFirstHeard[incoming.utteranceID] = incoming.isFinal ? nil : heardAt
-            if incoming.isFinal, !cleaned.isEmpty {
+            // A line cut off by a lost connection was never finished: the replay hears it again.
+            let finished = incoming.isFinal && !incoming.isCutOff
+            utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
+            if finished, !cleaned.isEmpty {
                 lastFinalHeard = (heardAt, cleaned)
+            }
+            if incoming.isCutOff, !cleaned.isEmpty {
+                cutOffHeard = (heardAt, cleaned)
+            } else if finished {
+                cutOffHeard = nil
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
@@ -2572,23 +2582,33 @@ public final class CaptionPipeline {
             begin = max(begin, heard.position - Int(Self.replayMarginSeconds * rate))
             pendingReplayDedupe = Self.comparableWords(heard.text)
         }
-        let (tail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
+        let (heardTail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
+        let slack = tailEnd - heardTail.count > begin ? Int(Self.replayMarginSeconds * rate) : 0
         var detector = EnergyVoiceDetector()
-        var heardSpeech = false
-        var index = 0
         let step = Int(rate / 10)
-        while index < tail.count {
-            let end = min(index + step, tail.count)
-            if detector.isSpeech(Array(tail[index..<end])) { heardSpeech = true }
-            index = end
+        let speech = stride(from: 0, to: heardTail.count, by: step).map {
+            detector.isSpeech(Array(heardTail[$0..<min($0 + step, heardTail.count)]))
         }
-        guard heardSpeech else {
+        // The margin can reach back into the line before the last finished one,
+        // which would then show again: start at the first pause in it instead.
+        var skipped = 0
+        if let heard = lastFinalHeard, slack == 0, speech.count >= Self.replayPauseSteps {
+            let pause = (0...(speech.count - Self.replayPauseSteps)).first { first in
+                !speech[first..<(first + Self.replayPauseSteps)].contains(true)
+            }
+            if let pause, tailEnd - heardTail.count + pause * step < heard.position { skipped = pause }
+        }
+        guard speech.dropFirst(skipped).contains(true) else {
             pendingReplayDedupe = []
             return
         }
+        let tail = Array(heardTail.dropFirst(skipped * step))
         pendingReplay = tail
         let windowStart = tailEnd - tail.count
-        let slack = windowStart > begin ? Int(Self.replayMarginSeconds * rate) : 0
+        // An unfinished line that began before the replayed audio stays on screen: trim against its words.
+        if let cut = cutOffHeard, cut.position < windowStart + slack {
+            pendingReplayDedupe = Self.comparableWords(cut.text)
+        }
         let inside = Set(utteranceFirstHeard.filter { $0.value >= windowStart + slack }.keys)
         pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
     }
