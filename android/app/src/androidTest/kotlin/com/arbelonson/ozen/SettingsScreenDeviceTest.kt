@@ -2953,15 +2953,18 @@ class SettingsScreenDeviceTest {
             section.performScrollTo().assertIsDisplayed()
 
             val heading = compose.onNode(hasText("Settings") and isHeading())
-            for (sideways in listOf(true, false)) {
+            for (sideways in listOf(true, false, true, false)) {
                 compose.turnTheScreen(sideways = sideways)
                 heading.assertExists()
                 compose.onAllNodesWithText("Close").assertCountEquals(1)
                 section.assertIsDisplayed()
             }
-            heading.performScrollTo().assertIsDisplayed()
+            val close = compose.onNodeWithText("Close").performScrollTo().assertIsDisplayed()
+            heading.assertIsDisplayed()
+            close.performClick()
+            compose.onNodeWithText("Settings").assertIsDisplayed().performClick()
+            heading.assertIsDisplayed()
             compose.onNodeWithText("Close").assertIsDisplayed().performClick()
-            compose.onNodeWithText("Settings").assertIsDisplayed()
         } finally {
             automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
             settingsBefore.forEach { (setting, value) ->
