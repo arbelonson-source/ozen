@@ -2815,6 +2815,36 @@ class SettingsScreenDeviceTest {
         }
     }
 
+    @Test
+    fun backFromImportantWordsReturnsToTheSameSettingsGroupAtLargeHebrewText() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.Hebrew }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            val settings = "הגדרות"
+            val words = "מילים חשובות"
+            compose.onNodeWithText(settings).performClick()
+            val wordsRow = compose.onNode(hasText(words) and hasClickAction())
+            wordsRow.performScrollTo().assertIsDisplayed().performClick()
+
+            compose.onNode(hasText(words) and isHeading()).assertIsDisplayed()
+            compose.onNodeWithText("חזרה").assertIsDisplayed().performClick()
+            compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
+            wordsRow.assertIsDisplayed()
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
     // beside "Geräusche zu Hause" left the label one letter to a line.
     @Test
