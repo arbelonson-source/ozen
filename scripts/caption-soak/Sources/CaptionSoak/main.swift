@@ -8,9 +8,13 @@ import Glibc
 #endif
 import OzenKit
 
-func option(_ name: String, _ fallback: Int) -> Int {
+func option(_ name: String, _ fallback: Int, minimum: Int = 1) -> Int {
     let arguments = CommandLine.arguments
-    guard let at = arguments.firstIndex(of: "--" + name), at + 1 < arguments.count, let value = Int(arguments[at + 1]) else { return fallback }
+    guard let at = arguments.firstIndex(of: "--" + name) else { return fallback }
+    guard at + 1 < arguments.count, let value = Int(arguments[at + 1]), value >= minimum else {
+        FileHandle.standardError.write(Data("--\(name) expects an integer of at least \(minimum).\n".utf8))
+        exit(2)
+    }
     return value
 }
 
@@ -329,7 +333,7 @@ let phaseSeconds = option("phase", 180)
 let breakMinutes = option("conversation", 30)
 let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
 let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
-let idleSeconds = max(0, option("idle-after-stop", 0))
+let idleSeconds = option("idle-after-stop", 0, minimum: 0)
 
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"

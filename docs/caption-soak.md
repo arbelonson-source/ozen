@@ -6,6 +6,10 @@ Run this on Linux from the repository root:
 swift run -c release --package-path scripts/caption-soak CaptionSoak --minutes 120 --every 10
 ```
 
+The numeric options `--minutes`, `--every`, `--phase`, and `--conversation`
+take positive integers. `--idle-after-stop` also accepts zero. A missing or
+invalid numeric value stops the run with an error before captions start.
+
 The harness drives the shared caption pipeline with simulated audio and
 transcription engines. It cycles through cloud, home computer and on-phone
 captions, drops and restores connections, and exercises restarts and
