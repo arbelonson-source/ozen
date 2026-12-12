@@ -7,9 +7,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 /** Room noise: exact zeros read as a dead microphone. */
 private const val QUIET = 0.0002f
@@ -21,11 +24,15 @@ private class RestartingComputer : HomeServerConnecting {
     /** How long a computer that is off takes to be given up on. */
     var timeoutSeconds = 0
     var onAsked: () -> Unit = {}
+    var holdNextOpen: CompletableDeferred<Unit>? = null
     private var live: ScriptedSocket? = null
 
     override suspend fun open(url: URI): HomeServerSocket {
         asked += 1
         onAsked()
+        val held = holdNextOpen
+        holdNextOpen = null
+        if (held != null) withContext(NonCancellable) { held.await() }
         if (!isUp) delay(timeoutSeconds.seconds)
         return if (isUp) ScriptedSocket(SCRIPTED_READY).also { live = it } else throw ScriptedClosed()
     }
@@ -306,6 +313,33 @@ class HomeServerReturnTest {
             phoneSays("one two")
             assertTrue(eventually(2.0) { computer.asked > asked })
         } finally {
+            captions.stop()
+        }
+    }
+
+    @Test
+    fun `stopping captions during an immediate home check leaves captions stopped`() = runTest {
+        val captions = captionsAtHome()
+        val reply = CompletableDeferred<Unit>()
+        try {
+            captions.homeServerReturnSeconds = 0.0
+            network.change(NetworkConditions.offline)
+            computer.kill()
+            captions.waitForThePhone()
+            phoneSays("one two")
+
+            val asked = computer.asked
+            computer.holdNextOpen = reply
+            backOnTheNetwork()
+            assertTrue(eventually(2.0) { computer.asked == asked + 1 })
+            captions.stop()
+            reply.complete(Unit)
+
+            delay(2.seconds)
+            assertEquals(PipelinePhase.Idle, captions.phase)
+            assertEquals(asked + 1, computer.asked)
+        } finally {
+            reply.complete(Unit)
             captions.stop()
         }
     }
