@@ -1139,6 +1139,10 @@ class SettingsScreenDeviceTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 return layouts.single().layoutInput.style.fontSize
             }
+            fun savedCaptionSize(): Double {
+                assertTrue("Caption size should save successfully", app.settings.waitForWrites())
+                return SettingsStore(File(app.filesDir, "ozen-settings.json")).load().display.fontSize
+            }
             showCaption()
             assertEquals(default.fontSize.toFloat().sp, captionSize())
 
@@ -1149,9 +1153,7 @@ class SettingsScreenDeviceTest {
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
             compose.onNodeWithText("Close").performClick()
             assertEquals(40.sp, captionSize())
-            assertTrue("Caption size should save successfully", app.settings.waitForWrites())
-            val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
-            assertEquals(40.0, saved.display.fontSize, 0.0)
+            assertEquals(40.0, savedCaptionSize(), 0.0)
 
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
@@ -1170,6 +1172,7 @@ class SettingsScreenDeviceTest {
             reset.performScrollTo().assertIsDisplayed().performClick()
             reset.assertDoesNotExist()
             assertEquals(default.fontSize, app.settings.current.value.display.fontSize, 0.0)
+            assertEquals(default.fontSize, savedCaptionSize(), 0.0)
 
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText("Hello, Grandma", substring = true, useUnmergedTree = true)
