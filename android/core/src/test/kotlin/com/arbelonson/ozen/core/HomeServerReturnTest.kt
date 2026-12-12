@@ -54,7 +54,7 @@ class HomeServerReturnTest {
     private val online = NetworkConditions(isConnected = true, isExpensive = false, isConstrained = false)
     private val network = FakeNetworkMonitor(online)
 
-    private suspend fun TestScope.captionsAtHome(): CaptionPipeline {
+    private suspend fun TestScope.captionsAtHome(now: () -> Double = { virtualNow() }): CaptionPipeline {
         val captions = captionPipeline(
             audio = audio,
             engineFactory = { settings ->
@@ -67,6 +67,7 @@ class HomeServerReturnTest {
             embedder = FakeEmbedder(),
             network = network,
             recovery = AutoRecoveryPolicy.disabled(),
+            now = now,
             timeSource = testScheduler.timeSource,
         )
         val settings = AppSettings.default
@@ -337,6 +338,35 @@ class HomeServerReturnTest {
             captions.waitForThePhone()
             phoneSays("one two")
             assertTrue(eventually(2.0) { computer.asked > asked })
+        } finally {
+            captions.stop()
+        }
+    }
+
+    @Test
+    fun `an expired network return does not hurry the next home computer retry`() = runTest {
+        var clockOffset = 0.0
+        val captions = captionsAtHome(now = { virtualNow() + clockOffset })
+        try {
+            captions.homeServerReturnSeconds = 0.0
+            captions.homeServerRecheckSeconds = 12.0
+            network.change(NetworkConditions.offline)
+            delay(1.seconds)
+            network.change(online)
+            delay(1.seconds)
+            clockOffset = captions.homeServerRecheckSeconds + 1
+            val asked = computer.asked
+
+            computer.kill()
+            captions.waitForThePhone()
+            phoneSays("one two")
+            computer.isUp = true
+            delay(2.seconds)
+            assertEquals(TranscriptionEngineKind.WhisperKit, captions.activeEngineKind)
+            assertEquals(asked, computer.asked)
+            assertTrue(eventually(15.0) {
+                captions.activeEngineKind == TranscriptionEngineKind.HomeServer && captions.phase == PipelinePhase.Listening
+            })
         } finally {
             captions.stop()
         }
