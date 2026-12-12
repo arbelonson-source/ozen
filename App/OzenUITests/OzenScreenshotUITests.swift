@@ -1190,11 +1190,17 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "settings: the button to open it never appeared")
-        settingsButton.tap()
+        guard settingsButton.waitForExistence(timeout: 10) else {
+            XCTFail("settings: the button to open it never appeared")
+            return
+        }
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
 
         let screen = app.descendants(matching: .any)["settingsScreen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 10), "settings: the screen never appeared")
+        guard screen.waitForExistence(timeout: 10) else {
+            XCTFail("settings: the screen never appeared")
+            return
+        }
         capture(app, name: "\(pictures)-page1")
 
         // To the end of Settings: eleven pages stopped at the alerts, and
@@ -1203,13 +1209,19 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let version = screen.descendants(matching: .any)["aboutVersionRow"].firstMatch
         for _ in 0..<6 where !version.isHittable { app.swipeDown() }
-        XCTAssertTrue(version.exists && version.isHittable, "About version is out of reach at the largest text size")
+        guard version.exists && version.isHittable else {
+            XCTFail("About version is out of reach at the largest text size")
+            return
+        }
         XCTAssertTrue(version.label.contains(versionTitle) && version.label.contains("(") && version.label.contains(")"),
                       "VoiceOver should get the version label and build value together: \(version.label)")
 
         let expiry = screen.descendants(matching: .any)["aboutInstallExpiryRow"].firstMatch
         if let expiryTitle {
-            XCTAssertTrue(expiry.exists, "The seeded install expiry row should appear")
+            guard expiry.exists else {
+                XCTFail("The seeded install expiry row should appear")
+                return
+            }
             XCTAssertTrue(expiry.label.contains(expiryTitle) && expiry.label.contains("2030"),
                           "VoiceOver should get the expiry label and fixed date together: \(expiry.label)")
         } else {
