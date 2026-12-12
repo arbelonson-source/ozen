@@ -3035,6 +3035,32 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun restoredSettingsSectionExposesItsHeadingBeforeItsControl() {
+        withLargeTextWindow { resizeTo ->
+            val settings = compose.onNodeWithText("Settings")
+            val heading = hasText("App language") and isHeading()
+            val choice = hasContentDescription("App language, ", substring = true)
+
+            fun assertSectionOrder() {
+                compose.onAllNodes(heading).assertCountEquals(1)
+                val headingBounds = compose.onNode(heading).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val choiceBounds = compose.onNode(choice).assertExists().fetchSemanticsNode().boundsInRoot
+                assertTrue(headingBounds.top < choiceBounds.top)
+            }
+
+            settings.performClick()
+            compose.onNode(heading).performScrollTo().assertIsDisplayed()
+            resizeTo(360)
+            assertSectionOrder()
+
+            compose.onNodeWithText("Close").performScrollTo().performClick()
+            settings.performClick()
+            compose.onNode(heading).performScrollTo().assertIsDisplayed()
+            assertSectionOrder()
+        }
+    }
+
+    @Test
     fun reopeningSettingsAfterBackFollowingAResizeStartsAtTheTop() {
         withLargeTextWindow { resizeTo ->
             val settings = compose.onNodeWithText("Settings")
