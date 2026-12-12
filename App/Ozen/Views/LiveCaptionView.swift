@@ -1886,9 +1886,14 @@ struct LiveCaptionView: View {
         .accessibilityIdentifier("clearButton")
     }
 
+    private func openSettings(focus: SettingsView.Focus? = nil) {
+        settingsFocus = focus
+        showingSettings = true
+    }
+
     private var settingsButton: some View {
         Button {
-            showingSettings = true
+            openSettings()
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: "gearshape")
@@ -2142,10 +2147,9 @@ struct LiveCaptionView: View {
                 openURL(url)
             }
         case .openEngineSettings:
-            showingSettings = true
+            openSettings()
         case .openBackupSettings:
-            settingsFocus = .homeServerBackup
-            showingSettings = true
+            openSettings(focus: .homeServerBackup)
         case .confirmCellularDownload:
             confirmingCellularDownload = true
         }
