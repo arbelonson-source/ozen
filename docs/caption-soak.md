@@ -137,3 +137,15 @@ both had five threads and 5.8 MB heap. Process memory stayed at 50 MB for
 the switching scenario and 41 MB for the fixed engine. This comparison
 includes the effects of interruptions and restarts and does not identify the
 source of the process memory difference.
+
+## Linux resident memory breakdown
+
+Each sample reads total RSS, anonymous RSS, file-backed RSS and shared-memory
+RSS from the same `/proc/self/status` read. The CSV columns are `rssMB`,
+`rssAnonMB`, `rssFileMB` and `rssSharedMB`. Empty cells mean the corresponding
+field was unavailable. Values are rounded independently to a tenth of a MB.
+
+After stop and clear in a one-minute switching run, total RSS was 41.1 MB,
+made up of 11.7 MB anonymous, 29.4 MB file-backed and 0.0 MB shared-memory
+RSS. After five seconds idle the same components were 11.6, 29.4 and 0.0 MB,
+for 41.0 MB total. Both samples had zero active streams.

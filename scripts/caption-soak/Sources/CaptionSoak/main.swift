@@ -18,10 +18,20 @@ func say(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
-func status(_ field: String) -> Int {
-    let text = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
-    let line = text.split(separator: "\n").first { $0.hasPrefix(field + ":") }
-    return line.flatMap { Int($0.split(whereSeparator: \.isWhitespace)[1]) } ?? -1
+func processStatus() -> [String: Int] {
+    guard let text = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else { return [:] }
+    var fields: [String: Int] = [:]
+    for line in text.split(separator: "\n") {
+        let parts = line.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, let value = parts[1].split(whereSeparator: \.isWhitespace).first.flatMap({ Int($0) })
+        else { continue }
+        fields[String(parts[0])] = value
+    }
+    return fields
+}
+
+func memoryMB(_ kilobytes: Int?) -> String {
+    kilobytes.map { String(format: "%.1f", Double($0) / 1_024) } ?? ""
 }
 
 func heapKilobytes() -> Int { ozen_heap_bytes() / 1_024 }
@@ -223,17 +233,19 @@ final class Soak {
         let bytes = (try? FileManager.default.contentsOfDirectory(at: history, includingPropertiesForKeys: [.fileSizeKey]))?
             .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } ?? 0
         let cpu = cpuSeconds()
-        let rss = status("VmRSS"), heap = heapKilobytes(), threads = status("Threads"), files = openFiles()
+        let status = processStatus()
+        let rss = status["VmRSS"], heap = heapKilobytes(), threads = status["Threads"] ?? -1, files = openFiles()
         let lines = pipeline.segments.count
         let totals = services.totals
         let text = [
-            minute, "\(rss / 1_024)", String(format: "%.1f", Double(heap) / 1_024), "\(threads)", "\(files)",
+            minute, memoryMB(rss), memoryMB(heap), "\(threads)", "\(files)",
             String(format: "%.0f", cpu - previousCPU), "\(lines)", "\(saved)", "\(summaries.count)", "\(bytes / 1_024)",
             "\(services.enginesAlive)", "\(services.streamsOpen)", "\(pipeline.speakerClusters.count)", "\(pipeline.eventLog.events.count)",
             "\(totals.generatedFinals)", "\(totals.engineChanges)",
+            memoryMB(status["RssAnon"]), memoryMB(status["RssFile"]), memoryMB(status["RssShmem"]),
         ].joined(separator: ",")
         previousCPU = cpu
-        return Sample(rss: rss, heap: heap, threads: threads, files: files, lines: lines, saved: saved, text: text)
+        return Sample(rss: rss ?? -1, heap: heap, threads: threads, files: files, lines: lines, saved: saved, text: text)
     }
 
     func note() {
@@ -284,7 +296,7 @@ let idleSeconds = max(0, option("idle-after-stop", 0))
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
 say("caption soak: \(minutes) min, a sample every \(every) min, \(engines), a new conversation every \(breakMinutes) min")
-say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events,generatedFinals,engineChanges")
+say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events,generatedFinals,engineChanges,rssAnonMB,rssFileMB,rssSharedMB")
 var cpu = 0.0
 var samples = [soak.sample("0", previousCPU: &cpu)]
 say(samples[0].text)
