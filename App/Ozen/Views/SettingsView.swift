@@ -1623,6 +1623,17 @@ struct SettingsView: View {
 
     // MARK: - About
 
+    private var aboutExpiryDate: Date? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-uiTestScreenshots") && arguments.contains("-uiTestAboutExpiry") {
+            // Display-only fixture. InstallExpiryStatus still owns real reminders.
+            return Date(timeIntervalSince1970: 1_908_345_600)
+        }
+        #endif
+        return InstallExpiryStatus.shared.expiresAt
+    }
+
     private var aboutSection: some View {
         Section {
             summaryRow(value: viewModel.settings.creditLine) {
@@ -1634,7 +1645,7 @@ struct SettingsView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("aboutVersionRow")
-            if let expiresAt = InstallExpiryStatus.shared.expiresAt {
+            if let expiresAt = aboutExpiryDate {
                 // Installed with a free Apple ID: when it has to be
                 // installed again, for whoever does that.
                 summaryRow(value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened)) {

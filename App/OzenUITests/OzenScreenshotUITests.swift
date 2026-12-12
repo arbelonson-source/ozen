@@ -1169,7 +1169,7 @@ final class OzenScreenshotUITests: XCTestCase {
     /// label with a value, a segmented picker, sliders -- none of it ever
     /// seen at the largest accessibility text size before.
     func testSettingsAccessibilityText() throws {
-        checkSettingsAtLargestText(variant: "hebrewDefault", versionTitle: "גרסה", expiryTitle: "ההתקנה תקפה עד",
+        checkSettingsAtLargestText(variant: "hebrewDefault", versionTitle: "גרסה", expiryTitle: nil,
                                    pictures: "settings-accessibility-text")
     }
 
@@ -1178,9 +1178,10 @@ final class OzenScreenshotUITests: XCTestCase {
                                    pictures: "english-settings-accessibility-text")
     }
 
-    private func checkSettingsAtLargestText(variant: String, versionTitle: String, expiryTitle: String, pictures: String) {
+    private func checkSettingsAtLargestText(variant: String, versionTitle: String, expiryTitle: String?, pictures: String) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        if expiryTitle != nil { app.launchArguments.append("-uiTestAboutExpiry") }
         app.launch()
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
@@ -1202,9 +1203,12 @@ final class OzenScreenshotUITests: XCTestCase {
                       "VoiceOver should get the version label and build value together: \(version.label)")
 
         let expiry = screen.descendants(matching: .any)["aboutInstallExpiryRow"].firstMatch
-        if expiry.exists {
-            XCTAssertTrue(expiry.label.contains(expiryTitle) && expiry.label.contains(where: \.isNumber),
-                          "VoiceOver should get the expiry label and date together: \(expiry.label)")
+        if let expiryTitle {
+            XCTAssertTrue(expiry.exists, "The seeded install expiry row should appear")
+            XCTAssertTrue(expiry.label.contains(expiryTitle) && expiry.label.contains("2030"),
+                          "VoiceOver should get the expiry label and fixed date together: \(expiry.label)")
+        } else {
+            XCTAssertFalse(expiry.exists, "Settings should omit expiry when the simulator has no profile")
         }
     }
 
