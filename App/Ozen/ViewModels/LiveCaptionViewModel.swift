@@ -1317,6 +1317,10 @@ public final class LiveCaptionViewModel {
     }
 
     public func retry() async {
+        #if DEBUG
+        // Keep the seeded failure visible when the simulator scene activates.
+        if backupModelStatusForScreenshots != nil { return }
+        #endif
         await pipeline.retryAfterTap(settings: settings)
         historySessionDidChangePhase()
     }
