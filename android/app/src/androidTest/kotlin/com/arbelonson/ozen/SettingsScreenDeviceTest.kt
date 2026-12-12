@@ -1147,7 +1147,11 @@ class SettingsScreenDeviceTest {
             assertEquals(40.sp, captionSize())
 
             settings.performClick()
-            slider.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Points: 40"))
+            val density = Density(compose.activity)
+            val drawnSize = with(density) { 40.sp.toDp().value.roundToInt() }
+            slider.performScrollTo().assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Points: $drawnSize"),
+            )
             assertEquals(40.0, app.settings.current.value.display.fontSize, 0.0)
             val reset = compose.onNodeWithText("Back to the usual size")
             reset.performScrollTo().assertIsDisplayed().performClick()
