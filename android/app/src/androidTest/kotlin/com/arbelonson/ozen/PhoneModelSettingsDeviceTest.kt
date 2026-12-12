@@ -67,7 +67,6 @@ class PhoneModelSettingsDeviceTest {
             it.whisperModelVariant = before.whisperModelVariant
             it.engine = before.engine
         }
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0")).close()
     }
 
     private fun openSection() {
@@ -165,7 +164,13 @@ class PhoneModelSettingsDeviceTest {
 
     @Test
     fun atTheLargestTextTheListStaysReachableAndTurningSidewaysKeepsTheChoice() {
-        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
+        val automation = instrumentation.uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val settingsBefore = listOf("font_scale", "user_rotation", "accelerometer_rotation")
+            .associateWith { shell("settings get system $it") }
+        var testFailure: Throwable? = null
         try {
             shell("settings put system font_scale 2.0")
             compose.waitForTheSystemRebuildAt(2f)
@@ -177,12 +182,23 @@ class PhoneModelSettingsDeviceTest {
             compose.turnTheScreen(sideways = true)
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().assertIsSelected()
             assertNotNull(app.settings.current.value.phoneModelFile)
+        } catch (failure: Throwable) {
+            testFailure = failure
+            throw failure
         } finally {
-            shell("settings put system font_scale 1.0")
-            try {
-                compose.waitForTheSystemRebuildAt(1f)
-            } finally {
-                compose.turnTheScreen(sideways = false)
+            val cleanup = runCatching {
+                check(automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE))
+            }
+            val restore = settingsBefore.map { (setting, value) ->
+                runCatching {
+                    shell(if (value == "null") "settings delete system $setting" else "settings put system $setting $value")
+                }
+            }
+            val failures = (listOf(cleanup) + restore).mapNotNull { it.exceptionOrNull() }
+            val original = testFailure ?: failures.firstOrNull()
+            if (original != null) {
+                failures.filter { it !== original }.forEach(original::addSuppressed)
+                if (testFailure == null) throw original
             }
         }
     }
