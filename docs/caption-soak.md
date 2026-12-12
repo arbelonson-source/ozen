@@ -161,3 +161,23 @@ live count was zero both after clearing and after five seconds idle. The
 total number of streams opened increased from eight to nine between those
 samples. The extra stream closed before the idle sample. These counts do
 not explain what caused it to open during cleanup.
+
+## Resident memory in the fifteen-minute comparison
+
+A repeat on builder-48gb with the same caption clearing and engine
+schedules reported this memory breakdown:
+
+| Mode and sample | Total RSS (MB) | Anonymous (MB) | File-backed (MB) | Shared (MB) |
+|---|---:|---:|---:|---:|
+| Switching, before audio | 30.1 | 4.7 | 25.4 | 0.0 |
+| Fixed, before audio | 30.0 | 4.7 | 25.3 | 0.0 |
+| Switching, 15 minutes | 46.1 | 16.8 | 29.3 | 0.0 |
+| Fixed, 15 minutes | 41.2 | 12.2 | 29.0 | 0.0 |
+| Switching, 30 seconds idle | 46.2 | 16.9 | 29.3 | 0.0 |
+| Fixed, 30 seconds idle | 41.1 | 12.1 | 29.0 | 0.0 |
+
+After idle, the gap was 5.1 MB, of which 4.8 MB was anonymous memory.
+Both runs measured 5.8 MB heap, zero active streams, five threads and
+eight open files after idle. Peak active streams was one in both runs.
+The Linux breakdown locates the gap in anonymous pages. These samples
+do not identify which allocations account for it.
