@@ -290,6 +290,28 @@ struct CloudNetworkDropTests {
         #expect(await rig.run(upTo: 15) { rig.onCloud && rig.dialer.dialed == 2 })
     }
 
+    @Test("an expired network return does not hurry the next cloud retry", .timeLimit(.minutes(2)))
+    func expiredNetworkReturnWaitsForNormalRetry() async {
+        let rig = DropRig()
+        defer { rig.captions.stop() }
+        await rig.start()
+        await rig.speakLineAThenHalfOfLineB()
+        rig.loseNetwork()
+        await rig.run(1)
+        rig.level = 0
+        await rig.regainNetwork()
+        await rig.run(rig.captions.cloudRecheckSeconds + 1)
+        #expect(rig.onCloud)
+        let requestsBeforeDrop = rig.http.requests.count
+
+        await rig.first.drop(with: URLError(.networkConnectionLost))
+        #expect(await eventually { rig.onPhone })
+        await rig.run(rig.captions.cloudReturnCheckSeconds + 1)
+        #expect(rig.onPhone)
+        #expect(rig.http.requests.count == requestsBeforeDrop)
+        #expect(await rig.run(upTo: rig.captions.cloudRecheckSeconds + 5) { rig.onCloud && rig.dialer.dialed == 2 })
+    }
+
     @Test("a network back while the phone's model is still getting ready is not forgotten", .timeLimit(.minutes(2)))
     func backWhileLoading() async {
         let rig = DropRig()
