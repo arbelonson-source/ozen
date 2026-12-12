@@ -218,3 +218,15 @@ changes between cancellation and the final sample, or if any stream remains
 live at the final sample. The check rejected the old opening sequence
 `8, 9, 9, 9` and accepted `8, 8, 8, 8` with zero live streams. A new rapid
 switching run ended with the latter sequence and zero live streams.
+
+## Free allocator memory
+
+On glibc, `freeArenaMB` reports free allocator blocks from the same snapshot
+as `heapMB`. It is an allocator measurement, so it cannot be added to
+process RSS. Both columns are blank when the snapshot is unavailable.
+
+In matched one-minute runs, the switching scenario measured 6.2 MB live
+heap and 4.0 MB free arena memory at the end. The fixed-engine run measured
+6.4 and 3.4 MB. After clearing and five seconds idle, both had 5.8 MB live
+heap. Free arena memory was 4.4 MB for the switching run and 4.1 MB for the
+fixed run, with zero live streams in both.
