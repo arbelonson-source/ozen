@@ -111,3 +111,29 @@ clearing on builder-48gb produced these samples:
 
 This measures short-term cleanup in the simulator harness. It does not
 establish whether process memory levels off during a longer caption session.
+
+## Fifteen-minute engine comparison
+
+Both runs used `--minutes 15 --every 3 --phase 45 --conversation 1
+--clear-between-conversations --idle-after-stop 30`. The second run added
+`--fixed-engine`. The initial sample is taken before either driver starts
+audio. Both runs started at 30 MB process memory, 2.0 MB heap, and zero live
+streams and final caption updates.
+
+| Minute | Switching RSS (MB) | Fixed RSS (MB) | Switching heap (MB) | Fixed heap (MB) |
+|---:|---:|---:|---:|---:|
+| 0 | 30 | 30 | 2.0 | 2.0 |
+| 3 | 43 | 41 | 7.2 | 6.6 |
+| 6 | 45 | 41 | 6.4 | 6.6 |
+| 9 | 47 | 41 | 7.5 | 6.7 |
+| 12 | 50 | 41 | 6.9 | 6.8 |
+| 15 | 50 | 41 | 6.6 | 6.8 |
+
+The switching run emitted 126 final caption updates and changed engine type
+31 times. The fixed run emitted 128 final updates with zero engine changes.
+Both had one active stream at every in-session sample. After stopping and
+clearing, both had zero streams and eight open files. After 30 seconds idle,
+both had five threads and 5.8 MB heap. Process memory stayed at 50 MB for
+the switching scenario and 41 MB for the fixed engine. This comparison
+includes the effects of interruptions and restarts and does not identify the
+source of the process memory difference.
