@@ -1184,6 +1184,19 @@ final class OzenScreenshotUITests: XCTestCase {
         // To the end of Settings: eleven pages stopped at the alerts, and
         // the rows below them were never seen at this size.
         swipeToTheEndOfSettings(app, pictures: "settings-accessibility-text")
+
+        let version = screen.descendants(matching: .any)["aboutVersionRow"].firstMatch
+        for _ in 0..<6 where !version.isHittable { app.swipeDown() }
+        XCTAssertTrue(version.exists && version.isHittable, "About version is out of reach at the largest text size")
+        XCTAssertTrue(version.label.contains("גרסה") && version.label.contains("(") && version.label.contains(")"),
+                      "VoiceOver should get the version label and build value together: \(version.label)")
+
+        let expiry = screen.descendants(matching: .any)["aboutInstallExpiryRow"].firstMatch
+        if expiry.exists {
+            let title = "ההתקנה תקפה עד"
+            XCTAssertTrue(expiry.label.contains(title) && expiry.label.contains(where: \.isNumber),
+                          "VoiceOver should get the expiry label and date together: \(expiry.label)")
+        }
     }
 
     func testAmharicAndHindiAtTheLargestCaptionSize() throws {

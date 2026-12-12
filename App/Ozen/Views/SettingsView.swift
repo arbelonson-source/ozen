@@ -1633,6 +1633,7 @@ struct SettingsView: View {
                 Text(tr("גרסה", "Version"))
             }
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("aboutVersionRow")
             if let expiresAt = InstallExpiryStatus.shared.expiresAt {
                 // Installed with a free Apple ID: when it has to be
                 // installed again, for whoever does that.
@@ -1640,6 +1641,7 @@ struct SettingsView: View {
                     Text(tr("ההתקנה תקפה עד", "Install valid until"))
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("aboutInstallExpiryRow")
             }
             Link(destination: Self.privacyPolicyURL) {
                 Label(tr("מדיניות הפרטיות", "Privacy policy"), systemImage: "hand.raised")
