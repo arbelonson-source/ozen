@@ -22,6 +22,10 @@ func say(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
+func nextSampleMinute(after minute: Int, duration: Int, interval: Int) -> Int {
+    minute + min(interval, duration - minute)
+}
+
 func shutdownIsClean(openings: [Int], liveStreams: Int) -> Bool {
     guard let initial = openings.first else { return false }
     return liveStreams == 0 && openings.allSatisfy { $0 == initial }
@@ -351,9 +355,11 @@ let driver = Task {
 }
 let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60), clearTranscript: clearTranscript) }
 let started = ContinuousClock.now
-for turn in 1...max(1, minutes / every) {
-    try? await Task.sleep(until: started + .seconds(turn * every * 60), clock: .continuous)
-    samples.append(soak.sample("\(turn * every)", previousCPU: &cpu))
+var minute = 0
+while minute < minutes {
+    minute = nextSampleMinute(after: minute, duration: minutes, interval: every)
+    try? await Task.sleep(until: started + .seconds(Double(minute) * 60), clock: .continuous)
+    samples.append(soak.sample("\(minute)", previousCPU: &cpu))
     say(samples.last!.text)
     soak.note()
 }

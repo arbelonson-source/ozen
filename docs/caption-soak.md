@@ -9,6 +9,10 @@ swift run -c release --package-path scripts/caption-soak CaptionSoak --minutes 1
 The numeric options `--minutes`, `--every`, `--phase`, and `--conversation`
 take positive integers. `--idle-after-stop` also accepts zero. A missing or
 invalid numeric value stops the run with an error before captions start.
+The harness always samples at the requested end. A five-minute run with
+`--every 2` samples at minutes two, four and five after the initial baseline.
+If the sampling interval exceeds the run length, only the baseline and
+end-of-run samples are taken before cleanup.
 
 The harness drives the shared caption pipeline with simulated audio and
 transcription engines. It cycles through cloud, home computer and on-phone
