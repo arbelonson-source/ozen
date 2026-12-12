@@ -207,7 +207,7 @@ seconds idle. Both cleanup samples showed zero live streams.
 
 ## Final conversation save
 
-Run the short check with `--check-final-save`. It cancels the autosaver
+Run `--check-final-save` separately from `--cleanup`. It cancels the autosaver
 before its scheduled write, then stops captions and saves the conversation.
 On builder-48gb, cancellation left the save request count at zero. The
 final save made one request, stored one ended conversation with the

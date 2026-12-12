@@ -354,6 +354,9 @@ func checkFinalSave() async -> Bool {
 }
 
 let arguments = parseArguments()
+if arguments.flags.contains("--cleanup"), arguments.flags.contains("--check-final-save") {
+    argumentError("--cleanup and --check-final-save cannot be used together.")
+}
 // Keep every time option within the signed nanosecond range of a clock interval.
 let maxSeconds = Int.max / 1_000_000_000
 let maxMinutes = maxSeconds / 60
