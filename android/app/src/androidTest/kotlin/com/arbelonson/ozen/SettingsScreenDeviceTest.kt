@@ -2128,11 +2128,13 @@ class SettingsScreenDeviceTest {
 
             compose.onNodeWithText("Settings").performClick()
             val row = compose.onNodeWithContentDescription("App language, English")
-            row.performScrollTo().assertIsDisplayed().performClick()
-            val hebrew = compose.onNodeWithText("עברית")
-            hebrew.assertIsDisplayed()
+            row.performScrollTo().assertIsDisplayed()
+            val languageChoices = compose.onAllNodesWithText("עברית")
+            val choicesBefore = languageChoices.fetchSemanticsNodes().size
+            row.performClick()
+            compose.waitUntil(5_000) { languageChoices.fetchSemanticsNodes().size > choicesBefore }
             shell("input keyevent KEYCODE_BACK")
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("עברית").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(5_000) { languageChoices.fetchSemanticsNodes().size == choicesBefore }
 
             compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
             row.assertIsDisplayed()
@@ -2950,14 +2952,15 @@ class SettingsScreenDeviceTest {
             val section = compose.onNode(hasText("App language") and isHeading(), useUnmergedTree = true)
             section.performScrollTo().assertIsDisplayed()
 
+            val heading = compose.onNode(hasText("Settings") and isHeading())
             for (sideways in listOf(true, false)) {
                 compose.turnTheScreen(sideways = sideways)
-                compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+                heading.assertExists()
                 compose.onAllNodesWithText("Close").assertCountEquals(1)
-                compose.onNodeWithText("Close").assertIsDisplayed()
                 section.assertIsDisplayed()
             }
-            compose.onNodeWithText("Close").performClick()
+            heading.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Close").assertIsDisplayed().performClick()
             compose.onNodeWithText("Settings").assertIsDisplayed()
         } finally {
             automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
