@@ -112,6 +112,7 @@ import com.arbelonson.ozen.core.PipelineStats
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.QuietHours
+import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.SupportOzen
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptSegment
@@ -1148,6 +1149,9 @@ class SettingsScreenDeviceTest {
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
             compose.onNodeWithText("Close").performClick()
             assertEquals(40.sp, captionSize())
+            assertTrue("Caption size should save successfully", app.settings.waitForWrites())
+            val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
+            assertEquals(40.0, saved.display.fontSize, 0.0)
 
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
@@ -3043,9 +3047,9 @@ class SettingsScreenDeviceTest {
 
             fun assertSectionOrder() {
                 compose.onAllNodes(heading).assertCountEquals(1)
-                val headingBounds = compose.onNode(heading).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                val choiceBounds = compose.onNode(choice).assertExists().fetchSemanticsNode().boundsInRoot
-                assertTrue(headingBounds.top < choiceBounds.top)
+                val headingY = compose.onNode(heading).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+                val choiceY = compose.onNode(choice).assertExists().fetchSemanticsNode().positionInRoot.y
+                assertTrue("App language heading at $headingY should precede its control at $choiceY", headingY < choiceY)
             }
 
             settings.performClick()
