@@ -121,6 +121,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
@@ -136,13 +140,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -202,6 +210,9 @@ import com.arbelonson.ozen.core.tr
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 @Composable
@@ -345,6 +356,44 @@ fun SettingsScreen(
     // Kept out here, so back from a page of its own Settings is where it was
     // left, not at its top again.
     val scroll = rememberScrollState()
+    val width = LocalConfiguration.current.screenWidthDp
+    val headings = remember(width) { mutableStateMapOf<String, Rect>() }
+    var viewport by remember(width) { mutableStateOf<Rect?>(null) }
+    var anchorWidth by rememberSaveable { mutableIntStateOf(width) }
+    var anchorHeading by rememberSaveable { mutableStateOf<String?>(null) }
+    var anchorFraction by rememberSaveable { mutableFloatStateOf(0f) }
+    LaunchedEffect(width, page) {
+        if (page != SettingsPage.Main) return@LaunchedEffect
+        if (anchorWidth != width) {
+            val previousHeading = anchorHeading
+            if (previousHeading != null) {
+                val position = withTimeoutOrNull(1_000) {
+                    snapshotFlow {
+                        val frame = viewport
+                        val heading = headings[previousHeading]
+                        if (frame != null && heading != null) {
+                            scroll.value + heading.top - frame.top - frame.height * anchorFraction
+                        } else null
+                    }.filterNotNull().first()
+                }
+                if (position != null) scroll.scrollTo(position.roundToInt().coerceIn(0, scroll.maxValue))
+            }
+            anchorWidth = width
+        }
+        snapshotFlow {
+            val frame = viewport
+            if (frame == null || frame.height <= 0 || scroll.value == 0) null
+            else {
+                val visible = headings.entries.filter { it.value.top >= frame.top && it.value.bottom <= frame.bottom }
+                val selected = visible.maxByOrNull { it.value.top }
+                    ?: headings.entries.filter { it.value.top <= frame.top }.maxByOrNull { it.value.top }
+                selected?.let { it.key to ((it.value.top - frame.top) / frame.height).coerceIn(0.1f, 0.65f) }
+            }
+        }.collect { currentAnchor ->
+            anchorHeading = currentAnchor?.first
+            anchorFraction = currentAnchor?.second ?: 0f
+        }
+    }
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(
         targetState = page,
@@ -376,47 +425,55 @@ fun SettingsScreen(
             SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
-                SettingsPageFrame(tr("הגדרות", "Settings"), scroll = scroll, onClose = close, closeLabel = tr("סגירה", "Close")) {
-                    DisplaySection(settings, current.display, current.engine)
-                    AlertsSection(
-                        current.keywordAlerts.count { it.isEnabled },
-                        listed = current.keywordAlerts.isNotEmpty(),
-                        onOpen = { showingImportantWords = true },
-                        sounds = current.soundAlerts,
-                        onSounds = { showingSounds = true },
-                        onNight = { showingNight = true },
-                        notifyInBackground = current.notifyWhenInBackground,
-                        onNotifyInBackground = { on -> settings.change { it.notifyWhenInBackground = on } },
-                        quietHours = current.quietHours,
-                        onQuietHours = { hours -> settings.change { it.quietHours = hours } },
-                    )
-                    SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
-                    SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
-                    LanguageSection(current.appLanguage, onAppLanguage)
-                    EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
-                    if (phoneModels != null) PhoneModelSection(current, phoneModels)
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud) {
-                        Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
+                SettingsPageFrame(
+                    tr("הגדרות", "Settings"), scroll = scroll, onClose = close, closeLabel = tr("סגירה", "Close"),
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        val topLeft = coordinates.positionInRoot()
+                        viewport = Rect(topLeft.x, topLeft.y, topLeft.x + coordinates.size.width, topLeft.y + coordinates.size.height)
+                    },
+                ) {
+                    CompositionLocalProvider(LocalSettingsSectionPosition provides { name, bounds -> headings[name] = bounds }) {
+                        DisplaySection(settings, current.display, current.engine)
+                        AlertsSection(
+                            current.keywordAlerts.count { it.isEnabled },
+                            listed = current.keywordAlerts.isNotEmpty(),
+                            onOpen = { showingImportantWords = true },
+                            sounds = current.soundAlerts,
+                            onSounds = { showingSounds = true },
+                            onNight = { showingNight = true },
+                            notifyInBackground = current.notifyWhenInBackground,
+                            onNotifyInBackground = { on -> settings.change { it.notifyWhenInBackground = on } },
+                            quietHours = current.quietHours,
+                            onQuietHours = { hours -> settings.change { it.quietHours = hours } },
+                        )
+                        SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
+                        SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
+                        LanguageSection(current.appLanguage, onAppLanguage)
+                        EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
+                        if (phoneModels != null) PhoneModelSection(current, phoneModels)
+                        AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud) {
+                            Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
+                        }
+                        AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer) {
+                            Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
+                        }
+                        WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
+                        SavedSpeakersSection(current.speakerProfiles, speakers, onAdd = { showingEnrollment = true })
+                        BehaviourSection(
+                            current.hapticOnSpeechResume,
+                            onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },
+                            current.speakerSimilarityThreshold,
+                            onSeparation = speakers::setSpeakerSeparation,
+                        )
+                        MaintenanceSection(
+                            onDiagnostics = { showingDiagnostics = true },
+                            onWalkthrough = onShowWalkthrough,
+                            saving = current.saveHistory,
+                            saveFailing = historySaveFailing,
+                            onClear = onClearCaptions,
+                        )
+                        AboutSection(onSupport = { showingSupport = true })
                     }
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer) {
-                        Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
-                    }
-                    WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
-                    SavedSpeakersSection(current.speakerProfiles, speakers, onAdd = { showingEnrollment = true })
-                    BehaviourSection(
-                        current.hapticOnSpeechResume,
-                        onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },
-                        current.speakerSimilarityThreshold,
-                        onSeparation = speakers::setSpeakerSeparation,
-                    )
-                    MaintenanceSection(
-                        onDiagnostics = { showingDiagnostics = true },
-                        onWalkthrough = onShowWalkthrough,
-                        saving = current.saveHistory,
-                        saveFailing = historySaveFailing,
-                        onClear = onClearCaptions,
-                    )
-                    AboutSection(onSupport = { showingSupport = true })
                 }
             }
         }
@@ -1717,9 +1774,17 @@ internal fun ClearCaptionsRow(saving: Boolean, saveFailing: () -> Boolean, onCle
     }
 }
 
+
+private val LocalSettingsSectionPosition = compositionLocalOf<((String, Rect) -> Unit)?> { null }
+
 @Composable
 internal fun SectionHeader(text: String) {
-    com.arbelonson.ozen.ui.SectionHeader(text)
+    val observer = LocalSettingsSectionPosition.current
+    val modifier = if (observer == null) Modifier else Modifier.onGloballyPositioned { coordinates ->
+        val topLeft = coordinates.positionInRoot()
+        observer(text, Rect(topLeft.x, topLeft.y, topLeft.x + coordinates.size.width, topLeft.y + coordinates.size.height))
+    }
+    com.arbelonson.ozen.ui.SectionHeader(text, modifier)
 }
 
 @Composable
@@ -1745,9 +1810,10 @@ internal fun SettingsPageFrame(
     onClose: (() -> Unit)? = null,
     closeLabel: String = tr("סיום", "Done"),
     actions: @Composable RowScope.() -> Unit = com.arbelonson.ozen.ui.NoActions,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)).imePadding().verticalScroll(scroll)) {
             OzenTopBar(title, onClose = onClose, closeLabel = closeLabel, actions = actions, insets = false)
             Column(
