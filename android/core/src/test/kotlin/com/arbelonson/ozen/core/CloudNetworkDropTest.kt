@@ -206,6 +206,35 @@ class CloudNetworkDropTest {
     }
 
     @Test
+    fun `a brief network return does not hurry a cloud retry if the connection is lost again`() = runTest {
+        val rig = Rig(this)
+        try {
+            rig.start()
+            rig.speakLineAThenHalfOfLineB()
+            rig.loseNetwork()
+            delay(1_000)
+            rig.level = 0f
+            rig.regainNetwork()
+            delay(1_000)
+            rig.loseNetwork()
+            delay(1_000)
+            assertTrue(rig.onCloud)
+            val checksBeforeDrop = rig.http.requests.size
+
+            rig.first.drop(IOException("Software caused connection abort"))
+            assertTrue(eventually { rig.onPhone })
+            delay(((rig.captions.cloudReturnCheckSeconds + 1) * 1_000).toLong())
+            assertTrue(rig.onPhone)
+            assertEquals(checksBeforeDrop, rig.http.requests.size)
+
+            rig.regainNetwork()
+            assertTrue(eventually(15.0) { rig.onCloud && rig.dialer.dialed == 2 })
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
     fun `an expired network return does not hurry the next cloud retry`() = runTest {
         val rig = Rig(this)
         try {
