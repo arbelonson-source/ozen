@@ -1078,6 +1078,46 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun largeTextSettingsCanSaveAndResetTheCaptionSize() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        val displayBefore = app.settings.current.value.display
+        val default = DisplayPreferences.default
+        try {
+            app.settings.change { it.display = default }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            val settings = compose.onNodeWithText("Settings")
+            val slider = compose.onNodeWithContentDescription("Text size")
+            settings.performClick()
+            slider.performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
+            compose.onNodeWithText("Close").performClick()
+
+            settings.performClick()
+            slider.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Points: 40"))
+            assertEquals(40.0, app.settings.current.value.display.fontSize, 0.0)
+            val reset = compose.onNodeWithText("Back to the usual size")
+            reset.performScrollTo().assertIsDisplayed().performClick()
+            reset.assertDoesNotExist()
+            assertEquals(default.fontSize, app.settings.current.value.display.fontSize, 0.0)
+
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("Hello, Grandma", substring = true, useUnmergedTree = true)
+                .performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(default.fontSize.toFloat().sp, layouts.single().layoutInput.style.fontSize)
+        } finally {
+            app.settings.change { it.display = displayBefore }
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
+    @Test
     fun theUsualTextSizeComesBackWithOneTapAndTheDisplaySwitchesAreSaved() {
         app.settings.change { it.display = DisplayPreferences.default.copy(fontSize = 50.0) }
         compose.onNodeWithText("Settings").performClick()
