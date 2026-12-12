@@ -2113,6 +2113,37 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun backingOutOfTheLanguagePickerKeepsTheRowAndLanguageAtLargeText() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.English }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            compose.onNodeWithText("Settings").performClick()
+            val row = compose.onNodeWithContentDescription("App language, English")
+            row.performScrollTo().assertIsDisplayed().performClick()
+            val hebrew = compose.onNodeWithText("עברית")
+            hebrew.assertIsDisplayed()
+            shell("input keyevent KEYCODE_BACK")
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("עברית").fetchSemanticsNodes().isEmpty() }
+
+            compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+            row.assertIsDisplayed()
+            assertEquals(AppLanguage.English, app.settings.current.value.appLanguage)
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
+    @Test
     fun theSpokenLanguageIsChosenByItsSpokenNameAndIsWhatTheEnginesAreGiven() {
         val before = app.settings.current.value.languageCode
         try {
