@@ -138,7 +138,8 @@ final class Soak {
 
     func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-    func phases(of length: Double) async {
+    func phases(of length: Double) async throws {
+        try Task.checkCancellation()
         let kinds: [TranscriptionEngineKind] = [.cloud, .homeServer, .whisperKit]
         var turn = 0
         await pipeline.start(settings: with(.cloud))
@@ -149,40 +150,40 @@ final class Soak {
                 pipeline.stop()
                 save(ended: true)
                 did("stop and start")
-                await wait(2)
+                try await Task.sleep(for: .seconds(2))
                 await pipeline.start(settings: next)
             } else {
                 did("restart")
                 await pipeline.restart(settings: next)
             }
-            await wait(length * 0.25)
+            try await Task.sleep(for: .seconds(length * 0.25))
             did("drop \(kind.rawValue)")
             if kind == .cloud { network.report(connected: false) }
             services.drop(kind)
             if kind == .whisperKit {
-                await wait(3)
+                try await Task.sleep(for: .seconds(3))
                 services.restore(kind)
             }
-            await wait(length * 0.3)
+            try await Task.sleep(for: .seconds(length * 0.3))
             services.restore(kind)
             if kind == .cloud { network.report(connected: true) }
             did("return")
-            await wait(length * 0.2)
+            try await Task.sleep(for: .seconds(length * 0.2))
             switch turn % 5 {
             case 1:
                 did("pause and resume")
                 pipeline.pause()
-                await wait(5)
+                try await Task.sleep(for: .seconds(5))
                 await pipeline.resume()
             case 2:
                 did("phone call")
                 pipeline.systemInterruptionChanged(active: true)
-                await wait(5)
+                try await Task.sleep(for: .seconds(5))
                 pipeline.systemInterruptionChanged(active: false)
             case 3:
                 did("sounds only")
                 await pipeline.listenForSoundsOnly()
-                await wait(10)
+                try await Task.sleep(for: .seconds(10))
                 await pipeline.start(settings: next)
             case 4:
                 did("memory warning and microphone switch")
@@ -194,7 +195,7 @@ final class Soak {
                     _ = pipeline.nameSpeaker(of: line, name: ["Dana", "Yossi", "Noa"][turn % 3])
                 }
             }
-            await wait(length * 0.25)
+            try await Task.sleep(for: .seconds(length * 0.25))
             turn += 1
         }
     }
@@ -208,6 +209,7 @@ final class Soak {
         var since = ContinuousClock.now
         while !Task.isCancelled {
             await wait(20)
+            guard !Task.isCancelled else { return }
             if ContinuousClock.now - since >= .seconds(breakEvery) {
                 since = .now
                 newConversation(clearTranscript: clearTranscript)
@@ -304,7 +306,7 @@ let driver = Task {
     if fixedEngine {
         await soak.pipeline.start(settings: soak.with(.whisperKit))
     } else {
-        await soak.phases(of: Double(phaseSeconds))
+        try? await soak.phases(of: Double(phaseSeconds))
     }
 }
 let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60), clearTranscript: clearTranscript) }
@@ -315,11 +317,14 @@ for turn in 1...max(1, minutes / every) {
     say(samples.last!.text)
     soak.note()
 }
+say("before cancelling the driver: \(soak.services.streamsOpened) streams opened")
 driver.cancel()
 saver.cancel()
 await driver.value
 await saver.value
+say("after awaiting cancelled tasks, before stop: \(soak.services.streamsOpened) streams opened")
 soak.pipeline.stop()
+say("immediately after stop: \(soak.services.streamsOpened) streams opened")
 soak.save(ended: true)
 await soak.wait(5)
 soak.pipeline.clearTranscript()
@@ -330,6 +335,7 @@ if idleSeconds > 0 {
     await soak.wait(Double(idleSeconds))
     say("after \(idleSeconds) s idle:")
     say(soak.sample("idle", previousCPU: &cpu).text)
+    say("after idle: \(soak.services.streamsOpened) streams opened")
 } else {
     await soak.wait(5)
     say("after stop and clearing the screen:")

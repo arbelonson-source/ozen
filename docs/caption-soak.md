@@ -181,3 +181,16 @@ Both runs measured 5.8 MB heap, zero active streams, five threads and
 eight open files after idle. Peak active streams was one in both runs.
 The Linux breakdown locates the gap in anonymous pages. These samples
 do not identify which allocations account for it.
+
+## Stopping the phase scheduler
+
+In the one-minute switching fixture, the harness previously opened an extra
+stream while waiting for its cancelled driver to finish, before calling the
+pipeline's stop method. The total went from eight to nine during that wait
+and stayed at nine through cleanup. A cancelled phase sleep now ends the
+driver without running the following scripted action. An autosave waiting
+when the run ends also exits before writing.
+
+On the same fixture after the change, the total stayed at eight before
+cancellation, after waiting for the tasks, after stopping, and after five
+seconds idle. Both cleanup samples showed zero live streams.
