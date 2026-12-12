@@ -354,6 +354,33 @@ struct HomeServerReturnTests {
         #expect(computer.asked == asked + 1)
     }
 
+    @Test("an old home computer check cannot change a newly started phone session")
+    func oldHomeCheckDoesNotAffectNewSession() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        await offTheNetworkOnThePhone(captions)
+
+        let gate = PrepareGate()
+        computer.holdNextOpen(on: gate)
+        let asked = computer.asked
+        backOnTheNetwork()
+        #expect(await eventually(within: .seconds(2)) { computer.asked == asked + 1 })
+        captions.stop()
+
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        await captions.start(settings: settings)
+        await talk(captions, 0.3)
+        phoneSays("new conversation")
+        #expect(await eventually { captions.segments.last?.text == "new conversation" })
+        await gate.open()
+        await pause(0.2)
+
+        #expect(onPhone(captions))
+        #expect(captions.segments.last?.text == "new conversation")
+        #expect(computer.asked == asked + 1)
+    }
+
     @Test("a network back while the phone's model is still getting ready is not forgotten")
     func networkBackWhileLoading() async {
         let captions = await captionsAtHome()
