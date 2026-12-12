@@ -287,6 +287,9 @@ public final class CaptionPipeline {
     /// before words it shows can no longer be the replay's.
     static let replayWordsGraceSeconds = 8.0
     private var homeServerRecheck: Task<Void, Never>?
+    private var homeServerCheckSleep: Task<Void, Never>?
+    private var homeNetworkReturns = 0
+    private var homeServerCheckRequested = false
     private var cloudRecheck: Task<Void, Never>?
     private var cloudWaitRestarted = false
     private var connectionPendingRun: UUID?
@@ -3385,6 +3388,7 @@ public final class CaptionPipeline {
     /// fair way to find out the cloud stopped.
     private func coverForCloud(with settings: AppSettings, after failure: PipelineFailure, retryIfNotCovered: Bool = true) async {
         defer { coverSettled(after: failure) }
+        let returnsAtFailure = homeNetworkReturns
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
         guard case .failed(let before) = phase, before == failure else { return }
@@ -3444,7 +3448,7 @@ public final class CaptionPipeline {
                 homeServerFlaps = 0
             }
             homeServerSwitchedBackAt = nil
-            recheckHomeServer()
+            recheckHomeServer(checkNow: homeNetworkReturns != returnsAtFailure && lastNetwork?.isConnected == true)
         }
         if coverReason == .noInternet || coverReason == .temporarilyUnavailable, coveredSettings?.engine == .cloud {
             if let back = cloudSwitchedBackAt, back.duration(to: .now) < .seconds(cloudFlapWindowSeconds) {
@@ -3706,17 +3710,32 @@ public final class CaptionPipeline {
     /// count from here, with the phone's model ready. None of them switches back
     /// while `replayOwedUntil` is set, since a restart would lose the sentence;
     /// after 12 answers a model that still hasn't written it is not going to.
-    private func recheckHomeServer() {
-        let ready = homeClock()
+    private func recheckHomeServer(checkNow: Bool = false) {
         homeServerRecheck?.cancel()
+        homeServerCheckRequested = checkNow && homeServerFlaps == 0
         homeServerRecheck = Task { [weak self] in
+            var ready = self?.homeClock() ?? .now
             var answered = 0
             var checkStarted: ContinuousClock.Instant?
             while !Task.isCancelled {
                 guard let wait = self?.homeServerCheckWait(
                     sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
                 ) else { return }
-                try? await Task.sleep(for: wait)
+                if self?.homeServerCheckRequested != true {
+                    let sleep = Task<Void, Never> { try? await Task.sleep(for: wait) }
+                    self?.homeServerCheckSleep = sleep
+                    await withTaskCancellationHandler {
+                        _ = await sleep.value
+                    } onCancel: {
+                        sleep.cancel()
+                    }
+                    guard !Task.isCancelled else { return }
+                    self?.homeServerCheckSleep = nil
+                }
+                if self?.homeServerCheckRequested == true {
+                    self?.homeServerCheckRequested = false
+                    ready = self?.homeClock() ?? .now
+                }
                 checkStarted = .now
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
@@ -4082,6 +4101,13 @@ public final class CaptionPipeline {
         let previous = lastNetwork
         lastNetwork = conditions
         getWaitingModelReadyIfAllowed(on: conditions)
+        if conditions.isConnected, previous != conditions {
+            homeNetworkReturns += 1
+            if homeServerRecheck != nil, homeServerFlaps == 0, isCoveringForCloud, coveredSettings?.engine == .homeServer {
+                homeServerCheckRequested = true
+                homeServerCheckSleep?.cancel()
+            }
+        }
         guard networkRetryTask == nil, !systemInterrupted, let kind = phase.failure?.engineUnavailability?.kind else { return }
         let returned: Bool
         switch kind {

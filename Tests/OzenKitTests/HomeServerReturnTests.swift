@@ -8,6 +8,8 @@ struct HomeServerReturnTests {
     private let computer = KillableComputer()
     private let phone = FakeEngine(kind: .whisperKit)
     private let audio = FakeAudioCapturer()
+    private let online = NetworkConditions(isConnected: true, isExpensive: false, isConstrained: false)
+    private let network = FakeNetworkMonitor(NetworkConditions(isConnected: true, isExpensive: false, isConstrained: false))
 
     private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
         phone.reportsSpeechPositions = true
@@ -19,7 +21,8 @@ struct HomeServerReturnTests {
                 return HomeServerEngine(address: settings.homeServerAddress, token: { "code" }, connector: computer)
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            network: network
         )
         captions.homeServerRecheckSeconds = 1_000
         captions.homeServerReturnCheckSeconds = 0.05
@@ -178,6 +181,102 @@ struct HomeServerReturnTests {
         #expect(await eventually { onPhone(captions) })
         computer.start()
         let asked = computer.asked
+        await pause(0.5)
+        #expect(computer.asked == asked)
+        #expect(onPhone(captions))
+        captions.stop()
+    }
+
+    private func offTheNetworkOnThePhone(_ captions: CaptionPipeline) async {
+        captions.homeServerReturnSeconds = 0
+        network.change(to: .offline)
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+    }
+
+    private func backOnTheNetwork() {
+        computer.start()
+        network.change(to: online)
+    }
+
+    @Test("a phone back on its network goes back to the computer at once")
+    func backOnItsNetwork() async {
+        let captions = await captionsAtHome()
+        await offTheNetworkOnThePhone(captions)
+        backOnTheNetwork()
+        #expect(await isBack(captions))
+        captions.stop()
+    }
+
+    @Test("a phone back on its network goes back at a breath, with no quiet moment")
+    func backOnItsNetworkWhileTalking() async {
+        let captions = await captionsAtHome(quiet: 1_000)
+        await offTheNetworkOnThePhone(captions)
+        let asked = computer.asked
+        backOnTheNetwork()
+        #expect(await isBack(captions))
+        #expect(computer.asked - asked >= 3)
+        captions.stop()
+    }
+
+    @Test("a network back with the computer still off asks once, then keeps the schedule")
+    func networkBackComputerStillOff() async {
+        let captions = await captionsAtHome()
+        await offTheNetworkOnThePhone(captions)
+        let asked = computer.asked
+        for _ in 0..<3 { network.change(to: online) }
+        #expect(await eventually { computer.asked == asked + 1 })
+        await pause(0.5)
+        #expect(computer.asked == asked + 1, "one immediate check, then the usual schedule")
+        captions.stop()
+    }
+
+    @Test("several reports of a joining network ask the computer once")
+    func oneCheckForOneReturn() async {
+        let captions = await captionsAtHome()
+        captions.homeServerReturnCheckSeconds = 1_000
+        await offTheNetworkOnThePhone(captions)
+        let asked = computer.asked
+        network.change(to: online)
+        #expect(await eventually { computer.asked == asked + 1 })
+        network.change(to: online)
+        await pause(0.5)
+        #expect(computer.asked == asked + 1)
+        captions.stop()
+    }
+
+    @Test("a network back while the phone's model is still getting ready is not forgotten")
+    func networkBackWhileLoading() async {
+        let captions = await captionsAtHome()
+        captions.homeServerReturnCheckSeconds = 1_000
+        let gate = PrepareGate()
+        phone.prepareGate = gate
+        network.change(to: .offline)
+        await computer.kill()
+        #expect(await eventually { phone.heldPrepares > 0 })
+        backOnTheNetwork()
+        let asked = computer.asked
+        await gate.open()
+        #expect(await eventually { computer.asked == asked + 1 })
+        #expect(onPhone(captions), "went back before the phone's model wrote the replayed sentence")
+        captions.stop()
+    }
+
+    @Test("a computer that keeps dropping is not hurried back by the network returning")
+    func notHurriedByTheNetwork() async {
+        let captions = await captionsAtHome()
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one")
+        computer.start()
+        #expect(await isBack(captions))
+        await talk(captions, 1)
+        network.change(to: .offline)
+        await computer.kill()
+        #expect(await eventually { onPhone(captions) })
+        let asked = computer.asked
+        backOnTheNetwork()
         await pause(0.5)
         #expect(computer.asked == asked)
         #expect(onPhone(captions))

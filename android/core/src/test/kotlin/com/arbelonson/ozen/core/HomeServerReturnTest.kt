@@ -42,6 +42,8 @@ class HomeServerReturnTest {
     private val computer = RestartingComputer()
     private val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).also { it.reportsSpeechPositions = true }
     private val audio = FakeAudioCapturer()
+    private val online = NetworkConditions(isConnected = true, isExpensive = false, isConstrained = false)
+    private val network = FakeNetworkMonitor(online)
 
     private suspend fun TestScope.captionsAtHome(): CaptionPipeline {
         val captions = captionPipeline(
@@ -54,6 +56,7 @@ class HomeServerReturnTest {
                 }
             },
             embedder = FakeEmbedder(),
+            network = network,
             recovery = AutoRecoveryPolicy.disabled(),
             timeSource = testScheduler.timeSource,
         )
@@ -228,6 +231,105 @@ class HomeServerReturnTest {
         val back = 110.0 + secondsUntilBack(captions)
         println("second death: back on the computer after $back s")
         assertTrue(back in 115.0..125.0, "back after $back s")
+        captions.stop()
+    }
+
+    private suspend fun TestScope.offTheNetworkOnThePhone(captions: CaptionPipeline) {
+        network.change(NetworkConditions.offline)
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("one two")
+        delay(100.seconds)
+    }
+
+    private fun backOnTheNetwork() {
+        computer.isUp = true
+        network.change(online)
+    }
+
+    @Test
+    fun `a phone back on its network goes back to the computer at once`() = runTest {
+        val captions = captionsAtHome()
+        offTheNetworkOnThePhone(captions)
+        backOnTheNetwork()
+        val back = secondsUntilBack(captions)
+        println("network back, quiet room: back on the computer after $back s")
+        assertTrue(back <= 1.0, "back after $back s")
+        captions.stop()
+    }
+
+    @Test
+    fun `a phone back on its network goes back at a breath while talk goes on`() = runTest {
+        val captions = captionsAtHome()
+        offTheNetworkOnThePhone(captions)
+        talk(2.5)
+        backOnTheNetwork()
+        val back = secondsUntilBackWhileTalking(captions)
+        println("network back, talk with breaths only: back on the computer after $back s")
+        assertTrue(back <= 16.0, "back after $back s")
+        captions.stop()
+    }
+
+    @Test
+    fun `a network back with the computer still off asks once and then keeps the schedule`() = runTest {
+        val captions = captionsAtHome()
+        offTheNetworkOnThePhone(captions)
+        val before = computer.asked
+        repeat(3) { network.change(online) }
+        delay(1.seconds)
+        val atOnce = computer.asked - before
+        delay(60.seconds)
+        val inTheFirstMinute = computer.asked - before - atOnce
+        delay(300.seconds)
+        val inTheNextFive = computer.asked - before - atOnce - inTheFirstMinute
+        println("network back, computer off: $atOnce at once, $inTheFirstMinute in the next minute, $inTheNextFive in the five after")
+        assertEquals(1, atOnce)
+        assertTrue(inTheFirstMinute in 10..14, "$inTheFirstMinute in the first minute")
+        assertTrue(inTheNextFive <= 6, "$inTheNextFive in the next five")
+        captions.stop()
+    }
+
+    @Test
+    fun `a network back while the phone's model is still getting ready is not forgotten`() = runTest {
+        val captions = captionsAtHome()
+        val gate = PrepareGate()
+        phone.prepareGate = gate
+        network.change(NetworkConditions.offline)
+        computer.kill()
+        assertTrue(eventually { phone.heldPrepares == 1 })
+        delay(1.seconds)
+        backOnTheNetwork()
+        delay(1.seconds)
+        val asked = computer.asked
+        gate.open()
+        captions.waitForThePhone()
+        val atOnce = computer.asked - asked
+        phoneSays("one two")
+        val back = secondsUntilBack(captions)
+        println("network back while loading: asked $atOnce times once the phone took over, back $back s after its model wrote")
+        assertEquals(1, atOnce)
+        assertTrue(back <= 6.0, "back after $back s")
+        captions.stop()
+    }
+
+    @Test
+    fun `a computer that keeps dropping is not hurried back by the network returning`() = runTest {
+        val captions = captionsAtHome()
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("one")
+        computer.isUp = true
+        secondsUntilBack(captions)
+        talk(3.0)
+        network.change(NetworkConditions.offline)
+        computer.kill()
+        captions.waitForThePhone()
+        phoneSays("two")
+        delay(10.seconds)
+        val asked = computer.asked
+        backOnTheNetwork()
+        delay(60.seconds)
+        assertEquals(asked, computer.asked, "asked early after a second death")
         captions.stop()
     }
 }

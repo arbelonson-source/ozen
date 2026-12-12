@@ -274,6 +274,7 @@ class CaptionPipeline(
      * Once it answers, the answers still missing for a switch at a breath
      * are asked for this far apart too. Not for a computer that keeps dropping, which keeps its
      * longer wait.
+     * A phone back on a network asks at once and restarts the quick checks.
      */
     var homeServerReturnCheckSeconds: Double = 5.0
     var homeServerReturnSeconds: Double = 60.0
@@ -392,6 +393,9 @@ class CaptionPipeline(
     var homeServerFlapWindowSeconds: Double = 300.0
     private var homeServerSwitchedBackAt: TimeMark? = null
     private var homeServerFlaps = 0
+    private var homeServerCheckNow: Channel<Unit>? = null
+    private var homeServerHurriedAt: TimeMark? = null
+    private var connectionReports = 0
     val currentHomeServerRecheckSeconds: Double
         get() = homeServerRecheckSeconds * (1 shl homeServerFlaps).toDouble()
 
@@ -3751,6 +3755,7 @@ class CaptionPipeline(
      */
     private suspend fun coverForCloud(phoneSettings: AppSettings, failure: PipelineFailure, retryIfNotCovered: Boolean = true) {
         var settings = phoneSettings
+        val reportsAtFailure = connectionReports
         try {
             // Someone may have stopped, retried or restarted captions since
             // the failure; then the engine cache is theirs to fill, not ours.
@@ -3819,6 +3824,7 @@ class CaptionPipeline(
                 }
                 homeServerSwitchedBackAt = null
                 recheckHomeServer()
+                if (connectionReports != reportsAtFailure && lastNetwork?.isConnected == true) hurryHomeServerCheck()
             }
             if ((coverReason == EngineUnavailability.Kind.NoInternet || coverReason == EngineUnavailability.Kind.TemporarilyUnavailable) &&
                 coveredSettings?.engine == TranscriptionEngineKind.Cloud
@@ -3890,13 +3896,19 @@ class CaptionPipeline(
      * going to.
      */
     private fun recheckHomeServer() {
-        val ready = timeSource.markNow()
         homeServerRecheck?.cancel()
+        val checkNow = Channel<Unit>(Channel.CONFLATED)
+        homeServerCheckNow = checkNow
+        homeServerHurriedAt = null
         homeServerRecheck = scope.launch {
+            var ready = timeSource.markNow()
             var answered = 0
             var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                val wait = nextHomeServerCheckWait(ready, answered, checkStarted)
+                val hurried = checkNow.tryReceive().isSuccess ||
+                    withTimeoutOrNull(wait) { checkNow.receive() } != null
+                if (hurried) ready = timeSource.markNow()
                 checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
@@ -3931,6 +3943,18 @@ class CaptionPipeline(
                 return@launch
             }
         }
+    }
+
+    /**
+     * Cuts the wait for the next check short. A joining network is reported
+     * more than once, so not again within [homeServerReturnCheckSeconds].
+     */
+    private fun hurryHomeServerCheck() {
+        if (homeServerFlaps != 0 || !isCoveringForCloud || coveredSettings?.engine != TranscriptionEngineKind.HomeServer) return
+        val last = homeServerHurriedAt
+        if (last != null && last.elapsedNow() < homeServerReturnCheckSeconds.seconds) return
+        homeServerHurriedAt = timeSource.markNow()
+        homeServerCheckNow?.trySend(Unit)
     }
 
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
@@ -4380,6 +4404,10 @@ class CaptionPipeline(
         lastNetwork = conditions
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
+        if (conditions.isConnected) {
+            connectionReports += 1
+            hurryHomeServerCheck()
+        }
         if (networkRetryTask != null || systemInterrupted) return
         val kind = phase.failure?.engineUnavailability?.kind ?: return
         val returned = when (kind) {
