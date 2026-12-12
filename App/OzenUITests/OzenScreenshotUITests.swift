@@ -162,7 +162,8 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
         app.launch()
 
-        let status = app.buttons["Can’t reach the home computer"].firstMatch
+        let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10), "The caption status action never appeared")
         tapBarButtonWhenReachable(app, status, "home computer status", opens: "settingsScreen")
         let backup = app.descendants(matching: .any)["homeServerBackupRow"].firstMatch
         let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: backup)

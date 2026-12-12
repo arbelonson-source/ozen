@@ -1939,6 +1939,7 @@ struct LiveCaptionView: View {
                 .tint(statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? "" : current.title)
+                .accessibilityIdentifier("captionStatusButton")
                 .accessibilityHint(current.stateDetail ?? "")
                 .accessibilityShowsLargeContentViewer()
             }
