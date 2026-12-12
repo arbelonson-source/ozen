@@ -255,6 +255,24 @@ struct CloudNetworkDropTests {
         await dropAndReturn(silent: false, talkingAtReturn: true)
     }
 
+    @Test("a network return does not replace a cloud stream that keeps captioning")
+    func networkReturnsWhileCloudStaysHealthy() async {
+        let rig = DropRig()
+        defer { rig.captions.stop() }
+        await rig.start()
+        await rig.speakLineAThenHalfOfLineB()
+        rig.loseNetwork()
+        await rig.run(1)
+        await rig.regainNetwork()
+        await rig.finalLine(rig.first, "bananas grow slowly")
+        #expect(await eventually { rig.lines == ["apples are red", "bananas grow slowly"] })
+
+        await rig.run(5)
+        #expect(rig.onCloud)
+        #expect(rig.phone.samplesSeen.isEmpty)
+        #expect(rig.dialer.dialed == 1)
+    }
+
     @Test("a network return before the old cloud stream reports failure still triggers a quick retry", .timeLimit(.minutes(2)))
     func backBeforeStreamFails() async {
         let rig = DropRig()
