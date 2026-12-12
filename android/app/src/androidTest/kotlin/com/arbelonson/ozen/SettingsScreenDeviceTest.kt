@@ -1127,8 +1127,10 @@ class SettingsScreenDeviceTest {
                 id = UUID.randomUUID(), text = "Size check caption", isCommitted = true,
                 startTimestamp = 0.0, lastUpdateTimestamp = 0.0,
             )
-            compose.runOnUiThread {
-                CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line))
+            fun showCaption() {
+                compose.runOnUiThread {
+                    CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line))
+                }
             }
             fun captionSize(): TextUnit {
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -1136,6 +1138,7 @@ class SettingsScreenDeviceTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 return layouts.single().layoutInput.style.fontSize
             }
+            showCaption()
             assertEquals(default.fontSize.toFloat().sp, captionSize())
 
             val settings = compose.onNodeWithText("Settings")
@@ -1144,6 +1147,12 @@ class SettingsScreenDeviceTest {
             slider.performScrollTo().assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
             compose.onNodeWithText("Close").performClick()
+            assertEquals(40.sp, captionSize())
+
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+            assertEquals(40.0, app.settings.current.value.display.fontSize, 0.0)
+            showCaption()
             assertEquals(40.sp, captionSize())
 
             settings.performClick()
