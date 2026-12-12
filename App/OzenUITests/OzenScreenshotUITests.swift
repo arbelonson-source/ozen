@@ -168,7 +168,14 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("The caption status action never appeared. \(app.debugDescription)")
             return
         }
-        status.tap()
+        // On a compact phone, the status accessibility frame also covers the
+        // detail beneath it. Tap the visible button title above that detail.
+        let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+        guard title.waitForExistence(timeout: 5) else {
+            XCTFail("The home computer status title never appeared. \(app.debugDescription)")
+            return
+        }
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         guard sheet.waitForExistence(timeout: 10) else {
             XCTFail("The home computer status did not open Settings. \(app.debugDescription)")
