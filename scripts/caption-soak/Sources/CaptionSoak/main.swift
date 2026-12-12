@@ -241,6 +241,35 @@ final class Soak {
     }
 }
 
+@MainActor
+func checkRepeatedCleanup() async -> Bool {
+    let soak = Soak()
+    defer { try? FileManager.default.removeItem(at: soak.folder) }
+    var openFilesAfterStop: [Int] = []
+    var clean = true
+    for session in 1...2 {
+        await soak.pipeline.start(settings: soak.with(.cloud))
+        await soak.wait(5)
+        say("session \(session) running: \(soak.services.streamsOpen) streams, \(openFiles()) open files")
+        clean = clean && soak.services.streamsOpen == 1
+
+        soak.pipeline.stop()
+        soak.save(ended: true)
+        soak.pipeline.clearTranscript()
+        soak.pipeline.startNewConversation()
+        await soak.wait(2)
+        let files = openFiles()
+        openFilesAfterStop.append(files)
+        say("session \(session) stopped: \(soak.services.streamsOpen) streams, \(files) open files")
+        clean = clean && soak.services.streamsOpen == 0 && soak.pipeline.phase == .idle && files >= 0
+    }
+    return clean && openFilesAfterStop[1] <= openFilesAfterStop[0]
+}
+
+if CommandLine.arguments.contains("--cleanup") {
+    exit(await checkRepeatedCleanup() ? 0 : 1)
+}
+
 let minutes = option("minutes", 120)
 let every = option("every", 10)
 let phaseSeconds = option("phase", 180)

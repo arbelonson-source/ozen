@@ -36,3 +36,16 @@ the first in-session sample after clearing the transcript. Process memory
 stayed at 61 MB after cleanup, so this run did not establish a long-term
 memory plateau. Thread and open-file counts returned to their warmed-up
 levels or below.
+
+## Repeated start and stop
+
+Use the short cleanup check to start and stop the same pipeline twice:
+
+```sh
+swift run -c release --package-path scripts/caption-soak CaptionSoak --cleanup
+```
+
+On builder-48gb, each session had one active stream and eight open files.
+After each stop, the stream count returned to zero and the process still had
+eight open files. The check fails if a stop leaves a stream open or the second
+stop leaves more open files than the first.
