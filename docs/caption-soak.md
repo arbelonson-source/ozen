@@ -9,7 +9,8 @@ swift run -c release --package-path scripts/caption-soak CaptionSoak --minutes 1
 The numeric options `--minutes`, `--every`, `--phase`, and `--conversation`
 take positive integers. `--idle-after-stop` also accepts zero. A missing or
 invalid numeric value stops the run with an error before captions start. Options that exceed the
-clock interval range also report an error before captions start.
+clock interval range also report an error before captions start. Unknown or
+misspelled options report an error instead of starting the default run.
 The harness always samples at the requested end. A five-minute run with
 `--every 2` samples at minutes two, four and five after the initial baseline.
 If the sampling interval exceeds the run length, only the baseline and

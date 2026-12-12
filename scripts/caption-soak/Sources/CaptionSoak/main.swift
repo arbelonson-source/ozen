@@ -8,16 +8,41 @@ import Glibc
 #endif
 import OzenKit
 
-func option(_ name: String, _ fallback: Int, minimum: Int = 1, maximum: Int) -> Int {
-    let arguments = CommandLine.arguments
-    guard let at = arguments.firstIndex(of: "--" + name) else { return fallback }
-    guard at + 1 < arguments.count, let value = Int(arguments[at + 1]), value >= minimum else {
-        FileHandle.standardError.write(Data("--\(name) expects an integer of at least \(minimum).\n".utf8))
-        exit(2)
+func argumentError(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + " See docs/caption-soak.md.\n").utf8))
+    exit(2)
+}
+
+func parseArguments() -> (values: [String: String], flags: Set<String>) {
+    let valueOptions: Set<String> = ["--minutes", "--every", "--phase", "--conversation", "--idle-after-stop"]
+    let flagOptions: Set<String> = [
+        "--check-final-save", "--cleanup", "--clear-between-conversations", "--fixed-engine", "--check-shutdown",
+    ]
+    var arguments = CommandLine.arguments.dropFirst()
+    var values: [String: String] = [:]
+    var flags: Set<String> = []
+    while let argument = arguments.popFirst() {
+        if flagOptions.contains(argument) {
+            flags.insert(argument)
+        } else if valueOptions.contains(argument) {
+            guard let value = arguments.first, !value.hasPrefix("--") else {
+                argumentError("\(argument) expects an integer.")
+            }
+            values[argument] = arguments.removeFirst()
+        } else {
+            argumentError("Unknown option \(argument).")
+        }
+    }
+    return (values, flags)
+}
+
+func option(_ name: String, _ rawValue: String?, _ fallback: Int, minimum: Int = 1, maximum: Int) -> Int {
+    guard let rawValue else { return fallback }
+    guard let value = Int(rawValue), value >= minimum else {
+        argumentError("\(name) expects an integer of at least \(minimum).")
     }
     guard value <= maximum else {
-        FileHandle.standardError.write(Data("--\(name) cannot exceed \(maximum).\n".utf8))
-        exit(2)
+        argumentError("\(name) cannot exceed \(maximum).")
     }
     return value
 }
@@ -327,24 +352,24 @@ func checkFinalSave() async -> Bool {
         saved.first?.segmentCount == remainingLines && saved.first?.endedAt != nil
 }
 
-if CommandLine.arguments.contains("--check-final-save") {
-    exit(await checkFinalSave() ? 0 : 1)
-}
-
-if CommandLine.arguments.contains("--cleanup") {
-    exit(await checkRepeatedCleanup() ? 0 : 1)
-}
-
+let arguments = parseArguments()
 // Keep every time option within the signed nanosecond range of a clock interval.
 let maxSeconds = Int.max / 1_000_000_000
 let maxMinutes = maxSeconds / 60
-let minutes = option("minutes", 120, maximum: maxMinutes)
-let every = option("every", 10, maximum: maxMinutes)
-let phaseSeconds = option("phase", 180, maximum: maxSeconds)
-let breakMinutes = option("conversation", 30, maximum: maxMinutes)
-let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
-let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
-let idleSeconds = option("idle-after-stop", 0, minimum: 0, maximum: maxSeconds)
+let minutes = option("--minutes", arguments.values["--minutes"], 120, maximum: maxMinutes)
+let every = option("--every", arguments.values["--every"], 10, maximum: maxMinutes)
+let phaseSeconds = option("--phase", arguments.values["--phase"], 180, maximum: maxSeconds)
+let breakMinutes = option("--conversation", arguments.values["--conversation"], 30, maximum: maxMinutes)
+let idleSeconds = option("--idle-after-stop", arguments.values["--idle-after-stop"], 0, minimum: 0, maximum: maxSeconds)
+
+if arguments.flags.contains("--check-final-save") {
+    exit(await checkFinalSave() ? 0 : 1)
+}
+if arguments.flags.contains("--cleanup") {
+    exit(await checkRepeatedCleanup() ? 0 : 1)
+}
+let clearTranscript = arguments.flags.contains("--clear-between-conversations")
+let fixedEngine = arguments.flags.contains("--fixed-engine")
 
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
@@ -404,7 +429,7 @@ if samples.count > 2 {
 }
 try? FileManager.default.removeItem(at: soak.folder)
 let openings = [beforeCancel, beforeStop, afterStop, soak.services.streamsOpened]
-if CommandLine.arguments.contains("--check-shutdown"), !shutdownIsClean(openings: openings, liveStreams: soak.services.streamsOpen) {
+if arguments.flags.contains("--check-shutdown"), !shutdownIsClean(openings: openings, liveStreams: soak.services.streamsOpen) {
     say("shutdown check failed: stream openings \(openings), live streams \(soak.services.streamsOpen)")
     exit(1)
 }
