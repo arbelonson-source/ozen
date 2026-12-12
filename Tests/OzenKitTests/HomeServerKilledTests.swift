@@ -37,17 +37,26 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     private var up = true
     private var latest: Connection?
     private var opens = 0
+    private var openGate: PrepareGate?
 
     var asked: Int { lock.withLock { opens } }
 
+    func holdNextOpen(on gate: PrepareGate) {
+        lock.withLock { openGate = gate }
+    }
+
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        try lock.withLock {
+        let (connection, gate) = try lock.withLock {
             opens += 1
             guard up else { throw Gone() }
             let connection = Connection()
             latest = connection
-            return connection
+            let gate = openGate
+            openGate = nil
+            return (connection, gate)
         }
+        await gate?.wait()
+        return connection
     }
 
     func start() { lock.withLock { up = true } }
@@ -145,6 +154,7 @@ struct HomeServerKilledTests {
 
         computer.start()
         #expect(await eventually { captions.activeEngineKind == .homeServer && captions.phase == .listening })
+        await hears(captions, 0.2, 0.4)
         await computer.says(0, "eight", final: true)
         await shows(captions, ["one two", "three four", "five six seven", "eight"])
         captions.stop()

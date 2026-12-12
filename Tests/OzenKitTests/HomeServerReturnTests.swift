@@ -263,6 +263,25 @@ struct HomeServerReturnTests {
         #expect(await eventually(within: .seconds(2)) { computer.asked > asked })
     }
 
+    @Test("stopping captions while an immediate home check is pending leaves captions stopped")
+    func stopDuringImmediateHomeCheck() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        await offTheNetworkOnThePhone(captions)
+
+        let gate = PrepareGate()
+        computer.holdNextOpen(on: gate)
+        let asked = computer.asked
+        backOnTheNetwork()
+        #expect(await eventually(within: .seconds(2)) { computer.asked == asked + 1 })
+        captions.stop()
+        await gate.open()
+
+        await pause(0.3)
+        #expect(captions.phase == .idle)
+        #expect(computer.asked == asked + 1)
+    }
+
     @Test("a network back while the phone's model is still getting ready is not forgotten")
     func networkBackWhileLoading() async {
         let captions = await captionsAtHome()
