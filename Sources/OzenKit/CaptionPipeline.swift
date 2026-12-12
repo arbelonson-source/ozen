@@ -2239,6 +2239,15 @@ public final class CaptionPipeline {
         return segments
     }
 
+    /// Presents an unreachable home computer without starting a connection.
+    public func seedHomeServerFailureForScreenshots() {
+        phase = .failed(PipelineFailure(
+            kind: .engineUnavailable,
+            detail: "Home computer unavailable in the screenshot fixture",
+            engineUnavailability: EngineUnavailability(kind: .homeServerUnreachable, detail: "Connection unavailable")
+        ))
+    }
+
     /// The seeded conversation with captions stopped, as on a phone that
     /// listened and was paused, for screens that only show then.
     public func pauseForScreenshots() {

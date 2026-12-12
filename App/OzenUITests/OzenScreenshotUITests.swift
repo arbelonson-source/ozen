@@ -157,6 +157,28 @@ final class OzenScreenshotUITests: XCTestCase {
 
     /// A banner sits above the captions and pushes them down: drawn over
     /// them, a banner's words and the lines' words ran into each other.
+    func testBackupShortcutLeavesOrdinarySettingsAtTheTop() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launch()
+
+        let status = app.buttons["Can’t reach the home computer"].firstMatch
+        tapBarButtonWhenReachable(app, status, "home computer status", opens: "settingsScreen")
+        let backup = app.descendants(matching: .any)["homeServerBackupRow"].firstMatch
+        let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: backup)
+        XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed)
+
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        let settingsButton = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
+        XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable)
+        XCTAssertFalse(backup.exists && backup.isHittable)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+    }
+
     func testCaptionScreenBannerSitsAboveTheCaptions() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "banner"]

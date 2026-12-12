@@ -41,6 +41,8 @@ public final class LiveCaptionViewModel {
     /// doesn't send anyone off to free space (`SettingsStore.isUnreadable`).
     public private(set) var savingTrouble = SavingTroubleNotice()
     #if DEBUG
+    var backupModelStatusForScreenshots: BackupModelStatus?
+
     /// A screenshot fixture's full phone: every save counts as failed, so
     /// the banner stays up whatever is saved after it.
     @ObservationIgnored var savesFailForScreenshots = false {
@@ -1842,6 +1844,9 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupModelStatus: BackupModelStatus {
+        #if DEBUG
+        if let backupModelStatusForScreenshots { return backupModelStatusForScreenshots }
+        #endif
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
