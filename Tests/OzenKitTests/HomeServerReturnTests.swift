@@ -246,6 +246,25 @@ struct HomeServerReturnTests {
         captions.stop()
     }
 
+    @Test("a network return does not replace a home computer stream that keeps captioning")
+    func networkReturnsWhileHomeStaysHealthy() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        let asked = computer.asked
+        await computer.says(0, "one two", final: true)
+        #expect(await eventually { captions.segments.map(\.text) == ["one two"] })
+
+        network.change(to: .offline)
+        await talk(captions, 0.3)
+        network.change(to: online)
+        await talk(captions, 0.3)
+        await computer.says(1, "three four", final: true)
+        #expect(await eventually { captions.segments.map(\.text) == ["one two", "three four"] })
+        #expect(captions.activeEngineKind == .homeServer && captions.phase == .listening)
+        #expect(phone.samplesSeen.isEmpty)
+        #expect(computer.asked == asked)
+    }
+
     @Test("a network return before the old home stream fails still prompts a check")
     func networkBackBeforeHomeStreamFails() async {
         let captions = await captionsAtHome()
