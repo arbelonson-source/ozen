@@ -37,6 +37,8 @@ private class RestartingComputer : HomeServerConnecting {
         return if (isUp) ScriptedSocket(SCRIPTED_READY).also { live = it } else throw ScriptedClosed()
     }
 
+    fun says(utterance: Int, words: String) = checkNotNull(live).deliver(scriptedText(utterance, words, final = true))
+
     fun dropConnection() = live!!.drop()
 
     fun kill() {
@@ -294,6 +296,29 @@ class HomeServerReturnTest {
         assertTrue(inTheFirstMinute in 10..14, "$inTheFirstMinute in the first minute")
         assertTrue(inTheNextFive <= 6, "$inTheNextFive in the next five")
         captions.stop()
+    }
+
+    @Test
+    fun `a network return does not replace a home computer stream that keeps captioning`() = runTest {
+        val captions = captionsAtHome()
+        try {
+            val asked = computer.asked
+            computer.says(0, "one two")
+            assertTrue(eventually { captions.segments.map { it.text } == listOf("one two") })
+
+            network.change(NetworkConditions.offline)
+            talk(0.3)
+            network.change(online)
+            talk(0.3)
+            computer.says(1, "three four")
+            assertTrue(eventually { captions.segments.map { it.text } == listOf("one two", "three four") })
+            assertEquals(TranscriptionEngineKind.HomeServer, captions.activeEngineKind)
+            assertEquals(PipelinePhase.Listening, captions.phase)
+            assertTrue(phone.samplesSeen.isEmpty())
+            assertEquals(asked, computer.asked)
+        } finally {
+            captions.stop()
+        }
     }
 
     @Test
