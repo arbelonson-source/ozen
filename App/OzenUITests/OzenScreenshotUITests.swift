@@ -168,7 +168,12 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("The caption status action never appeared. \(app.debugDescription)")
             return
         }
-        tapBarButtonWhenReachable(app, status, "home computer status", opens: "settingsScreen")
+        status.tap()
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        guard sheet.waitForExistence(timeout: 10) else {
+            XCTFail("The home computer status did not open Settings. \(app.debugDescription)")
+            return
+        }
         let backup = app.descendants(matching: .any)["homeServerBackupRow"].firstMatch
         let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: backup)
         XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed)

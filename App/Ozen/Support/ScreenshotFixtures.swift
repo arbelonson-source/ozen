@@ -87,6 +87,11 @@ enum ScreenshotFixtures {
         if usesHomeServer || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
             seeded.engine = usesHomeServer ? .homeServer : .cloud
+            if variant == .homeServerBackup {
+                seeded.homeServerAddress = "wss://home-computer.invalid"
+                seeded.spokenLanguage = .english
+                seeded.whisperModelVariant = "openai_whisper-small"
+            }
             if !usesHomeServer { seeded.cloudProvider = .gemini }
             try? SettingsStore(fileURL: url).save(seeded)
         }
