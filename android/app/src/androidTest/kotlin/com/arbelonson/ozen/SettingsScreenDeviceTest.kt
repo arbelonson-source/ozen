@@ -14,6 +14,9 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
+import android.view.KeyEvent
+import android.view.Window
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
@@ -91,6 +94,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.ByteSize
@@ -3099,7 +3105,78 @@ class SettingsScreenDeviceTest {
         }
     }
 
-    private fun withLargeTextWindow(test: ((Int) -> Unit) -> Unit) {
+    @Test
+    fun tracesBackDeliveryWhileSettingsWindowIsResizing() {
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        val callbacks = mutableMapOf<Window, Window.Callback>()
+        fun trace(message: String) {
+            Log.i("SettingsResizeBack", message)
+        }
+        fun watchWindow(activity: MainActivity) {
+            val window = activity.window
+            if (window in callbacks) return
+            val original = window.callback
+            callbacks[window] = original
+            val instance = System.identityHashCode(activity)
+            window.callback = object : Window.Callback by original {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    val handled = original.dispatchKeyEvent(event)
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                        trace("activity=$instance keyAction=${event.action} handled=$handled")
+                    }
+                    return handled
+                }
+
+                override fun onWindowFocusChanged(hasFocus: Boolean) {
+                    trace("activity=$instance focus=$hasFocus")
+                    original.onWindowFocusChanged(hasFocus)
+                }
+            }
+        }
+        val lifecycle = ActivityLifecycleCallback { activity, stage ->
+            if (activity is MainActivity) {
+                trace("activity=${System.identityHashCode(activity)} stage=$stage width=${activity.resources.configuration.screenWidthDp}")
+                if (stage == Stage.STARTED) watchWindow(activity)
+            }
+        }
+
+        withLargeTextWindow(afterSizeChange = { width, shell ->
+            if (width == 360) {
+                trace("narrow width requested; injecting Back")
+                shell("input keyevent KEYCODE_BACK")
+            }
+        }) { resizeTo ->
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNode(hasText("App language") and isHeading()).performScrollTo().assertIsDisplayed()
+            compose.runOnUiThread {
+                watchWindow(compose.activity)
+                monitor.addLifecycleCallback(lifecycle)
+            }
+            try {
+                resizeTo(360)
+                val closeButtons = compose.onAllNodesWithText("Close")
+                val stillOpen = closeButtons.fetchSemanticsNodes().isNotEmpty()
+                trace("settings open after immediate Back=$stillOpen")
+                if (stillOpen) {
+                    compose.runOnUiThread {
+                        trace("sending Back to ready activity=${System.identityHashCode(compose.activity)}")
+                        compose.activity.onBackPressedDispatcher.onBackPressed()
+                    }
+                    compose.waitUntil(5_000) { closeButtons.fetchSemanticsNodes().isEmpty() }
+                }
+            } finally {
+                compose.runOnUiThread {
+                    monitor.removeLifecycleCallback(lifecycle)
+                    callbacks.forEach { (window, original) -> window.callback = original }
+                }
+            }
+        }
+    }
+
+    private fun withLargeTextWindow(
+        afterSizeChange: (Int, (String) -> String) -> Unit = { _, _ -> },
+        test: ((Int) -> Unit) -> Unit,
+    ) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
             ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
@@ -3109,6 +3186,7 @@ class SettingsScreenDeviceTest {
 
         fun resizeTo(width: Int) {
             shell("wm size ${width * 2}x1600")
+            afterSizeChange(width, ::shell)
             compose.waitUntil(10_000) {
                 val configuration = compose.activity.resources.configuration
                 configuration.fontScale == 2f && configuration.screenWidthDp == width
