@@ -2758,21 +2758,28 @@ class SettingsScreenDeviceTest {
 
         val fontScale = shell("settings get system font_scale")
         try {
-            shell("settings put system font_scale 2.0")
-            for ((language, settings, close) in listOf(
-                Triple(AppLanguage.English, "Settings", "Close"),
-                Triple(AppLanguage.Hebrew, "הגדרות", "סגירה"),
-            )) {
+            val english = Triple(AppLanguage.English, "Settings", "Close")
+            val hebrew = Triple(AppLanguage.Hebrew, "הגדרות", "סגירה")
+            for ((scale, labels) in listOf(1f to english, 2f to english, 2f to hebrew)) {
+                val (language, settings, close) = labels
                 app.settings.change { it.appLanguage = language }
+                shell("settings put system font_scale $scale")
                 compose.activityRule.scenario.recreate()
-                compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == scale }
                 compose.onNodeWithText(settings).assertIsDisplayed().performClick()
                 val heading = compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
                 val layout = mutableListOf<TextLayoutResult>()
                 heading.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
                 assertTrue("The Settings heading should fit in $language", !layout.single().hasVisualOverflow)
 
-                compose.onNodeWithText(close).assertIsDisplayed().performClick()
+                val closeButton = compose.onNodeWithText(close).assertIsDisplayed()
+                if (scale == 1f) {
+                    val titleBounds = heading.getUnclippedBoundsInRoot()
+                    val closeBounds = closeButton.getUnclippedBoundsInRoot()
+                    assertTrue("At ordinary text size, Settings and Close should share one row",
+                               titleBounds.top < closeBounds.bottom && closeBounds.top < titleBounds.bottom)
+                }
+                closeButton.performClick()
                 compose.waitUntil(5_000) { compose.onAllNodes(hasText(settings) and isHeading()).fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithText(settings).assertIsDisplayed()
             }
