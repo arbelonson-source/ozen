@@ -1,0 +1,282 @@
+// A soak of the shared caption pipeline: `swift run -c release
+// --package-path scripts/caption-soak CaptionSoak --minutes 120`.
+// A manual tool, not part of CI; see docs/caption-soak.md.
+import CHeap
+import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
+import OzenKit
+
+func option(_ name: String, _ fallback: Int) -> Int {
+    let arguments = CommandLine.arguments
+    guard let at = arguments.firstIndex(of: "--" + name), at + 1 < arguments.count, let value = Int(arguments[at + 1]) else { return fallback }
+    return value
+}
+
+func say(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
+func status(_ field: String) -> Int {
+    let text = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
+    let line = text.split(separator: "\n").first { $0.hasPrefix(field + ":") }
+    return line.flatMap { Int($0.split(whereSeparator: \.isWhitespace)[1]) } ?? -1
+}
+
+func heapKilobytes() -> Int { ozen_heap_bytes() / 1_024 }
+
+func openFiles() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd").count) ?? -1 }
+
+func threadNames() -> String {
+    let tasks = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/task")) ?? []
+    var counts: [String: Int] = [:]
+    for task in tasks {
+        let name = (try? String(contentsOfFile: "/proc/self/task/\(task)/comm", encoding: .utf8)) ?? "?"
+        counts[name.trimmingCharacters(in: .whitespacesAndNewlines), default: 0] += 1
+    }
+    return counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+}
+
+func cpuSeconds() -> Double {
+    var use = rusage()
+    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &use)
+    return Double(use.ru_utime.tv_sec + use.ru_stime.tv_sec) + Double(use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1_000_000
+}
+
+@MainActor
+final class Soak {
+    let microphone = SoakMicrophone()
+    let network = SoakNetwork()
+    let services = Services()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-caption-soak-\(UUID())")
+    let store: TranscriptHistoryStore
+    let writer: TranscriptHistoryWriter
+    let journal: SessionJournal
+    let pipeline: CaptionPipeline
+    var announcer = CaptionAnnouncer()
+    var settings = AppSettings.default
+    var conversation = UUID()
+    var conversationStart = Date().timeIntervalSince1970
+    var offset = 0
+    var conversations = 1
+    var spoken = 0
+    var keywordHits = 0
+    var soundAlerts = 0
+    var counts: [String: Int] = [:]
+    var phases: [String: Int] = [:]
+
+    init() {
+        store = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history"))
+        writer = TranscriptHistoryWriter(store: store)
+        journal = SessionJournal(fileURL: folder.appendingPathComponent("journal.log"))
+        let services = services
+        pipeline = CaptionPipeline(
+            audio: microphone,
+            engineFactory: { SoakEngine(kind: $0.engine, services: services) },
+            embedder: PitchEmbedder(),
+            soundDetector: SoakSoundDetector(),
+            network: network
+        )
+        pipeline.cloudRecheckSeconds = 15
+        pipeline.homeServerRecheckSeconds = 15
+        pipeline.watched = true
+        settings.homeServerAddress = "10.0.0.5"
+        settings.keywordAlerts = [KeywordAlert(phrase: "רופא"), KeywordAlert(phrase: "doctor")]
+        pipeline.onCaptionsChanged = { [weak self] in
+            guard let self else { return }
+            spoken += announcer.announcement(for: pipeline.segments, speakerName: { _ in nil }, isUncertain: { _ in false }) == nil ? 0 : 1
+        }
+        pipeline.onPhaseChange = { [weak self] phase in
+            let name = String(String(describing: phase).prefix { $0 != "(" })
+            self?.phases[name, default: 0] += 1
+        }
+        pipeline.onEvent = { [weak self] event in
+            let line = event.description
+            self?.journal.append(line, at: Date().timeIntervalSince1970)
+            if line.contains("switching back") || line.contains("answers again, starting") { self?.did("switched back") }
+        }
+        pipeline.onKeywordHits = { [weak self] hits, _ in self?.keywordHits += hits.count }
+        pipeline.onSoundAlert = { [weak self] _ in self?.soundAlerts += 1 }
+    }
+
+    func did(_ what: String) { counts[what, default: 0] += 1 }
+
+    func save(ended: Bool) {
+        let lines = Array(pipeline.segments.dropFirst(offset))
+        guard let first = lines.first else { return }
+        let names = pipeline.speakerNames()
+        let id = conversation
+        let start = max(conversationStart, first.startTimestamp)
+        let engine = (pipeline.activeSettings ?? settings).engine
+        let end = ended ? Date().timeIntervalSince1970 : nil
+        let record: @Sendable () -> TranscriptSessionRecord = {
+            TranscriptSessionRecord.make(from: lines, speakerName: { names($0) }, id: id, startedAt: start, endedAt: end, engine: engine, modelVariant: nil, inputName: "iPhone Microphone", languageCode: "he")
+        }
+        if ended { writer.saveNow(record()) } else { writer.saveInBackground(making: record) }
+    }
+
+    func newConversation() {
+        save(ended: true)
+        offset = pipeline.segments.count
+        conversation = UUID()
+        conversationStart = Date().timeIntervalSince1970
+        conversations += 1
+        pipeline.startNewConversation()
+    }
+
+    func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    func phases(of length: Double) async {
+        let kinds: [TranscriptionEngineKind] = [.cloud, .homeServer, .whisperKit]
+        var turn = 0
+        await pipeline.start(settings: with(.cloud))
+        while !Task.isCancelled {
+            let kind = kinds[turn % kinds.count]
+            let next = with(kind)
+            if turn % 4 == 3 {
+                pipeline.stop()
+                save(ended: true)
+                did("stop and start")
+                await wait(2)
+                await pipeline.start(settings: next)
+            } else {
+                did("restart")
+                await pipeline.restart(settings: next)
+            }
+            await wait(length * 0.25)
+            did("drop \(kind.rawValue)")
+            if kind == .cloud { network.report(connected: false) }
+            services.drop(kind)
+            if kind == .whisperKit {
+                await wait(3)
+                services.restore(kind)
+            }
+            await wait(length * 0.3)
+            services.restore(kind)
+            if kind == .cloud { network.report(connected: true) }
+            did("return")
+            await wait(length * 0.2)
+            switch turn % 5 {
+            case 1:
+                did("pause and resume")
+                pipeline.pause()
+                await wait(5)
+                await pipeline.resume()
+            case 2:
+                did("phone call")
+                pipeline.systemInterruptionChanged(active: true)
+                await wait(5)
+                pipeline.systemInterruptionChanged(active: false)
+            case 3:
+                did("sounds only")
+                await pipeline.listenForSoundsOnly()
+                await wait(10)
+                await pipeline.start(settings: next)
+            case 4:
+                did("memory warning and microphone switch")
+                pipeline.handleMemoryWarning()
+                _ = pipeline.selectInput(uid: turn % 10 == 4 ? "usb" : "builtin")
+            default:
+                if let line = pipeline.segments.last(where: { $0.isCommitted && $0.speakerClusterID != nil }) {
+                    did("name a speaker")
+                    _ = pipeline.nameSpeaker(of: line, name: ["Dana", "Yossi", "Noa"][turn % 3])
+                }
+            }
+            await wait(length * 0.25)
+            turn += 1
+        }
+    }
+
+    func with(_ kind: TranscriptionEngineKind) -> AppSettings {
+        settings.engine = kind
+        return settings
+    }
+
+    func autosaves(breakEvery: Double) async {
+        var since = ContinuousClock.now
+        while !Task.isCancelled {
+            await wait(20)
+            if ContinuousClock.now - since >= .seconds(breakEvery) {
+                since = .now
+                newConversation()
+            } else {
+                save(ended: false)
+            }
+        }
+    }
+
+    struct Sample {
+        var rss, heap, threads, files, lines, saved: Int
+        var text: String
+    }
+
+    func sample(_ minute: String, previousCPU: inout Double) -> Sample {
+        writer.waitUntilIdle()
+        let summaries = store.listSummaries()
+        _ = store.search("doctor")
+        _ = store.load(id: conversation)
+        _ = journal.entries()
+        let saved = summaries.reduce(0) { $0 + $1.segmentCount }
+        let history = folder.appendingPathComponent("history")
+        let bytes = (try? FileManager.default.contentsOfDirectory(at: history, includingPropertiesForKeys: [.fileSizeKey]))?
+            .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } ?? 0
+        let cpu = cpuSeconds()
+        let rss = status("VmRSS"), heap = heapKilobytes(), threads = status("Threads"), files = openFiles()
+        let lines = pipeline.segments.count
+        let text = [
+            minute, "\(rss / 1_024)", String(format: "%.1f", Double(heap) / 1_024), "\(threads)", "\(files)",
+            String(format: "%.0f", cpu - previousCPU), "\(lines)", "\(saved)", "\(summaries.count)", "\(bytes / 1_024)",
+            "\(services.enginesAlive)", "\(services.streamsOpen)", "\(pipeline.speakerClusters.count)", "\(pipeline.eventLog.events.count)",
+        ].joined(separator: ",")
+        previousCPU = cpu
+        return Sample(rss: rss, heap: heap, threads: threads, files: files, lines: lines, saved: saved, text: text)
+    }
+
+    func note() {
+        say("  threads: \(threadNames())")
+        say("  done: \(counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))")
+        say("  phases: \(phases.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))")
+        say("  engines built \(services.built), streams opened \(services.streamsOpened), captures \(microphone.captures), keyword hits \(keywordHits), sound alerts \(soundAlerts), announcements \(spoken), covering \(pipeline.isCoveringForCloud), phase \(String(describing: pipeline.phase).prefix(60))")
+    }
+}
+
+let minutes = option("minutes", 120)
+let every = option("every", 10)
+let phaseSeconds = option("phase", 180)
+let breakMinutes = option("conversation", 30)
+
+let soak = Soak()
+say("caption soak: \(minutes) min, a sample every \(every) min, a new engine every \(phaseSeconds) s, a new conversation every \(breakMinutes) min")
+say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events")
+var cpu = 0.0
+var samples = [soak.sample("0", previousCPU: &cpu)]
+say(samples[0].text)
+let driver = Task { await soak.phases(of: Double(phaseSeconds)) }
+let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60)) }
+let started = ContinuousClock.now
+for turn in 1...max(1, minutes / every) {
+    try? await Task.sleep(until: started + .seconds(turn * every * 60), clock: .continuous)
+    samples.append(soak.sample("\(turn * every)", previousCPU: &cpu))
+    say(samples.last!.text)
+    soak.note()
+}
+driver.cancel()
+saver.cancel()
+await driver.value
+await saver.value
+soak.pipeline.stop()
+soak.save(ended: true)
+await soak.wait(5)
+soak.pipeline.clearTranscript()
+soak.pipeline.startNewConversation()
+await soak.wait(5)
+say("after stop and clearing the screen:")
+say(soak.sample("end", previousCPU: &cpu).text)
+soak.note()
+if samples.count > 2 {
+    let base = samples[1], last = samples.last!
+    say("from the first sample to the last: RSS \((last.rss - base.rss) / 1_024) MB, heap \((last.heap - base.heap) / 1_024) MB for \(last.lines - base.lines) more lines, threads \(last.threads - base.threads), open files \(last.files - base.files)")
+}
+try? FileManager.default.removeItem(at: soak.folder)
+exit(0)

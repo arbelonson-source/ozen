@@ -1,0 +1,38 @@
+# Swift caption pipeline soak test
+
+Run this on Linux from the repository root:
+
+```sh
+swift run -c release --package-path scripts/caption-soak CaptionSoak --minutes 120 --every 10
+```
+
+The harness drives the shared caption pipeline with simulated audio and
+transcription engines. It cycles through cloud, home computer and on-phone
+captions, drops and restores connections, and exercises restarts and
+conversation saves. The default engine cycle is 180 seconds and a new
+conversation starts every 30 minutes.
+
+The output records process memory, heap usage, threads, open files, active
+streams and caption history. Compare samples after startup and check the final
+sample after the pipeline stops and clears its transcript.
+
+## Two-hour Linux run
+
+On 2026-12-12, builder-48gb ran the harness against Ozen commit
+`454c3b671`. It exercised 13 drops of each engine type and 23 switches
+back to a preferred engine.
+
+| Sample | Process memory (MB) | Heap (MB) | Threads | Open files | Active streams |
+|---|---:|---:|---:|---:|---:|
+| 10 minutes | 45 | 7.1 | 14 | 8 | 1 |
+| 60 minutes | 53 | 8.3 | 15 | 8 | 1 |
+| 120 minutes | 61 | 8.5 | 14 | 8 | 0 |
+| After stop and clear | 61 | 6.4 | 5 | 8 | 0 |
+
+The run saved 1,584 caption lines across four conversations. From the first
+in-session sample to the last, process memory rose by 16 MB and measured
+heap rose by 1.4 MB while 1,455 more lines were held. The heap fell below
+the first in-session sample after clearing the transcript. Process memory
+stayed at 61 MB after cleanup, so this run did not establish a long-term
+memory plateau. Thread and open-file counts returned to their warmed-up
+levels or below.
