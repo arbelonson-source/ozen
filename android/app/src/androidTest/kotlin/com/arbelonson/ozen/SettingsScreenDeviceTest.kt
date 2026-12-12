@@ -2974,6 +2974,53 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun largeTextSettingsKeepsItsSectionWhenTheWindowWidthChanges() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        fun overrideOf(setting: String): String? =
+            Regex("Override $setting: (\\S+)").find(shell("wm $setting"))?.groupValues?.get(1)
+
+        fun resizeTo(width: Int) {
+            shell("wm size ${width * 2}x1600")
+            compose.waitUntil(10_000) {
+                val configuration = compose.activity.resources.configuration
+                configuration.fontScale == 2f && configuration.screenWidthDp == width
+            }
+        }
+
+        val sizeBefore = overrideOf("size")
+        val densityBefore = overrideOf("density")
+        val scaleBefore = shell("settings get system font_scale")
+        try {
+            shell("settings put system font_scale 2.0")
+            shell("wm density 320")
+            resizeTo(600)
+            val settings = compose.onNodeWithText("Settings")
+            settings.performClick()
+            val section = compose.onNode(hasText("App language") and isHeading())
+            section.performScrollTo().assertIsDisplayed()
+
+            for (width in listOf(360, 600)) {
+                resizeTo(width)
+                section.assertIsDisplayed()
+                compose.onAllNodesWithText("Close").assertCountEquals(1)
+            }
+
+            val close = compose.onNodeWithText("Close")
+            close.performScrollTo().assertIsDisplayed().performClick()
+            settings.assertIsDisplayed().performClick()
+            compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+            close.assertIsDisplayed().performClick()
+        } finally {
+            shell("wm size ${sizeBefore ?: "reset"}")
+            shell("wm density ${densityBefore ?: "reset"}")
+            shell(if (scaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $scaleBefore")
+        }
+    }
+
+    @Test
     fun settingsStaysScrollableWhenTheCloudSectionDisappearsDuringRotation() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
