@@ -162,6 +162,27 @@ class CloudNetworkDropTest {
     }
 
     @Test
+    fun `a network return does not replace a cloud stream that keeps captioning`() = runTest {
+        val rig = Rig(this)
+        try {
+            rig.start()
+            rig.speakLineAThenHalfOfLineB()
+            rig.loseNetwork()
+            delay(1_000)
+            rig.regainNetwork()
+            rig.finalLine(rig.first, "bananas grow slowly")
+            assertTrue(eventually { rig.lines == listOf("apples are red", "bananas grow slowly") })
+
+            delay(5_000)
+            assertTrue(rig.onCloud)
+            assertTrue(rig.phone.samplesSeen.isEmpty())
+            assertEquals(1, rig.dialer.dialed)
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
     fun `a network return before the old cloud stream reports failure still triggers a quick retry`() = runTest {
         val rig = Rig(this)
         try {
