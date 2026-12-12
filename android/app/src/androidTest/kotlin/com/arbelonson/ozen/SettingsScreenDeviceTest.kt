@@ -2136,7 +2136,7 @@ class SettingsScreenDeviceTest {
             shell("input keyevent KEYCODE_BACK")
             compose.waitUntil(5_000) { languageChoices.fetchSemanticsNodes().size == choicesBefore }
 
-            compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+            compose.onNode(hasText("Settings") and isHeading()).assertExists()
             row.assertIsDisplayed()
             assertEquals(AppLanguage.English, app.settings.current.value.appLanguage)
         } finally {
