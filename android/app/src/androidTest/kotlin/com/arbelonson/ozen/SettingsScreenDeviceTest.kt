@@ -2974,6 +2974,42 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun settingsStaysScrollableWhenTheCloudSectionDisappearsDuringRotation() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val settingsBefore = listOf("font_scale", "user_rotation", "accelerometer_rotation")
+            .associateWith { shell("settings get system $it") }
+        val engineBefore = app.settings.current.value.engine
+        try {
+            app.settings.change { it.engine = TranscriptionEngineKind.Cloud }
+            shell("settings put system font_scale 2.0")
+            compose.turnTheScreen(sideways = false)
+            compose.waitForTheSystemRebuildAt(2f)
+            compose.onNodeWithText("Settings").performClick()
+            val cloud = compose.onNode(hasText("Cloud transcription") and isHeading(), useUnmergedTree = true)
+            cloud.performScrollTo().assertIsDisplayed()
+
+            app.settings.change { it.engine = TranscriptionEngineKind.WhisperKit }
+            compose.turnTheScreen(sideways = true)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Cloud transcription") and isHeading(), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNode(hasText("App language") and isHeading()).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Close").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText("Settings").assertIsDisplayed()
+        } finally {
+            app.settings.change { it.engine = engineBefore }
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+            settingsBefore.forEach { (setting, value) ->
+                shell(if (value == "null") "settings delete system $setting" else "settings put system $setting $value")
+            }
+        }
+    }
+
+    @Test
     fun backFromImportantWordsReturnsToTheSameSettingsGroupAtLargeHebrewText() {
         val languageBefore = app.settings.current.value.appLanguage
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
