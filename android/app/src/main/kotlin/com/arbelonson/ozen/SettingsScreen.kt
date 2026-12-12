@@ -1625,7 +1625,7 @@ private fun OpensOutside() {
 }
 
 @Composable
-private fun AboutRow(label: String, value: String, icon: ImageVector) {
+internal fun AboutRow(label: String, value: String, icon: ImageVector) {
     SettingRow(
         label,
         modifier = Modifier.semantics(mergeDescendants = true) {},
