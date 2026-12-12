@@ -1764,7 +1764,7 @@ struct LiveCaptionView: View {
             // button room for its words beside the others, it takes a row.
             if statusOwnRow {
                 statusControl
-                    .dynamicTypeSize(...(usesAccessibilityStatusText ? DynamicTypeSize.accessibility5 : .xxxLarge))
+                    .dynamicTypeSize(...primaryStatusMaximumSize)
                     .accessibilitySortPriority(1)
             }
             HStack(alignment: .center, spacing: 8) {
@@ -2015,6 +2015,12 @@ struct LiveCaptionView: View {
     /// button's words beside the other four.
     private var usesAccessibilityStatusText: Bool {
         dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact
+    }
+
+    private var primaryStatusMaximumSize: DynamicTypeSize {
+        guard usesAccessibilityStatusText else { return .xxxLarge }
+        // Preserve room for the newest caption beneath warnings on narrow phones.
+        return horizontalSizeClass == .compact ? .accessibility1 : .accessibility5
     }
 
     private var statusOwnRow: Bool {
