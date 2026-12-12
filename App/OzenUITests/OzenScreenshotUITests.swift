@@ -1169,8 +1169,18 @@ final class OzenScreenshotUITests: XCTestCase {
     /// label with a value, a segmented picker, sliders -- none of it ever
     /// seen at the largest accessibility text size before.
     func testSettingsAccessibilityText() throws {
+        checkSettingsAtLargestText(variant: "hebrewDefault", versionTitle: "גרסה", expiryTitle: "ההתקנה תקפה עד",
+                                   pictures: "settings-accessibility-text")
+    }
+
+    func testEnglishSettingsAccessibilityText() throws {
+        checkSettingsAtLargestText(variant: "galleryDark", versionTitle: "Version", expiryTitle: "Install valid until",
+                                   pictures: "english-settings-accessibility-text")
+    }
+
+    private func checkSettingsAtLargestText(variant: String, versionTitle: String, expiryTitle: String, pictures: String) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "hebrewDefault", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
 
         let settingsButton = app.descendants(matching: .any)["settingsButton"]
@@ -1179,22 +1189,21 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "settings: the screen never appeared")
-        capture(app, name: "settings-accessibility-text-page1")
+        capture(app, name: "\(pictures)-page1")
 
         // To the end of Settings: eleven pages stopped at the alerts, and
         // the rows below them were never seen at this size.
-        swipeToTheEndOfSettings(app, pictures: "settings-accessibility-text")
+        swipeToTheEndOfSettings(app, pictures: pictures)
 
         let version = screen.descendants(matching: .any)["aboutVersionRow"].firstMatch
         for _ in 0..<6 where !version.isHittable { app.swipeDown() }
         XCTAssertTrue(version.exists && version.isHittable, "About version is out of reach at the largest text size")
-        XCTAssertTrue(version.label.contains("גרסה") && version.label.contains("(") && version.label.contains(")"),
+        XCTAssertTrue(version.label.contains(versionTitle) && version.label.contains("(") && version.label.contains(")"),
                       "VoiceOver should get the version label and build value together: \(version.label)")
 
         let expiry = screen.descendants(matching: .any)["aboutInstallExpiryRow"].firstMatch
         if expiry.exists {
-            let title = "ההתקנה תקפה עד"
-            XCTAssertTrue(expiry.label.contains(title) && expiry.label.contains(where: \.isNumber),
+            XCTAssertTrue(expiry.label.contains(expiryTitle) && expiry.label.contains(where: \.isNumber),
                           "VoiceOver should get the expiry label and date together: \(expiry.label)")
         }
     }
