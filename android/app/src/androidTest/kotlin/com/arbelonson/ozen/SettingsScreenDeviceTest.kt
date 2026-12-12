@@ -2975,6 +2975,51 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun largeTextSettingsKeepsItsSectionWhenTheWindowWidthChanges() {
+        withLargeTextWindow { resizeTo ->
+            val settings = compose.onNodeWithText("Settings")
+            settings.performClick()
+            val section = compose.onNode(hasText("App language") and isHeading())
+            section.performScrollTo().assertIsDisplayed()
+
+            for (width in listOf(360, 600)) {
+                resizeTo(width)
+                section.assertIsDisplayed()
+                compose.onAllNodesWithText("Close").assertCountEquals(1)
+            }
+
+            val close = compose.onNodeWithText("Close")
+            close.performScrollTo().assertIsDisplayed().performClick()
+            settings.assertIsDisplayed().performClick()
+            compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+            close.assertIsDisplayed().performClick()
+        }
+    }
+
+    @Test
+    fun settingsCanFindItsTranslatedSectionAfterAWindowResize() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.English }
+            compose.activityRule.scenario.recreate()
+            withLargeTextWindow { resizeTo ->
+                compose.onNodeWithText("Settings").performClick()
+                compose.onNodeWithContentDescription("App language, English")
+                    .performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithText("עברית").assertIsDisplayed().performClick()
+                resizeTo(360)
+
+                val translatedSection = compose.onNode(hasText("שפת האפליקציה") and isHeading())
+                translatedSection.performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("App language") and isHeading()).assertDoesNotExist()
+                resizeTo(600)
+                translatedSection.assertIsDisplayed()
+            }
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+        }
+    }
+
+    private fun withLargeTextWindow(test: ((Int) -> Unit) -> Unit) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
             ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
@@ -2997,22 +3042,7 @@ class SettingsScreenDeviceTest {
             shell("settings put system font_scale 2.0")
             shell("wm density 320")
             resizeTo(600)
-            val settings = compose.onNodeWithText("Settings")
-            settings.performClick()
-            val section = compose.onNode(hasText("App language") and isHeading())
-            section.performScrollTo().assertIsDisplayed()
-
-            for (width in listOf(360, 600)) {
-                resizeTo(width)
-                section.assertIsDisplayed()
-                compose.onAllNodesWithText("Close").assertCountEquals(1)
-            }
-
-            val close = compose.onNodeWithText("Close")
-            close.performScrollTo().assertIsDisplayed().performClick()
-            settings.assertIsDisplayed().performClick()
-            compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
-            close.assertIsDisplayed().performClick()
+            test(::resizeTo)
         } finally {
             shell("wm size ${sizeBefore ?: "reset"}")
             shell("wm density ${densityBefore ?: "reset"}")
