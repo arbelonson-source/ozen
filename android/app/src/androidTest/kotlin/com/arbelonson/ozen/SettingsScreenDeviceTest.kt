@@ -3081,6 +3081,9 @@ class SettingsScreenDeviceTest {
             compose.onNode(heading).performScrollTo().assertIsDisplayed()
             resizeTo(360)
             assertSectionOrder()
+            resizeTo(600)
+            assertSectionOrder()
+            resizeTo(360)
 
             compose.onNodeWithText(closeLabel).performScrollTo().performClick()
             settings.performClick()
