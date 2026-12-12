@@ -202,3 +202,9 @@ before its scheduled write, then stops captions and saves the conversation.
 On builder-48gb, cancellation left the save request count at zero. The
 final save made one request, stored one ended conversation with the
 expected ID, and saved both remaining caption lines.
+
+Add `--check-shutdown` to fail the run if the cumulative stream-open count
+changes between cancellation and the final sample, or if any stream remains
+live at the final sample. The check rejected the old opening sequence
+`8, 9, 9, 9` and accepted `8, 8, 8, 8` with zero live streams. A new rapid
+switching run ended with the latter sequence and zero live streams.

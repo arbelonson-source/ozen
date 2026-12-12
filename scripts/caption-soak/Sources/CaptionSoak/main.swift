@@ -18,6 +18,11 @@ func say(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
+func shutdownIsClean(openings: [Int], liveStreams: Int) -> Bool {
+    guard let initial = openings.first else { return false }
+    return liveStreams == 0 && openings.allSatisfy { $0 == initial }
+}
+
 func processStatus() -> [String: Int] {
     guard let text = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else { return [:] }
     var fields: [String: Int] = [:]
@@ -348,14 +353,17 @@ for turn in 1...max(1, minutes / every) {
     say(samples.last!.text)
     soak.note()
 }
-say("before cancelling the driver: \(soak.services.streamsOpened) streams opened")
+let beforeCancel = soak.services.streamsOpened
+say("before cancelling the driver: \(beforeCancel) streams opened")
 driver.cancel()
 saver.cancel()
 await driver.value
 await saver.value
-say("after awaiting cancelled tasks, before stop: \(soak.services.streamsOpened) streams opened")
+let beforeStop = soak.services.streamsOpened
+say("after awaiting cancelled tasks, before stop: \(beforeStop) streams opened")
 soak.pipeline.stop()
-say("immediately after stop: \(soak.services.streamsOpened) streams opened")
+let afterStop = soak.services.streamsOpened
+say("immediately after stop: \(afterStop) streams opened")
 soak.save(ended: true)
 await soak.wait(5)
 soak.pipeline.clearTranscript()
@@ -378,4 +386,9 @@ if samples.count > 2 {
     say("from the first sample to the last: RSS \((last.rss - base.rss) / 1_024) MB, heap \((last.heap - base.heap) / 1_024) MB for \(last.lines - base.lines) more lines, threads \(last.threads - base.threads), open files \(last.files - base.files)")
 }
 try? FileManager.default.removeItem(at: soak.folder)
+let openings = [beforeCancel, beforeStop, afterStop, soak.services.streamsOpened]
+if CommandLine.arguments.contains("--check-shutdown"), !shutdownIsClean(openings: openings, liveStreams: soak.services.streamsOpen) {
+    say("shutdown check failed: stream openings \(openings), live streams \(soak.services.streamsOpen)")
+    exit(1)
+}
 exit(0)
