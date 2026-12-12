@@ -11,7 +11,10 @@ struct HomeServerReturnTests {
     private let online = NetworkConditions(isConnected: true, isExpensive: false, isConstrained: false)
     private let network = FakeNetworkMonitor(NetworkConditions(isConnected: true, isExpensive: false, isConstrained: false))
 
-    private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
+    private func captionsAtHome(
+        quiet: Double = 0,
+        now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+    ) async -> CaptionPipeline {
         phone.reportsSpeechPositions = true
         let (computer, phone) = (computer, phone)
         let captions = CaptionPipeline(
@@ -22,7 +25,8 @@ struct HomeServerReturnTests {
             },
             embedder: FakeEmbedder(),
             recovery: .disabled,
-            network: network
+            network: network,
+            now: now
         )
         captions.homeServerRecheckSeconds = 1_000
         captions.homeServerReturnCheckSeconds = 0.05
@@ -280,6 +284,30 @@ struct HomeServerReturnTests {
         await waitForThePhone(captions)
         phoneSays("one two")
         #expect(await eventually(within: .seconds(2)) { computer.asked > asked })
+    }
+
+    @Test("an expired network return does not hurry the next home computer retry")
+    func expiredNetworkReturnWaitsForNormalHomeRetry() async {
+        let clock = TestClock()
+        let base = Date().timeIntervalSince1970
+        let captions = await captionsAtHome(now: { base + clock.now })
+        defer { captions.stop() }
+        captions.homeServerReturnSeconds = 0
+        captions.homeServerRecheckSeconds = 1
+
+        network.change(to: .offline)
+        network.change(to: online)
+        clock.advance(2)
+        let asked = computer.asked
+
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        computer.start()
+        await pause(0.2)
+        #expect(onPhone(captions))
+        #expect(computer.asked == asked)
+        #expect(await eventually(within: .seconds(3)) { captions.activeEngineKind == .homeServer && captions.phase == .listening })
     }
 
     @Test("stopping captions while an immediate home check is pending leaves captions stopped")
