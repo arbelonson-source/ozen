@@ -437,6 +437,42 @@ class HomeServerReturnTest {
     }
 
     @Test
+    fun `an old home computer check cannot change a newly started phone session`() = runTest {
+        val captions = captionsAtHome()
+        val reply = CompletableDeferred<Unit>()
+        try {
+            captions.homeServerReturnSeconds = 0.0
+            network.change(NetworkConditions.offline)
+            computer.kill()
+            captions.waitForThePhone()
+            phoneSays("one two")
+
+            val asked = computer.asked
+            computer.holdNextOpen = reply
+            backOnTheNetwork()
+            assertTrue(eventually(2.0) { computer.asked == asked + 1 })
+            captions.stop()
+
+            val settings = AppSettings.default
+            settings.engine = TranscriptionEngineKind.WhisperKit
+            captions.start(settings)
+            talk(0.3)
+            phoneSays("new conversation")
+            assertTrue(eventually { captions.segments.lastOrNull()?.text == "new conversation" })
+            reply.complete(Unit)
+            delay(200.milliseconds)
+
+            assertEquals(TranscriptionEngineKind.WhisperKit, captions.activeEngineKind)
+            assertEquals(PipelinePhase.Listening, captions.phase)
+            assertEquals("new conversation", captions.segments.lastOrNull()?.text)
+            assertEquals(asked + 1, computer.asked)
+        } finally {
+            reply.complete(Unit)
+            captions.stop()
+        }
+    }
+
+    @Test
     fun `a network back while the phone's model is still getting ready is not forgotten`() = runTest {
         val captions = captionsAtHome()
         val gate = PrepareGate()
