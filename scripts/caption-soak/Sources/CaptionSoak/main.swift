@@ -73,6 +73,7 @@ final class Soak {
     var spoken = 0
     var keywordHits = 0
     var soundAlerts = 0
+    private(set) var saveRequests = 0
     var counts: [String: Int] = [:]
     var phases: [String: Int] = [:]
 
@@ -115,6 +116,7 @@ final class Soak {
     func save(ended: Bool) {
         let lines = Array(pipeline.segments.dropFirst(offset))
         guard let first = lines.first else { return }
+        saveRequests += 1
         let names = pipeline.speakerNames()
         let id = conversation
         let start = max(conversationStart, first.startTimestamp)
@@ -205,10 +207,10 @@ final class Soak {
         return settings
     }
 
-    func autosaves(breakEvery: Double, clearTranscript: Bool) async {
+    func autosaves(breakEvery: Double, clearTranscript: Bool, interval: Double = 20) async {
         var since = ContinuousClock.now
         while !Task.isCancelled {
-            await wait(20)
+            await wait(interval)
             guard !Task.isCancelled else { return }
             if ContinuousClock.now - since >= .seconds(breakEvery) {
                 since = .now
@@ -281,6 +283,35 @@ func checkRepeatedCleanup() async -> Bool {
         clean = clean && soak.services.streamsOpen == 0 && soak.pipeline.phase == .idle && files >= 0
     }
     return clean && openFilesAfterStop[1] <= openFilesAfterStop[0]
+}
+
+@MainActor
+func checkFinalSave() async -> Bool {
+    let soak = Soak()
+    defer { try? FileManager.default.removeItem(at: soak.folder) }
+    await soak.pipeline.start(settings: soak.with(.whisperKit))
+    await soak.wait(5)
+
+    let saver = Task { await soak.autosaves(breakEvery: 60, clearTranscript: false, interval: 2) }
+    await soak.wait(1.5)
+    saver.cancel()
+    await saver.value
+    let requestsAfterCancel = soak.saveRequests
+
+    soak.pipeline.stop()
+    let remainingLines = soak.pipeline.segments.count
+    soak.save(ended: true)
+    soak.writer.waitUntilIdle()
+    let saved = soak.store.listSummaries()
+    say("save requests after cancellation: \(requestsAfterCancel), after final save: \(soak.saveRequests)")
+    say("saved conversations: \(saved.count), remaining lines: \(remainingLines), saved lines: \(saved.first?.segmentCount ?? 0)")
+    return requestsAfterCancel == 0 && soak.saveRequests == 1 && remainingLines > 0 &&
+        saved.count == 1 && saved.first?.id == soak.conversation &&
+        saved.first?.segmentCount == remainingLines && saved.first?.endedAt != nil
+}
+
+if CommandLine.arguments.contains("--check-final-save") {
+    exit(await checkFinalSave() ? 0 : 1)
 }
 
 if CommandLine.arguments.contains("--cleanup") {
