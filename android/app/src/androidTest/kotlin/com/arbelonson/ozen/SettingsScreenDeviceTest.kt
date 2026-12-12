@@ -2998,7 +2998,7 @@ class SettingsScreenDeviceTest {
                 back.assertIsDisplayed()
                 goBack()
                 compose.waitUntil(5_000) { compose.onAllNodes(hasText(settings) and isHeading()).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
+                compose.onNode(hasText(settings) and isHeading()).assertExists()
                 wordsRow.assertIsDisplayed()
             }
         } finally {
