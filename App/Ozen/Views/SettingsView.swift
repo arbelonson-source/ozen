@@ -1625,12 +1625,21 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent(tr("נוצר על ידי", "Made by"), value: viewModel.settings.creditLine)
-            LabeledContent(tr("גרסה", "Version"), value: Self.versionString)
+            summaryRow(value: viewModel.settings.creditLine) {
+                Text(tr("נוצר על ידי", "Made by"))
+            }
+            .accessibilityElement(children: .combine)
+            summaryRow(value: Self.versionString) {
+                Text(tr("גרסה", "Version"))
+            }
+            .accessibilityElement(children: .combine)
             if let expiresAt = InstallExpiryStatus.shared.expiresAt {
                 // Installed with a free Apple ID: when it has to be
                 // installed again, for whoever does that.
-                LabeledContent(tr("ההתקנה תקפה עד", "Install valid until"), value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened))
+                summaryRow(value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened)) {
+                    Text(tr("ההתקנה תקפה עד", "Install valid until"))
+                }
+                .accessibilityElement(children: .combine)
             }
             Link(destination: Self.privacyPolicyURL) {
                 Label(tr("מדיניות הפרטיות", "Privacy policy"), systemImage: "hand.raised")
