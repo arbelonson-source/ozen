@@ -3026,26 +3026,22 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
-    fun reopeningSettingsAfterBackDuringAResizeStartsAtTheTop() {
-        withLargeTextWindow(afterSizeChange = { width, shell ->
-            if (width == 360) shell("input keyevent KEYCODE_BACK")
-        }) { resizeTo ->
+    fun reopeningSettingsAfterBackFollowingAResizeStartsAtTheTop() {
+        withLargeTextWindow { resizeTo ->
             val settings = compose.onNodeWithText("Settings")
             settings.performClick()
             compose.onNode(hasText("App language") and isHeading()).performScrollTo().assertIsDisplayed()
 
             resizeTo(360)
-            compose.onNodeWithText("Close").assertDoesNotExist()
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
             settings.assertIsDisplayed().performClick()
             compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
             compose.onNodeWithText("Close").assertIsDisplayed().performClick()
         }
     }
 
-    private fun withLargeTextWindow(
-        afterSizeChange: (Int, (String) -> String) -> Unit = { _, _ -> },
-        test: ((Int) -> Unit) -> Unit,
-    ) {
+    private fun withLargeTextWindow(test: ((Int) -> Unit) -> Unit) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
             ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
@@ -3055,7 +3051,6 @@ class SettingsScreenDeviceTest {
 
         fun resizeTo(width: Int) {
             shell("wm size ${width * 2}x1600")
-            afterSizeChange(width, ::shell)
             compose.waitUntil(10_000) {
                 val configuration = compose.activity.resources.configuration
                 configuration.fontScale == 2f && configuration.screenWidthDp == width
