@@ -2061,6 +2061,39 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theAppLanguagePickerKeepsTheChosenLanguageAtLargeText() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.English }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("App language, English").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText("עברית").assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.Hebrew }
+
+            val settings = "הגדרות"
+            val heading = compose.onNode(hasText(settings) and isHeading())
+            heading.assertIsDisplayed()
+            compose.onNodeWithText("סגירה").performClick()
+            compose.onNodeWithText(settings).performClick()
+            heading.assertIsDisplayed()
+            compose.onNodeWithText("עברית").performScrollTo().assertIsDisplayed()
+            assertEquals(AppLanguage.Hebrew, app.settings.current.value.appLanguage)
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
+    @Test
     fun theSpokenLanguageIsChosenByItsSpokenNameAndIsWhatTheEnginesAreGiven() {
         val before = app.settings.current.value.languageCode
         try {
