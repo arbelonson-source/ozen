@@ -373,6 +373,43 @@ class HomeServerReturnTest {
     }
 
     @Test
+    fun `a second network return does not start a parallel home computer check`() = runTest {
+        val captions = captionsAtHome()
+        val reply = CompletableDeferred<Unit>()
+        try {
+            captions.homeServerReturnSeconds = 0.0
+            network.change(NetworkConditions.offline)
+            computer.kill()
+            captions.waitForThePhone()
+            phoneSays("one two")
+
+            val asked = computer.asked
+            computer.holdNextOpen = reply
+            backOnTheNetwork()
+            assertTrue(eventually(2.0) { computer.asked == asked + 1 })
+
+            network.change(NetworkConditions.offline)
+            delay(100.milliseconds)
+            network.change(online)
+            delay(200.milliseconds)
+            assertEquals(TranscriptionEngineKind.WhisperKit, captions.activeEngineKind)
+            assertEquals(asked + 1, computer.asked)
+            captions.homeServerSwitchBackQuietSeconds = 0.0
+            reply.complete(Unit)
+
+            assertTrue(eventually(3.0) {
+                captions.activeEngineKind == TranscriptionEngineKind.HomeServer && captions.phase == PipelinePhase.Listening
+            })
+            val askedAfterHandoff = computer.asked
+            delay(200.milliseconds)
+            assertEquals(askedAfterHandoff, computer.asked)
+        } finally {
+            reply.complete(Unit)
+            captions.stop()
+        }
+    }
+
+    @Test
     fun `stopping captions during an immediate home check leaves captions stopped`() = runTest {
         val captions = captionsAtHome()
         val reply = CompletableDeferred<Unit>()
