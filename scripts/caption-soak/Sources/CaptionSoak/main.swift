@@ -116,8 +116,9 @@ final class Soak {
         if ended { writer.saveNow(record()) } else { writer.saveInBackground(making: record) }
     }
 
-    func newConversation() {
+    func newConversation(clearTranscript: Bool) {
         save(ended: true)
+        if clearTranscript { pipeline.clearTranscript() }
         offset = pipeline.segments.count
         conversation = UUID()
         conversationStart = Date().timeIntervalSince1970
@@ -193,13 +194,13 @@ final class Soak {
         return settings
     }
 
-    func autosaves(breakEvery: Double) async {
+    func autosaves(breakEvery: Double, clearTranscript: Bool) async {
         var since = ContinuousClock.now
         while !Task.isCancelled {
             await wait(20)
             if ContinuousClock.now - since >= .seconds(breakEvery) {
                 since = .now
-                newConversation()
+                newConversation(clearTranscript: clearTranscript)
             } else {
                 save(ended: false)
             }
@@ -274,6 +275,7 @@ let minutes = option("minutes", 120)
 let every = option("every", 10)
 let phaseSeconds = option("phase", 180)
 let breakMinutes = option("conversation", 30)
+let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
 
 let soak = Soak()
 say("caption soak: \(minutes) min, a sample every \(every) min, a new engine every \(phaseSeconds) s, a new conversation every \(breakMinutes) min")
@@ -282,7 +284,7 @@ var cpu = 0.0
 var samples = [soak.sample("0", previousCPU: &cpu)]
 say(samples[0].text)
 let driver = Task { await soak.phases(of: Double(phaseSeconds)) }
-let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60)) }
+let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60), clearTranscript: clearTranscript) }
 let started = ContinuousClock.now
 for turn in 1...max(1, minutes / every) {
     try? await Task.sleep(until: started + .seconds(turn * every * 60), clock: .continuous)

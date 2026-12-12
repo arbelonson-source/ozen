@@ -49,3 +49,20 @@ On builder-48gb, each session had one active stream and eight open files.
 After each stop, the stream count returned to zero and the process still had
 eight open files. The check fails if a stop leaves a stream open or the second
 stop leaves more open files than the first.
+
+## Retained and cleared transcripts
+
+Two four-minute runs on builder-48gb used 45-second engine phases and
+one-minute conversation breaks. Run with `--minutes 4 --every 1 --phase 45
+--conversation 1`. Add `--clear-between-conversations` to clear the displayed
+transcript after each conversation is saved.
+
+| Mode at four minutes | Lines held | Process memory (MB) | Heap (MB) | Live streams |
+|---|---:|---:|---:|---:|
+| Retain transcript | 55 | 43 | 7.7 | 1 |
+| Clear at conversation breaks | 11 | 43 | 7.6 | 1 |
+
+After final cleanup, both runs measured 43 MB process memory, 5.9 MB heap,
+and zero live streams. Clearing reduced the number of lines held. Memory
+readings were nearly identical at this sample size. The comparison leaves
+the source of the longer run's process memory growth unresolved.
