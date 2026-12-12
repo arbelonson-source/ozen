@@ -1178,6 +1178,11 @@ final class OzenScreenshotUITests: XCTestCase {
                                    pictures: "english-settings-accessibility-text")
     }
 
+    func testHebrewSettingsAccessibilityTextWithInstallExpiry() throws {
+        checkSettingsAtLargestText(variant: "hebrewDefault", versionTitle: "גרסה", expiryTitle: "ההתקנה תקפה עד",
+                                   pictures: "hebrew-settings-expiry-accessibility-text")
+    }
+
     private func checkSettingsAtLargestText(variant: String, versionTitle: String, expiryTitle: String?, pictures: String) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
