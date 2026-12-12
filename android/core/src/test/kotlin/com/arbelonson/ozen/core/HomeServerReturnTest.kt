@@ -290,6 +290,27 @@ class HomeServerReturnTest {
     }
 
     @Test
+    fun `a network return before the old home stream fails still prompts a check`() = runTest {
+        val captions = captionsAtHome()
+        try {
+            captions.homeServerReturnSeconds = 0.0
+            network.change(NetworkConditions.offline)
+            delay(1.seconds)
+            network.change(online)
+            delay(1.seconds)
+            assertEquals(TranscriptionEngineKind.HomeServer, captions.activeEngineKind)
+            val asked = computer.asked
+
+            computer.kill()
+            captions.waitForThePhone()
+            phoneSays("one two")
+            assertTrue(eventually(2.0) { computer.asked > asked })
+        } finally {
+            captions.stop()
+        }
+    }
+
+    @Test
     fun `a network back while the phone's model is still getting ready is not forgotten`() = runTest {
         val captions = captionsAtHome()
         val gate = PrepareGate()

@@ -396,6 +396,7 @@ class CaptionPipeline(
     private var homeServerCheckNow: Channel<Unit>? = null
     private var homeServerHurriedAt: TimeMark? = null
     private var connectionReports = 0
+    private var lastHomeNetworkReturn: Double? = null
     val currentHomeServerRecheckSeconds: Double
         get() = homeServerRecheckSeconds * (1 shl homeServerFlaps).toDouble()
 
@@ -1313,6 +1314,7 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        if (settings.engine == TranscriptionEngineKind.HomeServer) lastHomeNetworkReturn = null
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -3756,6 +3758,7 @@ class CaptionPipeline(
     private suspend fun coverForCloud(phoneSettings: AppSettings, failure: PipelineFailure, retryIfNotCovered: Boolean = true) {
         var settings = phoneSettings
         val reportsAtFailure = connectionReports
+        val networkAlreadyReturned = lastHomeNetworkReturn?.let { now() - it < currentHomeServerRecheckSeconds } == true
         try {
             // Someone may have stopped, retried or restarted captions since
             // the failure; then the engine cache is theirs to fill, not ours.
@@ -3824,7 +3827,8 @@ class CaptionPipeline(
                 }
                 homeServerSwitchedBackAt = null
                 recheckHomeServer()
-                if (connectionReports != reportsAtFailure && lastNetwork?.isConnected == true) hurryHomeServerCheck()
+                val networkReturned = networkAlreadyReturned || connectionReports != reportsAtFailure
+                if (networkReturned && lastNetwork?.isConnected == true) hurryHomeServerCheck()
             }
             if ((coverReason == EngineUnavailability.Kind.NoInternet || coverReason == EngineUnavailability.Kind.TemporarilyUnavailable) &&
                 coveredSettings?.engine == TranscriptionEngineKind.Cloud
@@ -4405,6 +4409,9 @@ class CaptionPipeline(
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (conditions.isConnected) {
+            if (previous != null && previous != conditions && activeEngineKind == TranscriptionEngineKind.HomeServer && phase.isListening) {
+                lastHomeNetworkReturn = now()
+            }
             connectionReports += 1
             hurryHomeServerCheck()
         }

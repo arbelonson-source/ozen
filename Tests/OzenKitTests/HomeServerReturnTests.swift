@@ -246,6 +246,23 @@ struct HomeServerReturnTests {
         captions.stop()
     }
 
+    @Test("a network return before the old home stream fails still prompts a check")
+    func networkBackBeforeHomeStreamFails() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        captions.homeServerReturnSeconds = 0
+
+        network.change(to: .offline)
+        network.change(to: online)
+        #expect(captions.activeEngineKind == .homeServer && captions.phase == .listening)
+        let asked = computer.asked
+
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        #expect(await eventually(within: .seconds(2)) { computer.asked > asked })
+    }
+
     @Test("a network back while the phone's model is still getting ready is not forgotten")
     func networkBackWhileLoading() async {
         let captions = await captionsAtHome()

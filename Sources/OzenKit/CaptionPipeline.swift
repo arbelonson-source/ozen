@@ -289,6 +289,7 @@ public final class CaptionPipeline {
     private var homeServerRecheck: Task<Void, Never>?
     private var homeServerCheckSleep: Task<Void, Never>?
     private var homeNetworkReturns = 0
+    private var lastHomeNetworkReturn: TimeInterval?
     private var homeServerCheckRequested = false
     private var cloudRecheck: Task<Void, Never>?
     private var cloudWaitRestarted = false
@@ -1001,6 +1002,7 @@ public final class CaptionPipeline {
             await engine.setConnectionReport(nil)
             guard runID == run else { return }
         }
+        if settings.engine == .homeServer { lastHomeNetworkReturn = nil }
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -3389,6 +3391,7 @@ public final class CaptionPipeline {
     private func coverForCloud(with settings: AppSettings, after failure: PipelineFailure, retryIfNotCovered: Bool = true) async {
         defer { coverSettled(after: failure) }
         let returnsAtFailure = homeNetworkReturns
+        let networkAlreadyReturned = lastHomeNetworkReturn.map { now() - $0 < currentHomeServerRecheckSeconds } == true
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
         guard case .failed(let before) = phase, before == failure else { return }
@@ -3448,7 +3451,8 @@ public final class CaptionPipeline {
                 homeServerFlaps = 0
             }
             homeServerSwitchedBackAt = nil
-            recheckHomeServer(checkNow: homeNetworkReturns != returnsAtFailure && lastNetwork?.isConnected == true)
+            let networkReturned = networkAlreadyReturned || homeNetworkReturns != returnsAtFailure
+            recheckHomeServer(checkNow: networkReturned && lastNetwork?.isConnected == true)
         }
         if coverReason == .noInternet || coverReason == .temporarilyUnavailable, coveredSettings?.engine == .cloud {
             if let back = cloudSwitchedBackAt, back.duration(to: .now) < .seconds(cloudFlapWindowSeconds) {
@@ -4102,6 +4106,9 @@ public final class CaptionPipeline {
         lastNetwork = conditions
         getWaitingModelReadyIfAllowed(on: conditions)
         if conditions.isConnected, previous != conditions {
+            if previous != nil, activeEngineKind == .homeServer, phase.isListening {
+                lastHomeNetworkReturn = now()
+            }
             homeNetworkReturns += 1
             if homeServerRecheck != nil, homeServerFlaps == 0, isCoveringForCloud, coveredSettings?.engine == .homeServer {
                 homeServerCheckRequested = true
