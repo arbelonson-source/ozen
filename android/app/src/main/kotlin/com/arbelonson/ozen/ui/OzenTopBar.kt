@@ -100,7 +100,7 @@ fun OzenTopBar(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).semantics { heading() },
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).semantics { heading() },
                 )
             }
         }
