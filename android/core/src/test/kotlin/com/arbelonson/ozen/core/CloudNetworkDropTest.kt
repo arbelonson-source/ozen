@@ -36,10 +36,12 @@ class CloudNetworkDropTest {
         val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
         val network = FakeNetworkMonitor(online)
         val audio = FakeAudioCapturer()
+        var clockOffset = 0.0
         val captions = test.captionPipeline(
             audio = audio,
             engineFactory = { if (it.engine == TranscriptionEngineKind.Cloud) cloud else phone },
             network = network,
+            now = { test.virtualNow() + clockOffset },
         )
         var level = 0f
         var pausesEveryTwoSeconds = false
@@ -198,6 +200,32 @@ class CloudNetworkDropTest {
             rig.first.drop(IOException("Software caused connection abort"))
             assertTrue(eventually { rig.onPhone })
             assertTrue(eventually(15.0) { rig.onCloud && rig.dialer.dialed == 2 })
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
+    fun `an expired network return does not hurry the next cloud retry`() = runTest {
+        val rig = Rig(this)
+        try {
+            rig.start()
+            rig.speakLineAThenHalfOfLineB()
+            rig.loseNetwork()
+            delay(1_000)
+            rig.level = 0f
+            rig.regainNetwork()
+            delay(1_000)
+            rig.clockOffset = rig.captions.cloudRecheckSeconds + 1
+            assertTrue(rig.onCloud, "the test stream should stay open until it is explicitly dropped")
+            val requestsBeforeDrop = rig.http.requests.size
+
+            rig.first.drop(IOException("Software caused connection abort"))
+            assertTrue(eventually { rig.onPhone }, "fallback did not reach the phone: ${rig.captions.phase}")
+            delay(((rig.captions.cloudReturnCheckSeconds + 1) * 1_000).toLong())
+            assertTrue(rig.onPhone)
+            assertEquals(requestsBeforeDrop, rig.http.requests.size)
+            assertTrue(eventually(rig.captions.cloudRecheckSeconds + 5) { rig.onCloud && rig.dialer.dialed == 2 })
         } finally {
             rig.captions.stop()
         }
