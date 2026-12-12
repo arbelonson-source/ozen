@@ -2851,6 +2851,79 @@ class SettingsScreenDeviceTest {
         }
     }
 
+    @Test
+    fun largeTextSettingsKeepsItsHeaderAndSectionThroughRotation() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val settingsBefore = listOf("font_scale", "user_rotation", "accelerometer_rotation")
+            .associateWith { shell("settings get system $it") }
+        try {
+            shell("settings put system font_scale 2.0")
+            compose.turnTheScreen(sideways = false)
+            compose.waitForTheSystemRebuildAt(2f)
+            compose.onNodeWithText("Settings").performClick()
+            val section = compose.onNode(hasText("App language") and isHeading(), useUnmergedTree = true)
+            section.performScrollTo().assertIsDisplayed()
+
+            for (sideways in listOf(true, false)) {
+                compose.turnTheScreen(sideways = sideways)
+                compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+                compose.onAllNodesWithText("Close").assertCountEquals(1)
+                compose.onNodeWithText("Close").assertIsDisplayed()
+                section.assertIsDisplayed()
+            }
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("Settings").assertIsDisplayed()
+        } finally {
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+            settingsBefore.forEach { (setting, value) ->
+                shell(if (value == "null") "settings delete system $setting" else "settings put system $setting $value")
+            }
+        }
+    }
+
+    @Test
+    fun backFromImportantWordsReturnsToTheSameSettingsGroupAtLargeHebrewText() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.Hebrew }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            val settings = "הגדרות"
+            val words = "מילים חשובות"
+            compose.onNodeWithText(settings).performClick()
+            val wordsRow = compose.onNode(hasText(words) and hasClickAction())
+            wordsRow.performScrollTo().assertIsDisplayed()
+
+            val back = compose.onNodeWithText("חזרה")
+            val backActions: List<() -> Unit> = listOf(
+                { shell("input keyevent KEYCODE_BACK") },
+                { back.performClick() },
+            )
+            for (goBack in backActions) {
+                wordsRow.performClick()
+                compose.onNode(hasText(words) and isHeading()).assertIsDisplayed()
+                back.assertIsDisplayed()
+                goBack()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText(settings) and isHeading()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
+                wordsRow.assertIsDisplayed()
+            }
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
     // beside "Geräusche zu Hause" left the label one letter to a line.
     @Test

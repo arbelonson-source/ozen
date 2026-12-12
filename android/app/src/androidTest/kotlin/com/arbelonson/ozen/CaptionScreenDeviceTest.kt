@@ -1050,6 +1050,33 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun theSayHeaderCanCloseAtOrdinaryAndLargeTextSizes() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as OzenApplication
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            for (scale in listOf(1f, 2f)) {
+                shell("settings put system font_scale $scale")
+                compose.activityRule.scenario.recreate()
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == scale }
+                assertTrue("no voice on the phone", within(15_000) { app.captions.canAskToRepeat() })
+                val say = compose.onNodeWithContentDescription("Say something out loud")
+                say.performClick()
+                val heading = compose.onNode(hasText("Say something") and isHeading())
+                heading.assertIsDisplayed()
+                compose.onNodeWithText("Close").assertIsDisplayed().performClick()
+                heading.assertDoesNotExist()
+                say.assertIsDisplayed()
+            }
+        } finally {
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
+    @Test
     fun theSayScreenSaysWhatSheTypesOrTapsStopsItAndKeepsWhatSheTyped() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val phrasesBefore = app.settings.current.value.quickPhrases
