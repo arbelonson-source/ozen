@@ -2749,6 +2749,39 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(detail, useUnmergedTree = true).assertExists()
     }
 
+    @Test
+    fun theLargeTextSettingsHeaderClosesInEnglishAndHebrew() {
+        val before = app.settings.current.value.appLanguage
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScale = shell("settings get system font_scale")
+        try {
+            shell("settings put system font_scale 2.0")
+            for ((language, settings, close) in listOf(
+                Triple(AppLanguage.English, "Settings", "Close"),
+                Triple(AppLanguage.Hebrew, "הגדרות", "סגירה"),
+            )) {
+                app.settings.change { it.appLanguage = language }
+                compose.activityRule.scenario.recreate()
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+                compose.onNodeWithText(settings).assertIsDisplayed().performClick()
+                val heading = compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
+                val layout = mutableListOf<TextLayoutResult>()
+                heading.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+                assertTrue("The Settings heading should fit in $language", !layout.single().hasVisualOverflow)
+
+                compose.onNodeWithText(close).assertIsDisplayed().performClick()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText(settings) and isHeading()).fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithText(settings).assertIsDisplayed()
+            }
+        } finally {
+            app.settings.change { it.appLanguage = before }
+            shell(if (fontScale == "null") "settings delete system font_scale" else "settings put system font_scale $fontScale")
+        }
+    }
+
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
     // beside "Geräusche zu Hause" left the label one letter to a line.
     @Test
