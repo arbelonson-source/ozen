@@ -1698,9 +1698,14 @@ private struct ScrollsToFocus: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.task {
+        content.task(id: focus) {
             guard let focus else { return }
-            try? await Task.sleep(for: .milliseconds(350))
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
             withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(focus, anchor: .center) }
         }
     }
