@@ -284,6 +284,35 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theCellularDownloadSwitchStaysReachableAndKeepsItsChoiceAtLargeText() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val fontScaleBefore = shell("settings get system font_scale")
+        try {
+            app.settings.change { it.allowCellularModelDownload = false }
+            shell("settings put system font_scale 2.0")
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            val settings = compose.onNodeWithText("Settings")
+            val cellular = compose.onNode(hasText("Download models on cellular data too") and isToggleable())
+            settings.performClick()
+            cellular.performScrollTo().assertIsDisplayed().assertIsOff().performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.allowCellularModelDownload }
+            cellular.assertIsDisplayed().assertIsOn()
+            compose.onNodeWithText("Close").performClick()
+
+            settings.performClick()
+            cellular.performScrollTo().assertIsDisplayed().assertIsOn()
+            compose.onNodeWithText("Close").performClick()
+        } finally {
+            shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
+        }
+    }
+
+    @Test
     fun theWordsListOffersTheSavedSpeakersNamesOnlyWhileSomeAreMissingFromIt() {
         val print = FloatArray(512) { 0.1f }
         app.settings.change {
