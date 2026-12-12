@@ -2782,6 +2782,39 @@ class SettingsScreenDeviceTest {
         }
     }
 
+    @Test
+    fun largeTextSettingsKeepsItsHeaderAndSectionThroughRotation() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+        val settingsBefore = listOf("font_scale", "user_rotation", "accelerometer_rotation")
+            .associateWith { shell("settings get system $it") }
+        try {
+            shell("settings put system font_scale 2.0")
+            compose.turnTheScreen(sideways = false)
+            compose.waitForTheSystemRebuildAt(2f)
+            compose.onNodeWithText("Settings").performClick()
+            val section = compose.onNode(hasText("App language") and isHeading(), useUnmergedTree = true)
+            section.performScrollTo().assertIsDisplayed()
+
+            for (sideways in listOf(true, false)) {
+                compose.turnTheScreen(sideways = sideways)
+                compose.onNode(hasText("Settings") and isHeading()).assertIsDisplayed()
+                compose.onAllNodesWithText("Close").assertCountEquals(1)
+                compose.onNodeWithText("Close").assertIsDisplayed()
+                section.assertIsDisplayed()
+            }
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("Settings").assertIsDisplayed()
+        } finally {
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+            settingsBefore.forEach { (setting, value) ->
+                shell(if (value == "null") "settings delete system $setting" else "settings put system $setting $value")
+            }
+        }
+    }
+
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
     // beside "Geräusche zu Hause" left the label one letter to a line.
     @Test
