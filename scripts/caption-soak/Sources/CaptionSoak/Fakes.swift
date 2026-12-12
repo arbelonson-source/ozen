@@ -109,11 +109,14 @@ final class Services: @unchecked Sendable {
     private(set) var streamsOpened = 0
     private var generatedFinals = 0
     private var engineChanges = 0
+    private var peakStreams = 0
     private var lastEngine: TranscriptionEngineKind?
 
     var enginesAlive: Int { lock.withLock { engines.filter { $0() != nil }.count } }
     var streamsOpen: Int { lock.withLock { streams.count } }
-    var totals: (generatedFinals: Int, engineChanges: Int) { lock.withLock { (generatedFinals, engineChanges) } }
+    var totals: (generatedFinals: Int, engineChanges: Int, openStreams: Int, peakStreams: Int) {
+        lock.withLock { (generatedFinals, engineChanges, streams.count, peakStreams) }
+    }
 
     func generatedFinal() { lock.withLock { generatedFinals += 1 } }
 
@@ -133,6 +136,7 @@ final class Services: @unchecked Sendable {
             if let lastEngine, lastEngine != kind { engineChanges += 1 }
             lastEngine = kind
             streams[id] = (kind, continuation)
+            peakStreams = max(peakStreams, streams.count)
             return streamsOpened
         }
     }

@@ -149,3 +149,15 @@ After stop and clear in a one-minute switching run, total RSS was 41.1 MB,
 made up of 11.7 MB anonymous, 29.4 MB file-backed and 0.0 MB shared-memory
 RSS. After five seconds idle the same components were 11.6, 29.4 and 0.0 MB,
 for 41.0 MB total. Both samples had zero active streams.
+
+## Peak concurrent streams
+
+`peakStreams` records the largest number of streams open at once since the
+start of the run. The harness updates it at every stream opening, so the
+value can include overlaps between periodic samples.
+
+In a one-minute run with 15-second engine phases, the peak was one and the
+live count was zero both after clearing and after five seconds idle. The
+total number of streams opened increased from eight to nine between those
+samples. The extra stream closed before the idle sample. These counts do
+not explain what caused it to open during cleanup.
