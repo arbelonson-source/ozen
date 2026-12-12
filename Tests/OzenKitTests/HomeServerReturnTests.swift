@@ -310,6 +310,31 @@ struct HomeServerReturnTests {
         #expect(await eventually(within: .seconds(3)) { captions.activeEngineKind == .homeServer && captions.phase == .listening })
     }
 
+    @Test("a second network return does not start a parallel home computer check")
+    func repeatedNetworkReturnKeepsOneHomeCheck() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        await offTheNetworkOnThePhone(captions)
+
+        let gate = PrepareGate()
+        computer.holdNextOpen(on: gate)
+        let asked = computer.asked
+        backOnTheNetwork()
+        #expect(await eventually(within: .seconds(2)) { computer.asked == asked + 1 })
+
+        network.change(to: .offline)
+        network.change(to: online)
+        await pause(0.2)
+        #expect(onPhone(captions))
+        #expect(computer.asked == asked + 1)
+        await gate.open()
+
+        #expect(await eventually(within: .seconds(3)) { captions.activeEngineKind == .homeServer && captions.phase == .listening })
+        let askedAfterHandoff = computer.asked
+        await pause(0.2)
+        #expect(computer.asked == askedAfterHandoff)
+    }
+
     @Test("stopping captions while an immediate home check is pending leaves captions stopped")
     func stopDuringImmediateHomeCheck() async {
         let captions = await captionsAtHome()
