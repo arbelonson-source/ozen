@@ -2833,12 +2833,22 @@ class SettingsScreenDeviceTest {
             val words = "מילים חשובות"
             compose.onNodeWithText(settings).performClick()
             val wordsRow = compose.onNode(hasText(words) and hasClickAction())
-            wordsRow.performScrollTo().assertIsDisplayed().performClick()
+            wordsRow.performScrollTo().assertIsDisplayed()
 
-            compose.onNode(hasText(words) and isHeading()).assertIsDisplayed()
-            compose.onNodeWithText("חזרה").assertIsDisplayed().performClick()
-            compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
-            wordsRow.assertIsDisplayed()
+            val back = compose.onNodeWithText("חזרה")
+            val backActions: List<() -> Unit> = listOf(
+                { shell("input keyevent KEYCODE_BACK") },
+                { back.performClick() },
+            )
+            for (goBack in backActions) {
+                wordsRow.performClick()
+                compose.onNode(hasText(words) and isHeading()).assertIsDisplayed()
+                back.assertIsDisplayed()
+                goBack()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText(settings) and isHeading()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasText(settings) and isHeading()).assertIsDisplayed()
+                wordsRow.assertIsDisplayed()
+            }
         } finally {
             app.settings.change { it.appLanguage = languageBefore }
             shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
