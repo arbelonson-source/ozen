@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -1121,12 +1122,28 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
 
+            val line = TranscriptSegment(
+                id = UUID.randomUUID(), text = "Size check caption", isCommitted = true,
+                startTimestamp = 0.0, lastUpdateTimestamp = 0.0,
+            )
+            compose.runOnUiThread {
+                CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line))
+            }
+            fun captionSize(): TextUnit {
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(line.text).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return layouts.single().layoutInput.style.fontSize
+            }
+            assertEquals(default.fontSize.toFloat().sp, captionSize())
+
             val settings = compose.onNodeWithText("Settings")
             val slider = compose.onNodeWithContentDescription("Text size")
             settings.performClick()
             slider.performScrollTo().assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
             compose.onNodeWithText("Close").performClick()
+            assertEquals(40.sp, captionSize())
 
             settings.performClick()
             slider.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Points: 40"))
@@ -1140,6 +1157,8 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Hello, Grandma", substring = true, useUnmergedTree = true)
                 .performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals(default.fontSize.toFloat().sp, layouts.single().layoutInput.style.fontSize)
+            compose.onNodeWithText("Close").performClick()
+            assertEquals(default.fontSize.toFloat().sp, captionSize())
         } finally {
             app.settings.change { it.display = displayBefore }
             shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
