@@ -53,6 +53,7 @@ import androidx.compose.ui.test.hasImeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isToggleable
@@ -3005,7 +3006,8 @@ class SettingsScreenDeviceTest {
                 compose.onNodeWithText("Settings").performClick()
                 compose.onNodeWithContentDescription("App language, English")
                     .performScrollTo().assertIsDisplayed().performClick()
-                compose.onNodeWithText("עברית").assertIsDisplayed().performClick()
+                compose.onNode(hasText("עברית") and hasAnyAncestor(isPopup()))
+                    .assertIsDisplayed().performClick()
                 resizeTo(360)
 
                 val translatedSection = compose.onNode(hasText("שפת האפליקציה") and isHeading())
