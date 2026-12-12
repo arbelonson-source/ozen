@@ -357,10 +357,10 @@ fun SettingsScreen(
     // left, not at its top again.
     val scroll = rememberScrollState()
     val width = LocalConfiguration.current.screenWidthDp
-    val headings = remember(width) { mutableStateMapOf<String, Rect>() }
+    val headings = remember(width) { mutableStateMapOf<SettingsSection, Rect>() }
     var viewport by remember(width) { mutableStateOf<Rect?>(null) }
     var anchorWidth by rememberSaveable { mutableIntStateOf(width) }
-    var anchorHeading by rememberSaveable { mutableStateOf<String?>(null) }
+    var anchorHeading by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var anchorFraction by rememberSaveable { mutableFloatStateOf(0f) }
     LaunchedEffect(width, page) {
         if (page != SettingsPage.Main) return@LaunchedEffect
@@ -490,7 +490,7 @@ private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Soun
  */
 @Composable
 private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
-    SectionHeader(tr("תצוגה", "Display"))
+    AnchoredSectionHeader(SettingsSection.Display, tr("תצוגה", "Display"))
     var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
     val density = LocalDensity.current
     val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
@@ -559,7 +559,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             )
         }
     }
-    SectionHeader(tr("צבעים", "Colors"))
+    AnchoredSectionHeader(SettingsSection.Colors, tr("צבעים", "Colors"))
     SettingsGroup {
         for (theme in DisplayPreferences.Theme.entries) {
             item {
@@ -611,7 +611,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
 
 @Composable
 private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, onCellularDownloads: (Boolean) -> Unit, modelsOnPhone: Boolean) {
-    SectionHeader(tr("מנוע תמלול", "Transcription engine"))
+    AnchoredSectionHeader(SettingsSection.Engine, tr("מנוע תמלול", "Transcription engine"))
     val chosen = if (current.engine == TranscriptionEngineKind.AppleSpeech) TranscriptionEngineKind.WhisperKit else current.engine
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (kind in engineSettings.engines) {
@@ -635,7 +635,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
 
 @Composable
 private fun PhoneModelSection(current: AppSettings, models: PhoneModels) {
-    SectionHeader(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
+    AnchoredSectionHeader(SettingsSection.PhoneModel, tr("מודל הדיבור בטלפון", "Speech model on the phone"))
     LaunchedEffect(Unit) { models.refreshInstalled() }
     Column(modifier = Modifier.padding(horizontal = 16.dp)) { PhoneModelPicker(current, models, chooseBestAfterTest = false) }
     GroupFootnote(
@@ -728,7 +728,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
         }
     }
 
-    SectionHeader(tr("תמלול בענן", "Cloud transcription"))
+    AnchoredSectionHeader(SettingsSection.Cloud, tr("תמלול בענן", "Cloud transcription"))
     GroupLabel(tr("שירות", "Service"))
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (provider in CloudProvider.entries) {
@@ -939,7 +939,7 @@ private fun HomeComputerSection(
         }
     }
 
-    SectionHeader(tr("המחשב בבית", "Home computer"))
+    AnchoredSectionHeader(SettingsSection.HomeComputer, tr("המחשב בבית", "Home computer"))
     // As on the iPhone, the steps for setting the computer up come first.
     SettingsGroup(dividerInset = 56.dp) {
         item {
@@ -1318,7 +1318,7 @@ private fun AlertsSection(
         tr("על צלילים דחופים, כמו אזעקה, עדיין תגיע התראה.", "Urgent sounds like a siren still alert.")
     }
     AnnounceWhenTextChanges(notifyInBackground && quietHours.isEnabled, quietHoursNote)
-    SectionHeader(tr("התראות", "Alerts"))
+    AnchoredSectionHeader(SettingsSection.Alerts, tr("התראות", "Alerts"))
     SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingRow(
@@ -1511,7 +1511,7 @@ private fun WordsSection(count: Int, onOpen: () -> Unit) {
  */
 @Composable
 private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String) -> Boolean, onSpeak: (String) -> Unit, voiceNotice: String?) {
-    SectionHeader(tr("הקראה בקול של מה שמקלידים", "Say something (type to speak)"))
+    AnchoredSectionHeader(SettingsSection.Say, tr("הקראה בקול של מה שמקלידים", "Say something (type to speak)"))
     var shown by remember(rate) { mutableFloatStateOf(rate) }
     val label = tr("מהירות דיבור", "Speech rate")
     // Written in Ozen's language, as on the iPhone, whatever the phone's own number format.
@@ -1554,7 +1554,7 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
  */
 @Composable
 private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit) {
-    SectionHeader(tr("שפת האפליקציה", "App language"))
+    AnchoredSectionHeader(SettingsSection.AppLanguage, tr("שפת האפליקציה", "App language"))
     var open by remember { mutableStateOf(false) }
     SettingsGroup(dividerInset = 56.dp) {
         item {
@@ -1592,7 +1592,7 @@ private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit
  */
 @Composable
 private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
-    SectionHeader(tr("שפת הדיבור", "Spoken language"))
+    AnchoredSectionHeader(SettingsSection.SpokenLanguage, tr("שפת הדיבור", "Spoken language"))
     var open by remember { mutableStateOf(false) }
     SettingsGroup(dividerInset = 56.dp) {
         item {
@@ -1638,7 +1638,7 @@ private fun languageName(language: AppLanguage): String =
 private fun AboutSection(onSupport: () -> Unit) {
     val context = LocalContext.current
     val uris = LocalUriHandler.current
-    SectionHeader(tr("אודות", "About"))
+    AnchoredSectionHeader(SettingsSection.About, tr("אודות", "About"))
     SettingsGroup(dividerInset = 56.dp) {
         item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel", Icons.Rounded.Person) }
         item { AboutRow(tr("גרסה", "Version"), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "", Icons.Rounded.Info) }
@@ -1702,7 +1702,7 @@ private const val WHISPER_ENGINE = "https://github.com/ggml-org/whisper.cpp"
 
 @Composable
 private fun MaintenanceSection(onDiagnostics: () -> Unit, onWalkthrough: () -> Unit, saving: Boolean, saveFailing: () -> Boolean, onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean) {
-    SectionHeader(tr("תחזוקה", "Maintenance"))
+    AnchoredSectionHeader(SettingsSection.Maintenance, tr("תחזוקה", "Maintenance"))
     SettingsGroup(dividerInset = 56.dp) {
         item { SettingRow(tr("אבחון", "Diagnostics"), icon = Icons.Rounded.BugReport, onClick = onDiagnostics, trailing = { Chevron() }) }
         item { WalkthroughAgainRow(onWalkthrough) }
@@ -1775,14 +1775,23 @@ internal fun ClearCaptionsRow(saving: Boolean, saveFailing: () -> Boolean, onCle
 }
 
 
-private val LocalSettingsSectionPosition = compositionLocalOf<((String, Rect) -> Unit)?> { null }
+private enum class SettingsSection {
+    Display, Colors, Engine, PhoneModel, Cloud, HomeComputer, Alerts, Say, AppLanguage, SpokenLanguage, About, Maintenance
+}
+
+private val LocalSettingsSectionPosition = compositionLocalOf<((SettingsSection, Rect) -> Unit)?> { null }
 
 @Composable
 internal fun SectionHeader(text: String) {
+    com.arbelonson.ozen.ui.SectionHeader(text)
+}
+
+@Composable
+private fun AnchoredSectionHeader(section: SettingsSection, text: String) {
     val observer = LocalSettingsSectionPosition.current
     val modifier = if (observer == null) Modifier else Modifier.onGloballyPositioned { coordinates ->
         val topLeft = coordinates.positionInRoot()
-        observer(text, Rect(topLeft.x, topLeft.y, topLeft.x + coordinates.size.width, topLeft.y + coordinates.size.height))
+        observer(section, Rect(topLeft.x, topLeft.y, topLeft.x + coordinates.size.width, topLeft.y + coordinates.size.height))
     }
     com.arbelonson.ozen.ui.SectionHeader(text, modifier)
 }
