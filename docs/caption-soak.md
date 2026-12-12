@@ -6,6 +6,8 @@ Run this on Linux from the repository root:
 swift run -c release --package-path scripts/caption-soak CaptionSoak --minutes 120 --every 10
 ```
 
+Add `--help` to list the run options and short checks without starting captions.
+
 The numeric options `--minutes`, `--every`, `--phase`, and `--conversation`
 take positive integers. `--idle-after-stop` also accepts zero. A missing or
 invalid numeric value stops the run with an error before captions start. Options that exceed the
@@ -230,3 +232,18 @@ heap and 4.0 MB free arena memory at the end. The fixed-engine run measured
 6.4 and 3.4 MB. After clearing and five seconds idle, both had 5.8 MB live
 heap. Free arena memory was 4.4 MB for the switching run and 4.1 MB for the
 fixed run, with zero live streams in both.
+
+## Allocator state in the fifteen-minute comparison
+
+A repeat of the matched fifteen-minute runs, with strict shutdown enabled,
+reported these values after 30 seconds idle:
+
+| Mode | Process memory (MB) | Anonymous (MB) | File-backed (MB) | Heap (MB) | Free arena (MB) |
+|---|---:|---:|---:|---:|---:|
+| Switching | 48.6 | 19.2 | 29.3 | 5.8 | 11.7 |
+| Fixed phone engine | 41.1 | 12.1 | 29.0 | 5.8 | 4.6 |
+
+Both had zero live streams and eight open files. The free-arena reading was
+7.1 MB higher after the switching run, similar in size to the 7.1 MB anonymous
+memory gap. This is consistent with the allocator retaining more free blocks.
+The two measurements do not identify which free blocks remained resident.

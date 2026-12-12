@@ -16,7 +16,7 @@ func argumentError(_ message: String) -> Never {
 func parseArguments() -> (values: [String: String], flags: Set<String>) {
     let valueOptions: Set<String> = ["--minutes", "--every", "--phase", "--conversation", "--idle-after-stop"]
     let flagOptions: Set<String> = [
-        "--check-final-save", "--cleanup", "--clear-between-conversations", "--fixed-engine", "--check-shutdown",
+        "--check-final-save", "--cleanup", "--clear-between-conversations", "--fixed-engine", "--check-shutdown", "--help",
     ]
     var arguments = CommandLine.arguments.dropFirst()
     var values: [String: String] = [:]
@@ -354,6 +354,32 @@ func checkFinalSave() async -> Bool {
 }
 
 let arguments = parseArguments()
+if arguments.flags.contains("--help") {
+    say("""
+    CaptionSoak measures the Swift caption pipeline on Linux.
+
+    Timed mode:
+      --minutes N                      Run duration in minutes (default 120).
+      --every N                        Sample interval in minutes (default 10).
+      --phase N                        Seconds per engine phase (default 180).
+      --conversation N                 Minutes between conversations (default 30).
+      --clear-between-conversations    Clear the displayed transcript after saving.
+      --fixed-engine                   Keep the simulated phone engine running.
+      --idle-after-stop N              Sample again after N seconds idle.
+      --check-shutdown                 Fail if a stream opens after cancellation or stays open.
+
+    Short checks:
+      --cleanup                        Start and stop the same pipeline twice.
+      --check-final-save               Verify one final save after cancelling autosave.
+      --help                           Show these options and exit.
+
+    Examples:
+      CaptionSoak --minutes 1 --every 1 --check-shutdown
+      CaptionSoak --cleanup
+      CaptionSoak --check-final-save
+    """)
+    exit(0)
+}
 if arguments.flags.contains("--cleanup"), arguments.flags.contains("--check-final-save") {
     argumentError("--cleanup and --check-final-save cannot be used together.")
 }
