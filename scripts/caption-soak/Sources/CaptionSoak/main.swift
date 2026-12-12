@@ -8,11 +8,15 @@ import Glibc
 #endif
 import OzenKit
 
-func option(_ name: String, _ fallback: Int, minimum: Int = 1) -> Int {
+func option(_ name: String, _ fallback: Int, minimum: Int = 1, maximum: Int) -> Int {
     let arguments = CommandLine.arguments
     guard let at = arguments.firstIndex(of: "--" + name) else { return fallback }
     guard at + 1 < arguments.count, let value = Int(arguments[at + 1]), value >= minimum else {
         FileHandle.standardError.write(Data("--\(name) expects an integer of at least \(minimum).\n".utf8))
+        exit(2)
+    }
+    guard value <= maximum else {
+        FileHandle.standardError.write(Data("--\(name) cannot exceed \(maximum).\n".utf8))
         exit(2)
     }
     return value
@@ -331,13 +335,16 @@ if CommandLine.arguments.contains("--cleanup") {
     exit(await checkRepeatedCleanup() ? 0 : 1)
 }
 
-let minutes = option("minutes", 120)
-let every = option("every", 10)
-let phaseSeconds = option("phase", 180)
-let breakMinutes = option("conversation", 30)
+// Keep every time option within the signed nanosecond range of a clock interval.
+let maxSeconds = Int.max / 1_000_000_000
+let maxMinutes = maxSeconds / 60
+let minutes = option("minutes", 120, maximum: maxMinutes)
+let every = option("every", 10, maximum: maxMinutes)
+let phaseSeconds = option("phase", 180, maximum: maxSeconds)
+let breakMinutes = option("conversation", 30, maximum: maxMinutes)
 let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
 let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
-let idleSeconds = option("idle-after-stop", 0, minimum: 0)
+let idleSeconds = option("idle-after-stop", 0, minimum: 0, maximum: maxSeconds)
 
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
