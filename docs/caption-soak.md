@@ -103,12 +103,25 @@ simulated engines sent into their streams, and `engineChanges`, the number
 of times a newly opened stream used a different engine type. Reopening a stream
 with the same engine type leaves the second counter unchanged. `linesHeld`
 counts the displayed transcript, including live previews and lines cut off
-during recovery.
+during recovery. `linesSaved` counts segments in persisted conversations after
+the history writer finishes its pending writes. A saved line can still be
+visible, so adding the two counts can count that line twice.
+
+Clearing the screen can lower `linesHeld` without losing a saved caption.
+An engine handoff can also rewrite a line from replayed audio, so comparing
+counts alone cannot establish whether words were lost. For a scripted handoff,
+compare the expected caption text with the displayed or saved conversation.
 
 In two-minute runs with transcript clearing enabled, both modes generated
 18 final updates. The switching run recorded five engine changes and held
 17 lines at two minutes. The fixed-engine run recorded zero changes and held
 12 lines. Both ended cleanup with zero lines held and both counters intact.
+
+A two-minute run on builder-24gb recorded nine generated finals, twelve
+displayed lines and nine saved lines after the first engine change. After
+three changes and final cleanup, it had generated sixteen final updates,
+held zero lines and saved twenty-nine lines across two conversations.
+The shutdown check passed with zero open streams.
 
 ## Memory after an idle period
 
