@@ -3043,10 +3043,26 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun restoredSettingsSectionExposesItsHeadingBeforeItsControl() {
+        assertRestoredLanguageSectionOrder("Settings", "Close", "App language")
+    }
+
+    @Test
+    fun restoredHebrewSettingsSectionExposesItsHeadingBeforeItsControl() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.Hebrew }
+            compose.activityRule.scenario.recreate()
+            assertRestoredLanguageSectionOrder("הגדרות", "סגירה", "שפת האפליקציה")
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+        }
+    }
+
+    private fun assertRestoredLanguageSectionOrder(settingsLabel: String, closeLabel: String, sectionLabel: String) {
         withLargeTextWindow { resizeTo ->
-            val settings = compose.onNodeWithText("Settings")
-            val heading = hasText("App language") and isHeading()
-            val choice = hasContentDescription("App language, ", substring = true)
+            val settings = compose.onNodeWithText(settingsLabel)
+            val heading = hasText(sectionLabel) and isHeading()
+            val choice = hasContentDescription("$sectionLabel, ", substring = true)
 
             fun assertSectionOrder() {
                 compose.onAllNodes(heading).assertCountEquals(1)
@@ -3060,7 +3076,7 @@ class SettingsScreenDeviceTest {
             resizeTo(360)
             assertSectionOrder()
 
-            compose.onNodeWithText("Close").performScrollTo().performClick()
+            compose.onNodeWithText(closeLabel).performScrollTo().performClick()
             settings.performClick()
             compose.onNode(heading).performScrollTo().assertIsDisplayed()
             assertSectionOrder()
