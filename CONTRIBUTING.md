@@ -44,6 +44,22 @@ core and app tests, and builds the debug APK.
   need a model on the phone run there too, and a minute of Hebrew read aloud
   for the tests that caption a recording (`scripts/device-test-reading`).
 
+## Where the code lives
+
+| Area | Code | Tests |
+| --- | --- | --- |
+| iPhone app and views | [App/Ozen](App/Ozen) | [iPhone UI tests](App/OzenUITests) |
+| Swift caption, alert and history logic | [Sources/OzenKit](Sources/OzenKit) | [OzenKit tests](Tests/OzenKitTests) |
+| iPhone audio, speech engines and model downloads | [Sources/OzenPlatform](Sources/OzenPlatform) | [Platform tests](Tests/OzenPlatformTests) |
+| Android app and views | [android/app](android/app) | [Android device tests](android/app/src/androidTest) |
+| Kotlin caption, alert and history logic | [android/core](android/core) | [Android core tests](android/core/src/test) |
+| Home computer setup and transcription | [server](server) | Test modules in [server](server) |
+| Shared Swift and Kotlin cases | [Tests/Fixtures](Tests/Fixtures) | Run both suites when changing a fixture. |
+
+User guides live in [docs](docs). Caption accuracy measurements and model
+release tools live in [scripts/model-release](scripts/model-release).
+The shared portable check entry point is [scripts/ci-local.sh](scripts/ci-local.sh).
+
 ## How changes are written
 
 - **Both phones together.** Most of Ozen is written twice: in Swift
