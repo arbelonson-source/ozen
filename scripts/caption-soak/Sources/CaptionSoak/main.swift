@@ -279,6 +279,7 @@ let phaseSeconds = option("phase", 180)
 let breakMinutes = option("conversation", 30)
 let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
 let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
+let idleSeconds = max(0, option("idle-after-stop", 0))
 
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
@@ -311,9 +312,17 @@ soak.save(ended: true)
 await soak.wait(5)
 soak.pipeline.clearTranscript()
 soak.pipeline.startNewConversation()
-await soak.wait(5)
-say("after stop and clearing the screen:")
-say(soak.sample("end", previousCPU: &cpu).text)
+if idleSeconds > 0 {
+    say("immediately after stop and clearing the screen:")
+    say(soak.sample("clear", previousCPU: &cpu).text)
+    await soak.wait(Double(idleSeconds))
+    say("after \(idleSeconds) s idle:")
+    say(soak.sample("idle", previousCPU: &cpu).text)
+} else {
+    await soak.wait(5)
+    say("after stop and clearing the screen:")
+    say(soak.sample("end", previousCPU: &cpu).text)
+}
 soak.note()
 if samples.count > 2 {
     let base = samples[1], last = samples.last!

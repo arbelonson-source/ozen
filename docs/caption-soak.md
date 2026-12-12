@@ -97,3 +97,17 @@ In two-minute runs with transcript clearing enabled, both modes generated
 18 final updates. The switching run recorded five engine changes and held
 17 lines at two minutes. The fixed-engine run recorded zero changes and held
 12 lines. Both ended cleanup with zero lines held and both counters intact.
+
+## Memory after an idle period
+
+Add `--idle-after-stop 30` to sample immediately after clearing and again
+after 30 seconds of idle time. A two-minute switching run with transcript
+clearing on builder-48gb produced these samples:
+
+| Sample | Process memory (MB) | Heap (MB) | Threads | Open files | Live streams |
+|---|---:|---:|---:|---:|---:|
+| After stop and clear | 42 | 6.2 | 9 | 8 | 0 |
+| After 30 seconds idle | 41 | 5.8 | 5 | 8 | 0 |
+
+This measures short-term cleanup in the simulator harness. It does not
+establish whether process memory levels off during a longer caption session.
