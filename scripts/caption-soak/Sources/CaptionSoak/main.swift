@@ -225,10 +225,12 @@ final class Soak {
         let cpu = cpuSeconds()
         let rss = status("VmRSS"), heap = heapKilobytes(), threads = status("Threads"), files = openFiles()
         let lines = pipeline.segments.count
+        let totals = services.totals
         let text = [
             minute, "\(rss / 1_024)", String(format: "%.1f", Double(heap) / 1_024), "\(threads)", "\(files)",
             String(format: "%.0f", cpu - previousCPU), "\(lines)", "\(saved)", "\(summaries.count)", "\(bytes / 1_024)",
             "\(services.enginesAlive)", "\(services.streamsOpen)", "\(pipeline.speakerClusters.count)", "\(pipeline.eventLog.events.count)",
+            "\(totals.generatedFinals)", "\(totals.engineChanges)",
         ].joined(separator: ",")
         previousCPU = cpu
         return Sample(rss: rss, heap: heap, threads: threads, files: files, lines: lines, saved: saved, text: text)
@@ -281,7 +283,7 @@ let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
 let soak = Soak()
 let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
 say("caption soak: \(minutes) min, a sample every \(every) min, \(engines), a new conversation every \(breakMinutes) min")
-say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events")
+say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events,generatedFinals,engineChanges")
 var cpu = 0.0
 var samples = [soak.sample("0", previousCPU: &cpu)]
 say(samples[0].text)

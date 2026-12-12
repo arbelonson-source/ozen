@@ -83,3 +83,17 @@ streams. Heap was 6.0 MB for the switching scenario and 5.8 MB for the fixed
 engine. The switching scenario also includes interruptions and restarts, so
 these runs measure the combined workload. Four minutes cannot establish
 long-term memory behavior.
+
+## Caption and engine counters
+
+The CSV includes `generatedFinals`, the number of final caption updates the
+simulated engines sent into their streams, and `engineChanges`, the number
+of times a newly opened stream used a different engine type. Reopening a stream
+with the same engine type leaves the second counter unchanged. `linesHeld`
+counts the displayed transcript, including live previews and lines cut off
+during recovery.
+
+In two-minute runs with transcript clearing enabled, both modes generated
+18 final updates. The switching run recorded five engine changes and held
+17 lines at two minutes. The fixed-engine run recorded zero changes and held
+12 lines. Both ended cleanup with zero lines held and both counters intact.

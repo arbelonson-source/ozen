@@ -107,9 +107,15 @@ final class Services: @unchecked Sendable {
     private var engines: [() -> SoakEngine?] = []
     private(set) var built = 0
     private(set) var streamsOpened = 0
+    private var generatedFinals = 0
+    private var engineChanges = 0
+    private var lastEngine: TranscriptionEngineKind?
 
     var enginesAlive: Int { lock.withLock { engines.filter { $0() != nil }.count } }
     var streamsOpen: Int { lock.withLock { streams.count } }
+    var totals: (generatedFinals: Int, engineChanges: Int) { lock.withLock { (generatedFinals, engineChanges) } }
+
+    func generatedFinal() { lock.withLock { generatedFinals += 1 } }
 
     func add(_ engine: SoakEngine) {
         lock.withLock {
@@ -121,10 +127,13 @@ final class Services: @unchecked Sendable {
 
     func isDown(_ kind: TranscriptionEngineKind) -> Bool { lock.withLock { down.contains(kind) } }
 
-    func opened(_ id: UUID, _ kind: TranscriptionEngineKind, _ continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation) {
+    func opened(_ id: UUID, _ kind: TranscriptionEngineKind, _ continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation) -> Int {
         lock.withLock {
             streamsOpened += 1
+            if let lastEngine, lastEngine != kind { engineChanges += 1 }
+            lastEngine = kind
             streams[id] = (kind, continuation)
+            return streamsOpened
         }
     }
 
@@ -176,9 +185,9 @@ final class SoakEngine: TranscriptionEngine, @unchecked Sendable {
         let services = services
         let kind = kind
         return AsyncThrowingStream { continuation in
-            services.opened(id, kind, continuation)
+            let streamNumber = services.opened(id, kind, continuation)
             let task = Task {
-                var random = Noise(state: UInt64(services.streamsOpened))
+                var random = Noise(state: UInt64(streamNumber))
                 var heard = 0
                 var utterance: (id: UUID, start: Int, text: [String], quiet: Int)?
                 for await chunk in audio {
@@ -197,7 +206,9 @@ final class SoakEngine: TranscriptionEngine, @unchecked Sendable {
                         utterance = current
                         if current.quiet >= 6 {
                             if Int.random(in: 0..<8, using: &random) != 0 {
-                                continuation.yield(token(current.id, current.text, true, current.start, heard, &random))
+                                if case .enqueued = continuation.yield(token(current.id, current.text, true, current.start, heard, &random)) {
+                                    services.generatedFinal()
+                                }
                             }
                             utterance = nil
                         }
