@@ -286,6 +286,32 @@ struct HomeServerReturnTests {
         #expect(await eventually(within: .seconds(2)) { computer.asked > asked })
     }
 
+    @Test("a brief network return does not hurry a home computer check after the connection is lost again")
+    func briefNetworkReturnDoesNotCheckWhileOffline() async {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        captions.homeServerReturnSeconds = 0
+        captions.homeServerReturnCheckSeconds = 1_000
+
+        network.change(to: .offline)
+        network.change(to: online)
+        network.change(to: .offline)
+        #expect(captions.activeEngineKind == .homeServer && captions.phase == .listening)
+        let asked = computer.asked
+
+        await computer.kill()
+        await waitForThePhone(captions)
+        phoneSays("one two")
+        await pause(0.5)
+        #expect(onPhone(captions))
+        #expect(computer.asked == asked)
+
+        network.change(to: online)
+        #expect(await eventually(within: .seconds(2)) { computer.asked == asked + 1 })
+        await pause(0.5)
+        #expect(computer.asked == asked + 1)
+    }
+
     @Test("an expired network return does not hurry the next home computer retry")
     func expiredNetworkReturnWaitsForNormalHomeRetry() async {
         let clock = TestClock()
