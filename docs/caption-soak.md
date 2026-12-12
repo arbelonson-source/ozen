@@ -66,3 +66,20 @@ After final cleanup, both runs measured 43 MB process memory, 5.9 MB heap,
 and zero live streams. Clearing reduced the number of lines held. Memory
 readings were nearly identical at this sample size. The comparison leaves
 the source of the longer run's process memory growth unresolved.
+
+## Engine switching and a fixed engine
+
+On the same Linux builder, two four-minute runs used
+`--minutes 4 --every 1 --phase 45 --conversation 1 --clear-between-conversations`.
+Add `--fixed-engine` to keep the simulated phone engine running throughout.
+
+| Mode at four minutes | Process memory (MB) | Heap (MB) | Threads | Streams opened | Live streams |
+|---|---:|---:|---:|---:|---:|
+| Switching scenario | 42 | 7.7 | 15 | 14 | 1 |
+| Fixed phone engine | 40 | 6.5 | 9 | 1 | 1 |
+
+After stopping and clearing, both runs had eight open files and zero live
+streams. Heap was 6.0 MB for the switching scenario and 5.8 MB for the fixed
+engine. The switching scenario also includes interruptions and restarts, so
+these runs measure the combined workload. Four minutes cannot establish
+long-term memory behavior.

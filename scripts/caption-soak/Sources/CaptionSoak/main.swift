@@ -276,14 +276,22 @@ let every = option("every", 10)
 let phaseSeconds = option("phase", 180)
 let breakMinutes = option("conversation", 30)
 let clearTranscript = CommandLine.arguments.contains("--clear-between-conversations")
+let fixedEngine = CommandLine.arguments.contains("--fixed-engine")
 
 let soak = Soak()
-say("caption soak: \(minutes) min, a sample every \(every) min, a new engine every \(phaseSeconds) s, a new conversation every \(breakMinutes) min")
+let engines = fixedEngine ? "one phone engine" : "a new engine every \(phaseSeconds) s"
+say("caption soak: \(minutes) min, a sample every \(every) min, \(engines), a new conversation every \(breakMinutes) min")
 say("minute,rssMB,heapMB,threads,openFiles,cpuSeconds,linesHeld,linesSaved,conversations,historyKB,enginesAlive,streamsOpen,speakers,events")
 var cpu = 0.0
 var samples = [soak.sample("0", previousCPU: &cpu)]
 say(samples[0].text)
-let driver = Task { await soak.phases(of: Double(phaseSeconds)) }
+let driver = Task {
+    if fixedEngine {
+        await soak.pipeline.start(settings: soak.with(.whisperKit))
+    } else {
+        await soak.phases(of: Double(phaseSeconds))
+    }
+}
 let saver = Task { await soak.autosaves(breakEvery: Double(breakMinutes * 60), clearTranscript: clearTranscript) }
 let started = ContinuousClock.now
 for turn in 1...max(1, minutes / every) {
