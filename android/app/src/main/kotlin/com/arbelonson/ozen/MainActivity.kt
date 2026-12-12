@@ -1522,7 +1522,7 @@ private fun CaptionScreen(
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
                         Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
                             StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
-                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
+                            CompositionLocalProvider(LocalDensity provides density) {
                                 Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
                                     ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
                                     ToolbarButton(

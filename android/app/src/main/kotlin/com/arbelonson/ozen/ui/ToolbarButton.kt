@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +47,7 @@ fun ToolbarButton(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
+    val largeText = LocalDensity.current.fontScale > 1.3f
     Column(
         modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 64.dp)
@@ -62,7 +64,15 @@ fun ToolbarButton(
         ) {
             Icon(icon, contentDescription = null, tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = if (largeText) Int.MAX_VALUE else 1,
+            overflow = if (largeText) TextOverflow.Clip else TextOverflow.Ellipsis,
+            autoSize = if (largeText) null else TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
+        )
     }
 }
 
