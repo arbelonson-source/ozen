@@ -859,8 +859,20 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
-            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
-            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            let footnote: XCUIElement
+            if !launchArguments.isEmpty, UIDevice.current.userInterfaceIdiom == .pad {
+                let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+                footnote = sheet.staticTexts["quietHoursFootnote"].firstMatch
+                for _ in 0..<maxSwipes where !footnote.isHittable && sheet.exists {
+                    swipeUpInsideSettings(sheet)
+                }
+            } else {
+                footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
+            }
+            guard footnote.isHittable else {
+                XCTFail("Quiet Hours was not reachable after rotating to \(orientation). \(app.debugDescription)")
+                return
+            }
             for (label, hour) in [("Starts", expectedStart), ("Ends", "07:00")] {
                 let time = app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
