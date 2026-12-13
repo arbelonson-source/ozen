@@ -84,13 +84,18 @@ enum ScreenshotFixtures {
             let record = ListeningCut.Record(startedAt: aliveAt - 3_600, aliveAt: aliveAt, version: ListeningRecords.appVersion)
             UserDefaultsListeningStore().write(ListeningCut.encode(record))
         }
+        let arguments = ProcessInfo.processInfo.arguments
+        let settingsID = arguments.firstIndex(of: "-uiTestSettingsID").flatMap { index in
+            arguments.dropFirst(index + 1).first.flatMap { UUID(uuidString: $0) }
+        }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
+            .appendingPathComponent("ozen-screenshot-\((settingsID ?? UUID()).uuidString).json")
         let backupReady = variant == .homeServerBackupReady || variant == .homeServerBackupReadyHebrew
         let backupInHebrew = variant == .homeServerBackupHebrew || variant == .homeServerBackupReadyHebrew
         let showsOfflineBackup = variant == .homeServerBackup || backupReady || backupInHebrew
         let usesHomeServer = variant == .homeServer || showsOfflineBackup
-        if usesHomeServer || variant == .cloud || variant == .cloudEnglish {
+        if !FileManager.default.fileExists(atPath: url.path),
+           usesHomeServer || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
             seeded.engine = usesHomeServer ? .homeServer : .cloud
             if showsOfflineBackup {

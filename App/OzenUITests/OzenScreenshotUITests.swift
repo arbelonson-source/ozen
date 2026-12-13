@@ -490,11 +490,17 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true, installedBackup: true)
     }
 
+    func testBackupOfferRemainsHiddenAfterRelaunchingWithOnDeviceCaptions() {
+        assertSwitchingToOnDeviceCaptions(relaunchAfterSwitch: true)
+    }
+
     private func assertSwitchingToOnDeviceCaptions(
-        openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false, installedBackup: Bool = false
+        openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false,
+        installedBackup: Bool = false, relaunchAfterSwitch: Bool = false
     ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", installedBackup ? "homeServerBackupReady" : "homeServerBackup"]
+        if relaunchAfterSwitch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
         if openBackupShortcut {
             _ = showControlBarFreshly(app)
@@ -537,6 +543,10 @@ final class OzenScreenshotUITests: XCTestCase {
         }
 
         close.tap()
+        if relaunchAfterSwitch {
+            app.terminate()
+            app.launch()
+        }
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         if openBackupShortcut {
             XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable, app.debugDescription)
