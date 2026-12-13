@@ -265,8 +265,17 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testChangingSpokenLanguageKeepsSettingsInHebrew() {
+        assertSpokenLanguageChangeKeepsSettingsInHebrew()
+    }
+
+    func testAppAndSpokenLanguagesPersistIndependentlyAfterRelaunch() {
+        assertSpokenLanguageChangeKeepsSettingsInHebrew(relaunch: true)
+    }
+
+    private func assertSpokenLanguageChangeKeepsSettingsInHebrew(relaunch: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackupHebrew"]
+        if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
@@ -294,8 +303,17 @@ final class OzenScreenshotUITests: XCTestCase {
         let close = app.buttons["סגירה"].firstMatch
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
+        if relaunch {
+            app.terminate()
+            app.launch()
+        }
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.staticTexts["תצוגה"].firstMatch.isHittable, app.debugDescription)
+        if relaunch {
+            _ = scrollDownUntilVisible(app, identifier: "spokenLanguagePicker")
+            let persistedSelection = XCTNSPredicateExpectation(predicate: selectedSpanish, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [persistedSelection], timeout: 10), .completed, app.debugDescription)
+        }
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
     }
