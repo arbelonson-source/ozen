@@ -277,16 +277,34 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testWrappedBackupStatusTitleAndDetailBothOpenSettings() {
+        assertWrappedBackupStatusOpensSettings(
+            variant: "homeServerBackup", statusTitle: "Can’t reach the home computer",
+            detailPhrase: "Tap to add a backup on the phone", downloadTitle: "Download a backup to the phone",
+            displayTitle: "Display", closeTitle: "Close"
+        )
+    }
+
+    func testWrappedHebrewBackupStatusTitleAndDetailBothOpenSettings() {
+        assertWrappedBackupStatusOpensSettings(
+            variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
+            detailPhrase: "הקישו כדי להוסיף גיבוי בטלפון", downloadTitle: "הורדת גיבוי לטלפון",
+            displayTitle: "תצוגה", closeTitle: "סגירה"
+        )
+    }
+
+    private func assertWrappedBackupStatusOpensSettings(
+        variant: String, statusTitle: String, detailPhrase: String, downloadTitle: String, displayTitle: String, closeTitle: String
+    ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + Self.largestText
+        app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
 
         for tapTitle in [false, true] {
             app.launch()
             _ = showControlBarFreshly(app)
             let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
-            let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+            let title = status.staticTexts[statusTitle].firstMatch
             let detail = app.staticTexts.matching(
-                NSPredicate(format: "label CONTAINS %@", "Tap to add a backup on the phone")
+                NSPredicate(format: "label CONTAINS %@", detailPhrase)
             ).firstMatch
             let target = tapTitle ? title : detail
             guard target.waitForExistence(timeout: 10) else {
@@ -297,7 +315,21 @@ final class OzenScreenshotUITests: XCTestCase {
             print("Backup status frame \(status.frame), title \(title.frame), detail \(detail.frame)")
             target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
-            XCTAssertTrue(sheet.waitForExistence(timeout: 5), app.debugDescription)
+            guard sheet.waitForExistence(timeout: 10) else {
+                XCTFail("The backup status touch did not open Settings. \(app.debugDescription)")
+                return
+            }
+            let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", downloadTitle)).firstMatch
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: download)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed, app.debugDescription)
+            let close = app.buttons[closeTitle].firstMatch
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+            let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
+            XCTAssertTrue(close.isHittable)
+            close.tap()
             app.terminate()
         }
     }
