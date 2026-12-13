@@ -564,11 +564,27 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursExplanationChangesWhenTheHoursMatch(relaunch: true)
     }
 
-    private func assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: Bool = false, relaunch: Bool = false) {
+    func testQuietHoursExplanationUpdatesInLandscape() {
+        assertQuietHoursExplanationChangesWhenTheHoursMatch(landscape: true)
+    }
+
+    private func assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: Bool = false, relaunch: Bool = false, landscape: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
         if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
+        defer {
+            if landscape { XCUIDevice.shared.orientation = .portrait }
+        }
+        if landscape {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = NSPredicate { _, _ in
+                let frame = app.windows.firstMatch.frame
+                return !frame.isEmpty && frame.width > frame.height
+            }
+            let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        }
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
@@ -623,6 +639,11 @@ final class OzenScreenshotUITests: XCTestCase {
         let overnight = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", normalExplanation), object: footnote)
         XCTAssertEqual(XCTWaiter.wait(for: [overnight], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
+        if landscape {
+            let close = app.buttons["Close"].firstMatch
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+            close.tap()
+        }
     }
 
     func testReenablingBackgroundAlertsRestoresTheQuietHoursSchedule() {
