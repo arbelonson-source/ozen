@@ -155,35 +155,40 @@ final class OzenScreenshotUITests: XCTestCase {
         capture(app, name: "\(name)-controls-hidden")
     }
 
-    /// A banner sits above the captions and pushes them down: drawn over
-    /// them, a banner's words and the lines' words ran into each other.
     func testBackupShortcutLeavesOrdinarySettingsAtTheTop() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
         app.launch()
 
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
-        _ = showControlBarFreshly(app)
-        guard status.waitForExistence(timeout: 10) else {
-            XCTFail("The caption status action never appeared. \(app.debugDescription)")
-            return
-        }
-        // On a compact phone, the status accessibility frame also covers the
-        // detail beneath it. Tap the visible button title above that detail.
-        let title = status.staticTexts["Can’t reach the home computer"].firstMatch
-        guard title.waitForExistence(timeout: 5) else {
-            XCTFail("The home computer status title never appeared. \(app.debugDescription)")
-            return
-        }
-        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
-        guard sheet.waitForExistence(timeout: 10) else {
-            XCTFail("The home computer status did not open Settings. \(app.debugDescription)")
-            return
-        }
         let downloadBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
-        let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: downloadBackup)
-        XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed, app.debugDescription)
+
+        func openBackupSettings() -> Bool {
+            _ = showControlBarFreshly(app)
+            guard status.waitForExistence(timeout: 10) else {
+                XCTFail("The caption status action never appeared. \(app.debugDescription)")
+                return false
+            }
+            // On a compact phone, the status accessibility frame also covers the
+            // detail beneath it. Tap the visible button title above that detail.
+            let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+            guard title.waitForExistence(timeout: 5) else {
+                XCTFail("The home computer status title never appeared. \(app.debugDescription)")
+                return false
+            }
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            guard sheet.waitForExistence(timeout: 10) else {
+                XCTFail("The home computer status did not open Settings. \(app.debugDescription)")
+                return false
+            }
+            let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: downloadBackup)
+            XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed, app.debugDescription)
+
+            return downloadBackup.isHittable
+        }
+
+        guard openBackupSettings() else { return }
 
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.isHittable)
@@ -194,8 +199,15 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertFalse(downloadBackup.exists && downloadBackup.isHittable)
         XCTAssertTrue(close.isHittable)
         close.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
+        guard openBackupSettings() else { return }
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
+    /// A banner sits above the captions and pushes them down: drawn over
+    /// them, a banner's words and the lines' words ran into each other.
     func testCaptionScreenBannerSitsAboveTheCaptions() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "banner"]
