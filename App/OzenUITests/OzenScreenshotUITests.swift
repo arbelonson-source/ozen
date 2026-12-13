@@ -464,6 +464,10 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
         increment.tap()
+        if hebrew {
+            let scheduleFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            XCTAssertTrue(scheduleFootnote.isHittable, app.debugDescription)
+        }
         let laterStart = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", startLabel, "23:00")
         ).firstMatch
