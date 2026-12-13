@@ -264,6 +264,42 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testChangingSpokenLanguageKeepsSettingsInHebrew() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupHebrew"]
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let spokenLanguage = scrollDownUntilVisible(app, identifier: "spokenLanguagePicker")
+        guard spokenLanguage.isHittable else {
+            XCTFail("The spoken language picker was not reached. \(app.debugDescription)")
+            return
+        }
+        spokenLanguage.tap()
+        let spanish = app.buttons["Español"].firstMatch
+        guard spanish.waitForExistence(timeout: 5) else {
+            XCTFail("Spanish was not offered in the spoken language picker. \(app.debugDescription)")
+            return
+        }
+        spanish.tap()
+
+        let selectedSpanish = NSPredicate { _, _ in
+            let value = spokenLanguage.value as? String ?? ""
+            return value.contains("Español") || spokenLanguage.label.contains("Español")
+        }
+        let selection = XCTNSPredicateExpectation(predicate: selectedSpanish, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 10), .completed, app.debugDescription)
+
+        let close = app.buttons["סגירה"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        XCTAssertTrue(app.staticTexts["תצוגה"].firstMatch.isHittable, app.debugDescription)
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
