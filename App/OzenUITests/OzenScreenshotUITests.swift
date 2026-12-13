@@ -529,6 +529,14 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursExplanationChangesWhenTheHoursMatch() {
+        assertQuietHoursExplanationChangesWhenTheHoursMatch()
+    }
+
+    func testEqualQuietHoursStayEqualAfterSwitchingToHebrew() {
+        assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: true)
+    }
+
+    private func assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
         app.launch()
@@ -541,15 +549,33 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Ends")).firstMatch
         let endUp = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
-        let endDown = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Decrement")).firstMatch
         for _ in 0..<15 { endUp.tap() }
 
         let allDay = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "last all day"), object: footnote)
         XCTAssertEqual(XCTWaiter.wait(for: [allDay], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
 
+        if switchToHebrew {
+            app.buttons["Close"].firstMatch.tap()
+            guard switchAppLanguageToHebrew(app) else { return }
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            _ = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            XCTAssertTrue(footnote.label.contains("כל היום"), app.debugDescription)
+            for label in ["מתחילות", "מסתיימות"] {
+                let time = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, "22:00")
+                ).firstMatch
+                XCTAssertTrue(time.exists, app.debugDescription)
+            }
+        }
+
+        let endLabel = switchToHebrew ? "מסתיימות" : "Ends"
+        let localizedEnd = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", endLabel)).firstMatch
+        let endDown = localizedEnd.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Decrement")).firstMatch
         endDown.tap()
-        let overnight = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", usualExplanation), object: footnote)
+        let normalExplanation = switchToHebrew ? "על צלילים דחופים" : usualExplanation
+        let overnight = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", normalExplanation), object: footnote)
         XCTAssertEqual(XCTWaiter.wait(for: [overnight], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
     }
