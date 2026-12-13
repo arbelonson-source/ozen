@@ -430,9 +430,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursStartChangesIndependently(relaunch: true)
     }
 
-    private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false) {
+    func testHebrewQuietHoursStartChangesIndependently() {
+        assertQuietHoursStartChangesIndependently(hebrew: true)
+    }
+
+    private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false, hebrew: Bool = false) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launchArguments = ["-uiTestScreenshots", hebrew ? "quietHoursEnabled" : "quietHoursEnabledEnglish"]
         if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
 
@@ -440,8 +444,10 @@ final class OzenScreenshotUITests: XCTestCase {
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
-        let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
-        let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Ends")).firstMatch
+        let startLabel = hebrew ? "מתחילות" : "Starts"
+        let endLabel = hebrew ? "מסתיימות" : "Ends"
+        let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", startLabel)).firstMatch
+        let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", endLabel)).firstMatch
         guard start.exists, end.exists else {
             XCTFail("Quiet Hours did not expose separate start and end steppers. \(app.debugDescription)")
             return
@@ -453,13 +459,19 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         increment.tap()
         let laterStart = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Starts", "23:00")
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", startLabel, "23:00")
         ).firstMatch
         let unchangedEnd = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Ends", "07:00")
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", endLabel, "07:00")
         ).firstMatch
         XCTAssertTrue(laterStart.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(unchangedEnd.exists, app.debugDescription)
+
+        if hebrew {
+            let close = app.buttons["סגירה"].firstMatch
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+            close.tap()
+        }
 
         if relaunch {
             app.buttons["Close"].firstMatch.tap()
