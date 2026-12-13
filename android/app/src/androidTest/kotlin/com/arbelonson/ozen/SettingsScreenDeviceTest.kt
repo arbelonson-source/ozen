@@ -1733,9 +1733,15 @@ class SettingsScreenDeviceTest {
         assertHebrewQuietHoursControlsAtDoubleTextSize(widenWindow = true)
     }
 
+    @Test
+    fun editedHebrewQuietHoursScheduleSurvivesNarrowingSettings() {
+        assertHebrewQuietHoursControlsAtDoubleTextSize(adjustStart = true, narrowAfterAdjustment = true)
+    }
+
     private fun assertHebrewQuietHoursControlsAtDoubleTextSize(
         adjustStart: Boolean = false,
         widenWindow: Boolean = false,
+        narrowAfterAdjustment: Boolean = false,
     ) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
@@ -1746,7 +1752,7 @@ class SettingsScreenDeviceTest {
             })
             compose.activityRule.scenario.recreate()
             withLargeTextWindow { resizeTo ->
-                resizeTo(360)
+                if (!narrowAfterAdjustment) resizeTo(360)
                 compose.onNodeWithText("הגדרות").performClick()
                 hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
                 hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
@@ -1761,6 +1767,7 @@ class SettingsScreenDeviceTest {
                 if (adjustStart) {
                     compose.onNodeWithContentDescription("+ התחלה: שעה מאוחרת יותר").performScrollTo().performClick()
                     compose.waitUntil(5_000) { app.settings.current.value.quietHours.startHour == 23 }
+                    if (narrowAfterAdjustment) resizeTo(360)
                     hour("מתחילות", "23:00").performScrollTo().assertIsDisplayed()
                     hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText("על צלילים דחופים", substring = true).performScrollTo().assertIsDisplayed()
