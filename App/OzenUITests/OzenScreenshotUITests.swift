@@ -461,8 +461,8 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
         whisper.tap()
-        let model = app.descendants(matching: .any)["modelManagerRow"].firstMatch
-        guard model.waitForExistence(timeout: 5) else {
+        let model = scrollDownUntilVisible(app, identifier: "modelManagerRow", maxSwipes: 6)
+        guard model.isHittable else {
             XCTFail("The on-device model row did not replace the Home computer settings. \(app.debugDescription)")
             return
         }
