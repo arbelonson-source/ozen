@@ -320,9 +320,9 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let connection = scrollDownUntilVisible(app, identifier: "Test connection", type: .button)
-        guard connection.exists && connection.isHittable else {
-            XCTFail("The home computer connection control was not reached. \(app.debugDescription)")
+        let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
+        guard code.exists && code.isHittable else {
+            XCTFail("The home computer pairing code field was not reached. \(app.debugDescription)")
             return
         }
         let ready = app.descendants(matching: .any).matching(
