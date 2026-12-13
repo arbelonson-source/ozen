@@ -2237,6 +2237,53 @@ class SettingsScreenDeviceTest {
         assertLanguagePickerBack(AppLanguage.Hebrew, "הגדרות", "סגירה", "גודל טקסט", "שפת האפליקציה, עברית", "English")
     }
 
+    @Test
+    fun cancelingHebrewLanguagePickerPreservesRightToLeftLayout() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            app.settings.change { it.appLanguage = AppLanguage.Hebrew }
+            compose.activityRule.scenario.recreate()
+            withLargeTextWindow { resizeTo ->
+                resizeTo(360)
+                val settings = compose.onNodeWithText("הגדרות")
+                val close = compose.onNodeWithText("סגירה")
+                val heading = hasText("שפת האפליקציה") and isHeading()
+                val row = compose.onNodeWithContentDescription("שפת האפליקציה, עברית")
+
+                fun headingDirection(): LayoutDirection {
+                    compose.onAllNodes(heading).assertCountEquals(1)
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    compose.onNode(heading).assertIsDisplayed()
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                    return layouts.single().layoutInput.layoutDirection
+                }
+
+                settings.performClick()
+                compose.onNode(heading).performScrollTo().assertIsDisplayed()
+                val before = headingDirection()
+                assertEquals(LayoutDirection.Rtl, before)
+
+                row.performScrollTo().performClick()
+                val englishChoice = hasText("English") and hasAnyAncestor(isPopup())
+                compose.onNode(englishChoice).assertIsDisplayed()
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_BACK"))
+                    .bufferedReader().use { it.readText() }
+                compose.waitUntil(5_000) { compose.onAllNodes(englishChoice).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(heading).performScrollTo().assertIsDisplayed()
+                assertEquals(before, headingDirection())
+                close.performScrollTo().assertIsDisplayed().performClick()
+
+                settings.assertIsDisplayed().performClick()
+                close.assertIsDisplayed()
+                compose.onNode(heading).performScrollTo().assertIsDisplayed()
+                assertEquals(before, headingDirection())
+            }
+        } finally {
+            app.settings.change { it.appLanguage = languageBefore }
+        }
+    }
+
     private fun assertLanguagePickerBack(
         language: AppLanguage,
         settingsLabel: String,
