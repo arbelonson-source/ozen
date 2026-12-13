@@ -812,22 +812,27 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(editStart: true)
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false) {
+    func testEditedQuietHoursStartSurvivesSettingsRotationAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(editStart: true, launchArguments: Self.largestText)
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = []) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
+        let maxSwipes = launchArguments.isEmpty ? 15 : 30
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        let quietHours = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: maxSwipes)
         guard quietHours.isHittable else {
             XCTFail("Quiet Hours was not reachable before rotation. \(app.debugDescription)")
             return
         }
         if editStart {
-            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             XCTAssertTrue(footnote.isHittable, app.debugDescription)
             let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
             let increment = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
@@ -847,7 +852,7 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
-            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             XCTAssertTrue(footnote.isHittable, app.debugDescription)
             for (label, hour) in [("Starts", expectedStart), ("Ends", "07:00")] {
                 let time = app.descendants(matching: .any).matching(
