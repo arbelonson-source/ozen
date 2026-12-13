@@ -336,6 +336,30 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testQuietHoursScheduleSurvivesChangingAppLanguage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launch()
+        guard switchAppLanguageToHebrew(app) else { return }
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let toggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle")
+        XCTAssertTrue(toggle.isHittable, app.debugDescription)
+        XCTAssertEqual(toggle.value as? String, "1")
+
+        for (label, hour) in [("מתחילות", "22:00"), ("מסתיימות", "07:00")] {
+            let time = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+            ).firstMatch
+            for _ in 0..<4 where !time.isHittable { swipeUpAlongTheEdge(app) }
+            XCTAssertTrue(time.isHittable, app.debugDescription)
+        }
+        let close = app.buttons["סגירה"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",

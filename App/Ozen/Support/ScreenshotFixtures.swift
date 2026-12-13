@@ -28,6 +28,7 @@ enum ScreenshotFixtures {
         /// Quiet hours already on, so the toggle's revealed steppers can
         /// be screenshotted without a UI test having to flip it live.
         case quietHoursEnabled
+        case quietHoursEnabledEnglish
         /// Captions set to come from a home computer, so Settings shows
         /// the home computer section and its setup guide row.
         case homeServer
@@ -192,8 +193,8 @@ enum ScreenshotFixtures {
             viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
-        case .quietHoursEnabled:
-            viewModel.setAppLanguage(.hebrew)
+        case .quietHoursEnabled, .quietHoursEnabledEnglish:
+            viewModel.setAppLanguage(variant == .quietHoursEnabledEnglish ? .english : .hebrew)
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
         case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew, .homeServerBackupReadyHebrew:
             if firstLaunch { viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english) }
