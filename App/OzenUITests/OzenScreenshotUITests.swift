@@ -181,9 +181,9 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("The home computer status did not open Settings. \(app.debugDescription)")
             return
         }
-        let backup = app.descendants(matching: .any)["homeServerBackupRow"].firstMatch
-        let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: backup)
-        XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed)
+        let downloadBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
+        let backupVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: downloadBackup)
+        XCTAssertEqual(XCTWaiter.wait(for: [backupVisible], timeout: 10), .completed, app.debugDescription)
 
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.isHittable)
@@ -191,7 +191,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let settingsButton = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable)
-        XCTAssertFalse(backup.exists && backup.isHittable)
+        XCTAssertFalse(downloadBackup.exists && downloadBackup.isHittable)
         XCTAssertTrue(close.isHittable)
         close.tap()
     }
