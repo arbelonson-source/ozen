@@ -154,7 +154,9 @@ enum ScreenshotFixtures {
         // Seeded directly rather than through the Settings toggle, which
         // also kicks off a real notification-permission request -- not
         // something a screenshot test should be poking.
-        if firstLaunch { viewModel.notifyWhenInBackground = true }
+        if firstLaunch {
+            viewModel.notifyWhenInBackground = !arguments.contains("-uiTestBackgroundAlertsOff")
+        }
 
         switch variant {
         case .hebrewDefault:

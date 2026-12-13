@@ -619,31 +619,47 @@ final class OzenScreenshotUITests: XCTestCase {
         assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: true)
     }
 
-    private func assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: Bool = false) {
+    func testSavedBackgroundAlertsOffKeepsQuietHoursHiddenAtColdLaunch() {
+        assertReenablingBackgroundAlertsRestoresQuietHours(startWithAlertsOff: true)
+    }
+
+    private func assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: Bool = false, startWithAlertsOff: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
+        if startWithAlertsOff { app.launchArguments.append("-uiTestBackgroundAlertsOff") }
         app.launch()
+        if startWithAlertsOff {
+            app.terminate()
+            app.launchArguments.removeLast()
+            app.launch()
+        }
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let alerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
-        guard alerts.isHittable, alerts.value as? String == "1" else {
-            XCTFail("Background alerts did not start enabled. \(app.debugDescription)")
-            return
-        }
         let switchPosition = CGVector(dx: 0.93, dy: 0.5)
-        alerts.coordinate(withNormalizedOffset: switchPosition).tap()
-        let off = NSPredicate(format: "value == %@", "0")
-        let initialTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
-        if XCTWaiter.wait(for: [initialTap], timeout: 5) != .completed {
-            // Some simulator layouts expose only the switch itself, so its
-            // trailing edge can miss the tappable area.
-            alerts.tap()
-            let fallbackTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
-            guard XCTWaiter.wait(for: [fallbackTap], timeout: 5) == .completed else {
-                XCTFail("Background alerts did not turn off before relaunch. \(alerts.debugDescription)")
+        if !startWithAlertsOff {
+            guard alerts.isHittable, alerts.value as? String == "1" else {
+                XCTFail("Background alerts did not start enabled. \(app.debugDescription)")
                 return
             }
+            alerts.coordinate(withNormalizedOffset: switchPosition).tap()
+            let off = NSPredicate(format: "value == %@", "0")
+            let initialTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
+            if XCTWaiter.wait(for: [initialTap], timeout: 5) != .completed {
+                // Some simulator layouts expose only the switch itself, so its
+                // trailing edge can miss the tappable area.
+                alerts.tap()
+                let fallbackTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
+                guard XCTWaiter.wait(for: [fallbackTap], timeout: 5) == .completed else {
+                    XCTFail("Background alerts did not turn off before relaunch. \(alerts.debugDescription)")
+                    return
+                }
+            }
+        }
+        guard alerts.isHittable, alerts.value as? String == "0" else {
+            XCTFail("Background alerts were not off. \(app.debugDescription)")
+            return
         }
         XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
 
