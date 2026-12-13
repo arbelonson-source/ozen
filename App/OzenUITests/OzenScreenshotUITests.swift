@@ -303,8 +303,16 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testInstalledPhoneBackupDoesNotOfferAnotherDownload() {
+        assertInstalledPhoneBackupIsReady()
+    }
+
+    func testInstalledPhoneBackupReadyLabelIsReachableAtAccessibilityTextSize() {
+        assertInstalledPhoneBackupIsReady(launchArguments: Self.largestText)
+    }
+
+    private func assertInstalledPhoneBackupIsReady(launchArguments: [String] = []) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"]
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"] + launchArguments
         app.launch()
 
         _ = showControlBarFreshly(app)
@@ -322,7 +330,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
         ).firstMatch
-        if !ready.isHittable { swipeUpAlongTheEdge(app) }
+        for _ in 0..<3 where !ready.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(ready.exists && ready.isHittable, app.debugDescription)
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)
