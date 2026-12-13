@@ -500,12 +500,20 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursAdjustmentControlsStopAtTheHourLimits() {
+        assertQuietHoursAdjustmentLimits()
+    }
+
+    func testQuietHoursAdjustmentLimitsAtLargestText() {
+        assertQuietHoursAdjustmentLimits(launchArguments: Self.largestText, maxSwipes: 30)
+    }
+
+    private func assertQuietHoursAdjustmentLimits(launchArguments: [String] = [], maxSwipes: Int = 15) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
         app.launch()
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
 
         let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
