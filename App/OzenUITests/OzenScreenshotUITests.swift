@@ -178,11 +178,15 @@ final class OzenScreenshotUITests: XCTestCase {
         assertHebrewBackupShortcut(launchArguments: Self.largestText)
     }
 
-    private func assertHebrewBackupShortcut(launchArguments: [String] = []) {
+    func testHebrewBackupShortcutRemainsReachableAcrossRotationAtAccessibilityTextSize() {
+        assertHebrewBackupShortcut(launchArguments: Self.largestText, rotateBackupSheet: true)
+    }
+
+    private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
             downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
-            launchArguments: launchArguments
+            launchArguments: launchArguments, rotateBackupSheet: rotateBackupSheet
         )
     }
 
