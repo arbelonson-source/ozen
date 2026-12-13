@@ -453,8 +453,14 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
         let increment = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+        if hebrew, increment.exists, !increment.isHittable {
+            // The footnote can be visible with Starts just above the viewport.
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.35))
+            let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.55))
+            edge.press(forDuration: 0, thenDragTo: destination)
+        }
         guard increment.isHittable else {
-            XCTFail("The start-hour increment was not reachable. \(app.debugDescription)")
+            XCTFail("The start-hour increment was not reachable. Starts: \(start.debugDescription)")
             return
         }
         increment.tap()
