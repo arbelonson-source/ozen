@@ -1846,6 +1846,35 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun hebrewAllDayQuietHoursExplanationReturnsWhenTheHoursMatchAgain() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            assertTrue(app.settings.changeAndSave {
+                it.appLanguage = AppLanguage.Hebrew
+                it.notifyWhenInBackground = true
+                it.quietHours = QuietHours(isEnabled = true, startHour = 22, endHour = 22)
+            })
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("הגדרות").performClick()
+
+            val allDay = compose.onNodeWithText("נמשכות כל היום", substring = true)
+            allDay.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("+ התחלה: שעה מאוחרת יותר").performScrollTo().performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.quietHours.startHour == 23 }
+            compose.onNodeWithText("על צלילים דחופים", substring = true).performScrollTo().assertIsDisplayed()
+            allDay.assertDoesNotExist()
+
+            compose.onNodeWithContentDescription("− התחלה: שעה מוקדמת יותר").performScrollTo().performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.quietHours.startHour == 22 }
+            hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+            hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
+            allDay.performScrollTo().assertIsDisplayed()
+        } finally {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
+        }
+    }
+
+    @Test
     fun importantWordsHeardLatelyAreListedNewestFirstWithTheirTimes() {
         val grandma = KeywordAlert(phrase = "סבתא")
         app.settings.change { it.keywordAlerts = listOf(grandma) }
