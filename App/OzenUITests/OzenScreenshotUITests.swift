@@ -361,6 +361,14 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursStaysOffAfterRelaunch() {
+        assertQuietHoursOffStateAfterRelaunch()
+    }
+
+    func testReenablingQuietHoursRestoresThePreviousSchedule() {
+        assertQuietHoursOffStateAfterRelaunch(restoreSchedule: true)
+    }
+
+    private func assertQuietHoursOffStateAfterRelaunch(restoreSchedule: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
         app.launch()
@@ -372,7 +380,10 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("Quiet Hours did not start enabled. \(app.debugDescription)")
             return
         }
-        toggle.tap()
+        // SwiftUI exposes the full row as a switch, but tapping its center
+        // can miss the actual switch control on the trailing edge.
+        let switchPosition = CGVector(dx: 0.93, dy: 0.5)
+        toggle.coordinate(withNormalizedOffset: switchPosition).tap()
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
         let close = app.buttons["Close"].firstMatch
@@ -384,8 +395,28 @@ final class OzenScreenshotUITests: XCTestCase {
         let savedToggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
         XCTAssertTrue(savedToggle.isHittable, app.debugDescription)
         XCTAssertEqual(savedToggle.value as? String, "0", app.debugDescription)
+        if restoreSchedule {
+            savedToggle.coordinate(withNormalizedOffset: switchPosition).tap()
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: savedToggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, app.debugDescription)
+            for (label, hour) in [("Starts", "22:00"), ("Ends", "07:00")] {
+                let time = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+                ).firstMatch
+                for _ in 0..<4 where !time.isHittable { swipeUpAlongTheEdge(app) }
+                XCTAssertTrue(time.isHittable, app.debugDescription)
+            }
+        }
         XCTAssertTrue(close.isHittable)
         close.tap()
+        if restoreSchedule {
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let reopenedToggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+            XCTAssertTrue(reopenedToggle.isHittable, app.debugDescription)
+            XCTAssertEqual(reopenedToggle.value as? String, "1")
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+        }
     }
 
     func testQuietHoursStartAndEndHaveSeparateAdjustmentControls() {
