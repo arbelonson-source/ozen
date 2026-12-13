@@ -1807,6 +1807,29 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun quietHoursEditSurvivesLeavingSettingsWithSystemBack() {
+        assertTrue(app.settings.changeAndSave {
+            it.notifyWhenInBackground = true
+            it.quietHours = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        })
+        val settings = compose.onNodeWithText("Settings")
+        settings.performClick()
+        compose.onNodeWithContentDescription("+ Start: one hour later").performScrollTo().performClick()
+        val expected = QuietHours(isEnabled = true, startHour = 23, endHour = 7)
+        compose.waitUntil(5_000) { app.settings.current.value.quietHours == expected }
+
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_BACK"))
+            .use { it.readBytes() }
+        compose.onNodeWithText("Close").assertDoesNotExist()
+        assertTrue(app.settings.waitForWrites())
+        assertEquals(expected, SettingsStore(File(app.filesDir, "ozen-settings.json")).load().quietHours)
+        settings.assertIsDisplayed().performClick()
+        hour("Starts", "23:00").performScrollTo().assertIsDisplayed()
+        hour("Ends", "07:00").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun importantWordsHeardLatelyAreListedNewestFirstWithTheirTimes() {
         val grandma = KeywordAlert(phrase = "סבתא")
         app.settings.change { it.keywordAlerts = listOf(grandma) }
