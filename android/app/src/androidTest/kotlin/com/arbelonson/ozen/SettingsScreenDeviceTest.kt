@@ -1738,10 +1738,16 @@ class SettingsScreenDeviceTest {
         assertHebrewQuietHoursControlsAtDoubleTextSize(adjustStart = true, narrowAfterAdjustment = true)
     }
 
+    @Test
+    fun editedHebrewQuietHoursScheduleSurvivesBackAtDoubleTextSize() {
+        assertHebrewQuietHoursControlsAtDoubleTextSize(adjustStart = true, leaveWithBack = true)
+    }
+
     private fun assertHebrewQuietHoursControlsAtDoubleTextSize(
         adjustStart: Boolean = false,
         widenWindow: Boolean = false,
         narrowAfterAdjustment: Boolean = false,
+        leaveWithBack: Boolean = false,
     ) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
@@ -1768,6 +1774,16 @@ class SettingsScreenDeviceTest {
                     compose.onNodeWithContentDescription("+ התחלה: שעה מאוחרת יותר").performScrollTo().performClick()
                     compose.waitUntil(5_000) { app.settings.current.value.quietHours.startHour == 23 }
                     if (narrowAfterAdjustment) resizeTo(360)
+                    if (leaveWithBack) {
+                        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_BACK"))
+                            .use { it.readBytes() }
+                        compose.onNodeWithText("סגירה").assertDoesNotExist()
+                        assertTrue(app.settings.waitForWrites())
+                        val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
+                        assertEquals(QuietHours(isEnabled = true, startHour = 23, endHour = 22), saved.quietHours)
+                        compose.onNodeWithText("הגדרות").assertIsDisplayed().performClick()
+                    }
                     hour("מתחילות", "23:00").performScrollTo().assertIsDisplayed()
                     hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText("על צלילים דחופים", substring = true).performScrollTo().assertIsDisplayed()
