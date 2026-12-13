@@ -162,6 +162,14 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testBackupShortcutKeepsSettingsReachableAcrossRotation() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackup", statusTitle: "Can’t reach the home computer",
+            downloadTitle: "Download a backup to the phone", displayTitle: "Display", closeTitle: "Close",
+            rotateBackupSheet: true
+        )
+    }
+
     func testHebrewBackupShortcutLeavesOrdinarySettingsAtTheTop() {
         assertHebrewBackupShortcut()
     }
@@ -180,11 +188,14 @@ final class OzenScreenshotUITests: XCTestCase {
 
     private func assertBackupShortcutReopensSettings(
         variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String,
-        launchArguments: [String] = []
+        launchArguments: [String] = [], rotateBackupSheet: Bool = false
     ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant] + launchArguments
         app.launch()
+        defer {
+            if rotateBackupSheet { XCUIDevice.shared.orientation = .portrait }
+        }
 
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
@@ -223,6 +234,21 @@ final class OzenScreenshotUITests: XCTestCase {
         guard openBackupSettings() else { return }
 
         let close = app.buttons[closeTitle].firstMatch
+        if rotateBackupSheet {
+            for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+                XCUIDevice.shared.orientation = orientation
+                let expectedLandscape = orientation == .landscapeLeft
+                let rotated = NSPredicate { _, _ in
+                    let frame = app.windows.firstMatch.frame
+                    return (frame.width > frame.height) == expectedLandscape && !frame.isEmpty
+                }
+                let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+                for _ in 0..<3 where !downloadBackup.isHittable { swipeUpAlongTheEdge(app) }
+                XCTAssertTrue(downloadBackup.isHittable, app.debugDescription)
+                XCTAssertTrue(close.isHittable)
+            }
+        }
         XCTAssertTrue(close.isHittable)
         close.tap()
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
