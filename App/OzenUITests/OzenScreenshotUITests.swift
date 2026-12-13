@@ -206,6 +206,14 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testDismissingAppLanguagePickerKeepsTheBackupShortcutInHebrew() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            dismissLanguagePicker: true
+        )
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
@@ -281,14 +289,14 @@ final class OzenScreenshotUITests: XCTestCase {
                 return
             }
             language.tap()
-            let hebrew = app.buttons["עברית"].firstMatch
-            guard hebrew.waitForExistence(timeout: 5) else {
+            let otherLanguage = app.buttons[variant == "homeServerBackupHebrew" ? "English" : "עברית"].firstMatch
+            guard otherLanguage.waitForExistence(timeout: 5) else {
                 XCTFail("The app language picker did not open. \(app.debugDescription)")
                 return
             }
             // Tap outside the menu, away from the language choices.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
-            let menuDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: hebrew)
+            let menuDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: otherLanguage)
             XCTAssertEqual(XCTWaiter.wait(for: [menuDismissed], timeout: 5), .completed, app.debugDescription)
             let close = app.buttons[closeTitle].firstMatch
             XCTAssertTrue(close.isHittable, app.debugDescription)
