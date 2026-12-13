@@ -197,7 +197,8 @@ final class OzenScreenshotUITests: XCTestCase {
             if rotateBackupSheet { XCUIDevice.shared.orientation = .portrait }
         }
 
-        let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
+        let statusButtons = app.buttons.matching(identifier: "captionStatusButton")
+        let status = statusButtons.firstMatch
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         let downloadBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", downloadTitle)).firstMatch
 
@@ -207,6 +208,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 XCTFail("The caption status action never appeared. \(app.debugDescription)")
                 return false
             }
+            XCTAssertEqual(statusButtons.count, 1)
             // On a compact phone, the status accessibility frame also covers the
             // detail beneath it. Tap the visible button title above that detail.
             let title = status.staticTexts[statusTitle].firstMatch
@@ -254,6 +256,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
         XCTAssertTrue(caption.isHittable)
+        XCTAssertEqual(statusButtons.count, 1)
         XCTAssertTrue(status.staticTexts[statusTitle].firstMatch.isHittable)
         let settingsButton = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
