@@ -1900,7 +1900,12 @@ class SettingsScreenDeviceTest {
         assertHebrewQuietHoursEndStopsAtMidnight(reopen = true)
     }
 
-    private fun assertHebrewQuietHoursEndStopsAtMidnight(reopen: Boolean = false) {
+    @Test
+    fun hebrewQuietHoursEndDecrementStaysDisabledAtMidnightAfterWidening() {
+        assertHebrewQuietHoursEndStopsAtMidnight(widen = true)
+    }
+
+    private fun assertHebrewQuietHoursEndStopsAtMidnight(reopen: Boolean = false, widen: Boolean = false) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
             assertTrue(app.settings.changeAndSave {
@@ -1919,6 +1924,12 @@ class SettingsScreenDeviceTest {
                 hour("מסתיימות", "00:00").performScrollTo().assertIsDisplayed()
                 earlierEnd.performScrollTo().assertIsNotEnabled()
                 hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+                if (widen) {
+                    resizeTo(600)
+                    hour("מסתיימות", "00:00").performScrollTo().assertIsDisplayed()
+                    earlierEnd.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+                    hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+                }
                 val close = compose.onNodeWithText("סגירה")
                 close.performScrollTo().assertIsDisplayed().performClick()
                 if (reopen) {
