@@ -191,6 +191,10 @@ enum ScreenshotFixtures {
             _ = viewModel.takeFirstAppearance()
             viewModel.backupModelStatusForScreenshots = variant == .homeServerBackupReady ? .ready : .missing(megabytes: 626)
             viewModel.pipeline.seedHomeServerFailureForScreenshots()
+            if variant != .homeServerBackupReady {
+                let line = variant == .homeServerBackupHebrew ? "הכתובית נשארת על המסך." : "The caption stays on the screen."
+                viewModel.pipeline.addLineForScreenshots(line)
+            }
         case .homeServer, .cloud:
             viewModel.setAppLanguage(.hebrew)
         case .cloudEnglish:

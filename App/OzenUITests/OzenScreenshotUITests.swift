@@ -204,11 +204,21 @@ final class OzenScreenshotUITests: XCTestCase {
             return downloadBackup.isHittable
         }
 
+        let captionText = variant == "homeServerBackupHebrew" ? "הכתובית נשארת על המסך." : "The caption stays on the screen."
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", captionText)).firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 10))
+        XCTAssertTrue(caption.isHittable)
+
         guard openBackupSettings() else { return }
 
         let close = app.buttons[closeTitle].firstMatch
         XCTAssertTrue(close.isHittable)
         close.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        XCTAssertTrue(caption.isHittable)
+        XCTAssertTrue(status.staticTexts[statusTitle].firstMatch.isHittable)
         let settingsButton = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
