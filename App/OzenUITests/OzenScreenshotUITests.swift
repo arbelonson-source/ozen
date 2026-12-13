@@ -620,12 +620,18 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true, relaunchAfterSwitch: true)
     }
 
+    func testOnDeviceModelIsReachableAfterSwitchingAtAccessibilityTextSize() {
+        assertSwitchingToOnDeviceCaptions(launchArguments: Self.largestText)
+    }
+
     private func assertSwitchingToOnDeviceCaptions(
         openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false,
-        installedBackup: Bool = false, relaunchAfterSwitch: Bool = false
+        installedBackup: Bool = false, relaunchAfterSwitch: Bool = false,
+        launchArguments: [String] = []
     ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", installedBackup ? "homeServerBackupReady" : "homeServerBackup"]
+        app.launchArguments = ["-uiTestScreenshots", installedBackup ? "homeServerBackupReady" : "homeServerBackup"] + launchArguments
+        let maxSwipes = launchArguments.isEmpty ? 15 : 45
         if relaunchAfterSwitch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
         if openBackupShortcut {
@@ -639,7 +645,7 @@ final class OzenScreenshotUITests: XCTestCase {
             title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].firstMatch.waitForExistence(timeout: 10))
         } else {
-            guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+            guard reachBackupInOrdinarySettings(app, maxSwipes: maxSwipes) else { return }
         }
 
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
@@ -656,13 +662,13 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
 
-        let whisper = scrollDownUntilVisible(app, identifier: "Whisper (on device)", type: .staticText)
+        let whisper = scrollDownUntilVisible(app, identifier: "Whisper (on device)", type: .staticText, maxSwipes: maxSwipes)
         guard whisper.isHittable else {
             XCTFail("The on-device engine choice was not reached. \(app.debugDescription)")
             return
         }
         whisper.tap()
-        let model = scrollDownUntilVisible(app, identifier: "modelManagerRow", maxSwipes: 6)
+        let model = scrollDownUntilVisible(app, identifier: "modelManagerRow", maxSwipes: launchArguments.isEmpty ? 6 : 15)
         guard model.isHittable else {
             XCTFail("The on-device model row did not replace the Home computer settings. \(app.debugDescription)")
             return
@@ -678,7 +684,7 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable, app.debugDescription)
             XCTAssertFalse(download.isHittable)
         }
-        let reopenedModel = scrollDownUntilVisible(app, identifier: "modelManagerRow")
+        let reopenedModel = scrollDownUntilVisible(app, identifier: "modelManagerRow", maxSwipes: maxSwipes)
         XCTAssertTrue(reopenedModel.isHittable, app.debugDescription)
         XCTAssertFalse(download.exists, app.debugDescription)
         if installedBackup { XCTAssertFalse(ready.exists, app.debugDescription) }
@@ -698,7 +704,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 close.tap()
                 app.terminate()
                 app.launch()
-                guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+                guard reachBackupInOrdinarySettings(app, maxSwipes: maxSwipes) else { return }
                 XCTAssertEqual(code.value as? String, code.placeholderValue)
             }
             for _ in 0..<3 where !backup.isHittable { swipeUpAlongTheEdge(app) }
