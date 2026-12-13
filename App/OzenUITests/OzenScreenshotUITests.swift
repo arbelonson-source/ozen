@@ -245,30 +245,7 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(caption.waitForExistence(timeout: 10))
         XCTAssertTrue(caption.isHittable)
 
-        if switchToHebrew {
-            let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
-            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let language = scrollDownUntilVisible(app, identifier: "appLanguagePicker")
-            guard language.isHittable else {
-                XCTFail("The app language picker was not reached. \(app.debugDescription)")
-                return
-            }
-            language.tap()
-            let hebrew = app.buttons["עברית"].firstMatch
-            guard hebrew.waitForExistence(timeout: 5) else {
-                XCTFail("Hebrew was not offered in the app language picker. \(app.debugDescription)")
-                return
-            }
-            hebrew.tap()
-            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
-            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, app.debugDescription)
-            let localizedSettings = app.buttons.matching(identifier: "settingsButton")
-                .matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
-            guard localizedSettings.waitForExistence(timeout: 5) else {
-                XCTFail("The caption controls did not switch to Hebrew. \(app.debugDescription)")
-                return
-            }
-        }
+        if switchToHebrew, !switchAppLanguageToHebrew(app) { return }
 
         guard openBackupSettings() else { return }
 
@@ -314,6 +291,33 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
         XCTAssertTrue(close.isHittable)
         close.tap()
+    }
+
+    private func switchAppLanguageToHebrew(_ app: XCUIApplication) -> Bool {
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let language = scrollDownUntilVisible(app, identifier: "appLanguagePicker")
+        guard language.isHittable else {
+            XCTFail("The app language picker was not reached. \(app.debugDescription)")
+            return false
+        }
+        language.tap()
+        let hebrew = app.buttons["עברית"].firstMatch
+        guard hebrew.waitForExistence(timeout: 5) else {
+            XCTFail("Hebrew was not offered in the app language picker. \(app.debugDescription)")
+            return false
+        }
+        hebrew.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, app.debugDescription)
+        let localizedSettings = app.buttons.matching(identifier: "settingsButton")
+            .matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
+        guard localizedSettings.waitForExistence(timeout: 5) else {
+            XCTFail("The caption controls did not switch to Hebrew. \(app.debugDescription)")
+            return false
+        }
+        return true
     }
 
     func testWrappedBackupStatusTitleAndDetailBothOpenSettings() {
@@ -420,16 +424,20 @@ final class OzenScreenshotUITests: XCTestCase {
         assertInstalledPhoneBackupIsReady(hebrew: true, backgroundApp: true)
     }
 
+    func testInstalledBackupStaysReadyAfterChangingAppLanguage() {
+        assertInstalledPhoneBackupIsReady(hebrew: true, switchToHebrew: true)
+    }
+
     private func assertInstalledPhoneBackupIsReady(
-        launchArguments: [String] = [], hebrew: Bool = false, backgroundApp: Bool = false
+        launchArguments: [String] = [], hebrew: Bool = false, backgroundApp: Bool = false, switchToHebrew: Bool = false
     ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupReadyHebrew" : "homeServerBackupReady"] + launchArguments
+        app.launchArguments = ["-uiTestScreenshots", hebrew && !switchToHebrew ? "homeServerBackupReadyHebrew" : "homeServerBackupReady"] + launchArguments
         app.launch()
 
         _ = showControlBarFreshly(app)
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
-        let title = status.staticTexts[hebrew ? "אין חיבור למחשב בבית" : "Can’t reach the home computer"].firstMatch
+        let title = status.staticTexts[hebrew && !switchToHebrew ? "אין חיבור למחשב בבית" : "Can’t reach the home computer"].firstMatch
         guard title.waitForExistence(timeout: 10) else {
             XCTFail("The offline home computer status never appeared. \(app.debugDescription)")
             return
@@ -438,6 +446,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertFalse(sheet.waitForExistence(timeout: 3))
 
+        if switchToHebrew, !switchAppLanguageToHebrew(app) { return }
         guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45, hebrew: hebrew) else { return }
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", hebrew ? "הגיבוי בטלפון מוכן" : "Backup on the phone is ready")
