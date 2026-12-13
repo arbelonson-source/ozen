@@ -375,6 +375,10 @@ final class OzenScreenshotUITests: XCTestCase {
         assertInstalledPhoneBackupIsReady(hebrew: true)
     }
 
+    func testHebrewInstalledPhoneBackupReadyLabelIsReachableAtAccessibilityTextSize() {
+        assertInstalledPhoneBackupIsReady(launchArguments: Self.largestText, hebrew: true)
+    }
+
     private func assertInstalledPhoneBackupIsReady(launchArguments: [String] = [], hebrew: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupReadyHebrew" : "homeServerBackupReady"] + launchArguments
@@ -412,20 +416,26 @@ final class OzenScreenshotUITests: XCTestCase {
         assertMissingPhoneBackupOffersDownload(launchArguments: Self.largestText)
     }
 
-    private func assertMissingPhoneBackupOffersDownload(launchArguments: [String] = []) {
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + launchArguments
-        app.launch()
-        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45) else { return }
+    func testHebrewMissingPhoneBackupDownloadIsReachableAtAccessibilityTextSize() {
+        assertMissingPhoneBackupOffersDownload(launchArguments: Self.largestText, hebrew: true)
+    }
 
-        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
+    private func assertMissingPhoneBackupOffersDownload(launchArguments: [String] = [], hebrew: Bool = false) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupHebrew" : "homeServerBackup"] + launchArguments
+        app.launch()
+        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45, hebrew: hebrew) else { return }
+
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", hebrew ? "הורדת גיבוי לטלפון" : "Download a backup to the phone")).firstMatch
         for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(download.exists && download.isHittable, app.debugDescription)
         let ready = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
+            NSPredicate(format: "label CONTAINS %@", hebrew ? "הגיבוי בטלפון מוכן" : "Backup on the phone is ready")
         )
         XCTAssertEqual(ready.count, 0)
-        app.buttons["Close"].firstMatch.tap()
+        let close = app.buttons[hebrew ? "סגירה" : "Close"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
     private func reachBackupInOrdinarySettings(_ app: XCUIApplication, maxSwipes: Int, hebrew: Bool = false) -> Bool {
