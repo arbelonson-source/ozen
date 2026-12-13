@@ -421,10 +421,30 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testSwitchingToOnDeviceCaptionsRemovesTheHomeComputerBackupOffer() {
+        assertSwitchingToOnDeviceCaptions()
+    }
+
+    func testOrdinarySettingsReopensAtDisplayAfterSwitchingToOnDeviceCaptionsFromBackupShortcut() {
+        assertSwitchingToOnDeviceCaptions(openBackupShortcut: true)
+    }
+
+    private func assertSwitchingToOnDeviceCaptions(openBackupShortcut: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
         app.launch()
-        guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+        if openBackupShortcut {
+            _ = showControlBarFreshly(app)
+            let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
+            let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+            guard title.waitForExistence(timeout: 10) else {
+                XCTFail("The backup shortcut did not appear. \(app.debugDescription)")
+                return
+            }
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].firstMatch.waitForExistence(timeout: 10))
+        } else {
+            guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+        }
 
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
         for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
@@ -449,6 +469,10 @@ final class OzenScreenshotUITests: XCTestCase {
 
         close.tap()
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        if openBackupShortcut {
+            XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable, app.debugDescription)
+            XCTAssertFalse(download.isHittable)
+        }
         let reopenedModel = scrollDownUntilVisible(app, identifier: "modelManagerRow")
         XCTAssertTrue(reopenedModel.isHittable, app.debugDescription)
         XCTAssertFalse(download.exists, app.debugDescription)
