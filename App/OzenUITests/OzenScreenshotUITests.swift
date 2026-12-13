@@ -779,6 +779,14 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursScheduleRemainsReachableAcrossSettingsRotation() {
+        assertQuietHoursScheduleAcrossSettingsRotation()
+    }
+
+    func testEditedQuietHoursStartSurvivesSettingsRotation() {
+        assertQuietHoursScheduleAcrossSettingsRotation(editStart: true)
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
         XCUIDevice.shared.orientation = .portrait
@@ -792,6 +800,18 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTFail("Quiet Hours was not reachable before rotation. \(app.debugDescription)")
             return
         }
+        if editStart {
+            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
+            let increment = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+            guard increment.isHittable else {
+                XCTFail("The start-hour increment was not reachable. \(app.debugDescription)")
+                return
+            }
+            increment.tap()
+        }
+        let expectedStart = editStart ? "23:00" : "22:00"
         let close = app.buttons["Close"].firstMatch
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
@@ -803,7 +823,7 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
             let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
             XCTAssertTrue(footnote.isHittable, app.debugDescription)
-            for (label, hour) in [("Starts", "22:00"), ("Ends", "07:00")] {
+            for (label, hour) in [("Starts", expectedStart), ("Ends", "07:00")] {
                 let time = app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
                 ).firstMatch
