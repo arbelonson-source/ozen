@@ -633,8 +633,18 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         let switchPosition = CGVector(dx: 0.93, dy: 0.5)
         alerts.coordinate(withNormalizedOffset: switchPosition).tap()
-        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: alerts)
-        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+        let off = NSPredicate(format: "value == %@", "0")
+        let initialTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
+        if XCTWaiter.wait(for: [initialTap], timeout: 5) != .completed {
+            // Some simulator layouts expose only the switch itself, so its
+            // trailing edge can miss the tappable area.
+            alerts.tap()
+            let fallbackTap = XCTNSPredicateExpectation(predicate: off, object: alerts)
+            guard XCTWaiter.wait(for: [fallbackTap], timeout: 5) == .completed else {
+                XCTFail("Background alerts did not turn off before relaunch. \(alerts.debugDescription)")
+                return
+            }
+        }
         XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
 
         if relaunchWithAlertsOff {
@@ -643,8 +653,10 @@ final class OzenScreenshotUITests: XCTestCase {
             app.launch()
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
             let savedAlerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
-            XCTAssertTrue(savedAlerts.isHittable, app.debugDescription)
-            XCTAssertEqual(savedAlerts.value as? String, "0")
+            guard savedAlerts.isHittable, savedAlerts.value as? String == "0" else {
+                XCTFail("Background alerts did not stay off after relaunch. \(app.debugDescription)")
+                return
+            }
             XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
         }
 
