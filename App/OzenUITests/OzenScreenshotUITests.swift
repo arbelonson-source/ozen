@@ -536,9 +536,14 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: true)
     }
 
-    private func assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: Bool = false) {
+    func testAllDayQuietHoursExplanationSurvivesRelaunch() {
+        assertQuietHoursExplanationChangesWhenTheHoursMatch(relaunch: true)
+    }
+
+    private func assertQuietHoursExplanationChangesWhenTheHoursMatch(switchToHebrew: Bool = false, relaunch: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
@@ -555,14 +560,18 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [allDay], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
 
-        if switchToHebrew {
+        if switchToHebrew || relaunch {
             app.buttons["Close"].firstMatch.tap()
-            guard switchAppLanguageToHebrew(app) else { return }
+            if switchToHebrew, !switchAppLanguageToHebrew(app) { return }
+            if relaunch {
+                app.terminate()
+                app.launch()
+            }
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
             _ = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
             XCTAssertTrue(footnote.isHittable, app.debugDescription)
-            XCTAssertTrue(footnote.label.contains("כל היום"), app.debugDescription)
-            for label in ["מתחילות", "מסתיימות"] {
+            XCTAssertTrue(footnote.label.contains(switchToHebrew ? "כל היום" : "last all day"), app.debugDescription)
+            for label in switchToHebrew ? ["מתחילות", "מסתיימות"] : ["Starts", "Ends"] {
                 let time = app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, "22:00")
                 ).firstMatch
