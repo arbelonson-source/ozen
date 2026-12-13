@@ -300,6 +300,24 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testQuietHoursRemainsReachableAfterRelaunchingInHebrew() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup", "-uiTestSettingsID", UUID().uuidString]
+        app.launch()
+        guard switchAppLanguageToHebrew(app) else { return }
+
+        app.terminate()
+        app.launch()
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        XCTAssertTrue(app.staticTexts["תצוגה"].firstMatch.isHittable, app.debugDescription)
+        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch, maxSwipes: 30)
+        XCTAssertTrue(quietHours.isHittable, app.debugDescription)
+        let close = app.buttons["סגירה"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
