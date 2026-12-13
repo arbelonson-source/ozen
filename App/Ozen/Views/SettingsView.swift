@@ -1104,6 +1104,7 @@ struct SettingsView: View {
                     Text(language.spokenName).tag(language)
                 }
             }
+            .accessibilityIdentifier("spokenLanguagePicker")
         } header: {
             if dynamicTypeSize.isAccessibilitySize {
                 Text(tr("שפת הדיבור", "Spoken language"))

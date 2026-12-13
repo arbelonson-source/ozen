@@ -238,6 +238,32 @@ final class OzenScreenshotUITests: XCTestCase {
             .waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    func testChangingAppLanguageKeepsEnglishAsTheSpokenLanguage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launch()
+        guard switchAppLanguageToHebrew(app) else { return }
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let spokenLanguage = scrollDownUntilVisible(app, identifier: "spokenLanguagePicker")
+        XCTAssertTrue(spokenLanguage.isHittable, app.debugDescription)
+        let spokenLanguageValue = spokenLanguage.value as? String ?? ""
+        XCTAssertTrue(
+            spokenLanguageValue.contains("English") || spokenLanguage.label.contains("English"),
+            app.debugDescription
+        )
+
+        let code = scrollDownUntilVisible(app, identifier: "קוד הצימוד מהמחשב", type: .secureTextField)
+        XCTAssertTrue(code.isHittable, app.debugDescription)
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "הורדת גיבוי לטלפון")).firstMatch
+        for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
+        XCTAssertTrue(download.isHittable, app.debugDescription)
+        let close = app.buttons["סגירה"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
