@@ -1078,6 +1078,7 @@ struct SettingsView: View {
                     Text(appLanguageName(language)).tag(language)
                 }
             }
+            .accessibilityIdentifier("appLanguagePicker")
         } header: {
             if dynamicTypeSize.isAccessibilitySize {
                 Text(tr("שפת האפליקציה", "App language"))

@@ -248,7 +248,7 @@ final class OzenScreenshotUITests: XCTestCase {
         if switchToHebrew {
             let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let language = scrollDownUntilVisible(app, identifier: "App language", type: .button)
+            let language = scrollDownUntilVisible(app, identifier: "appLanguagePicker")
             guard language.isHittable else {
                 XCTFail("The app language picker was not reached. \(app.debugDescription)")
                 return
