@@ -486,11 +486,15 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true)
     }
 
+    func testSwitchingBackToHomeComputerKeepsInstalledBackupReady() {
+        assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true, installedBackup: true)
+    }
+
     private func assertSwitchingToOnDeviceCaptions(
-        openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false
+        openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false, installedBackup: Bool = false
     ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launchArguments = ["-uiTestScreenshots", installedBackup ? "homeServerBackupReady" : "homeServerBackup"]
         app.launch()
         if openBackupShortcut {
             _ = showControlBarFreshly(app)
@@ -507,8 +511,13 @@ final class OzenScreenshotUITests: XCTestCase {
         }
 
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
-        for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
-        XCTAssertTrue(download.isHittable, app.debugDescription)
+        let ready = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
+        ).firstMatch
+        let backup = installedBackup ? ready : download
+        for _ in 0..<3 where !backup.isHittable { swipeUpAlongTheEdge(app) }
+        XCTAssertTrue(backup.isHittable, app.debugDescription)
+        if installedBackup { XCTAssertFalse(download.exists, app.debugDescription) }
 
         let close = app.buttons["Close"].firstMatch
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
@@ -536,6 +545,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let reopenedModel = scrollDownUntilVisible(app, identifier: "modelManagerRow")
         XCTAssertTrue(reopenedModel.isHittable, app.debugDescription)
         XCTAssertFalse(download.exists, app.debugDescription)
+        if installedBackup { XCTAssertFalse(ready.exists, app.debugDescription) }
         XCTAssertTrue(close.isHittable)
         close.tap()
         if switchBackToHomeComputer {
@@ -548,8 +558,9 @@ final class OzenScreenshotUITests: XCTestCase {
             homeComputer.tap()
             let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
             XCTAssertTrue(code.isHittable, app.debugDescription)
-            for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
-            XCTAssertTrue(download.isHittable, app.debugDescription)
+            for _ in 0..<3 where !backup.isHittable { swipeUpAlongTheEdge(app) }
+            XCTAssertTrue(backup.isHittable, app.debugDescription)
+            if installedBackup { XCTAssertFalse(download.exists, app.debugDescription) }
             XCTAssertTrue(close.isHittable)
             close.tap()
         }
