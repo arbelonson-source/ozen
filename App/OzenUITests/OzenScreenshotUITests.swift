@@ -182,6 +182,14 @@ final class OzenScreenshotUITests: XCTestCase {
         assertHebrewBackupShortcut(launchArguments: Self.largestText, rotateBackupSheet: true)
     }
 
+    func testChangingAppLanguageKeepsTheBackupShortcutDestination() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackup", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            switchToHebrew: true
+        )
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
@@ -192,7 +200,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
     private func assertBackupShortcutReopensSettings(
         variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String,
-        launchArguments: [String] = [], rotateBackupSheet: Bool = false
+        launchArguments: [String] = [], rotateBackupSheet: Bool = false, switchToHebrew: Bool = false
     ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant] + launchArguments
@@ -236,6 +244,29 @@ final class OzenScreenshotUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", captionText)).firstMatch
         XCTAssertTrue(caption.waitForExistence(timeout: 10))
         XCTAssertTrue(caption.isHittable)
+
+        if switchToHebrew {
+            let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let language = scrollDownUntilVisible(app, identifier: "App language", type: .button)
+            guard language.isHittable else {
+                XCTFail("The app language picker was not reached. \(app.debugDescription)")
+                return
+            }
+            language.tap()
+            let hebrew = app.buttons["עברית"].firstMatch
+            guard hebrew.waitForExistence(timeout: 5) else {
+                XCTFail("Hebrew was not offered in the app language picker. \(app.debugDescription)")
+                return
+            }
+            hebrew.tap()
+            let localizedClose = app.buttons[closeTitle].firstMatch
+            guard localizedClose.waitForExistence(timeout: 5) else {
+                XCTFail("Settings did not switch to Hebrew. \(app.debugDescription)")
+                return
+            }
+            localizedClose.tap()
+        }
 
         guard openBackupSettings() else { return }
 
