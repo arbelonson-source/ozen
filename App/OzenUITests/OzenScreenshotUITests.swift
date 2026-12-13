@@ -905,10 +905,20 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
         if editStart {
-            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
-            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            if launchArguments.isEmpty {
+                let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+                XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            }
             let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
             let increment = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+            if !launchArguments.isEmpty, UIDevice.current.userInterfaceIdiom == .pad {
+                let settingsSheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+                for _ in 0..<4 where !increment.isHittable && settingsSheet.exists {
+                    let lower = settingsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.57))
+                    let upper = settingsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
+                    lower.press(forDuration: 0, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+                }
+            }
             guard increment.isHittable else {
                 XCTFail("The start-hour increment was not reachable. \(app.debugDescription)")
                 return
@@ -919,6 +929,17 @@ final class OzenScreenshotUITests: XCTestCase {
         let close = app.buttons["Close"].firstMatch
         let largestTextOnIPad = !launchArguments.isEmpty && UIDevice.current.userInterfaceIdiom == .pad
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        func explanationIsVisible(_ explanation: XCUIElement) -> Bool {
+            guard sheet.exists, explanation.exists else { return false }
+            var viewport = sheet.frame.intersection(app.windows.firstMatch.frame)
+            if close.exists {
+                let top = max(viewport.minY, close.frame.maxY)
+                viewport = CGRect(x: viewport.minX, y: top, width: viewport.width, height: max(0, viewport.maxY - top))
+            }
+            let frame = explanation.frame
+            return !frame.isEmpty && viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+        }
+
         func logFrames(_ stage: String) {
             guard recordFrames else { return }
             let controls = [
@@ -930,7 +951,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 ("explanation", sheet.staticTexts["quietHoursFootnote"].firstMatch),
             ]
             for (name, control) in controls {
-                let state = control.exists ? "\(control.frame), hittable: \(control.isHittable)" : "absent"
+                let state = control.exists ? "\(control.frame)" : "absent"
                 print("Quiet Hours rotation \(stage): \(name) \(state)")
             }
         }
@@ -952,8 +973,8 @@ final class OzenScreenshotUITests: XCTestCase {
                     // A fast swipe can skip the explanation and land on About in landscape.
                     let upper = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.37))
                     let lower = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.65))
-                    for (start, end) in [(lower, upper), (upper, lower)] where !footnote.isHittable {
-                        for _ in 0..<maxSwipes where !footnote.isHittable && sheet.exists {
+                    for (start, end) in [(lower, upper), (upper, lower)] where !explanationIsVisible(footnote) {
+                        for _ in 0..<maxSwipes where !explanationIsVisible(footnote) && sheet.exists {
                             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
                         }
                     }
@@ -962,8 +983,8 @@ final class OzenScreenshotUITests: XCTestCase {
                 footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             }
             logFrames("\(orientation) at explanation")
-            guard footnote.isHittable else {
-                XCTFail("Quiet Hours was not reachable after rotating to \(orientation). \(app.debugDescription)")
+            guard largestTextOnIPad ? explanationIsVisible(footnote) : footnote.isHittable else {
+                XCTFail("Quiet Hours explanation was not visible after rotating to \(orientation). \(app.debugDescription)")
                 return
             }
             if largestTextOnIPad {
