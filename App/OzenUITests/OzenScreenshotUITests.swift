@@ -516,6 +516,32 @@ final class OzenScreenshotUITests: XCTestCase {
         assertHour("Ends", "01:00")
     }
 
+    func testQuietHoursExplanationChangesWhenTheHoursMatch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launch()
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+        let usualExplanation = footnote.label
+        XCTAssertTrue(usualExplanation.contains("Urgent sounds"), app.debugDescription)
+
+        let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Ends")).firstMatch
+        let endUp = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+        let endDown = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Decrement")).firstMatch
+        for _ in 0..<15 { endUp.tap() }
+
+        let allDay = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "last all day"), object: footnote)
+        XCTAssertEqual(XCTWaiter.wait(for: [allDay], timeout: 5), .completed, app.debugDescription)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+
+        endDown.tap()
+        let overnight = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", usualExplanation), object: footnote)
+        XCTAssertEqual(XCTWaiter.wait(for: [overnight], timeout: 5), .completed, app.debugDescription)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
