@@ -206,6 +206,32 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testInstalledPhoneBackupDoesNotOfferAnotherDownload() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"]
+        app.launch()
+
+        _ = showControlBarFreshly(app)
+        let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
+        let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+        guard title.waitForExistence(timeout: 10) else {
+            XCTFail("The offline home computer status never appeared. \(app.debugDescription)")
+            return
+        }
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertFalse(sheet.waitForExistence(timeout: 3))
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let ready = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup on the phone is ready")).firstMatch
+        reachByScrolling(app, ready, "installed backup")
+        XCTAssertTrue(ready.isHittable)
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
+        XCTAssertEqual(download.count, 0)
+        app.buttons["Close"].firstMatch.tap()
+    }
+
     /// A banner sits above the captions and pushes them down: drawn over
     /// them, a banner's words and the lines' words ran into each other.
     func testCaptionScreenBannerSitsAboveTheCaptions() throws {
