@@ -371,6 +371,19 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursOffStateAfterRelaunch(restoreSchedule: true)
     }
 
+    func testSettingsButtonOpensAfterRelaunchAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString] + Self.largestText
+        app.launch()
+        app.terminate()
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "largest-text settings after relaunch", opens: "settingsScreen", tapAttempts: 1)
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(sheet.exists, app.debugDescription)
+    }
+
     func testQuietHoursCanBeTurnedOffAndBackOnAtLargestText() {
         assertQuietHoursOffStateAfterRelaunch(restoreSchedule: true, launchArguments: Self.largestText)
     }
@@ -3201,10 +3214,10 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
     }
 
-    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil, tapAttempts: Int = 3) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
         let windowBottom = app.windows.firstMatch.frame.maxY
-        for _ in 0..<3 {
+        for _ in 0..<tapAttempts {
             var reachable = false
             var last = CGRect.null
             for _ in 0..<20 {
