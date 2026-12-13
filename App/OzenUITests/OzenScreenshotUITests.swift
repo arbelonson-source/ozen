@@ -214,6 +214,14 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testDismissingHebrewAppLanguagePickerKeepsTheBackupShortcutAtLargestText() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            launchArguments: Self.largestText, dismissLanguagePicker: true
+        )
+    }
+
     func testPersistentBackupSettingsDoNotAffectFreshFixtures() {
         let app = XCUIApplication()
         let fixtureArguments = ["-uiTestScreenshots", "homeServerBackup"]
@@ -985,7 +993,9 @@ final class OzenScreenshotUITests: XCTestCase {
         if dismissLanguagePicker {
             let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let language = scrollDownUntilVisible(app, identifier: "appLanguagePicker")
+            let language = scrollDownUntilVisible(
+                app, identifier: "appLanguagePicker", maxSwipes: launchArguments.isEmpty ? 15 : 30
+            )
             guard language.isHittable else {
                 XCTFail("The app language picker was not reached. \(app.debugDescription)")
                 return
