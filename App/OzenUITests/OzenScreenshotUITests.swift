@@ -1122,8 +1122,17 @@ final class OzenScreenshotUITests: XCTestCase {
         guard openBackupSettings() else { return }
         XCTAssertTrue(close.isHittable)
         close.tap()
-        let backupDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
-        XCTAssertEqual(XCTWaiter.wait(for: [backupDismissed], timeout: 5), .completed)
+        let backupDismissed = NSPredicate(format: "exists == false")
+        var dismissal = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backupDismissed, object: sheet)], timeout: 5)
+        if dismissal == .timedOut, close.isHittable, sheet.exists {
+            // The first tap can stop the final backup scroll while the sheet is still moving.
+            close.tap()
+            dismissal = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backupDismissed, object: sheet)], timeout: 5)
+        }
+        guard dismissal == .completed else {
+            XCTFail("Backup Settings did not close. \(app.debugDescription)")
+            return
+        }
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
         XCTAssertTrue(close.isHittable)
