@@ -480,7 +480,13 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
-    private func assertMissingPhoneBackupOffersDownload(launchArguments: [String] = [], hebrew: Bool = false) {
+    func testMissingPhoneBackupRemainsReachableAfterReturningToTheApp() {
+        assertMissingPhoneBackupOffersDownload(launchArguments: Self.largestText, backgroundApp: true)
+    }
+
+    private func assertMissingPhoneBackupOffersDownload(
+        launchArguments: [String] = [], hebrew: Bool = false, backgroundApp: Bool = false
+    ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupHebrew" : "homeServerBackup"] + launchArguments
         app.launch()
@@ -489,6 +495,12 @@ final class OzenScreenshotUITests: XCTestCase {
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", hebrew ? "הורדת גיבוי לטלפון" : "Download a backup to the phone")).firstMatch
         for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(download.exists && download.isHittable, app.debugDescription)
+        if backgroundApp {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+            app.activate()
+            XCTAssertTrue(download.waitForExistence(timeout: 10) && download.isHittable, app.debugDescription)
+        }
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", hebrew ? "הגיבוי בטלפון מוכן" : "Backup on the phone is ready")
         )
@@ -496,6 +508,14 @@ final class OzenScreenshotUITests: XCTestCase {
         let close = app.buttons[hebrew ? "סגירה" : "Close"].firstMatch
         XCTAssertTrue(close.isHittable)
         close.tap()
+        if backgroundApp {
+            let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable, app.debugDescription)
+            XCTAssertFalse(download.isHittable)
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+        }
     }
 
     private func reachBackupInOrdinarySettings(_ app: XCUIApplication, maxSwipes: Int, hebrew: Bool = false) -> Bool {
