@@ -477,6 +477,45 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    func testQuietHoursAdjustmentControlsStopAtTheHourLimits() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launch()
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+
+        let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
+        let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Ends")).firstMatch
+        let startUp = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+        let startDown = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Decrement")).firstMatch
+        let endUp = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+        let endDown = end.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Decrement")).firstMatch
+
+        startUp.tap()
+        for _ in 0..<7 { endDown.tap() }
+
+        func assertHour(_ label: String, _ hour: String) {
+            let time = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+            ).firstMatch
+            XCTAssertTrue(time.waitForExistence(timeout: 5), app.debugDescription)
+        }
+
+        assertHour("Starts", "23:00")
+        assertHour("Ends", "00:00")
+        XCTAssertFalse(startUp.exists && startUp.isEnabled, app.debugDescription)
+        XCTAssertFalse(endDown.exists && endDown.isEnabled, app.debugDescription)
+
+        startDown.tap()
+        assertHour("Starts", "22:00")
+        assertHour("Ends", "00:00")
+        endUp.tap()
+        assertHour("Starts", "22:00")
+        assertHour("Ends", "01:00")
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
