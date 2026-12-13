@@ -1720,6 +1720,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun hebrewAllDayQuietHoursControlsAreReachableAtDoubleTextSize() {
+        assertHebrewQuietHoursControlsAtDoubleTextSize()
+    }
+
+    @Test
+    fun hebrewQuietHoursStartChangesIndependentlyAtDoubleTextSize() {
+        assertHebrewQuietHoursControlsAtDoubleTextSize(adjustStart = true)
+    }
+
+    private fun assertHebrewQuietHoursControlsAtDoubleTextSize(adjustStart: Boolean = false) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
             assertTrue(app.settings.changeAndSave {
@@ -1734,6 +1743,13 @@ class SettingsScreenDeviceTest {
                 hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
                 hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("נמשכות כל היום", substring = true).performScrollTo().assertIsDisplayed()
+                if (adjustStart) {
+                    compose.onNodeWithContentDescription("+ התחלה: שעה מאוחרת יותר").performScrollTo().performClick()
+                    compose.waitUntil(5_000) { app.settings.current.value.quietHours.startHour == 23 }
+                    hour("מתחילות", "23:00").performScrollTo().assertIsDisplayed()
+                    hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText("על צלילים דחופים", substring = true).performScrollTo().assertIsDisplayed()
+                }
                 compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
             }
         } finally {
