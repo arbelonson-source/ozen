@@ -415,7 +415,14 @@ final class OzenScreenshotUITests: XCTestCase {
                 let time = app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
                 ).firstMatch
-                for _ in 0..<4 where !time.isHittable { swipeUpAlongTheEdge(app) }
+                if !launchArguments.isEmpty, UIDevice.current.userInterfaceIdiom == .pad {
+                    let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+                    for _ in 0..<12 where !time.isHittable && sheet.exists {
+                        swipeUpInsideSettings(sheet)
+                    }
+                } else {
+                    for _ in 0..<4 where !time.isHittable { swipeUpAlongTheEdge(app) }
+                }
                 XCTAssertTrue(time.isHittable, app.debugDescription)
             }
         }
@@ -769,6 +776,12 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    private func swipeUpInsideSettings(_ sheet: XCUIElement) {
+        let start = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.78))
+        let end = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25))
+        start.press(forDuration: 0, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
     private func reachSettingsSwitch(_ app: XCUIApplication, identifier: String, maxSwipes: Int = 15) -> XCUIElement {
         let toggle: XCUIElement
         if maxSwipes > 15, UIDevice.current.userInterfaceIdiom == .pad {
@@ -776,9 +789,7 @@ final class OzenScreenshotUITests: XCTestCase {
             toggle = sheet.switches[identifier].firstMatch
             for _ in 0..<maxSwipes where !toggle.isHittable {
                 guard sheet.exists else { break }
-                let start = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.78))
-                let end = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25))
-                start.press(forDuration: 0, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+                swipeUpInsideSettings(sheet)
             }
         } else {
             toggle = scrollDownUntilVisible(app, identifier: identifier, type: .switch, maxSwipes: maxSwipes)
