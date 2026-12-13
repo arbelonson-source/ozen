@@ -596,6 +596,14 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testReenablingBackgroundAlertsRestoresTheQuietHoursSchedule() {
+        assertReenablingBackgroundAlertsRestoresQuietHours()
+    }
+
+    func testQuietHoursScheduleSurvivesRelaunchWithBackgroundAlertsOff() {
+        assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: true)
+    }
+
+    private func assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
         app.launch()
@@ -612,6 +620,17 @@ final class OzenScreenshotUITests: XCTestCase {
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: alerts)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
         XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
+
+        if relaunchWithAlertsOff {
+            app.buttons["Close"].firstMatch.tap()
+            app.terminate()
+            app.launch()
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let savedAlerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
+            XCTAssertTrue(savedAlerts.isHittable, app.debugDescription)
+            XCTAssertEqual(savedAlerts.value as? String, "0")
+            XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
+        }
 
         alerts.coordinate(withNormalizedOffset: switchPosition).tap()
         // The test checks the saved schedule even when system permission is denied.
