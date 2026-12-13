@@ -542,6 +542,43 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
     }
 
+    func testReenablingBackgroundAlertsRestoresTheQuietHoursSchedule() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let alerts = scrollDownUntilVisible(app, identifier: "Alert on phone when the screen is off", type: .switch)
+        guard alerts.isHittable, alerts.value as? String == "1" else {
+            XCTFail("Background alerts did not start enabled. \(app.debugDescription)")
+            return
+        }
+        let switchPosition = CGVector(dx: 0.93, dy: 0.5)
+        alerts.coordinate(withNormalizedOffset: switchPosition).tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: alerts)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+        XCTAssertFalse(app.switches["quietHoursToggle"].exists, app.debugDescription)
+
+        alerts.coordinate(withNormalizedOffset: switchPosition).tap()
+        // The test checks the saved schedule even when system permission is denied.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deny = springboard.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Don")).firstMatch
+        if deny.waitForExistence(timeout: 5) { deny.tap() }
+
+        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        XCTAssertTrue(quietHours.isHittable, app.debugDescription)
+        XCTAssertEqual(quietHours.value as? String, "1")
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+        for (label, hour) in [("Starts", "22:00"), ("Ends", "07:00")] {
+            let time = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+            ).firstMatch
+            XCTAssertTrue(time.exists, app.debugDescription)
+        }
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
