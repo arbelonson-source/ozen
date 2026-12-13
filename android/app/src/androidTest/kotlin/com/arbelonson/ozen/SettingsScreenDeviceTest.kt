@@ -1700,6 +1700,29 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun hebrewAllDayQuietHoursControlsAreReachableAtDoubleTextSize() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            assertTrue(app.settings.changeAndSave {
+                it.appLanguage = AppLanguage.Hebrew
+                it.notifyWhenInBackground = true
+                it.quietHours = QuietHours(isEnabled = true, startHour = 22, endHour = 22)
+            })
+            compose.activityRule.scenario.recreate()
+            withLargeTextWindow { resizeTo ->
+                resizeTo(360)
+                compose.onNodeWithText("הגדרות").performClick()
+                hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+                hour("מסתיימות", "22:00").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("נמשכות כל היום", substring = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+            }
+        } finally {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
+        }
+    }
+
+    @Test
     fun importantWordsHeardLatelyAreListedNewestFirstWithTheirTimes() {
         val grandma = KeywordAlert(phrase = "סבתא")
         app.settings.change { it.keywordAlerts = listOf(grandma) }
