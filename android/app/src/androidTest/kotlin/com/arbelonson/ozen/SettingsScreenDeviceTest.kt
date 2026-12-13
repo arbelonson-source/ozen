@@ -2230,18 +2230,24 @@ class SettingsScreenDeviceTest {
     @Test
     fun backingOutOfTheLanguagePickerKeepsTheRowAndLanguageAtLargeText() {
         val languageBefore = app.settings.current.value.appLanguage
+        val displayBefore = app.settings.current.value.display
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
             ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
 
         val fontScaleBefore = shell("settings get system font_scale")
         try {
-            app.settings.change { it.appLanguage = AppLanguage.English }
+            app.settings.change {
+                it.appLanguage = AppLanguage.English
+                it.display = DisplayPreferences.default
+            }
             shell("settings put system font_scale 2.0")
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
 
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Text size").performScrollTo()
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
             val row = compose.onNodeWithContentDescription("App language, English")
             row.performScrollTo().assertIsDisplayed()
             val languageChoices = compose.onAllNodesWithText("עברית")
@@ -2254,8 +2260,28 @@ class SettingsScreenDeviceTest {
             compose.onNode(hasText("Settings") and isHeading()).assertExists()
             row.assertIsDisplayed()
             assertEquals(AppLanguage.English, app.settings.current.value.appLanguage)
+            compose.onNodeWithText("Close").performScrollTo().performClick()
+            assertTrue(app.settings.waitForWrites())
+            val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
+            assertEquals(AppLanguage.English, saved.appLanguage)
+            assertEquals(40.0, saved.display.fontSize, 0.0)
+
+            val caption = TranscriptSegment(
+                id = UUID.randomUUID(), text = "Size check caption", isCommitted = true,
+                startTimestamp = 0.0, lastUpdateTimestamp = 0.0,
+            )
+            compose.runOnUiThread {
+                CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(caption))
+            }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(caption.text).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(40.sp, layouts.single().layoutInput.style.fontSize)
         } finally {
-            app.settings.change { it.appLanguage = languageBefore }
+            app.settings.change {
+                it.appLanguage = languageBefore
+                it.display = displayBefore
+            }
             shell(if (fontScaleBefore == "null") "settings delete system font_scale" else "settings put system font_scale $fontScaleBefore")
         }
     }
