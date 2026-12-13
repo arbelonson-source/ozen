@@ -1714,6 +1714,46 @@ class SettingsScreenDeviceTest {
             .performScrollTo().assertIsDisplayed()
     }
 
+    @Test
+    fun changingAppLanguageWithBackgroundAlertsOffPreservesQuietHours() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val expected = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            }
+            assertTrue(app.settings.changeAndSave {
+                it.appLanguage = AppLanguage.English
+                it.notifyWhenInBackground = true
+                it.quietHours = expected
+            })
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable())
+                .performScrollTo().assertIsOn().performClick()
+            compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
+            compose.onNodeWithText("Quiet hours").assertDoesNotExist()
+
+            compose.onNodeWithContentDescription("App language, English").performScrollTo().performClick()
+            compose.onNode(hasText("עברית") and hasAnyAncestor(isPopup())).performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.Hebrew }
+
+            val alerts = compose.onNode(hasText("התראה בטלפון כשהמסך כבוי") and isToggleable())
+            alerts.performScrollTo().assertIsOff()
+            compose.onNodeWithText("שעות שקט").assertDoesNotExist()
+            alerts.performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
+            compose.onNode(hasText("שעות שקט") and isToggleable()).performScrollTo().assertIsOn()
+            hour("מתחילות", "22:00").performScrollTo().assertExists()
+            hour("מסתיימות", "07:00").performScrollTo().assertExists()
+            assertEquals(expected, app.settings.current.value.quietHours)
+            compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+        } finally {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
+        }
+    }
+
     private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false,
         hebrew: Boolean = false,
         endHour: Int = 7,
