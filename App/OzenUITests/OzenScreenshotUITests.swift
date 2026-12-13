@@ -596,7 +596,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let alerts = scrollDownUntilVisible(app, identifier: "Alert on phone when the screen is off", type: .switch)
+        let alerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
         guard alerts.isHittable, alerts.value as? String == "1" else {
             XCTFail("Background alerts did not start enabled. \(app.debugDescription)")
             return

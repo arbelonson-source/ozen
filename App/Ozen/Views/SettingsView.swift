@@ -1299,6 +1299,7 @@ struct SettingsView: View {
             )) {
                 Label(tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"), systemImage: "iphone.radiowaves.left.and.right")
             }
+            .accessibilityIdentifier("backgroundAlertsToggle")
             if viewModel.notifyWhenInBackground && !notificationsBlocked {
                 testNotificationButton
             }
