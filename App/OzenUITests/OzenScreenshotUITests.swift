@@ -334,6 +334,32 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    func testInstalledPhoneBackupRetryDetailDoesNotOpenSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"] + Self.largestText
+        app.launch()
+
+        _ = showControlBarFreshly(app)
+        let statusButtons = app.buttons.matching(identifier: "captionStatusButton")
+        let status = statusButtons.firstMatch
+        guard status.waitForExistence(timeout: 10) else {
+            XCTFail("The Retry status action never appeared. \(app.debugDescription)")
+            return
+        }
+        XCTAssertEqual(statusButtons.count, 1)
+        XCTAssertEqual(status.label, "Can’t reach the home computer")
+        let detail = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tap to try again")).firstMatch
+        guard detail.waitForExistence(timeout: 5) else {
+            XCTFail("The installed-backup Retry detail never appeared. \(app.debugDescription)")
+            return
+        }
+        detail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertFalse(sheet.waitForExistence(timeout: 3))
+        XCTAssertEqual(statusButtons.count, 1)
+        XCTAssertTrue(status.isHittable)
+    }
+
     func testInstalledPhoneBackupDoesNotOfferAnotherDownload() {
         assertInstalledPhoneBackupIsReady()
     }
