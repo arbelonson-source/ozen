@@ -897,9 +897,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, reopenSettings: true)
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false) {
+    func testHebrewAllDayQuietHoursExplanationIsVisibleInLandscapeAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, allDayHebrew: true)
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false, allDayHebrew: Bool = false) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
+        app.launchArguments = ["-uiTestScreenshots", allDayHebrew ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -934,7 +938,7 @@ final class OzenScreenshotUITests: XCTestCase {
             increment.tap()
         }
         let expectedStart = editStart ? "23:00" : "22:00"
-        let close = app.buttons["Close"].firstMatch
+        let close = app.buttons[allDayHebrew ? "סגירה" : "Close"].firstMatch
         let largestTextOnIPad = !launchArguments.isEmpty && UIDevice.current.userInterfaceIdiom == .pad
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         func explanationIsVisible(_ explanation: XCUIElement) -> Bool {
@@ -999,8 +1003,11 @@ final class OzenScreenshotUITests: XCTestCase {
                 let upper = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
                 let lower = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.57))
                 // The explanation can be at the top while the earlier rows are offscreen.
+                if allDayHebrew {
+                    XCTAssertTrue(footnote.label.contains("נמשכות כל היום"), app.debugDescription)
+                }
                 let expectedEnd = editEndInLandscape && orientation == .portrait ? "08:00" : "07:00"
-                for (label, hour) in [("Ends", expectedEnd), ("Starts", expectedStart)] {
+                for (label, hour) in [(allDayHebrew ? "מסתיימות" : "Ends", allDayHebrew ? "22:00" : expectedEnd), (allDayHebrew ? "מתחילות" : "Starts", expectedStart)] {
                     let time = sheet.steppers.matching(
                         NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
                     ).firstMatch

@@ -29,6 +29,7 @@ enum ScreenshotFixtures {
         /// be screenshotted without a UI test having to flip it live.
         case quietHoursEnabled
         case quietHoursEnabledEnglish
+        case quietHoursAllDayHebrew
         /// Captions set to come from a home computer, so Settings shows
         /// the home computer section and its setup guide row.
         case homeServer
@@ -195,10 +196,10 @@ enum ScreenshotFixtures {
             viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
-        case .quietHoursEnabled, .quietHoursEnabledEnglish:
+        case .quietHoursEnabled, .quietHoursEnabledEnglish, .quietHoursAllDayHebrew:
             if firstLaunch {
                 viewModel.setAppLanguage(variant == .quietHoursEnabledEnglish ? .english : .hebrew)
-                viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
+                viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: variant == .quietHoursAllDayHebrew ? 22 : 7)
             }
         case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew, .homeServerBackupReadyHebrew:
             if firstLaunch { viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english) }
