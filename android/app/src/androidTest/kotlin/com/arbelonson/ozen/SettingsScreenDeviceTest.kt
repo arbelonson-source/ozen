@@ -1797,6 +1797,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun hebrewQuietHoursEndDecrementStopsAtMidnightAtDoubleTextSize() {
+        assertHebrewQuietHoursEndStopsAtMidnight()
+    }
+
+    @Test
+    fun hebrewQuietHoursMidnightEndStaysSavedAfterReopeningSettings() {
+        assertHebrewQuietHoursEndStopsAtMidnight(reopen = true)
+    }
+
+    private fun assertHebrewQuietHoursEndStopsAtMidnight(reopen: Boolean = false) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
             assertTrue(app.settings.changeAndSave {
@@ -1815,7 +1824,17 @@ class SettingsScreenDeviceTest {
                 hour("מסתיימות", "00:00").performScrollTo().assertIsDisplayed()
                 earlierEnd.performScrollTo().assertIsNotEnabled()
                 hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+                val close = compose.onNodeWithText("סגירה")
+                close.performScrollTo().assertIsDisplayed().performClick()
+                if (reopen) {
+                    assertTrue(app.settings.waitForWrites())
+                    val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
+                    assertEquals(QuietHours(isEnabled = true, startHour = 22, endHour = 0), saved.quietHours)
+                    compose.onNodeWithText("הגדרות").assertIsDisplayed().performClick()
+                    hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+                    hour("מסתיימות", "00:00").performScrollTo().assertIsDisplayed()
+                    close.performScrollTo().assertIsDisplayed().performClick()
+                }
             }
         } finally {
             assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
