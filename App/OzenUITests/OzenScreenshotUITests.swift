@@ -163,17 +163,27 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testHebrewBackupShortcutLeavesOrdinarySettingsAtTheTop() {
+        assertHebrewBackupShortcut()
+    }
+
+    func testHebrewBackupShortcutRemainsReachableAtAccessibilityTextSize() {
+        assertHebrewBackupShortcut(launchArguments: Self.largestText)
+    }
+
+    private func assertHebrewBackupShortcut(launchArguments: [String] = []) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
-            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה"
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            launchArguments: launchArguments
         )
     }
 
     private func assertBackupShortcutReopensSettings(
-        variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String
+        variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String,
+        launchArguments: [String] = []
     ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", variant]
+        app.launchArguments = ["-uiTestScreenshots", variant] + launchArguments
         app.launch()
 
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
