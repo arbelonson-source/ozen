@@ -170,7 +170,7 @@ jobs:
 
       - name: Keep the raw test log
         # Focused touch-target and rotation checks print frame measurements even when they pass.
-        if: failure() || (success() && (contains(inputs.test, 'testWrappedBackupStatusTitleAndDetailBothOpenSettings') || contains(inputs.test, 'testWrappedHebrewBackupStatusTitleAndDetailBothOpenSettings') || contains(inputs.test, 'testQuietHoursControlFramesAcrossSettingsRotationAtLargestText')))
+        if: failure() || (success() && (contains(inputs.test, 'testWrappedBackupStatusTitleAndDetailBothOpenSettings') || contains(inputs.test, 'testWrappedHebrewBackupStatusTitleAndDetailBothOpenSettings') || contains(inputs.test, 'testQuietHoursControlFramesAcrossSettingsRotationAtLargestText') || contains(inputs.test, 'testRevealedSettingsButtonStaysInsideIPadWindowAtLargestText')))
         uses: actions/upload-artifact@v7
         with:
           name: ui-screenshots-xcodebuild-log

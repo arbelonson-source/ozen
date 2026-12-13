@@ -395,6 +395,39 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSettingsButtonOpensAfterRelaunchAtLargestText(disableQuietHours: true)
     }
 
+    func testRevealedSettingsButtonStaysInsideIPadWindowAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString] + Self.largestText
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        let reveal = app.buttons["showControlsButton"].firstMatch
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        let window = app.windows.firstMatch
+
+        for launch in ["cold launch", "relaunch"] {
+            app.launch()
+            guard reveal.waitForExistence(timeout: 25) else {
+                XCTFail("Show the buttons did not appear after \(launch). \(app.debugDescription)")
+                return
+            }
+            let hiddenFrame = settings.exists ? String(describing: settings.frame) : "absent"
+            print("Settings toolbar \(launch) before reveal: window \(window.frame), button \(hiddenFrame)")
+            let revealed = showControlBarFreshly(app)
+            let revealedFrame = settings.exists ? settings.frame : .null
+            print("Settings toolbar \(launch) after reveal: window \(window.frame), button \(revealedFrame)")
+            guard revealed, !revealedFrame.isEmpty, window.frame.contains(revealedFrame), settings.isHittable else {
+                XCTFail("The revealed Settings button was not reachable after \(launch). \(app.debugDescription)")
+                return
+            }
+            settings.tap()
+            guard sheet.waitForExistence(timeout: 5) else {
+                XCTFail("The revealed Settings button did not open Settings after \(launch). \(app.debugDescription)")
+                return
+            }
+            app.buttons["Close"].firstMatch.tap()
+            app.terminate()
+        }
+    }
+
     private func assertSettingsButtonOpensAfterRelaunchAtLargestText(disableQuietHours: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString] + Self.largestText
