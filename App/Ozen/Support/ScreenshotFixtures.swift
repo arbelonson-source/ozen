@@ -33,6 +33,7 @@ enum ScreenshotFixtures {
         case homeServer
         case homeServerBackup
         case homeServerBackupReady
+        case homeServerBackupReadyHebrew
         case homeServerBackupHebrew
         /// Captions set to come from a cloud service, Google Gemini, whose
         /// Settings footer is the longest, so the service list, the key
@@ -85,7 +86,9 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        let showsOfflineBackup = [.homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew].contains(variant)
+        let backupReady = variant == .homeServerBackupReady || variant == .homeServerBackupReadyHebrew
+        let backupInHebrew = variant == .homeServerBackupHebrew || variant == .homeServerBackupReadyHebrew
+        let showsOfflineBackup = variant == .homeServerBackup || backupReady || backupInHebrew
         let usesHomeServer = variant == .homeServer || showsOfflineBackup
         if usesHomeServer || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
@@ -186,13 +189,13 @@ enum ScreenshotFixtures {
         case .quietHoursEnabled:
             viewModel.setAppLanguage(.hebrew)
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
-        case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew:
-            viewModel.setAppLanguage(variant == .homeServerBackupHebrew ? .hebrew : .english)
+        case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew, .homeServerBackupReadyHebrew:
+            viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english)
             _ = viewModel.takeFirstAppearance()
-            viewModel.backupModelStatusForScreenshots = variant == .homeServerBackupReady ? .ready : .missing(megabytes: 626)
+            viewModel.backupModelStatusForScreenshots = backupReady ? .ready : .missing(megabytes: 626)
             viewModel.pipeline.seedHomeServerFailureForScreenshots()
-            if variant != .homeServerBackupReady {
-                let line = variant == .homeServerBackupHebrew ? "הכתובית נשארת על המסך." : "The caption stays on the screen."
+            if !backupReady {
+                let line = backupInHebrew ? "הכתובית נשארת על המסך." : "The caption stays on the screen."
                 viewModel.pipeline.addLineForScreenshots(line)
             }
         case .homeServer, .cloud:

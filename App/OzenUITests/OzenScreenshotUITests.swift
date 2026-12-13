@@ -368,14 +368,18 @@ final class OzenScreenshotUITests: XCTestCase {
         assertInstalledPhoneBackupIsReady(launchArguments: Self.largestText)
     }
 
-    private func assertInstalledPhoneBackupIsReady(launchArguments: [String] = []) {
+    func testHebrewInstalledPhoneBackupDoesNotOfferAnotherDownload() {
+        assertInstalledPhoneBackupIsReady(hebrew: true)
+    }
+
+    private func assertInstalledPhoneBackupIsReady(launchArguments: [String] = [], hebrew: Bool = false) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"] + launchArguments
+        app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupReadyHebrew" : "homeServerBackupReady"] + launchArguments
         app.launch()
 
         _ = showControlBarFreshly(app)
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
-        let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+        let title = status.staticTexts[hebrew ? "אין חיבור למחשב בבית" : "Can’t reach the home computer"].firstMatch
         guard title.waitForExistence(timeout: 10) else {
             XCTFail("The offline home computer status never appeared. \(app.debugDescription)")
             return
@@ -384,15 +388,17 @@ final class OzenScreenshotUITests: XCTestCase {
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertFalse(sheet.waitForExistence(timeout: 3))
 
-        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45) else { return }
+        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45, hebrew: hebrew) else { return }
         let ready = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
+            NSPredicate(format: "label CONTAINS %@", hebrew ? "הגיבוי בטלפון מוכן" : "Backup on the phone is ready")
         ).firstMatch
         for _ in 0..<3 where !ready.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(ready.exists && ready.isHittable, app.debugDescription)
-        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", hebrew ? "הורדת גיבוי לטלפון" : "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)
-        app.buttons["Close"].firstMatch.tap()
+        let close = app.buttons[hebrew ? "סגירה" : "Close"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
     func testMissingPhoneBackupOffersDownloadInOrdinarySettings() {
@@ -419,11 +425,12 @@ final class OzenScreenshotUITests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
     }
 
-    private func reachBackupInOrdinarySettings(_ app: XCUIApplication, maxSwipes: Int) -> Bool {
+    private func reachBackupInOrdinarySettings(_ app: XCUIApplication, maxSwipes: Int, hebrew: Bool = false) -> Bool {
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let code = scrollDownUntilVisible(
-            app, identifier: "The pairing code from the computer", type: .secureTextField, maxSwipes: maxSwipes
+            app, identifier: hebrew ? "קוד הצימוד מהמחשב" : "The pairing code from the computer",
+            type: .secureTextField, maxSwipes: maxSwipes
         )
         guard code.exists && code.isHittable else {
             XCTFail("The home computer pairing code field was not reached. \(app.debugDescription)")
