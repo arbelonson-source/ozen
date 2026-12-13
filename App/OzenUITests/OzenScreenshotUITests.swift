@@ -907,6 +907,8 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         let expectedStart = editStart ? "23:00" : "22:00"
         let close = app.buttons["Close"].firstMatch
+        let largestTextOnIPad = !launchArguments.isEmpty && UIDevice.current.userInterfaceIdiom == .pad
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             let rotated = NSPredicate { _, _ in
@@ -916,8 +918,7 @@ final class OzenScreenshotUITests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
             let footnote: XCUIElement
-            if !launchArguments.isEmpty, UIDevice.current.userInterfaceIdiom == .pad {
-                let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+            if largestTextOnIPad {
                 footnote = sheet.staticTexts["quietHoursFootnote"].firstMatch
                 if sheet.exists {
                     // A fast swipe can skip the explanation and land on About in landscape.
@@ -935,6 +936,30 @@ final class OzenScreenshotUITests: XCTestCase {
             guard footnote.isHittable else {
                 XCTFail("Quiet Hours was not reachable after rotating to \(orientation). \(app.debugDescription)")
                 return
+            }
+            if largestTextOnIPad {
+                let upper = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
+                let lower = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.57))
+                // The explanation can be at the top while the earlier rows are offscreen.
+                for (label, hour) in [("Ends", "07:00"), ("Starts", expectedStart)] {
+                    let time = sheet.steppers.matching(
+                        NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+                    ).firstMatch
+                    for _ in 0..<12 where !time.isHittable && sheet.exists {
+                        upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
+                    }
+                    XCTAssertTrue(time.isHittable, app.debugDescription)
+                }
+                for _ in 0..<12 where !quietHours.isHittable && sheet.exists {
+                    upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
+                }
+                guard quietHours.isHittable else {
+                    XCTFail("Quiet Hours switch was not reachable after rotating. \(app.debugDescription)")
+                    return
+                }
+                XCTAssertEqual(quietHours.value as? String, "1")
+                XCTAssertTrue(close.isHittable, app.debugDescription)
+                continue
             }
             for (label, hour) in [("Starts", expectedStart), ("Ends", "07:00")] {
                 let time = app.descendants(matching: .any).matching(
