@@ -1773,6 +1773,33 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun hebrewQuietHoursEndDecrementStopsAtMidnightAtDoubleTextSize() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            assertTrue(app.settings.changeAndSave {
+                it.appLanguage = AppLanguage.Hebrew
+                it.notifyWhenInBackground = true
+                it.quietHours = QuietHours(isEnabled = true, startHour = 22, endHour = 1)
+            })
+            compose.activityRule.scenario.recreate()
+            withLargeTextWindow { resizeTo ->
+                resizeTo(360)
+                compose.onNodeWithText("הגדרות").performClick()
+                hour("מסתיימות", "01:00").performScrollTo().assertIsDisplayed()
+                val earlierEnd = compose.onNodeWithContentDescription("− סיום: שעה מוקדמת יותר")
+                earlierEnd.performScrollTo().assertIsDisplayed().performClick()
+                compose.waitUntil(5_000) { app.settings.current.value.quietHours.endHour == 0 }
+                hour("מסתיימות", "00:00").performScrollTo().assertIsDisplayed()
+                earlierEnd.performScrollTo().assertIsNotEnabled()
+                hour("מתחילות", "22:00").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+            }
+        } finally {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
+        }
+    }
+
+    @Test
     fun importantWordsHeardLatelyAreListedNewestFirstWithTheirTimes() {
         val grandma = KeywordAlert(phrase = "סבתא")
         app.settings.change { it.keywordAlerts = listOf(grandma) }
