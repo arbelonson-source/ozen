@@ -970,7 +970,13 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false, allDayHebrew: Bool = false, startInLandscape: Bool = false, compareLandscapeEntry: Bool = false) {
+    func testQuietHoursControlFramesWhenHebrewAllDaySettingsStaysInPortraitAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(
+            launchArguments: Self.largestText, recordFrames: true, allDayHebrew: true, stayInPortrait: true
+        )
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false, allDayHebrew: Bool = false, startInLandscape: Bool = false, compareLandscapeEntry: Bool = false, stayInPortrait: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", allDayHebrew ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
@@ -1038,7 +1044,12 @@ final class OzenScreenshotUITests: XCTestCase {
         }
 
         logFrames(startInLandscape ? "direct landscape after opening" : "portrait before rotation")
-        let orientations: [UIDeviceOrientation] = compareLandscapeEntry ? [.landscapeLeft] : [.landscapeLeft, .portrait]
+        let orientations: [UIDeviceOrientation]
+        if stayInPortrait {
+            orientations = [.portrait]
+        } else {
+            orientations = compareLandscapeEntry ? [.landscapeLeft] : [.landscapeLeft, .portrait]
+        }
         for orientation in orientations {
             XCUIDevice.shared.orientation = orientation
             let rotated = NSPredicate { _, _ in
