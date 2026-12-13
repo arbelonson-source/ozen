@@ -360,6 +360,34 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testQuietHoursStaysOffAfterRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let toggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        guard toggle.isHittable, toggle.value as? String == "1" else {
+            XCTFail("Quiet Hours did not start enabled. \(app.debugDescription)")
+            return
+        }
+        toggle.tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+        let close = app.buttons["Close"].firstMatch
+        close.tap()
+
+        app.terminate()
+        app.launch()
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let savedToggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        XCTAssertTrue(savedToggle.isHittable, app.debugDescription)
+        XCTAssertEqual(savedToggle.value as? String, "0", app.debugDescription)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",

@@ -194,8 +194,10 @@ enum ScreenshotFixtures {
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled, .quietHoursEnabledEnglish:
-            viewModel.setAppLanguage(variant == .quietHoursEnabledEnglish ? .english : .hebrew)
-            viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
+            if firstLaunch {
+                viewModel.setAppLanguage(variant == .quietHoursEnabledEnglish ? .english : .hebrew)
+                viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
+            }
         case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew, .homeServerBackupReadyHebrew:
             if firstLaunch { viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english) }
             _ = viewModel.takeFirstAppearance()
