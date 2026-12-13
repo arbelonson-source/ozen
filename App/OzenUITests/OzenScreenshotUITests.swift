@@ -1014,10 +1014,18 @@ final class OzenScreenshotUITests: XCTestCase {
                 XCTFail("The app language picker did not open. \(app.debugDescription)")
                 return
             }
-            // Tap outside the menu, away from the language choices.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
-            let menuDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: otherLanguage)
-            XCTAssertEqual(XCTWaiter.wait(for: [menuDismissed], timeout: 5), .completed, app.debugDescription)
+            let back = app.navigationBars.buttons["BackButton"].firstMatch
+            if back.exists, back.isHittable {
+                back.tap()
+            } else {
+                // Compact menus dismiss with a tap outside the language choices.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+            }
+            let pickerDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: otherLanguage)
+            guard XCTWaiter.wait(for: [pickerDismissed], timeout: 5) == .completed else {
+                XCTFail("The app language picker did not dismiss. \(app.debugDescription)")
+                return
+            }
             let close = app.buttons[closeTitle].firstMatch
             XCTAssertTrue(close.isHittable, app.debugDescription)
             close.tap()
