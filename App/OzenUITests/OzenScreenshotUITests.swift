@@ -766,8 +766,6 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
-            XCTAssertTrue(quietHours.isHittable, app.debugDescription)
-            XCTAssertEqual(quietHours.value as? String, "1")
             let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
             XCTAssertTrue(footnote.isHittable, app.debugDescription)
             for (label, hour) in [("Starts", "22:00"), ("Ends", "07:00")] {
@@ -776,6 +774,14 @@ final class OzenScreenshotUITests: XCTestCase {
                 ).firstMatch
                 XCTAssertTrue(time.exists, app.debugDescription)
             }
+            // Rotation can keep the schedule in view while moving its switch above it.
+            for _ in 0..<4 where !quietHours.isHittable {
+                let start = footnote.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let destination = start.withOffset(CGVector(dx: 0, dy: 90))
+                start.press(forDuration: 0, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(quietHours.isHittable, app.debugDescription)
+            XCTAssertEqual(quietHours.value as? String, "1")
             XCTAssertTrue(close.isHittable, app.debugDescription)
         }
         close.tap()
