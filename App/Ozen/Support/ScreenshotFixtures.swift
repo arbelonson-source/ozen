@@ -94,7 +94,8 @@ enum ScreenshotFixtures {
         let backupInHebrew = variant == .homeServerBackupHebrew || variant == .homeServerBackupReadyHebrew
         let showsOfflineBackup = variant == .homeServerBackup || backupReady || backupInHebrew
         let usesHomeServer = variant == .homeServer || showsOfflineBackup
-        if !FileManager.default.fileExists(atPath: url.path),
+        let firstLaunch = !FileManager.default.fileExists(atPath: url.path)
+        if firstLaunch,
            usesHomeServer || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
             seeded.engine = usesHomeServer ? .homeServer : .cloud
@@ -195,7 +196,7 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.hebrew)
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
         case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew, .homeServerBackupReadyHebrew:
-            viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english)
+            if firstLaunch { viewModel.setAppLanguage(backupInHebrew ? .hebrew : .english) }
             _ = viewModel.takeFirstAppearance()
             viewModel.backupModelStatusForScreenshots = backupReady ? .ready : .missing(megabytes: 626)
             viewModel.pipeline.seedHomeServerFailureForScreenshots()

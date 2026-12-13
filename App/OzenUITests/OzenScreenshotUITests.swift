@@ -198,6 +198,14 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testHebrewBackupShortcutSurvivesRelaunchAfterChangingAppLanguage() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackup", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            switchToHebrew: true, relaunchAfterLanguageSwitch: true
+        )
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
@@ -209,10 +217,11 @@ final class OzenScreenshotUITests: XCTestCase {
     private func assertBackupShortcutReopensSettings(
         variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String,
         launchArguments: [String] = [], rotateBackupSheet: Bool = false,
-        switchToHebrew: Bool = false, dismissLanguagePicker: Bool = false
+        switchToHebrew: Bool = false, dismissLanguagePicker: Bool = false, relaunchAfterLanguageSwitch: Bool = false
     ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant] + launchArguments
+        if relaunchAfterLanguageSwitch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
         defer {
             if rotateBackupSheet { XCUIDevice.shared.orientation = .portrait }
@@ -255,6 +264,14 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(caption.isHittable)
 
         if switchToHebrew, !switchAppLanguageToHebrew(app) { return }
+        if relaunchAfterLanguageSwitch {
+            app.terminate()
+            app.launch()
+            _ = showControlBarFreshly(app)
+            let settings = app.buttons.matching(identifier: "settingsButton")
+                .matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
+            XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
+        }
         if dismissLanguagePicker {
             let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
