@@ -1236,6 +1236,51 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun returningToEnglishKeepsTheSavedAndRenderedCaptionSize() {
+        val languageBefore = app.settings.current.value.appLanguage
+        val displayBefore = app.settings.current.value.display
+        val store = SettingsStore(File(app.filesDir, "ozen-settings.json"))
+        try {
+            assertTrue(app.settings.changeAndSave {
+                it.appLanguage = AppLanguage.Hebrew
+                it.display = DisplayPreferences.default.copy(fontSize = 40.0)
+            })
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("הגדרות").performClick()
+            compose.onNodeWithContentDescription("שפת האפליקציה, עברית").performScrollTo().performClick()
+            compose.onNode(hasText("English") and hasAnyAncestor(isPopup())).performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.English }
+            compose.onNodeWithText("Close").performScrollTo().performClick()
+
+            val settings = compose.onNodeWithText("Settings")
+            settings.assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription("App language, English").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Close").performScrollTo().performClick()
+
+            assertTrue(app.settings.waitForWrites())
+            val saved = store.load()
+            assertEquals(AppLanguage.English, saved.appLanguage)
+            assertEquals(40.0, saved.display.fontSize, 0.0)
+            val caption = TranscriptSegment(
+                id = UUID.randomUUID(), text = "Size check caption", isCommitted = true,
+                startTimestamp = 0.0, lastUpdateTimestamp = 0.0,
+            )
+            compose.runOnUiThread {
+                CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(caption))
+            }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(caption.text).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(40.sp, layouts.single().layoutInput.style.fontSize)
+        } finally {
+            app.settings.change {
+                it.appLanguage = languageBefore
+                it.display = displayBefore
+            }
+        }
+    }
+
+    @Test
     fun theUsualTextSizeComesBackWithOneTapAndTheDisplaySwitchesAreSaved() {
         app.settings.change { it.display = DisplayPreferences.default.copy(fontSize = 50.0) }
         compose.onNodeWithText("Settings").performClick()
