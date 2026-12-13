@@ -885,7 +885,11 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false) {
+    func testQuietHoursEndCanBeEditedInLandscapeAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, editEndInLandscape: true)
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
@@ -966,7 +970,8 @@ final class OzenScreenshotUITests: XCTestCase {
                 let upper = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
                 let lower = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.57))
                 // The explanation can be at the top while the earlier rows are offscreen.
-                for (label, hour) in [("Ends", "07:00"), ("Starts", expectedStart)] {
+                let expectedEnd = editEndInLandscape && orientation == .portrait ? "08:00" : "07:00"
+                for (label, hour) in [("Ends", expectedEnd), ("Starts", expectedStart)] {
                     let time = sheet.steppers.matching(
                         NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
                     ).firstMatch
@@ -974,6 +979,18 @@ final class OzenScreenshotUITests: XCTestCase {
                         upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
                     }
                     XCTAssertTrue(time.isHittable, app.debugDescription)
+                    if editEndInLandscape, orientation == .landscapeLeft, label == "Ends" {
+                        let increment = time.buttons["Increment"].firstMatch
+                        guard increment.isHittable else {
+                            XCTFail("The end-hour increment was not reachable in landscape. \(app.debugDescription)")
+                            return
+                        }
+                        increment.tap()
+                        let editedEnd = sheet.steppers.matching(
+                            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Ends", "08:00")
+                        ).firstMatch
+                        XCTAssertTrue(editedEnd.waitForExistence(timeout: 5), app.debugDescription)
+                    }
                 }
                 for _ in 0..<12 where !quietHours.isHittable && sheet.exists {
                     upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
