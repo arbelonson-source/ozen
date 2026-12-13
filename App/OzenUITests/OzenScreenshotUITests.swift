@@ -318,13 +318,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertFalse(sheet.waitForExistence(timeout: 3))
 
-        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
-        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
-        guard code.exists && code.isHittable else {
-            XCTFail("The home computer pairing code field was not reached. \(app.debugDescription)")
-            return
-        }
+        guard reachBackupInOrdinarySettings(app) else { return }
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
         ).firstMatch
@@ -333,6 +327,33 @@ final class OzenScreenshotUITests: XCTestCase {
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)
         app.buttons["Close"].firstMatch.tap()
+    }
+
+    func testMissingPhoneBackupOffersDownloadInOrdinarySettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launch()
+        guard reachBackupInOrdinarySettings(app) else { return }
+
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
+        if !download.isHittable { swipeUpAlongTheEdge(app) }
+        XCTAssertTrue(download.exists && download.isHittable, app.debugDescription)
+        let ready = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
+        )
+        XCTAssertEqual(ready.count, 0)
+        app.buttons["Close"].firstMatch.tap()
+    }
+
+    private func reachBackupInOrdinarySettings(_ app: XCUIApplication) -> Bool {
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
+        guard code.exists && code.isHittable else {
+            XCTFail("The home computer pairing code field was not reached. \(app.debugDescription)")
+            return false
+        }
+        return true
     }
 
     /// A banner sits above the captions and pushes them down: drawn over
