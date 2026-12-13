@@ -371,14 +371,20 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursOffStateAfterRelaunch(restoreSchedule: true)
     }
 
-    private func assertQuietHoursOffStateAfterRelaunch(restoreSchedule: Bool = false) {
+    func testQuietHoursCanBeTurnedOffAndBackOnAtLargestText() {
+        assertQuietHoursOffStateAfterRelaunch(restoreSchedule: true, launchArguments: Self.largestText)
+    }
+
+    private func assertQuietHoursOffStateAfterRelaunch(
+        restoreSchedule: Bool = false, launchArguments: [String] = []
+    ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString] + launchArguments
         app.launch()
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let toggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        let toggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: launchArguments.isEmpty ? 15 : 30)
         guard toggle.isHittable, toggle.value as? String == "1" else {
             XCTFail("Quiet Hours did not start enabled. \(app.debugDescription)")
             return
@@ -395,7 +401,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.terminate()
         app.launch()
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let savedToggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        let savedToggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: launchArguments.isEmpty ? 15 : 30)
         XCTAssertTrue(savedToggle.isHittable, app.debugDescription)
         XCTAssertEqual(savedToggle.value as? String, "0", app.debugDescription)
         if restoreSchedule {
@@ -414,7 +420,7 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
         if restoreSchedule {
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let reopenedToggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+            let reopenedToggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: launchArguments.isEmpty ? 15 : 30)
             XCTAssertTrue(reopenedToggle.isHittable, app.debugDescription)
             XCTAssertEqual(reopenedToggle.value as? String, "1")
             XCTAssertTrue(close.isHittable)
@@ -638,7 +644,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
-        let alerts = reachBackgroundAlertsSwitch(app)
+        let alerts = reachSettingsSwitch(app, identifier: "backgroundAlertsToggle")
         let matchingAlerts = app.descendants(matching: .any).matching(identifier: "backgroundAlertsToggle")
         let quietHours = app.descendants(matching: .any)["quietHoursToggle"].firstMatch
 
@@ -680,7 +686,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let alerts = reachBackgroundAlertsSwitch(app)
+        let alerts = reachSettingsSwitch(app, identifier: "backgroundAlertsToggle")
         let switchPosition = CGVector(dx: 0.93, dy: 0.5)
         if !startWithAlertsOff {
             guard alerts.isHittable, alerts.value as? String == "1" else {
@@ -712,7 +718,7 @@ final class OzenScreenshotUITests: XCTestCase {
             app.terminate()
             app.launch()
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let savedAlerts = reachBackgroundAlertsSwitch(app)
+            let savedAlerts = reachSettingsSwitch(app, identifier: "backgroundAlertsToggle")
             guard savedAlerts.isHittable, savedAlerts.value as? String == "0" else {
                 XCTFail("Background alerts did not stay off after relaunch. \(app.debugDescription)")
                 return
@@ -739,16 +745,16 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
-    private func reachBackgroundAlertsSwitch(_ app: XCUIApplication) -> XCUIElement {
-        let alerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
+    private func reachSettingsSwitch(_ app: XCUIApplication, identifier: String, maxSwipes: Int = 15) -> XCUIElement {
+        let toggle = scrollDownUntilVisible(app, identifier: identifier, type: .switch, maxSwipes: maxSwipes)
         let close = app.buttons["Close"].firstMatch
         // XCTest can mark the row hittable even when its center is behind the navigation bar.
-        for _ in 0..<3 where alerts.exists && close.exists && alerts.frame.midY <= close.frame.maxY {
+        for _ in 0..<3 where toggle.exists && close.exists && toggle.frame.midY <= close.frame.maxY {
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.42))
             let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55))
             edge.press(forDuration: 0, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0)
         }
-        return alerts
+        return toggle
     }
 
     func testQuietHoursScheduleRemainsReachableAcrossSettingsRotation() {
