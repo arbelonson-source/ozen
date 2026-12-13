@@ -879,7 +879,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(editStart: true, launchArguments: Self.largestText)
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = []) {
+    func testQuietHoursControlFramesAcrossSettingsRotationAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(
+            editStart: true, launchArguments: Self.largestText, recordFrames: true
+        )
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
@@ -909,6 +915,23 @@ final class OzenScreenshotUITests: XCTestCase {
         let close = app.buttons["Close"].firstMatch
         let largestTextOnIPad = !launchArguments.isEmpty && UIDevice.current.userInterfaceIdiom == .pad
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        func logFrames(_ stage: String) {
+            guard recordFrames else { return }
+            let controls = [
+                ("window", app.windows.firstMatch),
+                ("sheet", sheet),
+                ("switch", quietHours),
+                ("start", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Starts")).firstMatch),
+                ("end", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch),
+                ("explanation", sheet.staticTexts["quietHoursFootnote"].firstMatch),
+            ]
+            for (name, control) in controls {
+                let state = control.exists ? "\(control.frame), hittable: \(control.isHittable)" : "absent"
+                print("Quiet Hours rotation \(stage): \(name) \(state)")
+            }
+        }
+
+        logFrames("portrait before rotation")
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             let rotated = NSPredicate { _, _ in
@@ -917,6 +940,7 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+            logFrames("\(orientation) before scroll")
             let footnote: XCUIElement
             if largestTextOnIPad {
                 footnote = sheet.staticTexts["quietHoursFootnote"].firstMatch
@@ -933,6 +957,7 @@ final class OzenScreenshotUITests: XCTestCase {
             } else {
                 footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             }
+            logFrames("\(orientation) at explanation")
             guard footnote.isHittable else {
                 XCTFail("Quiet Hours was not reachable after rotating to \(orientation). \(app.debugDescription)")
                 return
@@ -953,6 +978,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 for _ in 0..<12 where !quietHours.isHittable && sheet.exists {
                     upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
                 }
+                logFrames("\(orientation) after scrolling to switch")
                 guard quietHours.isHittable else {
                     XCTFail("Quiet Hours switch was not reachable after rotating. \(app.debugDescription)")
                     return
