@@ -330,13 +330,21 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testMissingPhoneBackupOffersDownloadInOrdinarySettings() {
+        assertMissingPhoneBackupOffersDownload()
+    }
+
+    func testMissingPhoneBackupDownloadIsReachableAtAccessibilityTextSize() {
+        assertMissingPhoneBackupOffersDownload(launchArguments: Self.largestText)
+    }
+
+    private func assertMissingPhoneBackupOffersDownload(launchArguments: [String] = []) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + launchArguments
         app.launch()
         guard reachBackupInOrdinarySettings(app) else { return }
 
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
-        if !download.isHittable { swipeUpAlongTheEdge(app) }
+        for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(download.exists && download.isHittable, app.debugDescription)
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
