@@ -250,6 +250,32 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testWrappedBackupStatusTitleAndDetailHaveDistinctTouchTargets() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + Self.largestText
+
+        for tapTitle in [false, true] {
+            app.launch()
+            _ = showControlBarFreshly(app)
+            let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
+            let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+            let detail = app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", "Tap to add a backup on the phone")
+            ).firstMatch
+            let target = tapTitle ? title : detail
+            guard target.waitForExistence(timeout: 10) else {
+                XCTFail("The backup status touch target never appeared. \(app.debugDescription)")
+                return
+            }
+
+            print("Backup status frame \(status.frame), title \(title.frame), detail \(detail.frame)")
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+            XCTAssertEqual(sheet.waitForExistence(timeout: 5), tapTitle)
+            app.terminate()
+        }
+    }
+
     func testInstalledPhoneBackupDoesNotOfferAnotherDownload() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackupReady"]
