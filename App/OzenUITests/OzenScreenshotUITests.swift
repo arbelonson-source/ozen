@@ -326,7 +326,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertFalse(sheet.waitForExistence(timeout: 3))
 
-        guard reachBackupInOrdinarySettings(app) else { return }
+        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45) else { return }
         let ready = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
         ).firstMatch
@@ -349,7 +349,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + launchArguments
         app.launch()
-        guard reachBackupInOrdinarySettings(app) else { return }
+        guard reachBackupInOrdinarySettings(app, maxSwipes: launchArguments.isEmpty ? 15 : 45) else { return }
 
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
         for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
@@ -361,10 +361,12 @@ final class OzenScreenshotUITests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
     }
 
-    private func reachBackupInOrdinarySettings(_ app: XCUIApplication) -> Bool {
+    private func reachBackupInOrdinarySettings(_ app: XCUIApplication, maxSwipes: Int) -> Bool {
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
+        let code = scrollDownUntilVisible(
+            app, identifier: "The pairing code from the computer", type: .secureTextField, maxSwipes: maxSwipes
+        )
         guard code.exists && code.isHittable else {
             XCTFail("The home computer pairing code field was not reached. \(app.debugDescription)")
             return false
