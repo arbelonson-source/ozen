@@ -1674,6 +1674,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun restoringBackgroundAlertsRestoresTheSavedQuietHoursSchedule() {
+        assertRestoringBackgroundAlertsRestoresQuietHours()
+    }
+
+    @Test
+    fun quietHoursScheduleSurvivesActivityRecreationWithBackgroundAlertsOff() {
+        assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff = true)
+    }
+
+    private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -1690,7 +1699,17 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
         compose.onNodeWithText("Quiet hours").assertDoesNotExist()
         assertTrue(app.settings.waitForWrites())
-        assertEquals(expected, SettingsStore(File(app.filesDir, "ozen-settings.json")).load().quietHours)
+        val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
+        assertFalse(saved.notifyWhenInBackground)
+        assertEquals(expected, saved.quietHours)
+
+        if (recreateWithAlertsOff) {
+            compose.onNodeWithText("Close").performClick()
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("Settings").performClick()
+            alerts.performScrollTo().assertIsOff()
+            compose.onNodeWithText("Quiet hours").assertDoesNotExist()
+        }
 
         alerts.assertIsOff().performClick()
         compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
