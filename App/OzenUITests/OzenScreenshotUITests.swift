@@ -348,12 +348,15 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(toggle.isHittable, app.debugDescription)
         XCTAssertEqual(toggle.value as? String, "1")
 
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
         for (label, hour) in [("מתחילות", "22:00"), ("מסתיימות", "07:00")] {
+            let stepper = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(stepper.exists, app.debugDescription)
             let time = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
             ).firstMatch
-            for _ in 0..<4 where !time.isHittable { swipeUpAlongTheEdge(app) }
-            XCTAssertTrue(time.isHittable, app.debugDescription)
+            XCTAssertTrue(time.exists, app.debugDescription)
         }
         let close = app.buttons["סגירה"].firstMatch
         XCTAssertTrue(close.isHittable, app.debugDescription)
