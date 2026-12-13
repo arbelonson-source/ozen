@@ -1684,13 +1684,22 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun hebrewQuietHoursReturnsAfterRestoringBackgroundAlertsAtDoubleTextSize() {
+        assertHebrewQuietHoursReturnsAfterRestoringBackgroundAlerts()
+    }
+
+    @Test
+    fun hebrewQuietHoursStaysHiddenAfterRecreatingWithAlertsOffAtDoubleTextSize() {
+        assertHebrewQuietHoursReturnsAfterRestoringBackgroundAlerts(recreateWithAlertsOff = true)
+    }
+
+    private fun assertHebrewQuietHoursReturnsAfterRestoringBackgroundAlerts(recreateWithAlertsOff: Boolean = false) {
         val languageBefore = app.settings.current.value.appLanguage
         try {
             assertTrue(app.settings.changeAndSave { it.appLanguage = AppLanguage.Hebrew })
             compose.activityRule.scenario.recreate()
             withLargeTextWindow { resizeTo ->
                 resizeTo(360)
-                assertRestoringBackgroundAlertsRestoresQuietHours(hebrew = true)
+                assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff = recreateWithAlertsOff, hebrew = true)
                 compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
             }
         } finally {
@@ -1721,7 +1730,7 @@ class SettingsScreenDeviceTest {
         assertEquals(expected, saved.quietHours)
 
         if (recreateWithAlertsOff) {
-            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText(if (hebrew) "סגירה" else "Close").performScrollTo().assertIsDisplayed().performClick()
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText(if (hebrew) "הגדרות" else "Settings").performClick()
             alerts.performScrollTo().assertIsOff()
