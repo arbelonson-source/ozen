@@ -1621,8 +1621,21 @@ class SettingsScreenDeviceTest {
 
         hour("Ends", "06:00").performSemanticsAction(SemanticsActions.SetProgress) { it(23f) }
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.endHour == 23 }
-        compose.onNodeWithText("Starting and ending at the same hour, quiet hours last all day. Urgent sounds like a siren still alert.").performScrollTo()
-        assertEquals(QuietHours(isEnabled = true, startHour = 23, endHour = 23), app.settings.current.value.quietHours)
+        val allDayExplanation = "Starting and ending at the same hour, quiet hours last all day. Urgent sounds like a siren still alert."
+        compose.onNodeWithText(allDayExplanation).performScrollTo()
+        val expected = QuietHours(isEnabled = true, startHour = 23, endHour = 23)
+        assertEquals(expected, app.settings.current.value.quietHours)
+        compose.waitUntil(5_000) {
+            SettingsStore(File(app.filesDir, "ozen-settings.json")).load().quietHours == expected
+        }
+
+        compose.onNodeWithText("Close").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNode(hasText("Quiet hours") and isToggleable()).performScrollTo().assertIsOn()
+        hour("Starts", "23:00").performScrollTo().assertExists()
+        hour("Ends", "23:00").performScrollTo().assertExists()
+        compose.onNodeWithText(allDayExplanation).performScrollTo().assertIsDisplayed()
 
         compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
         compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
