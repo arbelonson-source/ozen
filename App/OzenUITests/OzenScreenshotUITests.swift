@@ -536,6 +536,10 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSwitchingToOnDeviceCaptions(relaunchAfterSwitch: true)
     }
 
+    func testHomeComputerBackupOfferReturnsAfterSwitchingBackAndRelaunching() {
+        assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true, relaunchAfterSwitch: true)
+    }
+
     private func assertSwitchingToOnDeviceCaptions(
         openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false,
         installedBackup: Bool = false, relaunchAfterSwitch: Bool = false
@@ -585,7 +589,7 @@ final class OzenScreenshotUITests: XCTestCase {
         }
 
         close.tap()
-        if relaunchAfterSwitch {
+        if relaunchAfterSwitch, !switchBackToHomeComputer {
             app.terminate()
             app.launch()
         }
@@ -610,6 +614,13 @@ final class OzenScreenshotUITests: XCTestCase {
             homeComputer.tap()
             let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
             XCTAssertTrue(code.isHittable, app.debugDescription)
+            if relaunchAfterSwitch {
+                close.tap()
+                app.terminate()
+                app.launch()
+                guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+                XCTAssertEqual(code.value as? String, code.placeholderValue)
+            }
             for _ in 0..<3 where !backup.isHittable { swipeUpAlongTheEdge(app) }
             XCTAssertTrue(backup.isHittable, app.debugDescription)
             if installedBackup { XCTAssertFalse(download.exists, app.debugDescription) }
