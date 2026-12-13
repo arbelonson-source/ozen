@@ -1673,6 +1673,33 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun restoringBackgroundAlertsRestoresTheSavedQuietHoursSchedule() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val expected = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        assertTrue(app.settings.changeAndSave {
+            it.notifyWhenInBackground = true
+            it.quietHours = expected
+        })
+        compose.onNodeWithText("Settings").performClick()
+
+        val alerts = compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable())
+        alerts.performScrollTo().assertIsOn().performClick()
+        compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
+        compose.onNodeWithText("Quiet hours").assertDoesNotExist()
+        assertTrue(app.settings.waitForWrites())
+        assertEquals(expected, SettingsStore(File(app.filesDir, "ozen-settings.json")).load().quietHours)
+
+        alerts.assertIsOff().performClick()
+        compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
+        compose.onNode(hasText("Quiet hours") and isToggleable()).performScrollTo().assertIsOn()
+        hour("Starts", "22:00").performScrollTo().assertExists()
+        hour("Ends", "07:00").performScrollTo().assertExists()
+    }
+
+    @Test
     fun importantWordsHeardLatelyAreListedNewestFirstWithTheirTimes() {
         val grandma = KeywordAlert(phrase = "סבתא")
         app.settings.change { it.keywordAlerts = listOf(grandma) }
