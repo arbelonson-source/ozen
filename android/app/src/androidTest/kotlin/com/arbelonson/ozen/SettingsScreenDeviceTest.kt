@@ -1716,8 +1716,18 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun changingAppLanguageWithBackgroundAlertsOffPreservesQuietHours() {
+        assertLanguageChangeWithBackgroundAlertsOffPreservesQuietHours()
+    }
+
+    @Test
+    fun changingAppLanguageWithBackgroundAlertsOffPreservesEditedQuietHours() {
+        assertLanguageChangeWithBackgroundAlertsOffPreservesQuietHours(editSchedule = true)
+    }
+
+    private fun assertLanguageChangeWithBackgroundAlertsOffPreservesQuietHours(editSchedule: Boolean = false) {
         val languageBefore = app.settings.current.value.appLanguage
-        val expected = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        val initial = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        val expected = QuietHours(isEnabled = true, startHour = if (editSchedule) 23 else 22, endHour = 7)
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -1726,10 +1736,15 @@ class SettingsScreenDeviceTest {
             assertTrue(app.settings.changeAndSave {
                 it.appLanguage = AppLanguage.English
                 it.notifyWhenInBackground = true
-                it.quietHours = expected
+                it.quietHours = initial
             })
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("Settings").performClick()
+            if (editSchedule) {
+                hour("Starts", "22:00").performScrollTo()
+                    .performSemanticsAction(SemanticsActions.SetProgress) { it(23f) }
+                compose.waitUntil(5_000) { app.settings.current.value.quietHours == expected }
+            }
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable())
                 .performScrollTo().assertIsOn().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
@@ -1739,13 +1754,17 @@ class SettingsScreenDeviceTest {
             compose.onNode(hasText("עברית") and hasAnyAncestor(isPopup())).performClick()
             compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.Hebrew }
 
+            if (editSchedule) {
+                compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithText("הגדרות").assertIsDisplayed().performClick()
+            }
             val alerts = compose.onNode(hasText("התראה בטלפון כשהמסך כבוי") and isToggleable())
             alerts.performScrollTo().assertIsOff()
             compose.onNodeWithText("שעות שקט").assertDoesNotExist()
             alerts.performClick()
             compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
             compose.onNode(hasText("שעות שקט") and isToggleable()).performScrollTo().assertIsOn()
-            hour("מתחילות", "22:00").performScrollTo().assertExists()
+            hour("מתחילות", if (editSchedule) "23:00" else "22:00").performScrollTo().assertExists()
             hour("מסתיימות", "07:00").performScrollTo().assertExists()
             assertEquals(expected, app.settings.current.value.quietHours)
             compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
