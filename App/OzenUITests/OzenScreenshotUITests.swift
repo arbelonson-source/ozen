@@ -880,8 +880,15 @@ final class OzenScreenshotUITests: XCTestCase {
             if !launchArguments.isEmpty, UIDevice.current.userInterfaceIdiom == .pad {
                 let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
                 footnote = sheet.staticTexts["quietHoursFootnote"].firstMatch
-                for _ in 0..<maxSwipes where !footnote.isHittable && sheet.exists {
-                    swipeUpInsideSettings(sheet)
+                if sheet.exists {
+                    // A fast swipe can skip the explanation and land on About in landscape.
+                    let upper = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.37))
+                    let lower = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.65))
+                    for (start, end) in [(lower, upper), (upper, lower)] where !footnote.isHittable {
+                        for _ in 0..<maxSwipes where !footnote.isHittable && sheet.exists {
+                            start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+                        }
+                    }
                 }
             } else {
                 footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
