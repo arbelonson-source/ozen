@@ -1943,8 +1943,15 @@ struct LiveCaptionView: View {
                 .accessibilityHint(current.stateDetail ?? "")
                 .accessibilityShowsLargeContentViewer()
             }
-            statusStateLine(current)
-                .accessibilityHidden(true)
+            if current.action == .openBackupSettings {
+                statusStateLine(current)
+                    .contentShape(Rectangle())
+                    .onTapGesture { perform(current.action) }
+                    .accessibilityHidden(true)
+            } else {
+                statusStateLine(current)
+                    .accessibilityHidden(true)
+            }
             if let progress = current.progress {
                 ProgressView(value: progress)
                     .tint(current.tint.readable(on: theme.colorScheme))

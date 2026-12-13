@@ -276,7 +276,7 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
-    func testWrappedBackupStatusTitleAndDetailHaveDistinctTouchTargets() {
+    func testWrappedBackupStatusTitleAndDetailBothOpenSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"] + Self.largestText
 
@@ -297,7 +297,7 @@ final class OzenScreenshotUITests: XCTestCase {
             print("Backup status frame \(status.frame), title \(title.frame), detail \(detail.frame)")
             target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
-            XCTAssertEqual(sheet.waitForExistence(timeout: 5), tapTitle)
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5), app.debugDescription)
             app.terminate()
         }
     }
