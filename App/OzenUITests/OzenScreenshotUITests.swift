@@ -420,8 +420,17 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursStartAndEndHaveSeparateAdjustmentControls() {
+        assertQuietHoursStartChangesIndependently()
+    }
+
+    func testEditedQuietHoursScheduleSurvivesRelaunch() {
+        assertQuietHoursStartChangesIndependently(relaunch: true)
+    }
+
+    private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
@@ -448,6 +457,21 @@ final class OzenScreenshotUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(laterStart.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(unchangedEnd.exists, app.debugDescription)
+
+        if relaunch {
+            app.buttons["Close"].firstMatch.tap()
+            app.terminate()
+            app.launch()
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let toggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+            XCTAssertTrue(toggle.isHittable, app.debugDescription)
+            XCTAssertEqual(toggle.value as? String, "1")
+            let savedFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            XCTAssertTrue(savedFootnote.isHittable, app.debugDescription)
+            XCTAssertTrue(laterStart.exists, app.debugDescription)
+            XCTAssertTrue(unchangedEnd.exists, app.debugDescription)
+            app.buttons["Close"].firstMatch.tap()
+        }
     }
 
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
