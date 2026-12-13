@@ -1707,12 +1707,22 @@ class SettingsScreenDeviceTest {
         }
     }
 
-    private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false, hebrew: Boolean = false) {
+    @Test
+    fun restoringBackgroundAlertsAfterRecreationRestoresTheAllDayQuietHoursExplanation() {
+        assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff = true, endHour = 22)
+        compose.onNodeWithText("quiet hours last all day", substring = true)
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false,
+        hebrew: Boolean = false,
+        endHour: Int = 7,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        val expected = QuietHours(isEnabled = true, startHour = 22, endHour = 7)
+        val expected = QuietHours(isEnabled = true, startHour = 22, endHour = endHour)
         assertTrue(app.settings.changeAndSave {
             it.notifyWhenInBackground = true
             it.quietHours = expected
@@ -1741,7 +1751,7 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
         compose.onNode(hasText(quietHoursLabel) and isToggleable()).performScrollTo().assertIsOn()
         hour(if (hebrew) "מתחילות" else "Starts", "22:00").performScrollTo().assertExists()
-        hour(if (hebrew) "מסתיימות" else "Ends", "07:00").performScrollTo().assertExists()
+        hour(if (hebrew) "מסתיימות" else "Ends", if (endHour == 22) "22:00" else "07:00").performScrollTo().assertExists()
     }
 
     @Test
