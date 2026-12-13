@@ -467,6 +467,10 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursStartChangesIndependently(relaunch: true, launchArguments: Self.largestText)
     }
 
+    func testHebrewQuietHoursStartChangesIndependentlyAtLargestText() {
+        assertQuietHoursStartChangesIndependently(hebrew: true, launchArguments: Self.largestText)
+    }
+
     private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false, hebrew: Bool = false, launchArguments: [String] = []) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrew ? "quietHoursEnabled" : "quietHoursEnabledEnglish"] + launchArguments
