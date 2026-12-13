@@ -428,7 +428,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertSwitchingToOnDeviceCaptions(openBackupShortcut: true)
     }
 
-    private func assertSwitchingToOnDeviceCaptions(openBackupShortcut: Bool = false) {
+    func testSwitchingBackToHomeComputerRestoresTheBackupOffer() {
+        assertSwitchingToOnDeviceCaptions(switchBackToHomeComputer: true)
+    }
+
+    private func assertSwitchingToOnDeviceCaptions(
+        openBackupShortcut: Bool = false, switchBackToHomeComputer: Bool = false
+    ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
         app.launch()
@@ -478,6 +484,21 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertFalse(download.exists, app.debugDescription)
         XCTAssertTrue(close.isHittable)
         close.tap()
+        if switchBackToHomeComputer {
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let homeComputer = scrollDownUntilVisible(app, identifier: "Home computer", type: .staticText)
+            guard homeComputer.isHittable else {
+                XCTFail("The Home computer engine choice was not reached. \(app.debugDescription)")
+                return
+            }
+            homeComputer.tap()
+            let code = scrollDownUntilVisible(app, identifier: "The pairing code from the computer", type: .secureTextField)
+            XCTAssertTrue(code.isHittable, app.debugDescription)
+            for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
+            XCTAssertTrue(download.isHittable, app.debugDescription)
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+        }
     }
 
     func testMissingPhoneBackupRemainsReachableAfterReturningToTheApp() {
