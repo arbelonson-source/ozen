@@ -934,11 +934,23 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, allDayHebrew: true)
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false, allDayHebrew: Bool = false) {
+    func testQuietHoursControlFramesWhenSettingsOpensDirectlyInLandscapeAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(
+            launchArguments: Self.largestText, recordFrames: true, startInLandscape: true, compareLandscapeEntry: true
+        )
+    }
+
+    func testQuietHoursControlFramesWhenOpenSettingsRotatesToLandscapeAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(
+            launchArguments: Self.largestText, recordFrames: true, compareLandscapeEntry: true
+        )
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false, allDayHebrew: Bool = false, startInLandscape: Bool = false, compareLandscapeEntry: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", allDayHebrew ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = startInLandscape ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
 
@@ -1001,8 +1013,9 @@ final class OzenScreenshotUITests: XCTestCase {
             }
         }
 
-        logFrames("portrait before rotation")
-        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+        logFrames(startInLandscape ? "direct landscape after opening" : "portrait before rotation")
+        let orientations: [UIDeviceOrientation] = compareLandscapeEntry ? [.landscapeLeft] : [.landscapeLeft, .portrait]
+        for orientation in orientations {
             XCUIDevice.shared.orientation = orientation
             let rotated = NSPredicate { _, _ in
                 let frame = app.windows.firstMatch.frame
@@ -1048,6 +1061,9 @@ final class OzenScreenshotUITests: XCTestCase {
                         upper.press(forDuration: 0, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
                     }
                     XCTAssertTrue(time.isHittable, app.debugDescription)
+                    if compareLandscapeEntry {
+                        XCTAssertTrue(time.buttons["Increment"].firstMatch.isHittable, app.debugDescription)
+                    }
                     if editEndInLandscape, orientation == .landscapeLeft, label == "Ends" {
                         let increment = time.buttons["Increment"].firstMatch
                         guard increment.isHittable else {
