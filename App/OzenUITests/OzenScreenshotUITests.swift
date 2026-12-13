@@ -190,6 +190,14 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testChangingAppLanguageKeepsTheBackupShortcutDestinationAtLargestText() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackup", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה",
+            launchArguments: Self.largestText, switchToHebrew: true
+        )
+    }
+
     func testDismissingAppLanguagePickerKeepsTheBackupShortcutInEnglish() {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackup", statusTitle: "Can’t reach the home computer",
