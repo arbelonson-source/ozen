@@ -2229,6 +2229,22 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun backingOutOfTheLanguagePickerKeepsTheRowAndLanguageAtLargeText() {
+        assertLanguagePickerBack(AppLanguage.English, "Settings", "Close", "Text size", "App language, English", "עברית")
+    }
+
+    @Test
+    fun backingOutOfTheHebrewLanguagePickerKeepsTheRowAndLanguageAtLargeText() {
+        assertLanguagePickerBack(AppLanguage.Hebrew, "הגדרות", "סגירה", "גודל טקסט", "שפת האפליקציה, עברית", "English")
+    }
+
+    private fun assertLanguagePickerBack(
+        language: AppLanguage,
+        settingsLabel: String,
+        closeLabel: String,
+        sizeLabel: String,
+        languageLabel: String,
+        otherLanguageLabel: String,
+    ) {
         val languageBefore = app.settings.current.value.appLanguage
         val displayBefore = app.settings.current.value.display
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2238,32 +2254,32 @@ class SettingsScreenDeviceTest {
         val fontScaleBefore = shell("settings get system font_scale")
         try {
             app.settings.change {
-                it.appLanguage = AppLanguage.English
+                it.appLanguage = language
                 it.display = DisplayPreferences.default
             }
             shell("settings put system font_scale 2.0")
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
 
-            compose.onNodeWithText("Settings").performClick()
-            compose.onNodeWithContentDescription("Text size").performScrollTo()
+            compose.onNodeWithText(settingsLabel).performClick()
+            compose.onNodeWithContentDescription(sizeLabel).performScrollTo()
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
-            val row = compose.onNodeWithContentDescription("App language, English")
+            val row = compose.onNodeWithContentDescription(languageLabel)
             row.performScrollTo().assertIsDisplayed()
-            val languageChoices = compose.onAllNodesWithText("עברית")
+            val languageChoices = compose.onAllNodesWithText(otherLanguageLabel)
             val choicesBefore = languageChoices.fetchSemanticsNodes().size
             row.performClick()
             compose.waitUntil(5_000) { languageChoices.fetchSemanticsNodes().size > choicesBefore }
             shell("input keyevent KEYCODE_BACK")
             compose.waitUntil(5_000) { languageChoices.fetchSemanticsNodes().size == choicesBefore }
 
-            compose.onNode(hasText("Settings") and isHeading()).assertExists()
+            compose.onNode(hasText(settingsLabel) and isHeading()).assertExists()
             row.assertIsDisplayed()
-            assertEquals(AppLanguage.English, app.settings.current.value.appLanguage)
-            compose.onNodeWithText("Close").performScrollTo().performClick()
+            assertEquals(language, app.settings.current.value.appLanguage)
+            compose.onNodeWithText(closeLabel).performScrollTo().performClick()
             assertTrue(app.settings.waitForWrites())
             val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
-            assertEquals(AppLanguage.English, saved.appLanguage)
+            assertEquals(language, saved.appLanguage)
             assertEquals(40.0, saved.display.fontSize, 0.0)
 
             val caption = TranscriptSegment(
