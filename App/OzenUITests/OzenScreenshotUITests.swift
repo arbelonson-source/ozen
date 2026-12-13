@@ -402,7 +402,10 @@ final class OzenScreenshotUITests: XCTestCase {
         app.launch()
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
         let savedToggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: launchArguments.isEmpty ? 15 : 30)
-        XCTAssertTrue(savedToggle.isHittable, app.debugDescription)
+        guard savedToggle.isHittable else {
+            XCTFail("Quiet Hours was not reachable after relaunch. \(app.debugDescription)")
+            return
+        }
         XCTAssertEqual(savedToggle.value as? String, "0", app.debugDescription)
         if restoreSchedule {
             savedToggle.coordinate(withNormalizedOffset: switchPosition).tap()
@@ -767,7 +770,19 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     private func reachSettingsSwitch(_ app: XCUIApplication, identifier: String, maxSwipes: Int = 15) -> XCUIElement {
-        let toggle = scrollDownUntilVisible(app, identifier: identifier, type: .switch, maxSwipes: maxSwipes)
+        let toggle: XCUIElement
+        if maxSwipes > 15, UIDevice.current.userInterfaceIdiom == .pad {
+            let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+            toggle = sheet.switches[identifier].firstMatch
+            for _ in 0..<maxSwipes where !toggle.isHittable {
+                guard sheet.exists else { break }
+                let start = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.78))
+                let end = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25))
+                start.press(forDuration: 0, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+        } else {
+            toggle = scrollDownUntilVisible(app, identifier: identifier, type: .switch, maxSwipes: maxSwipes)
+        }
         let close = app.buttons["Close"].firstMatch
         // XCTest can mark the row hittable even when its center is behind the navigation bar.
         for _ in 0..<3 where toggle.exists && close.exists && toggle.frame.midY <= close.frame.maxY {
