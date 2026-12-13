@@ -623,6 +623,42 @@ final class OzenScreenshotUITests: XCTestCase {
         assertReenablingBackgroundAlertsRestoresQuietHours(startWithAlertsOff: true)
     }
 
+    func testBackgroundAlertsOffKeepsTheControlReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
+        app.launch()
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        let alerts = scrollDownUntilVisible(app, identifier: "backgroundAlertsToggle", type: .switch)
+        let matchingAlerts = app.descendants(matching: .any).matching(identifier: "backgroundAlertsToggle")
+        let quietHours = app.descendants(matching: .any)["quietHoursToggle"].firstMatch
+
+        func snapshot() -> String {
+            let controls = matchingAlerts.allElementsBoundByIndex.map {
+                "type=\($0.elementType) label=\($0.label) value=\(String(describing: $0.value)) frame=\($0.frame)"
+            }
+            return "Settings present: \(sheet.exists), alert controls: \(controls), Quiet Hours present: \(quietHours.exists)"
+        }
+
+        guard alerts.isHittable, alerts.value as? String == "1" else {
+            XCTFail("Background alerts did not start enabled. \(snapshot())")
+            return
+        }
+        let before = snapshot()
+        alerts.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let after = snapshot()
+        let evidence = XCTAttachment(string: "Before tap: \(before)\nAfter tap: \(after)")
+        evidence.name = "Background alerts accessibility state"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+
+        let off = matchingAlerts.matching(NSPredicate(format: "value == %@", "0")).firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "Before tap: \(before)\nAfter tap: \(after)\nFinal: \(snapshot())")
+        XCTAssertTrue(sheet.exists, after)
+        XCTAssertFalse(quietHours.exists, after)
+    }
+
     private func assertReenablingBackgroundAlertsRestoresQuietHours(relaunchWithAlertsOff: Bool = false, startWithAlertsOff: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString]
