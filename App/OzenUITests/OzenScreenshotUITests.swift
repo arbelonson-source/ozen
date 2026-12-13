@@ -893,6 +893,10 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(reopenSettings: true)
     }
 
+    func testSettingsReopensAtDisplayAfterRotatingQuietHoursAtLargestText() {
+        assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, reopenSettings: true)
+    }
+
     private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
