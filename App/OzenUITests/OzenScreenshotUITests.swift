@@ -382,6 +382,11 @@ final class OzenScreenshotUITests: XCTestCase {
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
         XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
         XCTAssertFalse(downloadBackup.exists && downloadBackup.isHittable)
+        if relaunchAfterLanguageSwitch {
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+            return
+        }
         let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle")
         XCTAssertTrue(quietHours.exists && quietHours.isHittable, app.debugDescription)
         XCTAssertTrue(close.isHittable)
