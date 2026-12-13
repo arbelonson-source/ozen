@@ -414,7 +414,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertInstalledPhoneBackupIsReady(launchArguments: Self.largestText, hebrew: true)
     }
 
-    private func assertInstalledPhoneBackupIsReady(launchArguments: [String] = [], hebrew: Bool = false) {
+    func testHebrewInstalledBackupRemainsReadyAfterReturningToTheApp() {
+        assertInstalledPhoneBackupIsReady(hebrew: true, backgroundApp: true)
+    }
+
+    private func assertInstalledPhoneBackupIsReady(
+        launchArguments: [String] = [], hebrew: Bool = false, backgroundApp: Bool = false
+    ) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupReadyHebrew" : "homeServerBackupReady"] + launchArguments
         app.launch()
@@ -436,11 +442,24 @@ final class OzenScreenshotUITests: XCTestCase {
         ).firstMatch
         for _ in 0..<3 where !ready.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(ready.exists && ready.isHittable, app.debugDescription)
+        if backgroundApp {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+            app.activate()
+            XCTAssertTrue(ready.waitForExistence(timeout: 10) && ready.isHittable, app.debugDescription)
+        }
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", hebrew ? "הורדת גיבוי לטלפון" : "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)
         let close = app.buttons[hebrew ? "סגירה" : "Close"].firstMatch
         XCTAssertTrue(close.isHittable)
         close.tap()
+        if backgroundApp {
+            let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            XCTAssertTrue(app.staticTexts[hebrew ? "תצוגה" : "Display"].firstMatch.isHittable, app.debugDescription)
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+        }
     }
 
     func testMissingPhoneBackupOffersDownloadInOrdinarySettings() {
