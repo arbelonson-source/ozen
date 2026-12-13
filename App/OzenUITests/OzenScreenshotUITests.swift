@@ -260,12 +260,14 @@ final class OzenScreenshotUITests: XCTestCase {
                 return
             }
             hebrew.tap()
-            let localizedClose = app.buttons[closeTitle].firstMatch
-            guard localizedClose.waitForExistence(timeout: 5) else {
-                XCTFail("Settings did not switch to Hebrew. \(app.debugDescription)")
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, app.debugDescription)
+            let localizedSettings = app.buttons.matching(identifier: "settingsButton")
+                .matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
+            guard localizedSettings.waitForExistence(timeout: 5) else {
+                XCTFail("The caption controls did not switch to Hebrew. \(app.debugDescription)")
                 return
             }
-            localizedClose.tap()
         }
 
         guard openBackupSettings() else { return }
