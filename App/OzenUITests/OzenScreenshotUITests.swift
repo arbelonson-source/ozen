@@ -889,7 +889,11 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, editEndInLandscape: true)
     }
 
-    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false) {
+    func testSettingsReopensAtDisplayAfterRotatingQuietHours() {
+        assertQuietHoursScheduleAcrossSettingsRotation(reopenSettings: true)
+    }
+
+    private func assertQuietHoursScheduleAcrossSettingsRotation(editStart: Bool = false, launchArguments: [String] = [], recordFrames: Bool = false, editEndInLandscape: Bool = false, reopenSettings: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + launchArguments
         let maxSwipes = launchArguments.isEmpty ? 15 : 30
@@ -1042,6 +1046,17 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(close.isHittable, app.debugDescription)
         }
         close.tap()
+        if reopenSettings {
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+            guard XCTWaiter.wait(for: [dismissed], timeout: 10) == .completed else {
+                XCTFail("Settings did not close after rotation. \(app.debugDescription)")
+                return
+            }
+            tapBarButtonWhenReachable(app, settings, "settings after rotation", opens: "settingsScreen")
+            XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable, app.debugDescription)
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+            close.tap()
+        }
     }
 
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
