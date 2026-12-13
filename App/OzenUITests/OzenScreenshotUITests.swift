@@ -388,13 +388,36 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testSettingsButtonOpensAfterRelaunchAtLargestText() {
+        assertSettingsButtonOpensAfterRelaunchAtLargestText()
+    }
+
+    func testSettingsButtonOpensAfterRelaunchWithQuietHoursOffAtLargestText() {
+        assertSettingsButtonOpensAfterRelaunchAtLargestText(disableQuietHours: true)
+    }
+
+    private func assertSettingsButtonOpensAfterRelaunchAtLargestText(disableQuietHours: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish", "-uiTestSettingsID", UUID().uuidString] + Self.largestText
         app.launch()
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        if disableQuietHours {
+            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+            let toggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: 30)
+            guard toggle.isHittable, toggle.value as? String == "1" else {
+                XCTFail("Quiet Hours was not reachable and enabled before relaunch. \(app.debugDescription)")
+                return
+            }
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
+            guard XCTWaiter.wait(for: [disabled], timeout: 5) == .completed else {
+                XCTFail("Quiet Hours did not switch off. \(app.debugDescription)")
+                return
+            }
+            app.buttons["Close"].firstMatch.tap()
+        }
         app.terminate()
         app.launch()
-
-        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        print("Settings after relaunch (Quiet Hours off: \(disableQuietHours)): window \(app.windows.firstMatch.frame), button \(settings.frame)")
         tapBarButtonWhenReachable(app, settings, "largest-text settings after relaunch", opens: "settingsScreen", tapAttempts: 1)
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertTrue(sheet.exists, app.debugDescription)
