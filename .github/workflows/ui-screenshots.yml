@@ -169,7 +169,8 @@ jobs:
           if-no-files-found: warn
 
       - name: Keep the raw test log
-        if: failure()
+        # The focused touch-target test prints frame measurements even when it passes.
+        if: failure() || (success() && inputs.test == 'testWrappedBackupStatusTitleAndDetailHaveDistinctTouchTargets')
         uses: actions/upload-artifact@v7
         with:
           name: ui-screenshots-xcodebuild-log
