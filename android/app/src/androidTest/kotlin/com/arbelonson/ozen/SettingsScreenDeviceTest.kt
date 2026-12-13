@@ -1682,7 +1682,23 @@ class SettingsScreenDeviceTest {
         assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff = true)
     }
 
-    private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false) {
+    @Test
+    fun hebrewQuietHoursReturnsAfterRestoringBackgroundAlertsAtDoubleTextSize() {
+        val languageBefore = app.settings.current.value.appLanguage
+        try {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = AppLanguage.Hebrew })
+            compose.activityRule.scenario.recreate()
+            withLargeTextWindow { resizeTo ->
+                resizeTo(360)
+                assertRestoringBackgroundAlertsRestoresQuietHours(hebrew = true)
+                compose.onNodeWithText("סגירה").performScrollTo().assertIsDisplayed().performClick()
+            }
+        } finally {
+            assertTrue(app.settings.changeAndSave { it.appLanguage = languageBefore })
+        }
+    }
+
+    private fun assertRestoringBackgroundAlertsRestoresQuietHours(recreateWithAlertsOff: Boolean = false, hebrew: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -1692,12 +1708,13 @@ class SettingsScreenDeviceTest {
             it.notifyWhenInBackground = true
             it.quietHours = expected
         })
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText(if (hebrew) "הגדרות" else "Settings").performClick()
 
-        val alerts = compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable())
+        val alerts = compose.onNode(hasText(if (hebrew) "התראה בטלפון כשהמסך כבוי" else "Alert on phone when the screen is off") and isToggleable())
+        val quietHoursLabel = if (hebrew) "שעות שקט" else "Quiet hours"
         alerts.performScrollTo().assertIsOn().performClick()
         compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
-        compose.onNodeWithText("Quiet hours").assertDoesNotExist()
+        compose.onNodeWithText(quietHoursLabel).assertDoesNotExist()
         assertTrue(app.settings.waitForWrites())
         val saved = SettingsStore(File(app.filesDir, "ozen-settings.json")).load()
         assertFalse(saved.notifyWhenInBackground)
@@ -1706,16 +1723,16 @@ class SettingsScreenDeviceTest {
         if (recreateWithAlertsOff) {
             compose.onNodeWithText("Close").performClick()
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText(if (hebrew) "הגדרות" else "Settings").performClick()
             alerts.performScrollTo().assertIsOff()
-            compose.onNodeWithText("Quiet hours").assertDoesNotExist()
+            compose.onNodeWithText(quietHoursLabel).assertDoesNotExist()
         }
 
-        alerts.assertIsOff().performClick()
+        alerts.performScrollTo().assertIsOff().performClick()
         compose.waitUntil(5_000) { app.settings.current.value.notifyWhenInBackground }
-        compose.onNode(hasText("Quiet hours") and isToggleable()).performScrollTo().assertIsOn()
-        hour("Starts", "22:00").performScrollTo().assertExists()
-        hour("Ends", "07:00").performScrollTo().assertExists()
+        compose.onNode(hasText(quietHoursLabel) and isToggleable()).performScrollTo().assertIsOn()
+        hour(if (hebrew) "מתחילות" else "Starts", "22:00").performScrollTo().assertExists()
+        hour(if (hebrew) "מסתיימות" else "Ends", "07:00").performScrollTo().assertExists()
     }
 
     @Test
