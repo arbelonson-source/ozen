@@ -250,7 +250,15 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let ready = scrollDownUntilVisible(app, identifier: "homeServerBackupReady")
+        let connection = scrollDownUntilVisible(app, identifier: "Test connection", type: .button)
+        guard connection.exists && connection.isHittable else {
+            XCTFail("The home computer connection control was not reached. \(app.debugDescription)")
+            return
+        }
+        let ready = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Backup on the phone is ready")
+        ).firstMatch
+        if !ready.isHittable { swipeUpAlongTheEdge(app) }
         XCTAssertTrue(ready.exists && ready.isHittable, app.debugDescription)
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)

@@ -14,7 +14,6 @@ struct HomeServerBackupRow: View {
             case .ready:
                 Label(Self.message(status) ?? "", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.readable(.green))
-                    .accessibilityIdentifier("homeServerBackupReady")
             case .missing(let megabytes):
                 downloadButton(megabytes: megabytes)
                 note(tr("בלי הגיבוי, הכתוביות נעצרות כשאין חיבור למחשב.", "Without the backup, captions stop when the computer can’t be reached."))
@@ -45,7 +44,7 @@ struct HomeServerBackupRow: View {
                 note(languageNote)
             }
         }
-        .accessibilityIdentifier("homeServerBackupRow")
+        .accessibilityIdentifier(status == .ready ? "homeServerBackupReady" : "homeServerBackupRow")
         .confirmationDialog(tr("להוריד את המודל בחבילת הגלישה?", "Download the model over cellular data?"), isPresented: $confirmingCellular, titleVisibility: .visible) {
             Button(tr("להוריד עכשיו בחבילת הגלישה", "Download now over cellular data")) {
                 viewModel.downloadBackupModel(overCellular: true)
