@@ -420,6 +420,42 @@ final class OzenScreenshotUITests: XCTestCase {
         assertMissingPhoneBackupOffersDownload(launchArguments: Self.largestText, hebrew: true)
     }
 
+    func testSwitchingToOnDeviceCaptionsRemovesTheHomeComputerBackupOffer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launch()
+        guard reachBackupInOrdinarySettings(app, maxSwipes: 15) else { return }
+
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
+        for _ in 0..<3 where !download.isHittable { swipeUpAlongTheEdge(app) }
+        XCTAssertTrue(download.isHittable, app.debugDescription)
+
+        let close = app.buttons["Close"].firstMatch
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        close.tap()
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+
+        let whisper = scrollDownUntilVisible(app, identifier: "Whisper (on device)", type: .staticText)
+        guard whisper.isHittable else {
+            XCTFail("The on-device engine choice was not reached. \(app.debugDescription)")
+            return
+        }
+        whisper.tap()
+        let model = app.descendants(matching: .any)["modelManagerRow"].firstMatch
+        guard model.waitForExistence(timeout: 5) else {
+            XCTFail("The on-device model row did not replace the Home computer settings. \(app.debugDescription)")
+            return
+        }
+
+        close.tap()
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let reopenedModel = scrollDownUntilVisible(app, identifier: "modelManagerRow")
+        XCTAssertTrue(reopenedModel.isHittable, app.debugDescription)
+        XCTAssertFalse(download.exists, app.debugDescription)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+    }
+
     private func assertMissingPhoneBackupOffersDownload(launchArguments: [String] = [], hebrew: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrew ? "homeServerBackupHebrew" : "homeServerBackup"] + launchArguments
