@@ -214,6 +214,30 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
+    func testPersistentBackupSettingsDoNotAffectFreshFixtures() {
+        let app = XCUIApplication()
+        let fixtureArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        let persistentArguments = fixtureArguments + ["-uiTestSettingsID", UUID().uuidString]
+        let settings = app.buttons.matching(identifier: "settingsButton")
+        app.launchArguments = persistentArguments
+        app.launch()
+        guard switchAppLanguageToHebrew(app) else { return }
+
+        app.terminate()
+        app.launchArguments = fixtureArguments
+        app.launch()
+        _ = showControlBarFreshly(app)
+        XCTAssertTrue(settings.matching(NSPredicate(format: "label == %@", "Settings")).firstMatch
+            .waitForExistence(timeout: 10), app.debugDescription)
+
+        app.terminate()
+        app.launchArguments = persistentArguments
+        app.launch()
+        _ = showControlBarFreshly(app)
+        XCTAssertTrue(settings.matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
+            .waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
