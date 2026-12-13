@@ -731,6 +731,44 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    func testQuietHoursScheduleRemainsReachableAcrossSettingsRotation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let quietHours = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+        guard quietHours.isHittable else {
+            XCTFail("Quiet Hours was not reachable before rotation. \(app.debugDescription)")
+            return
+        }
+        let close = app.buttons["Close"].firstMatch
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            let rotated = NSPredicate { _, _ in
+                let frame = app.windows.firstMatch.frame
+                return !frame.isEmpty && (frame.width > frame.height) == (orientation == .landscapeLeft)
+            }
+            let expectation = XCTNSPredicateExpectation(predicate: rotated, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+            XCTAssertTrue(quietHours.isHittable, app.debugDescription)
+            XCTAssertEqual(quietHours.value as? String, "1")
+            let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            for (label, hour) in [("Starts", "22:00"), ("Ends", "07:00")] {
+                let time = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", label, hour)
+                ).firstMatch
+                XCTAssertTrue(time.exists, app.debugDescription)
+            }
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+        }
+        close.tap()
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
