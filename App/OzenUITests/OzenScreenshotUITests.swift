@@ -577,9 +577,21 @@ final class OzenScreenshotUITests: XCTestCase {
                 app.terminate()
                 app.launch()
             }
-            tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            _ = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
-            XCTAssertTrue(footnote.isHittable, app.debugDescription)
+            let reopenedSettings = switchToHebrew
+                ? app.buttons.matching(identifier: "settingsButton")
+                    .matching(NSPredicate(format: "label == %@", "הגדרות")).firstMatch
+                : settings
+            tapBarButtonWhenReachable(app, reopenedSettings, "settings", opens: "settingsScreen")
+            let display = app.staticTexts[switchToHebrew ? "תצוגה" : "Display"].firstMatch
+            guard display.waitForExistence(timeout: 5), display.isHittable else {
+                XCTFail("Ordinary Settings did not reopen at Display. \(app.debugDescription)")
+                return
+            }
+            _ = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: 30)
+            guard footnote.isHittable else {
+                XCTFail("The Quiet Hours explanation did not come into view after reopening Settings. \(app.debugDescription)")
+                return
+            }
             XCTAssertTrue(footnote.label.contains(switchToHebrew ? "כל היום" : "last all day"), app.debugDescription)
             for label in switchToHebrew ? ["מתחילות", "מסתיימות"] : ["Starts", "Ends"] {
                 let time = app.descendants(matching: .any).matching(
