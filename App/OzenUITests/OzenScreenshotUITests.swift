@@ -156,13 +156,29 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testBackupShortcutLeavesOrdinarySettingsAtTheTop() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackup", statusTitle: "Can’t reach the home computer",
+            downloadTitle: "Download a backup to the phone", displayTitle: "Display", closeTitle: "Close"
+        )
+    }
+
+    func testHebrewBackupShortcutLeavesOrdinarySettingsAtTheTop() {
+        assertBackupShortcutReopensSettings(
+            variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
+            downloadTitle: "הורדת גיבוי לטלפון", displayTitle: "תצוגה", closeTitle: "סגירה"
+        )
+    }
+
+    private func assertBackupShortcutReopensSettings(
+        variant: String, statusTitle: String, downloadTitle: String, displayTitle: String, closeTitle: String
+    ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "homeServerBackup"]
+        app.launchArguments = ["-uiTestScreenshots", variant]
         app.launch()
 
         let status = app.descendants(matching: .any)["captionStatusButton"].firstMatch
         let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
-        let downloadBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone")).firstMatch
+        let downloadBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", downloadTitle)).firstMatch
 
         func openBackupSettings() -> Bool {
             _ = showControlBarFreshly(app)
@@ -172,7 +188,7 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             // On a compact phone, the status accessibility frame also covers the
             // detail beneath it. Tap the visible button title above that detail.
-            let title = status.staticTexts["Can’t reach the home computer"].firstMatch
+            let title = status.staticTexts[statusTitle].firstMatch
             guard title.waitForExistence(timeout: 5) else {
                 XCTFail("The home computer status title never appeared. \(app.debugDescription)")
                 return false
@@ -190,12 +206,12 @@ final class OzenScreenshotUITests: XCTestCase {
 
         guard openBackupSettings() else { return }
 
-        let close = app.buttons["Close"].firstMatch
+        let close = app.buttons[closeTitle].firstMatch
         XCTAssertTrue(close.isHittable)
         close.tap()
         let settingsButton = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
-        XCTAssertTrue(app.staticTexts["Display"].firstMatch.isHittable)
+        XCTAssertTrue(app.staticTexts[displayTitle].firstMatch.isHittable)
         XCTAssertFalse(downloadBackup.exists && downloadBackup.isHittable)
         XCTAssertTrue(close.isHittable)
         close.tap()

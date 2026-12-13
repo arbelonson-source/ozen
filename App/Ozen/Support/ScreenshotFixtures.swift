@@ -33,6 +33,7 @@ enum ScreenshotFixtures {
         case homeServer
         case homeServerBackup
         case homeServerBackupReady
+        case homeServerBackupHebrew
         /// Captions set to come from a cloud service, Google Gemini, whose
         /// Settings footer is the longest, so the service list, the key
         /// field and the footer can be screenshotted.
@@ -84,7 +85,7 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        let showsOfflineBackup = variant == .homeServerBackup || variant == .homeServerBackupReady
+        let showsOfflineBackup = [.homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew].contains(variant)
         let usesHomeServer = variant == .homeServer || showsOfflineBackup
         if usesHomeServer || variant == .cloud || variant == .cloudEnglish {
             var seeded = AppSettings.default
@@ -185,8 +186,8 @@ enum ScreenshotFixtures {
         case .quietHoursEnabled:
             viewModel.setAppLanguage(.hebrew)
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
-        case .homeServerBackup, .homeServerBackupReady:
-            viewModel.setAppLanguage(.english)
+        case .homeServerBackup, .homeServerBackupReady, .homeServerBackupHebrew:
+            viewModel.setAppLanguage(variant == .homeServerBackupHebrew ? .hebrew : .english)
             _ = viewModel.takeFirstAppearance()
             viewModel.backupModelStatusForScreenshots = variant == .homeServerBackupReady ? .ready : .missing(megabytes: 626)
             viewModel.pipeline.seedHomeServerFailureForScreenshots()
