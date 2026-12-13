@@ -450,15 +450,20 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursStartChangesIndependently(hebrew: true)
     }
 
-    private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false, hebrew: Bool = false) {
+    func testEditedQuietHoursScheduleSurvivesRelaunchAtLargestText() {
+        assertQuietHoursStartChangesIndependently(relaunch: true, launchArguments: Self.largestText)
+    }
+
+    private func assertQuietHoursStartChangesIndependently(relaunch: Bool = false, hebrew: Bool = false, launchArguments: [String] = []) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", hebrew ? "quietHoursEnabled" : "quietHoursEnabledEnglish"]
+        app.launchArguments = ["-uiTestScreenshots", hebrew ? "quietHoursEnabled" : "quietHoursEnabledEnglish"] + launchArguments
+        let maxSwipes = launchArguments.isEmpty ? 15 : 30
         if relaunch { app.launchArguments += ["-uiTestSettingsID", UUID().uuidString] }
         app.launch()
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
         XCTAssertTrue(footnote.isHittable, app.debugDescription)
         let startLabel = hebrew ? "מתחילות" : "Starts"
         let endLabel = hebrew ? "מסתיימות" : "Ends"
@@ -481,7 +486,7 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         increment.tap()
         if hebrew {
-            let scheduleFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            let scheduleFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             XCTAssertTrue(scheduleFootnote.isHittable, app.debugDescription)
         }
         let laterStart = app.descendants(matching: .any).matching(
@@ -504,14 +509,16 @@ final class OzenScreenshotUITests: XCTestCase {
             app.terminate()
             app.launch()
             tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-            let toggle = scrollDownUntilVisible(app, identifier: "quietHoursToggle", type: .switch)
+            let toggle = reachSettingsSwitch(app, identifier: "quietHoursToggle", maxSwipes: maxSwipes)
             XCTAssertTrue(toggle.isHittable, app.debugDescription)
             XCTAssertEqual(toggle.value as? String, "1")
-            let savedFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+            let savedFootnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText, maxSwipes: maxSwipes)
             XCTAssertTrue(savedFootnote.isHittable, app.debugDescription)
             XCTAssertTrue(laterStart.exists, app.debugDescription)
             XCTAssertTrue(unchangedEnd.exists, app.debugDescription)
-            app.buttons["Close"].firstMatch.tap()
+            let close = app.buttons["Close"].firstMatch
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+            close.tap()
         }
     }
 
