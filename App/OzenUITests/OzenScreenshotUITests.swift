@@ -240,9 +240,8 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
-        let ready = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup on the phone is ready")).firstMatch
-        reachByScrolling(app, ready, "installed backup")
-        XCTAssertTrue(ready.isHittable)
+        let ready = scrollDownUntilVisible(app, identifier: "homeServerBackupReady")
+        XCTAssertTrue(ready.exists && ready.isHittable, app.debugDescription)
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Download a backup to the phone"))
         XCTAssertEqual(download.count, 0)
         app.buttons["Close"].firstMatch.tap()
