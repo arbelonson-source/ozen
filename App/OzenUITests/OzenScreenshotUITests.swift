@@ -388,6 +388,37 @@ final class OzenScreenshotUITests: XCTestCase {
         close.tap()
     }
 
+    func testQuietHoursStartAndEndHaveSeparateAdjustmentControls() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"]
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let footnote = scrollDownUntilVisible(app, identifier: "quietHoursFootnote", type: .staticText)
+        XCTAssertTrue(footnote.isHittable, app.debugDescription)
+        let start = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Starts")).firstMatch
+        let end = app.steppers.matching(NSPredicate(format: "label CONTAINS %@", "Ends")).firstMatch
+        guard start.exists, end.exists else {
+            XCTFail("Quiet Hours did not expose separate start and end steppers. \(app.debugDescription)")
+            return
+        }
+        let increment = start.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Increment")).firstMatch
+        guard increment.isHittable else {
+            XCTFail("The start-hour increment was not reachable. \(app.debugDescription)")
+            return
+        }
+        increment.tap()
+        let laterStart = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Starts", "23:00")
+        ).firstMatch
+        let unchangedEnd = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Ends", "07:00")
+        ).firstMatch
+        XCTAssertTrue(laterStart.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(unchangedEnd.exists, app.debugDescription)
+    }
+
     private func assertHebrewBackupShortcut(launchArguments: [String] = [], rotateBackupSheet: Bool = false) {
         assertBackupShortcutReopensSettings(
             variant: "homeServerBackupHebrew", statusTitle: "אין חיבור למחשב בבית",
