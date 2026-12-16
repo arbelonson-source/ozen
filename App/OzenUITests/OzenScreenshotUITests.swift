@@ -2456,6 +2456,36 @@ extension OzenScreenshotUITests {
         capture(app, name: "cloud-fallback-accessibility")
     }
 
+    func testCloudFallbackAccessibilitySurvivesRevealingTheToolbarAgain() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let detail = pause.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
+        ).firstMatch
+        let reveal = app.descendants(matching: .any)["showControlsButton"].firstMatch
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        for stage in ["initial", "revealed-again"] {
+            guard showControlBarFreshly(app), pause.exists, caption.exists else {
+                XCTFail("The fallback action or newest caption was absent at \(stage). \(app.debugDescription)")
+                return
+            }
+            XCTAssertEqual(pause.label, "Pause captions")
+            XCTAssertEqual(pause.value as? String, "Listening")
+            XCTAssertTrue(detail.exists, app.debugDescription)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(caption.frame), app.debugDescription)
+            let hierarchy = Self.outputDirectory.appendingPathComponent("cloud-fallback-accessibility-\(stage).txt")
+            try app.debugDescription.write(to: hierarchy, atomically: true, encoding: .utf8)
+            if stage == "initial" {
+                XCTAssertTrue(reveal.waitForExistence(timeout: 12), "The toolbar did not hide on its idle timer.")
+                XCTAssertFalse(pause.isHittable, "Pause should be off-screen before revealing the toolbar again.")
+            }
+        }
+    }
+
     func testSettingsOpensAndReturnsToTheCloudFallbackCaptionAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
