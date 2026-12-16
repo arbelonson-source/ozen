@@ -2431,6 +2431,28 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(newestFrame.maxY <= barFrame.minY && windowFrame.contains(newestFrame), app.debugDescription)
     }
 
+    func testSettingsOpensAndReturnsToTheCloudFallbackCaptionAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "cloud fallback Settings", opens: "settingsScreen")
+        guard sheet.waitForExistence(timeout: 10) else {
+            XCTFail("Settings did not open during cloud fallback. \(app.debugDescription)")
+            return
+        }
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+
+        let newest = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(newest.frame), app.debugDescription)
+    }
+
     func testNotificationBannerAndNewestCloudFallbackCaptionAtDefaultText() {
         let app = XCUIApplication()
         app.launchArguments = [
