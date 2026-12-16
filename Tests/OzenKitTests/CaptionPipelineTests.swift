@@ -6577,7 +6577,7 @@ struct CaptionPipelineSpeakerSplitTests {
         let id = await startLine(pipeline, engine, audio, text: "how are", voice: voiceA)
         let a = pipeline.segments.last?.speakerClusterID
         pipeline.commitStaleSegments(now: 1_000 + CaptionStabilizer.defaultSilenceCommitThreshold + 0.5)
-        #expect(pipeline.segments[0].isCommitted)
+        #expect(pipeline.segments[safe: 0]?.isCommitted == true)
         audio.push(voiceB)
         audio.push(voiceB)
         #expect(await eventually { pipeline.stats.audioSecondsReceived >= 4.5 })
@@ -6762,7 +6762,7 @@ struct CaptionPipelineSpeakerSplitTests {
     }
 
     @Test("a keyword on the second person's part moves its highlight and does not alert again", .timeLimit(.minutes(1)))
-    func keywordFollowsTheSplit() async {
+    func keywordFollowsTheSplit() async throws {
         var settings = AppSettings.default
         settings.languageCode = "en"
         settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
@@ -6775,15 +6775,17 @@ struct CaptionPipelineSpeakerSplitTests {
         audio.push(voiceB)
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.segments.map(\.text) == ["how are you", "take medicine"])
-        #expect(!pipeline.keywordHitSegmentIDs.contains(pipeline.segments[0].id))
-        #expect(pipeline.keywordHitSegmentIDs.contains(pipeline.segments[1].id))
+        let kept = try #require(pipeline.segments[safe: 0]?.id)
+        let rest = try #require(pipeline.segments[safe: 1]?.id)
+        #expect(!pipeline.keywordHitSegmentIDs.contains(kept))
+        #expect(pipeline.keywordHitSegmentIDs.contains(rest))
         engine.emit(token(id, "how are you take medicine now"))
         #expect(await eventually { pipeline.segments[safe: 1]?.text == "take medicine now" })
         #expect(pipeline.keywordHits.count == 1)
     }
 
     @Test("a keyword that arrives with the words that complete a waiting split is read on the lines after the split", .timeLimit(.minutes(1)))
-    func keywordScanAfterRetriedSplit() async {
+    func keywordScanAfterRetriedSplit() async throws {
         var settings = AppSettings.default
         settings.languageCode = "en"
         settings.keywordAlerts = [KeywordAlert(phrase: "medicine")]
@@ -6798,8 +6800,10 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(await eventually { pipeline.keywordHits.count == 1 })
         #expect(pipeline.keywordHits.first?.segmentID == pipeline.segments[safe: 1]?.id)
-        #expect(!pipeline.keywordHitSegmentIDs.contains(pipeline.segments[0].id))
-        #expect(pipeline.keywordHitSegmentIDs.contains(pipeline.segments[1].id))
+        let kept = try #require(pipeline.segments[safe: 0]?.id)
+        let rest = try #require(pipeline.segments[safe: 1]?.id)
+        #expect(!pipeline.keywordHitSegmentIDs.contains(kept))
+        #expect(pipeline.keywordHitSegmentIDs.contains(rest))
     }
 
     @Test("a different known voice starting a new run moves the cut to its own start", .timeLimit(.minutes(1)))
@@ -6843,7 +6847,7 @@ struct CaptionPipelineSpeakerSplitTests {
     }
 
     @Test("a window of a third voice while a change waits for words does not replace the voice stored for the new line", .timeLimit(.minutes(1)))
-    func thirdVoiceDuringAWait() async {
+    func thirdVoiceDuringAWait() async throws {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }
         _ = await knownSecondPerson(pipeline, engine, audio)
@@ -6855,7 +6859,8 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await voicesRead(pipeline, audio))
         engine.emit(token(id, "how are you fine thanks"))
         #expect(await eventually { pipeline.segments.count == 4 })
-        let heard = pipeline.nameSpeaker(of: pipeline.segments[3], name: "Dana", onlyThisLine: true)
+        let fourth = try #require(pipeline.segments[safe: 3])
+        let heard = pipeline.nameSpeaker(of: fourth, name: "Dana", onlyThisLine: true)
         #expect(heard == [0, 1, 0])
     }
 }
