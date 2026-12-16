@@ -653,6 +653,63 @@ final class OzenScreenshotUITests: XCTestCase {
     /// after the other can land as it slides away. Waiting for it to hide,
     /// then bringing it back with the reveal button, starts its five idle
     /// seconds at a known moment, as a person's tap does.
+    func testRevealedSettingsButtonStaysInsideWindowAtLargestText() {
+        assertRevealedSettingsButtonStaysInsideWindowAtLargestText()
+    }
+
+    func testRevealedSettingsButtonStaysInsideIPadWindowAfterRotationAtLargestText() {
+        assertRevealedSettingsButtonStaysInsideWindowAtLargestText(rotateBeforeReveal: true)
+    }
+
+    private func assertRevealedSettingsButtonStaysInsideWindowAtLargestText(rotateBeforeReveal: Bool = false) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english"] + Self.largestText
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        let reveal = app.buttons["showControlsButton"].firstMatch
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        let window = app.windows.firstMatch
+
+        defer {
+            if rotateBeforeReveal { XCUIDevice.shared.orientation = .portrait }
+        }
+        for launch in ["cold launch", "relaunch"] {
+            if rotateBeforeReveal { XCUIDevice.shared.orientation = .portrait }
+            app.launch()
+            guard reveal.waitForExistence(timeout: 25) else {
+                XCTFail("Show the buttons did not appear after \(launch). \(app.debugDescription)")
+                return
+            }
+            if rotateBeforeReveal {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let landscape = NSPredicate { _, _ in
+                    let frame = window.frame
+                    return !frame.isEmpty && frame.width > frame.height
+                }
+                let rotated = XCTNSPredicateExpectation(predicate: landscape, object: nil)
+                guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed, reveal.isHittable else {
+                    XCTFail("The hidden toolbar could not be revealed in landscape after \(launch). \(app.debugDescription)")
+                    return
+                }
+            }
+            let hiddenFrame = settings.exists ? String(describing: settings.frame) : "absent"
+            print("Settings toolbar \(launch) before reveal: window \(window.frame), button \(hiddenFrame)")
+            let revealed = showControlBarFreshly(app)
+            let revealedFrame = settings.exists ? settings.frame : .null
+            print("Settings toolbar \(launch) after reveal: window \(window.frame), button \(revealedFrame)")
+            guard revealed, !revealedFrame.isEmpty, window.frame.contains(revealedFrame), settings.isHittable else {
+                XCTFail("The revealed Settings button was not reachable after \(launch). \(app.debugDescription)")
+                return
+            }
+            settings.tap()
+            guard sheet.waitForExistence(timeout: 5) else {
+                XCTFail("The revealed Settings button did not open Settings after \(launch). \(app.debugDescription)")
+                return
+            }
+            app.buttons["Close"].firstMatch.tap()
+            app.terminate()
+        }
+    }
+
     private func showControlBarFreshly(_ app: XCUIApplication) -> Bool {
         let settings = app.descendants(matching: .any)["settingsButton"]
         let reveal = app.descendants(matching: .any)["showControlsButton"]
