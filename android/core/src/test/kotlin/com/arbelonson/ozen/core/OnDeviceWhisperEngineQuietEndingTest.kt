@@ -147,4 +147,10 @@ class OnDeviceWhisperEngineQuietEndingTest {
         assertEquals(2, lines.size, "lines ending at ${ends(lines)} s")
         assertTrue(lines[0].endSeconds in 2.7..3.3, "the first line ended at ${lines[0].endSeconds} s; its voice stops at 2.7 s")
     }
+
+    @Test
+    fun two_sentences_exactly_700_ms_apart_are_two_lines() = runTest {
+        val lines = lines(silence(0.6), loud(1.5), silence(0.7), loud(1.5), silence(2.0), scorer = null)
+        assertEquals(2, lines.size, "lines ending at ${ends(lines)} s")
+    }
 }
