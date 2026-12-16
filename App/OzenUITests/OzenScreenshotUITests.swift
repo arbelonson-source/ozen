@@ -2551,6 +2551,14 @@ extension OzenScreenshotUITests {
     }
 
     func testCloudFallbackActionReturnsAfterRotatingToPortraitAtLargestText() {
+        assertCloudFallbackActionAfterRotation(returnToPortrait: true)
+    }
+
+    func testCloudFallbackActionRemainsReachableInLandscapeAtLargestText() {
+        assertCloudFallbackActionAfterRotation(returnToPortrait: false)
+    }
+
+    private func assertCloudFallbackActionAfterRotation(returnToPortrait: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
         let device = XCUIDevice.shared
@@ -2568,9 +2576,16 @@ extension OzenScreenshotUITests {
             return XCTWaiter.wait(for: [orientationChanged], timeout: 10) == .completed
         }
 
-        guard rotate(to: .landscapeLeft, landscape: true), rotate(to: .portrait, landscape: false),
-              showControlBarFreshly(app) else {
-            XCTFail("The caption window or toolbar did not return to portrait. \(app.debugDescription)")
+        guard rotate(to: .landscapeLeft, landscape: true) else {
+            XCTFail("The caption window did not rotate to landscape. \(app.debugDescription)")
+            return
+        }
+        if returnToPortrait && !rotate(to: .portrait, landscape: false) {
+            XCTFail("The caption window did not return to portrait. \(app.debugDescription)")
+            return
+        }
+        guard showControlBarFreshly(app) else {
+            XCTFail("The caption toolbar could not be revealed after rotation. \(app.debugDescription)")
             return
         }
 
@@ -2584,7 +2599,7 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(pause.isHittable, app.debugDescription)
         XCTAssertTrue(explanation.exists, app.debugDescription)
         XCTAssertTrue(caption.exists && window.frame.contains(caption.frame), app.debugDescription)
-        capture(app, name: "cloud-fallback-after-rotation")
+        capture(app, name: returnToPortrait ? "cloud-fallback-after-rotation" : "cloud-fallback-landscape-largest-text")
     }
 
     func testSettingsOpensAndReturnsToTheCloudFallbackCaptionAtLargestText() {
