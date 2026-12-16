@@ -2776,7 +2776,7 @@ class SettingsScreenDeviceTest {
             compose.activity.setContent {
                 val density = LocalDensity.current.density
                 CompositionLocalProvider(
-                    LocalDensity provides Density(density, if (rowWidth.value == 156.dp) 2f else 1f),
+                    LocalDensity provides Density(density, if (rowWidth.value != null) 2f else 1f),
                     LocalLayoutDirection provides if (hebrew) LayoutDirection.Rtl else LayoutDirection.Ltr,
                 ) {
                     val rowContainer = rowWidth.value?.let { Modifier.width(it) } ?: Modifier.fillMaxWidth()
@@ -2814,6 +2814,20 @@ class SettingsScreenDeviceTest {
                     "label: $intermediateLabel, value: $intermediateValue",
             )
 
+            for ((node, text) in listOf(label to title, selection to value)) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                val lineEnds = (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }
+                val splitWords = lineEnds.filter { end ->
+                    end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
+                }
+                android.util.Log.i(
+                    "SettingsRowGeometry",
+                    "300dp at double text: $text, lines ${layout.lineCount}, ends $lineEnds",
+                )
+                assertTrue("$text broke inside a word at $splitWords", splitWords.isEmpty())
+            }
             compose.runOnIdle { rowWidth.value = null }
         }
         label.assertIsDisplayed()
