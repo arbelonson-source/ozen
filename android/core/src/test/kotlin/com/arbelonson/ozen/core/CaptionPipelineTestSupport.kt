@@ -575,7 +575,7 @@ fun TestScope.captionPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy(),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
     network: NetworkMonitoring? = null,
-    availableStorageBytes: (() -> Long?)? = null,
+    availableStorageBytes: (suspend () -> Long?)? = null,
     now: () -> Double = { virtualNow() },
     embedderContext: CoroutineContext = StandardTestDispatcher(testScheduler),
     scope: kotlinx.coroutines.CoroutineScope = backgroundScope,

@@ -372,7 +372,7 @@ class CaptionSessionDeviceTest {
         }
         try {
             withContext(Dispatchers.Main) { session.refreshBackup() }
-            assertEquals(BackupModelStatus.Missing(575), session.backupStatus.value)
+            assertNotNull("never looked: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Missing(575) } })
 
             withContext(Dispatchers.Main) { session.downloadBackup() }
             assertNotNull("never failed: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Failed } })
@@ -391,6 +391,42 @@ class CaptionSessionDeviceTest {
             assertEquals(BackupModelStatus.NotNeeded, session.backupStatus.value)
         } finally {
             goOn.countDown()
+            withContext(Dispatchers.Main) { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aBackupAskedForBeforeThePhoneWasLookedAtDoesNotStartWithoutRoom(): Unit = runBlocking {
+        val work = File(context.cacheDir, "backup-early-tap-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = "127.0.0.1:9"
+            it.spokenLanguage = UILanguage.English
+            it.allowCellularModelDownload = true
+        }
+        val fetched = CopyOnWriteArrayList<Long>()
+        val fetcher = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                fetched += from
+                throw IOException("the phone is full")
+            }
+
+            override fun sha256(file: File): String = ""
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "models"), historyFolder = File(work, "history"))
+                .also {
+                    it.modelFetcher = fetcher
+                    it.freeSpace = { 1_000_000 }
+                }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.downloadBackup() }
+            assertNotNull("never said there is no room: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
+            assertEquals("the download started anyway", emptyList<Long>(), fetched.toList())
+        } finally {
             withContext(Dispatchers.Main) { session.close() }
             work.deleteRecursively()
         }
@@ -1120,13 +1156,13 @@ class CaptionSessionDeviceTest {
                 session.appIsActive = true
                 session.refreshBackup()
             }
-            assertTrue("${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.NotEnoughRoom)
+            assertNotNull("${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
             free.set(Long.MAX_VALUE / 4)
             withContext(Dispatchers.Main) {
                 session.appIsActive = false
                 session.appIsActive = true
             }
-            assertTrue("still short of room after she made some: ${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.Missing)
+            assertNotNull("still short of room after she made some: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.Missing } })
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             work.deleteRecursively()
