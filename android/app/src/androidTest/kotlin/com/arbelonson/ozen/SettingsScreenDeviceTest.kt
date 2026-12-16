@@ -2758,15 +2758,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrow() {
-        val narrow = mutableStateOf(true)
+        val rowWidth = mutableStateOf<androidx.compose.ui.unit.Dp?>(156.dp)
         val title = "Haushaltsgeräusche und mehr"
         val value = "Geräusche zu Hause"
         var opened = false
         compose.runOnUiThread {
             compose.activity.setContent {
                 val density = LocalDensity.current.density
-                CompositionLocalProvider(LocalDensity provides Density(density, if (narrow.value) 2f else 1f)) {
-                    val rowContainer = if (narrow.value) Modifier.width(156.dp) else Modifier.fillMaxWidth()
+                CompositionLocalProvider(LocalDensity provides Density(density, if (rowWidth.value == 156.dp) 2f else 1f)) {
+                    val rowContainer = rowWidth.value?.let { Modifier.width(it) } ?: Modifier.fillMaxWidth()
                     Column(rowContainer) {
                         SettingRow(
                             title = title,
@@ -2785,8 +2785,22 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(title).performClick()
         compose.runOnIdle {
             assertTrue(opened)
-            narrow.value = false
+            rowWidth.value = 300.dp
         }
+        label.assertIsDisplayed()
+        selection.assertIsDisplayed()
+        val intermediateLabel = label.getUnclippedBoundsInRoot()
+        val intermediateValue = selection.getUnclippedBoundsInRoot()
+        val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        val measuredWidth = intermediateRow.right - intermediateRow.left
+        android.util.Log.i(
+            "SettingsRowGeometry",
+            "300dp requested, measured row: ${measuredWidth}, " +
+                "title/value budget: ${measuredWidth - 48.dp}, " +
+                "label: $intermediateLabel, value: $intermediateValue",
+        )
+
+        compose.runOnIdle { rowWidth.value = null }
         label.assertIsDisplayed()
         selection.assertIsDisplayed()
         val labelBounds = label.getUnclippedBoundsInRoot()
