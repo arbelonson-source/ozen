@@ -2245,6 +2245,18 @@ public final class CaptionPipeline {
         coverReason = .cloudLanguageNotCovered
     }
 
+    #if DEBUG
+    /// Shows the backup offer after a home-computer connection fails.
+    public func seedMissingHomeServerBackupForScreenshots() {
+        let detail = "The screenshot fixture home computer did not respond."
+        phase = .failed(PipelineFailure(
+            kind: .engineUnavailable,
+            detail: detail,
+            engineUnavailability: EngineUnavailability(kind: .homeServerUnreachable, detail: detail)
+        ))
+    }
+    #endif
+
     /// The seeded conversation with captions stopped, as on a phone that
     /// listened and was paused, for screens that only show then.
     public func pauseForScreenshots() {

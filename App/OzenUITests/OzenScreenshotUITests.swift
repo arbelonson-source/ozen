@@ -2522,6 +2522,27 @@ extension OzenScreenshotUITests {
         return true
     }
 
+    func testLongHomeBackupActionOpensSettingsAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServerMissingBackupEnglish"] + Self.largestText
+        app.launch()
+
+        let title = "Can’t reach the home computer"
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let action = toolbar.buttons[title].firstMatch
+        guard showControlBarFreshly(app), action.isHittable else {
+            XCTFail("The home backup action was unavailable. \(app.debugDescription)")
+            return
+        }
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(action.frame), app.debugDescription)
+        XCTAssertTrue(toolbar.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "add a backup on the phone")
+        ).firstMatch.exists, app.debugDescription)
+        capture(app, name: "home-backup-action-largest-text")
+        action.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerBackupRow"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testCloudFallbackPauseLabelTapOffersContinueAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText

@@ -31,6 +31,7 @@ enum ScreenshotFixtures {
         /// Captions set to come from a home computer, so Settings shows
         /// the home computer section and its setup guide row.
         case homeServer
+        case homeServerMissingBackupEnglish
         /// Captions set to come from a cloud service, Google Gemini, whose
         /// Settings footer is the longest, so the service list, the key
         /// field and the footer can be screenshotted.
@@ -83,10 +84,12 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        if variant == .homeServer || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
+        let usesHomeServer = variant == .homeServer || variant == .homeServerMissingBackupEnglish
+        if usesHomeServer || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default
-            seeded.engine = variant == .homeServer ? .homeServer : .cloud
-            if variant != .homeServer { seeded.cloudProvider = .gemini }
+            seeded.engine = usesHomeServer ? .homeServer : .cloud
+            if !usesHomeServer { seeded.cloudProvider = .gemini }
+            if variant == .homeServerMissingBackupEnglish { seeded.homeServerAddress = "wss://backup-fixture.example" }
             try? SettingsStore(fileURL: url).save(seeded)
         }
         let viewModel = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: url))
@@ -179,6 +182,11 @@ enum ScreenshotFixtures {
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
         case .homeServer, .cloud:
             viewModel.setAppLanguage(.hebrew)
+        case .homeServerMissingBackupEnglish:
+            viewModel.setAppLanguage(.english)
+            _ = viewModel.takeFirstAppearance()
+            viewModel.backupStatusForScreenshots = .missing(megabytes: 500)
+            viewModel.pipeline.seedMissingHomeServerBackupForScreenshots()
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)
         case .cloudLanguageFallbackEnglish:

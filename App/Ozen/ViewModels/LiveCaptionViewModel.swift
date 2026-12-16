@@ -46,6 +46,8 @@ public final class LiveCaptionViewModel {
     @ObservationIgnored var savesFailForScreenshots = false {
         didSet { refreshSavingTrouble() }
     }
+    @ObservationIgnored var backupStatusForScreenshots: BackupModelStatus?
+
     /// A screenshot fixture's measurement of the running model on this
     /// phone, so the lighter-model card has something to stand on.
     func seedDeviceModelCheckForScreenshots(averageSeconds: Double, supported: [String]) {
@@ -1842,6 +1844,9 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupModelStatus: BackupModelStatus {
+        #if DEBUG
+        if let backupStatusForScreenshots { return backupStatusForScreenshots }
+        #endif
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
