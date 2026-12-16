@@ -2004,6 +2004,49 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theHebrewSoundAlertRowIsReachableFromSettingsAtLargestText() {
+        val before = app.settings.current.value
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {
+                it.readBytes().decodeToString().trim()
+            }
+
+        val fontScale = shell("settings get system font_scale")
+        val selection = SoundAlertPreferences.default.copy(
+            isEnabled = true,
+            minimumImportance = SoundEvent.Importance.Critical,
+        )
+        try {
+            app.settings.change {
+                it.appLanguage = AppLanguage.Hebrew
+                it.soundAlerts = selection
+            }
+            shell("settings put system font_scale 2.0")
+            compose.waitForTheSystemRebuildAt(2f)
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+
+            compose.onAllNodesWithText("הגדרות").onFirst().performClick()
+            val alertRow = compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד"))
+            alertRow.performScrollTo().assertIsDisplayed().performClick()
+            compose.onNode(
+                hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+            ).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("חזרה").performClick()
+            alertRow.assertIsDisplayed()
+            assertEquals(selection, app.settings.current.value.soundAlerts)
+        } finally {
+            fontScale.toFloatOrNull()?.let { shell("settings put system font_scale $it") }
+                ?: shell("settings delete system font_scale")
+            app.settings.change {
+                it.appLanguage = before.appLanguage
+                it.soundAlerts = before.soundAlerts
+            }
+        }
+    }
+
+    @Test
     fun theSoundAlertChoiceSurvivesSwitchingSettingsToHebrew() {
         val before = app.settings.current.value
         try {
