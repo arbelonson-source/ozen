@@ -468,10 +468,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // for the actor while a long pass runs. Without the voice model
         // (missing or failed to load) every line goes to Whisper, as before
         // (see `VoiceEvidence`).
+        let silero = SileroVoiceScorer()
         let intake = SpeechIntake(
             detector: .forWhisperLines(),
             pauseSamples: pauseSamples,
-            voiceScorer: SileroVoiceScorer().map { scorer in scorer.score }
+            voiceScorer: silero.map { scorer in scorer.score },
+            forgetVoice: { silero?.reset() }
         )
         let intakeTask = Task {
             for await chunk in audio {

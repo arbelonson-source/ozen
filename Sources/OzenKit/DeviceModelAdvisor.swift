@@ -119,21 +119,45 @@ public enum DeviceModelAdvisor {
 
     public static func warns(about fit: ModelFit) -> Bool { fit != .keepsUp }
 
-    public static func recommendedVariant(for language: UILanguage, on check: DeviceModelCheck?) -> String {
+    public static func recommendedVariant(for language: UILanguage, on check: DeviceModelCheck?, accuracy: MeasuredAccuracy = .phones) -> String {
         guard let check else { return WhisperModelCatalog.recommendedVariant(for: language) }
         let candidates = WhisperModelCatalog.listed(for: language).filter { language == .hebrew || !$0.isHebrewOnly }
-        for wanted in [ModelFit.keepsUp, .aLittleBehind] {
-            let fitting = candidates.filter { fit(of: $0, on: check) == wanted }
-            if let best = fitting.reduce(nil, { (best: WhisperModelOption?, next) in
-                guard let best else { return next }
-                return (next.hebrewQuality, next.sizeMB) > (best.hebrewQuality, best.sizeMB) ? next : best
-            }) { return best.variant }
+        let writers = candidates.filter { PhoneModelLanguage.writes($0.variant, language: language) }
+        if !writers.isEmpty, writers.count < candidates.count {
+            if let best = bestThatRuns(writers, for: language, on: check, accuracy: accuracy) ?? lightestHeld(writers, on: check) {
+                return best.variant
+            }
         }
+        if let best = bestThatRuns(candidates, for: language, on: check, accuracy: accuracy) { return best.variant }
         let fastest = candidates.reduce(nil) { (best: WhisperModelOption?, next) in
             guard let best else { return next }
             return next.speed > best.speed ? next : best
         }
         return fastest?.variant ?? WhisperModelCatalog.recommendedVariant(for: language)
+    }
+
+    private static func bestThatRuns(
+        _ options: [WhisperModelOption], for language: UILanguage, on check: DeviceModelCheck, accuracy: MeasuredAccuracy
+    ) -> WhisperModelOption? {
+        for wanted in [ModelFit.keepsUp, .aLittleBehind] {
+            let ranked = options.filter { fit(of: $0, on: check) == wanted }.enumerated()
+                .sorted { ($0.element.hebrewQuality, $0.element.sizeMB, -$0.offset) > ($1.element.hebrewQuality, $1.element.sizeMB, -$1.offset) }
+                .map(\.element)
+            if let best = accuracy.best(of: ranked, language: language, variant: \.variant) { return best }
+        }
+        return nil
+    }
+
+    private static func lightestHeld(_ options: [WhisperModelOption], on check: DeviceModelCheck) -> WhisperModelOption? {
+        guard let small = WhisperModelCatalog.option(for: "small") else { return nil }
+        let held = options.filter { option in
+            guard option.speed >= small.speed, let name = listName(for: option) else { return false }
+            return check.supported.contains(name) && fitsMemory(option, memoryBytes: check.memoryBytes)
+        }
+        return held.reduce(nil) { (best: WhisperModelOption?, next) in
+            guard let best else { return next }
+            return (next.speed, next.hebrewQuality, next.sizeMB) > (best.speed, best.hebrewQuality, best.sizeMB) ? next : best
+        }
     }
 
     public static func variantAfterFirstCheck(current: String, language: UILanguage, check: DeviceModelCheck, picked: Bool = false) -> String? {

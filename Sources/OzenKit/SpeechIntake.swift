@@ -19,10 +19,10 @@ public final class SpeechIntake: @unchecked Sendable {
     private let pauseSamples: Int?
     private var evidence: VoiceEvidence?
 
-    public init(detector: EnergyVoiceDetector = EnergyVoiceDetector(), pauseSamples: Int? = nil, voiceScorer: VoiceEvidence.Scorer? = nil) {
+    public init(detector: EnergyVoiceDetector = EnergyVoiceDetector(), pauseSamples: Int? = nil, voiceScorer: VoiceEvidence.Scorer? = nil, forgetVoice: @escaping () -> Void = {}) {
         self.detector = detector
         self.pauseSamples = pauseSamples
-        evidence = voiceScorer.map { VoiceEvidence(score: $0) }
+        evidence = voiceScorer.map { VoiceEvidence(score: $0, forget: forgetVoice) }
     }
 
     public func append(_ chunk: [Float]) {
