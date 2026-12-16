@@ -2056,6 +2056,15 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun keyboardFocusReturnsToHebrewSoundAlertsAfterActivatingBack() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            activateBackWithKeyboard = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
@@ -2063,6 +2072,7 @@ class SettingsScreenDeviceTest {
         leaveWithTouch: Boolean = false,
         recreateOpenPicker: Boolean = false,
         useScreenTouch: Boolean = false,
+        activateBackWithKeyboard: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2153,7 +2163,11 @@ class SettingsScreenDeviceTest {
                         assertFalse("Activity recreation switched the picker to touch mode", compose.activity.window.decorView.isInTouchMode)
                     }
                 }
-                shell("input keyevent KEYCODE_BACK")
+                if (activateBackWithKeyboard) {
+                    activateFromKeyboard("חזרה")
+                } else {
+                    shell("input keyevent KEYCODE_BACK")
+                }
 
                 val focusedNodes = compose.onAllNodes(focused).fetchSemanticsNodes()
                 val focusedLabels = focusedNodes.flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
