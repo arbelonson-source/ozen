@@ -2814,6 +2814,11 @@ class SettingsScreenDeviceTest {
                     "label: $intermediateLabel, value: $intermediateValue",
             )
 
+            val rowImage = compose.onNodeWithText(title).captureToImage().asAndroidBitmap()
+            app.openFileOutput("settings-row-300dp.png", android.content.Context.MODE_PRIVATE).use { output ->
+                check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+            }
+
             for ((node, text) in listOf(label to title, selection to value)) {
                 val layouts = mutableListOf<TextLayoutResult>()
                 node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -2825,7 +2830,8 @@ class SettingsScreenDeviceTest {
                 android.util.Log.i(
                     "SettingsRowGeometry",
                     "300dp at double text: $text, lines ${layout.lineCount}, ends $lineEnds, " +
-                        "in-word breaks $splitWords, overflow ${layout.hasVisualOverflow}",
+                        "in-word breaks $splitWords, size ${layout.size}, " +
+                        "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
                 )
                 assertTrue("$text overflowed at 300 dp", !layout.hasVisualOverflow)
             }

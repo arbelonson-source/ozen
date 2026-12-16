@@ -107,4 +107,9 @@ status=$?
 [ $status = 124 ] && echo "::error::the tests ran past $INSTRUMENT_MINUTES minutes and were stopped"
 [ $stalled = 1 ] && [ $status = 0 ] && status=1
 adb logcat -d > app/build/logcat.txt
+if timeout 30 adb exec-out run-as "$APP" cat files/settings-row-300dp.png > app/build/settings-row-300dp.png 2>/dev/null; then
+  echo "Captured Settings row at 300 dp"
+else
+  rm -f app/build/settings-row-300dp.png
+fi
 exit $status

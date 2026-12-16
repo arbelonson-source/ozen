@@ -235,4 +235,5 @@ jobs:
             android/app/build/instrument.txt
             android/app/build/logcat.txt
             android/app/build/stacks.txt
+            android/app/build/settings-row-300dp.png
           if-no-files-found: ignore
