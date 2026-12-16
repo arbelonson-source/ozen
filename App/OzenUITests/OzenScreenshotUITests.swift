@@ -2431,6 +2431,31 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(newestFrame.maxY <= barFrame.minY && windowFrame.contains(newestFrame), app.debugDescription)
     }
 
+    func testCloudFallbackActionExposesItsLabelAndExplanationAtLargestText() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let explanation = pause.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
+        ).firstMatch
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        guard showControlBarFreshly(app), pause.exists, caption.exists else {
+            XCTFail("The fallback action or newest caption was absent. \(app.debugDescription)")
+            return
+        }
+        XCTAssertEqual(pause.label, "Pause captions")
+        XCTAssertEqual(pause.value as? String, "Listening")
+        XCTAssertTrue(explanation.exists, app.debugDescription)
+
+        let hierarchy = Self.outputDirectory.appendingPathComponent("cloud-fallback-accessibility.txt")
+        try app.debugDescription.write(to: hierarchy, atomically: true, encoding: .utf8)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(caption.frame), app.debugDescription)
+        capture(app, name: "cloud-fallback-accessibility")
+    }
+
     func testSettingsOpensAndReturnsToTheCloudFallbackCaptionAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
