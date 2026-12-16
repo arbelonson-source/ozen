@@ -958,6 +958,57 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScheduleAcrossSettingsRotation(launchArguments: Self.largestText, allDayHebrew: true)
     }
 
+    func testQuietHoursControlFramesWhenScrollingFromDisplayAfterRotationAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + Self.largestText
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "largest-text Settings", opens: "settingsScreen")
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        guard sheet.exists else {
+            XCTFail("Settings did not open. \(app.debugDescription)")
+            return
+        }
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = window.frame
+            return !frame.isEmpty && frame.width > frame.height
+        }, object: nil)
+        guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed else {
+            XCTFail("Settings did not rotate to landscape.")
+            return
+        }
+
+        let explanation = sheet.staticTexts["quietHoursFootnote"].firstMatch
+        let rows = [
+            ("Display", sheet.staticTexts["Display"].firstMatch),
+            ("switch", sheet.switches["quietHoursToggle"].firstMatch),
+            ("Starts", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Starts")).firstMatch),
+            ("Ends", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch),
+            ("explanation", explanation),
+        ]
+        let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.64))
+        let to = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+        for step in 0..<24 {
+            let viewport = sheet.frame.intersection(window.frame)
+            print("Quiet Hours scroll step \(step): viewport \(viewport)")
+            for (name, row) in rows {
+                let frame = row.exists ? String(describing: row.frame) : "absent"
+                print("Quiet Hours scroll step \(step): \(name) \(frame)")
+            }
+            if explanation.exists, viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY)) {
+                return
+            }
+            from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTFail("The explanation did not enter the viewport during the scroll trace.")
+    }
+
     func testQuietHoursControlFramesWhenSettingsOpensDirectlyInLandscapeAtLargestText() {
         assertQuietHoursScheduleAcrossSettingsRotation(
             launchArguments: Self.largestText, recordFrames: true, startInLandscape: true, compareLandscapeEntry: true
