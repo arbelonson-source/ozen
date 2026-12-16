@@ -1049,7 +1049,9 @@ final class OzenScreenshotUITests: XCTestCase {
                     let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "08:00"), object: end)
                     XCTAssertEqual(XCTWaiter.wait(for: [adjusted], timeout: 5), .completed, app.debugDescription)
                     XCTAssertEqual(toggle.value as? String, "1")
-                    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+                    // SwiftUI exposes the full-width row, with a fixed-size switch at its trailing edge.
+                    let trailingEdge = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    trailingEdge.withOffset(CGVector(dx: -26, dy: 0)).tap()
                     let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
                     XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
                     let close = app.buttons["Close"].firstMatch
