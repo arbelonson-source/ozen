@@ -3132,6 +3132,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theNarrowHebrewPickerKeepsExactlyOneSelectedAlertLevel() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            resizePicker = true,
+            verifyEveryLevel = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3148,6 +3158,7 @@ class SettingsScreenDeviceTest {
         tapDisabledOption: Boolean = false,
         tabThroughDisabledOptions: Boolean = false,
         selectLevelWithKeyboard: Boolean = false,
+        verifyEveryLevel: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3252,6 +3263,23 @@ class SettingsScreenDeviceTest {
         try {
             installSettings()
             val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
+            if (verifyEveryLevel) {
+                SoundEvent.Importance.entries.forEach { chosen ->
+                    compose.onNodeWithText(title).assertIsDisplayed().performClick()
+                    val chosenValue = soundFloorName(chosen)
+                    compose.onNodeWithText(chosenValue).performScrollTo().performClick()
+                    SoundEvent.Importance.entries.forEach { option ->
+                        compose.onNodeWithText(soundFloorName(option)).performScrollTo()
+                            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, option == chosen))
+                    }
+                    leavePicker()
+                    compose.onNode(hasText(title) and hasText(chosenValue)).assertIsDisplayed()
+                    compose.runOnIdle {
+                        assertEquals(initial.copy(minimumImportance = chosen), preferences.value)
+                    }
+                }
+                return
+            }
             if (openWithKeyboard) {
                 openPickerFromKeyboard(previousValue)
             } else if (tapValue) {
