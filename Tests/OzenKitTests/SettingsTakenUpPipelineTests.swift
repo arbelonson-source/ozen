@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct SettingsTakenUpPipelineTests {
     private func pipeline() -> CaptionPipeline {
-        CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder(), recovery: .disabled)
+        CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
     }
 
     private func saved() -> AppSettings {
@@ -19,6 +19,7 @@ struct SettingsTakenUpPipelineTests {
     @Test("saved settings that come back while captions are paused bring their sound alerts, the faint doorbell included, and their voices at once, and captions stay paused")
     func pausedTakesUpSoundAlertsAndVoices() async {
         let pipeline = pipeline()
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.pause()
         let restarts = pipeline.stats.engineRestarts

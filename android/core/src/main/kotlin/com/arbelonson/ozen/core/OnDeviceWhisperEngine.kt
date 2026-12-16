@@ -125,6 +125,15 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
+    /**
+     * How far past the loudness detector's last speech the voice model may
+     * keep a line going. Soft words at the end of a sentence fall under that
+     * detector, and audio after the line's end was never transcribed
+     * (FLEURS he-34 lost its last two words). The limit is for a voice it
+     * never hears again, a quiet TV, which must not hold the line.
+     */
+    private val quietVoiceMostSeconds = 3.0
+
     /** Audio kept while waiting in silence, so the first syllable of the next sentence is already in the buffer when speech is detected. */
     private val leadingKeepSeconds = 0.5
 
@@ -377,6 +386,7 @@ class OnDeviceWhisperEngine(
         val pauseSamples = (pauseSeconds * sampleRate).toInt()
         val padSamples = (minOf(trailingPadSeconds, pauseSeconds) * sampleRate).toInt()
         val keepSamples = (leadingKeepSeconds * sampleRate).toInt()
+        val quietVoiceMostSamples = (quietVoiceMostSeconds * sampleRate).toInt()
         val firstPassSpeechSamples = (firstPassSpeechSeconds * sampleRate).toInt()
         val longCutLookBack = (longCutLookBackSeconds * sampleRate).toInt()
         val longCutFrame = (longCutFrameSeconds * sampleRate).toInt()
@@ -464,6 +474,7 @@ class OnDeviceWhisperEngine(
             val pauseReached = lineEndAtPause != null
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
+            if (isFinal && !tooLong && intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)) continue
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)

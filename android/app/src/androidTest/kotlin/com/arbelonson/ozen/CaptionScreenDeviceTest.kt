@@ -134,9 +134,16 @@ class CaptionScreenDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    // Device runs copy real models into the app, and loading the biggest and
+    // warming it up took 46 s on an emulator, past the 30 s the listening
+    // notification tests give captions to start. They write their own lines,
+    // so they set the models aside.
+    private val modelFiles = ModelFilesAside(InstrumentationRegistry.getInstrumentation().targetContext.filesDir)
+
     @After
     fun clear() {
         compose.runOnUiThread { CaptionState.clear() }
+        modelFiles.putBack()
     }
 
     private val finishedLines = (1..8).map {
@@ -1306,10 +1313,11 @@ class CaptionScreenDeviceTest {
         val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
         try {
             app.settings.change { it.display = it.display.copy(showSpeakerNames = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
-            // With a model on the phone, its seconds of loading publish the
-            // captions' own empty lines over and over; looked at once they
-            // have started, what the notification shows holds still.
+            // The model files are set aside, so no model loads and captions
+            // settle within a second; looked at once they have started, what
+            // the notification shows holds still.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
             // Under the caption screen in front nobody sees the notification,
             // and its lines wait; pulled down, the shade shows them.
@@ -1373,6 +1381,7 @@ class CaptionScreenDeviceTest {
         val redrawnForWords = { posts.zipWithNext().count { (earlier, later) -> earlier.second == later.second } }
         try {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
             // Started, the captions go quiet: they listen, or wait a while to try again.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
@@ -1431,6 +1440,7 @@ class CaptionScreenDeviceTest {
         val lines = ListeningService.lockScreenLines
         try {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
             assertWithin(10_000, { "never shown" }) { listening() != null }

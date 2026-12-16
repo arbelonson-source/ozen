@@ -81,7 +81,10 @@ public final class CaptionPipeline {
     /// else.
     public private(set) var routedElsewhere: RoutedElsewhere?
     @ObservationIgnored private var routingCandidate: RoutedElsewhere?
-    @ObservationIgnored private var routingTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var routingTask: Task<Void, Never>?
+    /// How the settle time of a routing mismatch is waited out, so a test
+    /// decides when it has passed.
+    @ObservationIgnored var routingSettleWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// Her own pick stopped sending sound `fallbackAfterFailures` times in
     /// a row, so captions listen through the phone's own microphone until
     /// she picks one, the pick comes back after going away, or captions
@@ -197,6 +200,9 @@ public final class CaptionPipeline {
     /// than a minute left", stayed on screen all that time.
     public var downloadQuietSeconds: Double = 30
     public var downloadQuietGaps: Double = 3
+    /// How the quiet time above is waited out, so a test decides when it
+    /// has passed instead of racing a busy machine's real clock.
+    public var downloadQuietWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// After this many checks in a row found it back, switch at the next
     /// finished line even without a quiet moment: a TV or a lively table
     /// may never go quiet for long, and every minute on the phone's own
@@ -446,7 +452,16 @@ public final class CaptionPipeline {
     private var staleCommitNap: Task<Void, Never>?
     public static let idleCheckSeconds = 1.0
     public var staleCommitSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How the wait between two checks of the home computer or the cloud
+    /// is slept, so a test decides when a check is due.
+    var waitingSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// The delay before an automatic retry, and before a network return that
+    /// was held back; a test ends them itself.
+    var retrySleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    var networkReturnSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
+    private var soundsOnlyArrivals: ArrivalCounter?
+    var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
     private var utteranceClusterAssignments: [UUID: Int] = [:]
     /// The newest voice print heard for each recent line, so a line the
     /// user says belongs to someone else can seed that person's cluster.
@@ -485,7 +500,7 @@ public final class CaptionPipeline {
     static let windowsToConfirmSpeakerChange = 2
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
-    private var chunksArrived: Int { chunksArrivedCounter.value }
+    var chunksArrived: Int { chunksArrivedCounter.value }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -605,7 +620,7 @@ public final class CaptionPipeline {
     /// The person said this session's model may download over cellular.
     private var cellularDownloadApproved = false
     private var lastNetwork: NetworkConditions?
-    private var networkRetryTask: Task<Void, Never>?
+    private(set) var networkRetryTask: Task<Void, Never>?
     @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
     @ObservationIgnored var networkReturnReset = NetworkReturnReset()
     private var microphoneRetryTask: Task<Void, Never>?
@@ -1707,8 +1722,9 @@ public final class CaptionPipeline {
         routingTask = nil
         routedElsewhere = nil
         guard let candidate else { return }
+        let wait = routingSettleWait
         routingTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(RoutedElsewhere.settleSeconds))
+            await wait(RoutedElsewhere.settleSeconds)
             guard !Task.isCancelled, let self, self.routingCandidate == candidate else { return }
             self.routedElsewhere = candidate
         }
@@ -3173,8 +3189,9 @@ public final class CaptionPipeline {
         downloadSecondsRemaining = downloadEstimator.secondsRemaining()
         guard downloadSecondsRemaining != nil else { return }
         let quiet = downloadEstimator.quietLimit(floor: downloadQuietSeconds, gaps: downloadQuietGaps)
+        let wait = downloadQuietWait
         downloadQuiet = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(quiet))
+            await wait(quiet)
             guard !Task.isCancelled else { return }
             self?.downloadSecondsRemaining = nil
         }
@@ -4017,7 +4034,7 @@ public final class CaptionPipeline {
             while let self, !Task.isCancelled {
                 let left = networkReturnReset.waitLeft(at: returnClock())
                 if left <= 0 { break }
-                try? await Task.sleep(for: .seconds(left))
+                await networkReturnSleep(left)
             }
             guard !Task.isCancelled, let self else { return }
             deferredNetworkReturn = nil
@@ -4097,8 +4114,9 @@ public final class CaptionPipeline {
         retryToken = token
         scheduledRetry = ScheduledRetry(at: now() + delay, attempt: recovery.attempts)
         logEvent(.retryScheduled(attempt: recovery.attempts, afterSeconds: delay))
+        let sleep = retrySleep
         retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            await sleep(delay)
             guard let self, !Task.isCancelled, self.retryToken == token, case .failed = self.phase else { return }
             // Detach from this task before retrying: `retry` cancels any
             // scheduled retry, and cancelling the task it's running on
@@ -4152,6 +4170,7 @@ public final class CaptionPipeline {
         guard let soundDetector else { return }
         let run = runID
         let arrivals = ArrivalCounter()
+        soundsOnlyArrivals = arrivals
         let fan = AudioFanOut(source: source, count: 1, onChunk: { [arrivals] _ in arrivals.increment() })
         fanOut = fan
         isListeningForSoundsOnly = true
@@ -4513,7 +4532,8 @@ public final class CaptionPipeline {
     /// the pipeline alive.
     private func sleepBeforeNextCheck(_ pace: inout WaitingPace, since seen: Int) -> Task<Void, Never> {
         let seconds = waitNudges == seen ? pace.next(watched: watched) : 0
-        let sleep = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        let wait = waitingSleep
+        let sleep = Task { await wait(seconds) }
         waitSleep = sleep
         return sleep
     }
