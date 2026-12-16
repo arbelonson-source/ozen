@@ -278,6 +278,38 @@ class CaptionPipelineAlertTest {
     }
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun `reenabling sound alerts while listening keeps the saved delivery threshold`() = runTest {
+        val detector = FakeSoundDetector()
+        val (pipeline, audio, _) = makePipeline(soundDetector = detector)
+        val enabled = AppSettings.default.copy().apply {
+            soundAlerts = SoundAlertPreferences(minimumImportance = SoundEvent.Importance.Critical)
+        }
+        val disabled = enabled.copy().apply { soundAlerts = soundAlerts.copy(isEnabled = false) }
+        val announced = mutableListOf<String>()
+        pipeline.onSoundAlert = { announced += it.event.identifier }
+        pipeline.start(enabled.copy())
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen == 1 })
+        val restarts = pipeline.stats.engineRestarts
+
+        pipeline.settingsTakenUp(disabled, enabled)
+        detector.push(SoundObservation("thunder", 0.95, 100.0))
+        detector.push(SoundObservation("smoke_detector", 0.95, 101.0))
+        testScheduler.runCurrent()
+        assertTrue(announced.isEmpty())
+        assertTrue(pipeline.phase.isListening)
+
+        pipeline.settingsTakenUp(enabled, disabled)
+        detector.push(SoundObservation("thunder", 0.95, 200.0))
+        detector.push(SoundObservation("smoke_detector", 0.95, 201.0))
+        assertTrue(eventually { announced.contains("smoke_detector") })
+        assertEquals(listOf("smoke_detector"), announced)
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(restarts, pipeline.stats.engineRestarts)
+    }
+
+    @Test
     fun `the screen's alert is the strongest of one reading, and a dismissed banner doesn't bring back the one before`() = runTest {
         val detector = FakeSoundDetector()
         val (pipeline, audio, _) = makePipeline(soundDetector = detector)
