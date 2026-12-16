@@ -2018,9 +2018,19 @@ class SettingsScreenDeviceTest {
         verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker = false, verifyKeyboardReturn = true)
     }
 
+    @Test
+    fun oneTabReturnsToTheHebrewSoundAlertRowAfterBack() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            verifyFocusRecovery = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
+        verifyFocusRecovery: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2070,6 +2080,22 @@ class SettingsScreenDeviceTest {
 
                 val focusedNodes = compose.onAllNodes(focused).fetchSemanticsNodes()
                 val focusedLabels = focusedNodes.flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+                if (verifyFocusRecovery) {
+                    assertEquals(
+                        "Focus immediately after Back: $focusedLabels",
+                        1,
+                        compose.onAllNodes(focused and hasText("מילים חשובות")).fetchSemanticsNodes().size,
+                    )
+                    shell("input keyevent KEYCODE_TAB")
+                    compose.onNode(focused and hasText("צלילים בבית")).assertIsDisplayed()
+                    shell("input keyevent KEYCODE_ENTER")
+                    compose.onNode(
+                        hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+                    ).performScrollTo().assertIsDisplayed()
+                    assertEquals(selection, app.settings.current.value.soundAlerts)
+                    return
+                }
+
                 val expectedReturn = focused and (
                     hasText("צלילים בבית") or hasText("התראה בטלפון כשהמסך כבוי")
                 )
