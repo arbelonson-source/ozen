@@ -2760,7 +2760,11 @@ extension OzenScreenshotUITests {
         checkLandscapeFallbackCaptionScroll(useMeasuredDrag: true)
     }
 
-    private func checkLandscapeFallbackCaptionScroll(useMeasuredDrag: Bool) {
+    func testRevealingLandscapeFallbackToolbarKeepsNewestCaptionVisible() {
+        checkLandscapeFallbackCaptionScroll(useMeasuredDrag: false, verifyRevealOnly: true)
+    }
+
+    private func checkLandscapeFallbackCaptionScroll(useMeasuredDrag: Bool, verifyRevealOnly: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
         let device = XCUIDevice.shared
@@ -2799,8 +2803,18 @@ extension OzenScreenshotUITests {
             return
         }
         let shownFrame = caption.frame
-        let origin = window.coordinate(withNormalizedOffset: .zero)
         let availableHeight = toolbar.frame.minY - window.frame.minY
+        if verifyRevealOnly {
+            let visible = CGRect(
+                x: window.frame.minX, y: window.frame.minY,
+                width: window.frame.width, height: availableHeight
+            )
+            capture(app, name: "landscape-fallback-caption-after-reveal")
+            print("Landscape reveal: hidden caption \(hiddenFrame), shown caption \(shownFrame), above toolbar \(visible)")
+            XCTAssertTrue(visible.contains(shownFrame), "Revealing the toolbar moved the newest caption outside \(visible): \(shownFrame).")
+            return
+        }
+        let origin = window.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.3))
         if useMeasuredDrag {
             let desiredTop = window.frame.minY + max(0, availableHeight - shownFrame.height) / 2
