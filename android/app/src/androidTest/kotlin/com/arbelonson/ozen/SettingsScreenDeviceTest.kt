@@ -2019,8 +2019,10 @@ class SettingsScreenDeviceTest {
             }
             val selection = app.settings.current.value.soundAlerts
             compose.onNodeWithText("Back").performClick()
-            compose.onNodeWithText("Same as the phone").performScrollTo().performClick()
-            compose.onNodeWithText("עברית").performClick()
+            compose.onNodeWithContentDescription("App language, Same as the phone").performScrollTo().performClick()
+            val hebrewLanguageOption = hasText("עברית") and
+                SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
+            compose.onNode(hebrewLanguageOption).performClick()
             compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.Hebrew }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("הגדרות").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(selection, app.settings.current.value.soundAlerts)
