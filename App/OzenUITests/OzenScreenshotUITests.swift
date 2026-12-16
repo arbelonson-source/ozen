@@ -2557,6 +2557,62 @@ extension OzenScreenshotUITests {
         assertCloudFallbackActionAfterRotation(returnToPortrait: false)
     }
 
+    func testLandscapeFallbackCaptionCanBeScrolledAboveTheToolbarAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        app.launch()
+        device.orientation = .landscapeLeft
+
+        let window = app.windows.firstMatch
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            window.frame.width > window.frame.height
+        }, object: nil)
+        guard XCTWaiter.wait(for: [landscape], timeout: 10) == .completed else {
+            XCTFail("The caption window did not rotate to landscape.")
+            return
+        }
+
+        let reveal = app.buttons["showControlsButton"]
+        guard reveal.waitForExistence(timeout: 15) else {
+            XCTFail("The toolbar did not hide after rotation.")
+            return
+        }
+        let caption = app.staticTexts["This is the newest caption."].firstMatch
+        XCTAssertTrue(caption.exists, app.debugDescription)
+        let hiddenFrame = caption.frame
+        capture(app, name: "landscape-fallback-caption-toolbar-hidden")
+
+        guard showControlBarFreshly(app) else {
+            XCTFail("The landscape toolbar could not be revealed.")
+            return
+        }
+        let pause = app.buttons["Pause captions"].firstMatch
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        guard pause.isHittable else {
+            XCTFail("Pause was unavailable in the revealed landscape toolbar.")
+            return
+        }
+        let shownFrame = caption.frame
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let availableHeight = toolbar.frame.minY - window.frame.minY
+        let start = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.3))
+        let end = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.8))
+        start.press(forDuration: 0.05, thenDragTo: end)
+
+        let visible = window.frame.intersection(CGRect(
+            x: window.frame.minX, y: window.frame.minY,
+            width: window.frame.width, height: toolbar.frame.minY - window.frame.minY
+        ))
+        let scrolledFrame = caption.frame
+        capture(app, name: "landscape-fallback-caption-after-scroll")
+        print("Landscape caption frames: hidden \(hiddenFrame), shown \(shownFrame), scrolled \(scrolledFrame), above toolbar \(visible)")
+        XCTAssertTrue(pause.isHittable, "Pause became unreachable after scrolling.")
+        XCTAssertTrue(visible.contains(scrolledFrame), "Caption text was outside the region above the toolbar after scrolling.")
+    }
+
     private func assertCloudFallbackActionAfterRotation(returnToPortrait: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
