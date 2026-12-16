@@ -2842,7 +2842,16 @@ class SettingsScreenDeviceTest {
         assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = false, hebrew = true)
     }
 
-    private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings: Boolean, hebrew: Boolean = false) {
+    @Test
+    fun aNarrowSettingsRowKeepsTheSoundAlertChoiceWhenLeavingThePicker() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = false, chooseNewLevel = false)
+    }
+
+    private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+        reopenSettings: Boolean,
+        hebrew: Boolean = false,
+        chooseNewLevel: Boolean = true,
+    ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
             isEnabled = true,
@@ -2895,20 +2904,29 @@ class SettingsScreenDeviceTest {
                 }
             }
             compose.onNode(hasText(title) and hasText(previousValue)).performClick()
-            compose.onNodeWithText(updatedValue).performScrollTo().performClick()
+            val option = compose.onNodeWithText(updatedValue).performScrollTo().assertIsDisplayed()
+            if (chooseNewLevel) option.performClick()
             compose.onNodeWithText(back).performClick()
-            val row = compose.onNode(hasText(title) and hasText(updatedValue)).assertIsDisplayed()
+            val selectedValue = if (chooseNewLevel) updatedValue else previousValue
+            val expectedPreferences = if (chooseNewLevel) {
+                initial.copy(minimumImportance = SoundEvent.Importance.Critical)
+            } else {
+                initial
+            }
+            compose.runOnIdle { assertEquals(expectedPreferences, preferences.value) }
+            val row = compose.onNode(hasText(title) and hasText(selectedValue)).assertIsDisplayed()
             if (reopenSettings) {
                 compose.onNodeWithText("Schließen").performClick()
                 row.assertDoesNotExist()
                 compose.onNodeWithText("Einstellungen").performClick()
                 row.assertIsDisplayed()
             }
-            compose.onNodeWithText(previousValue, useUnmergedTree = true).assertDoesNotExist()
-            val value = compose.onNodeWithText(updatedValue, useUnmergedTree = true).assertIsDisplayed()
+            val unselectedValue = if (chooseNewLevel) previousValue else updatedValue
+            compose.onNodeWithText(unselectedValue, useUnmergedTree = true).assertDoesNotExist()
+            val value = compose.onNodeWithText(selectedValue, useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             value.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertTrue("The selected value was clipped", !hasClippedSettingsText(layouts.single(), updatedValue))
+            assertTrue("The selected value was clipped", !hasClippedSettingsText(layouts.single(), selectedValue))
             val bounds = value.getUnclippedBoundsInRoot()
             val rowBounds = row.getUnclippedBoundsInRoot()
             assertTrue("Selected value exceeded its row", bounds.left >= rowBounds.left &&
