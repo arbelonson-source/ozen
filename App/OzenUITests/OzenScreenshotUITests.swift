@@ -2557,6 +2557,40 @@ extension OzenScreenshotUITests {
         assertCloudFallbackActionAfterRotation(returnToPortrait: false)
     }
 
+    func testWrappedFallbackCaptionRemainsReadableAboveTheToolbarAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        guard showControlBarFreshly(app) else {
+            XCTFail("The fallback toolbar could not be revealed.")
+            return
+        }
+        let pause = app.buttons["Pause captions"].firstMatch
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let caption = app.staticTexts["This is the newest caption."].firstMatch
+        guard pause.isHittable, caption.exists else {
+            XCTFail("The visible toolbar or newest caption was unavailable. \(app.debugDescription)")
+            return
+        }
+
+        let window = app.windows.firstMatch
+        let visible = CGRect(
+            x: window.frame.minX, y: window.frame.minY,
+            width: window.frame.width, height: toolbar.frame.minY - window.frame.minY
+        )
+        if !visible.contains(caption.frame) {
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: visible.midX - visible.minX, dy: visible.height * 0.8))
+            let end = origin.withOffset(CGVector(dx: visible.midX - visible.minX, dy: visible.height * 0.3))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+
+        capture(app, name: "portrait-wrapped-fallback-caption-with-toolbar")
+        XCTAssertTrue(pause.isHittable, "Pause became unreachable while reading the newest caption.")
+        XCTAssertTrue(visible.contains(caption.frame), "Wrapped caption \(caption.frame) was not fully readable above the toolbar in \(visible).")
+    }
+
     func testLandscapeFallbackCaptionCanBeScrolledAboveTheToolbarAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
