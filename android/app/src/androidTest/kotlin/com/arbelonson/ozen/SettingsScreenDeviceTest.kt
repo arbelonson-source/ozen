@@ -2778,10 +2778,16 @@ class SettingsScreenDeviceTest {
         assertSettingsValueStaysVisibleInNarrowRow(intermediateFontScale = 1f)
     }
 
+    @Test
+    fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowAt320Dp() {
+        assertSettingsValueStaysVisibleInNarrowRow(intermediateWidth = 320.dp)
+    }
+
     private fun assertSettingsValueStaysVisibleInNarrowRow(
         hebrew: Boolean = false,
         germanValue: String = "Geräusche zu Hause",
         intermediateFontScale: Float = 2f,
+        intermediateWidth: androidx.compose.ui.unit.Dp = 300.dp,
     ) {
         val rowWidth = mutableStateOf<androidx.compose.ui.unit.Dp?>(156.dp)
         val title = if (hebrew) "צלילים בבית ועוד" else "Haushaltsgeräusche und mehr"
@@ -2792,7 +2798,7 @@ class SettingsScreenDeviceTest {
                 val density = LocalDensity.current.density
                 val fontScale = when (rowWidth.value) {
                     156.dp -> 2f
-                    300.dp -> intermediateFontScale
+                    intermediateWidth -> intermediateFontScale
                     else -> 1f
                 }
                 CompositionLocalProvider(
@@ -2818,18 +2824,21 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(title).performClick()
         compose.runOnIdle {
             assertTrue(opened)
-            rowWidth.value = if (hebrew) null else 300.dp
+            rowWidth.value = if (hebrew) null else intermediateWidth
+            opened = false
         }
         if (!hebrew) {
             label.assertIsDisplayed()
             selection.assertIsDisplayed()
+            compose.onNodeWithText(title).performClick()
+            compose.runOnIdle { assertTrue(opened) }
             val intermediateLabel = label.getUnclippedBoundsInRoot()
             val intermediateValue = selection.getUnclippedBoundsInRoot()
             val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
             val measuredWidth = intermediateRow.right - intermediateRow.left
             android.util.Log.i(
                 "SettingsRowGeometry",
-                "300dp requested, measured row: ${measuredWidth}, " +
+                "$intermediateWidth requested, measured row: ${measuredWidth}, " +
                     "title/value budget: ${measuredWidth - 48.dp}, " +
                     "label: $intermediateLabel, value: $intermediateValue",
             )
@@ -2851,7 +2860,7 @@ class SettingsScreenDeviceTest {
                 val wordWidth = measurer.measure(longestWord, style = input.style, softWrap = false).size.width
                 android.util.Log.i(
                     "SettingsRowGeometry",
-                    "300dp at font scale $intermediateFontScale: max width ${input.constraints.maxWidth}px, " +
+                    "$intermediateWidth at font scale $intermediateFontScale: max width ${input.constraints.maxWidth}px, " +
                         "line break ${input.style.lineBreak}, hyphens ${input.style.hyphens}, " +
                         "widest word $longestWord (${wordWidth}px)",
                 )
@@ -2861,11 +2870,11 @@ class SettingsScreenDeviceTest {
                 }
                 android.util.Log.i(
                     "SettingsRowGeometry",
-                    "300dp at font scale $intermediateFontScale: $text, lines ${layout.lineCount}, ends $lineEnds, " +
+                    "$intermediateWidth at font scale $intermediateFontScale: $text, lines ${layout.lineCount}, ends $lineEnds, " +
                         "in-word breaks $splitWords, size ${layout.size}, " +
                         "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
                 )
-                assertTrue("$text overflowed at 300 dp", !layout.hasVisualOverflow)
+                assertTrue("$text overflowed at $intermediateWidth", !layout.hasVisualOverflow)
             }
             compose.runOnIdle { rowWidth.value = null }
         }
