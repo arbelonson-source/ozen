@@ -2087,6 +2087,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun repeatedHebrewSoundPickerVisitsRestoreKeyboardFocus() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            traceBackTraversal = true,
+            verifyRepeatedVisits = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
@@ -2097,6 +2107,7 @@ class SettingsScreenDeviceTest {
         activateBackWithKeyboard: Boolean = false,
         traceBackTraversal: Boolean = false,
         textScale: Float = 2f,
+        verifyRepeatedVisits: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2242,8 +2253,18 @@ class SettingsScreenDeviceTest {
                     1,
                     compose.onAllNodes(expectedReturn).fetchSemanticsNodes().size,
                 )
-                compose.onNode(expectedReturn and hasText("חירום בלבד")).assertIsDisplayed()
+                val focusedAlertRow = compose.onNode(expectedReturn and hasText("חירום בלבד"))
+                focusedAlertRow.assertIsDisplayed()
                 assertEquals(selection, app.settings.current.value.soundAlerts)
+                if (verifyRepeatedVisits) {
+                    shell("input keyevent KEYCODE_ENTER")
+                    compose.onNode(
+                        hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+                    ).performScrollTo().assertIsDisplayed()
+                    shell("input keyevent KEYCODE_BACK")
+                    focusedAlertRow.assertIsDisplayed()
+                    assertEquals(selection, app.settings.current.value.soundAlerts)
+                }
                 return
             }
             if (reopenDisabledPicker) {
