@@ -2829,6 +2829,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun aNarrowSettingsRowShowsTheNewSoundAlertChoice() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = false)
+    }
+
+    @Test
+    fun aNarrowSettingsRowKeepsTheNewSoundAlertChoiceAfterReopening() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = true)
+    }
+
+    private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings: Boolean) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
             isEnabled = true,
@@ -2836,6 +2845,7 @@ class SettingsScreenDeviceTest {
         )
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
+        val settingsOpen = mutableStateOf(true)
         try {
             compose.runOnUiThread {
                 com.arbelonson.ozen.core.Localization.language = UILanguage.German
@@ -2851,13 +2861,23 @@ class SettingsScreenDeviceTest {
                                 onSoundsOnly = {},
                                 onClose = { pickerOpen.value = false },
                             )
+                        } else if (settingsOpen.value) {
+                            Column(Modifier.width(300.dp)) {
+                                SettingRow(
+                                    title = "Geräusche zu Hause",
+                                    onClick = { pickerOpen.value = true },
+                                    trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
+                                )
+                                if (reopenSettings) {
+                                    androidx.compose.material3.Button(onClick = { settingsOpen.value = false }) {
+                                        Text("Schließen")
+                                    }
+                                }
+                            }
                         } else {
-                            SettingRow(
-                                title = "Geräusche zu Hause",
-                                modifier = Modifier.width(300.dp),
-                                onClick = { pickerOpen.value = true },
-                                trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
-                            )
+                            androidx.compose.material3.Button(onClick = { settingsOpen.value = true }) {
+                                Text("Einstellungen")
+                            }
                         }
                     }
                 }
@@ -2869,6 +2889,12 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText(updatedValue).performScrollTo().performClick()
             compose.onNodeWithText("Zurück").performClick()
             val row = compose.onNode(hasText(title) and hasText(updatedValue)).assertIsDisplayed()
+            if (reopenSettings) {
+                compose.onNodeWithText("Schließen").performClick()
+                row.assertDoesNotExist()
+                compose.onNodeWithText("Einstellungen").performClick()
+                row.assertIsDisplayed()
+            }
             compose.onNodeWithText(previousValue, useUnmergedTree = true).assertDoesNotExist()
             val value = compose.onNodeWithText(updatedValue, useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
