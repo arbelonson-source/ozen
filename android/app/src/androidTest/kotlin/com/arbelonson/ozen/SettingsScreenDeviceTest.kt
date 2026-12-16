@@ -75,6 +75,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.graphics.Color
@@ -2847,10 +2848,21 @@ class SettingsScreenDeviceTest {
         assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = false, chooseNewLevel = false)
     }
 
+    @Test
+    fun aFullWidthHebrewSettingsRowOpensFromTheSelectedValueArea() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            chooseNewLevel = false,
+            tapFullWidthValue = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
         chooseNewLevel: Boolean = true,
+        tapFullWidthValue: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -2860,6 +2872,8 @@ class SettingsScreenDeviceTest {
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
         val settingsOpen = mutableStateOf(true)
+        var pickerOpens = 0
+        var adjacentTaps = 0
         val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
         val previousValue = if (hebrew) "צלילי בית ומעלה" else "Haushaltsgeräusche und mehr"
         val updatedValue = if (hebrew) "חירום בלבד" else "Nur Notfall"
@@ -2883,12 +2897,18 @@ class SettingsScreenDeviceTest {
                                 onClose = { pickerOpen.value = false },
                             )
                         } else if (settingsOpen.value) {
-                            Column(Modifier.width(300.dp)) {
+                            Column(if (tapFullWidthValue) Modifier.fillMaxWidth() else Modifier.width(300.dp)) {
                                 SettingRow(
                                     title = title,
-                                    onClick = { pickerOpen.value = true },
+                                    onClick = {
+                                        pickerOpens++
+                                        pickerOpen.value = true
+                                    },
                                     trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
                                 )
+                                if (tapFullWidthValue) {
+                                    SettingRow(title = "מילים חשובות", onClick = { adjacentTaps++ })
+                                }
                                 if (reopenSettings) {
                                     androidx.compose.material3.Button(onClick = { settingsOpen.value = false }) {
                                         Text("Schließen")
@@ -2903,7 +2923,14 @@ class SettingsScreenDeviceTest {
                     }
                 }
             }
-            compose.onNode(hasText(title) and hasText(previousValue)).performClick()
+            val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
+            if (tapFullWidthValue) {
+                compose.onNodeWithText(previousValue, useUnmergedTree = true).performTouchInput {
+                    click(Offset(center.x * 0.2f, center.y))
+                }
+            } else {
+                originalRow.performClick()
+            }
             val option = compose.onNodeWithText(updatedValue).performScrollTo().assertIsDisplayed()
             if (chooseNewLevel) option.performClick()
             compose.onNodeWithText(back).performClick()
@@ -2913,7 +2940,11 @@ class SettingsScreenDeviceTest {
             } else {
                 initial
             }
-            compose.runOnIdle { assertEquals(expectedPreferences, preferences.value) }
+            compose.runOnIdle {
+                assertEquals(expectedPreferences, preferences.value)
+                assertEquals("The alert picker should open exactly once", 1, pickerOpens)
+                assertEquals("The adjacent row received the tap", 0, adjacentTaps)
+            }
             val row = compose.onNode(hasText(title) and hasText(selectedValue)).assertIsDisplayed()
             if (reopenSettings) {
                 compose.onNodeWithText("Schließen").performClick()
