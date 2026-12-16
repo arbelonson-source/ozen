@@ -2858,11 +2858,21 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun aNarrowHebrewSettingsRowKeepsTheSoundAlertChoiceAfterRecreatingTheHost() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            recreateHost = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
         chooseNewLevel: Boolean = true,
         tapFullWidthValue: Boolean = false,
+        recreateHost: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -2878,7 +2888,7 @@ class SettingsScreenDeviceTest {
         val previousValue = if (hebrew) "צלילי בית ומעלה" else "Haushaltsgeräusche und mehr"
         val updatedValue = if (hebrew) "חירום בלבד" else "Nur Notfall"
         val back = if (hebrew) "חזרה" else "Zurück"
-        try {
+        fun installSettings() {
             compose.runOnUiThread {
                 com.arbelonson.ozen.core.Localization.language = if (hebrew) UILanguage.Hebrew else UILanguage.German
                 compose.activity.setContent {
@@ -2923,6 +2933,9 @@ class SettingsScreenDeviceTest {
                     }
                 }
             }
+        }
+        try {
+            installSettings()
             val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
             if (tapFullWidthValue) {
                 compose.onNodeWithText(previousValue, useUnmergedTree = true).performTouchInput {
@@ -2946,6 +2959,11 @@ class SettingsScreenDeviceTest {
                 assertEquals("The adjacent row received the tap", 0, adjacentTaps)
             }
             val row = compose.onNode(hasText(title) and hasText(selectedValue)).assertIsDisplayed()
+            if (recreateHost) {
+                compose.activityRule.scenario.recreate()
+                installSettings()
+                row.assertIsDisplayed()
+            }
             if (reopenSettings) {
                 compose.onNodeWithText("Schließen").performClick()
                 row.assertDoesNotExist()
