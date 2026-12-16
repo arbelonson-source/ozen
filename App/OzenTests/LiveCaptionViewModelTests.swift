@@ -684,15 +684,26 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().speakerProfiles.map(\.name) == ["סבתא"])
     }
 
-    @Test("pause and resume round-trip through the pipeline")
+    @Test("pause and resume round-trip through the pipeline and accept new captions")
     func pauseResume() async {
-        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: pipeline)
         await viewModel.start()
+
+        let initial = "Caption before pausing"
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: initial, isFinal: true, timestamp: 1))
+        #expect(await eventually { viewModel.segments.last?.text == initial })
 
         await viewModel.togglePause()
         #expect(viewModel.phase == .paused)
+        #expect(viewModel.segments.last?.text == initial)
+
         await viewModel.togglePause()
         #expect(viewModel.isListening)
+        let resumed = "Caption after continuing"
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: resumed, isFinal: true, timestamp: 2))
+        #expect(await eventually { viewModel.segments.last?.text == resumed })
     }
 
     @Test("a quick phrase that was deleted comes back in its place with Undo, and adding another one forgets the chance")
