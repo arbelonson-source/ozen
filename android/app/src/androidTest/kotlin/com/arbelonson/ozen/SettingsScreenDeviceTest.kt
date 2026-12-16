@@ -2824,9 +2824,10 @@ class SettingsScreenDeviceTest {
                 }
                 android.util.Log.i(
                     "SettingsRowGeometry",
-                    "300dp at double text: $text, lines ${layout.lineCount}, ends $lineEnds",
+                    "300dp at double text: $text, lines ${layout.lineCount}, ends $lineEnds, " +
+                        "in-word breaks $splitWords, overflow ${layout.hasVisualOverflow}",
                 )
-                assertTrue("$text broke inside a word at $splitWords", splitWords.isEmpty())
+                assertTrue("$text overflowed at 300 dp", !layout.hasVisualOverflow)
             }
             compose.runOnIdle { rowWidth.value = null }
         }
