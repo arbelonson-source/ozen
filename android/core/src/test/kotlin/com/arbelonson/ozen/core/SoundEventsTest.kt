@@ -294,6 +294,23 @@ class SoundEventsTest {
     }
 
     @Test
+    fun `the delivery policy uses a changed saved alert threshold`() {
+        val initial = SoundAlertPreferences(minimumImportance = SoundEvent.Importance.Medium)
+        val policy = SoundEventPolicy(preferences = initial)
+        assertEquals("thunder", policy.evaluate(reading("thunder", at = 100.0))?.event?.identifier)
+
+        val saved = initial.copy(minimumImportance = SoundEvent.Importance.Critical).toJson()
+        policy.preferences = SoundAlertPreferences.fromJson(saved)
+
+        val afterCooldown = 101.0 + policy.cooldownSeconds
+        assertNull(policy.evaluate(reading("thunder", at = afterCooldown)))
+        assertEquals(
+            "smoke_detector",
+            policy.evaluate(reading("smoke_detector", at = afterCooldown + 1.0))?.event?.identifier,
+        )
+    }
+
+    @Test
     fun `a banner gives way only to an alert at least as important`() {
         val smoke = alert("smoke_detector")
         val horn = alert("car_horn")
