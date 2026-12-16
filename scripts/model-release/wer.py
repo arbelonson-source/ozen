@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Word error rate of WhisperKit's report files against clips/refs.jsonl.
 
-  wer.py [--literal] <report-dir> [max-percent] [--refs refs.jsonl]
+  wer.py [--literal] [--present] <report-dir> [max-percent] [--refs refs.jsonl]
 
 <report-dir> holds one <clip>.json per clip, as `whisperkit-cli transcribe
 --report` writes them, or one <clip>.txt holding what the command printed. Prints each clip's words and the total, and exits
 non-zero when the total is above max-percent (default 60): a model that
 loads but talks nonsense must not reach a phone.
+
+A clip without a report stops the run. With --present, for a run split over
+several sittings, such clips are left out of the totals and named instead.
 
 Three scores are always printed, side by side (the third is described below). "literal" compares the words as
 written. "fair" first turns numbers into digits on both sides, so "2.5Ghz"
@@ -440,6 +443,11 @@ def edit_distance(a: list[str], b: list[str]) -> int:
 HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
 
+def has_report(report_dir: Path, clip: str) -> bool:
+    stem = Path(clip).stem
+    return any((report_dir / name).exists() for name in (f"{clip}.json", f"{stem}.json", f"{stem}.txt"))
+
+
 def report_text(report_dir: Path, clip: str, language: str = "he") -> str:
     """The clip's transcript: WhisperKit's JSON report if there is one, else
     the last Hebrew line the command line printed for it, or for another
@@ -469,12 +477,20 @@ def main() -> None:
         refs_path = Path(args[at + 1])
         del args[at:at + 2]
     literal = "--literal" in args
-    args = [a for a in args if a != "--literal"]
+    present = "--present" in args
+    args = [a for a in args if a not in ("--literal", "--present")]
     report_dir = Path(args[0])
     limit = float(args[1]) if len(args) > 1 else 60.0
     refs = [json.loads(l) for l in refs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
     if not refs:
         raise SystemExit(f"no reference clips in {refs_path}")
+    if present:
+        left_out = [r["file"] for r in refs if not has_report(report_dir, r["file"])]
+        if len(left_out) == len(refs):
+            raise SystemExit(f"no clip of {refs_path} has a report in {report_dir}")
+        if left_out:
+            print(f"{len(left_out)} of {len(refs)} clips left out, no report: {', '.join(left_out)}")
+        refs = [r for r in refs if r["file"] not in left_out]
     errors = {"fair": 0, "literal": 0, "numbers": 0}
     words = {"fair": 0, "literal": 0, "numbers": 0}
     excluded = 0

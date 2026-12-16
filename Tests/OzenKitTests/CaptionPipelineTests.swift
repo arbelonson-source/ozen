@@ -4461,7 +4461,7 @@ struct CaptionPipelineAudioStallTests {
     private let quickWatchdog = AudioStallWatchdog(stallSeconds: 0.5)
 
     @Test("a slow speaker-voice step is not mistaken for a dead microphone", .timeLimit(.minutes(1)))
-    func slowEmbeddingIsNotAStall() async throws {
+    func slowEmbeddingIsNotAStall() async {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -4470,12 +4470,16 @@ struct CaptionPipelineAudioStallTests {
             recovery: .disabled, audioWatchdog: quickWatchdog, now: { 1_000 }
         )
         defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
-        for _ in 0..<12 {
+        for sent in 2...13 {
             audio.push([Float](repeating: 0.5, count: 1_600))
-            try await Task.sleep(for: .milliseconds(100))
+            #expect(await eventually { pipeline.chunksArrived == sent })
+            #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         embedder.release()
         #expect(pipeline.phase.isListening)
@@ -4725,6 +4729,7 @@ struct CaptionPipelineAudioStallTests {
             audio.push([Float](repeating: 0, count: 800))
             #expect(await eventually { pipeline.stats.audioChunksReceived == sent })
             #expect(await ticks.tick() == 1)
+            #expect(await eventually { ticks.sleepers == 1 })
         }
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
@@ -5259,7 +5264,9 @@ struct CaptionPipelineDownloadNetworkTests {
         var seconds: TimeInterval = 1_000
     }
 
-    private func flappingPipeline(_ clock: ReturnClock) async -> (CaptionPipeline, FakeEngine, FakeNetworkMonitor) {
+    private func flappingPipeline(
+        _ clock: ReturnClock, retries: ManualTicks? = nil
+    ) async -> (CaptionPipeline, FakeEngine, FakeNetworkMonitor) {
         let network = FakeNetworkMonitor(.wifi)
         let engine = FakeEngine(availability: .unavailable(.modelDownloadFailed, "The Internet connection appears to be offline."))
         engine.pendingDownload = 626
@@ -5273,6 +5280,7 @@ struct CaptionPipelineDownloadNetworkTests {
             returnClock: { clock.seconds }
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
+        if let retries { pipeline.retrySleep = { await retries.sleep($0) } }
         await pipeline.start(settings: settings())
         return (pipeline, engine, network)
     }
@@ -5319,18 +5327,27 @@ struct CaptionPipelineDownloadNetworkTests {
     @Test("a return held back by the wait still starts the download once the wait is over", .timeLimit(.minutes(1)))
     func heldBackReturnStartsLater() async {
         let clock = ReturnClock()
-        let (pipeline, engine, network) = await flappingPipeline(clock)
+        let retries = ManualTicks()
+        let returns = ManualTicks()
+        let (pipeline, engine, network) = await flappingPipeline(clock, retries: retries)
         defer { pipeline.stop() }
         pipeline.networkReturnReset = NetworkReturnReset(minimumGapSeconds: 0.05)
+        pipeline.networkReturnSleep = { await returns.sleep($0) }
         network.change(to: .offline)
         network.change(to: .wifi)
-        #expect(await eventually { engine.prepareCount >= 2 })
+        #expect(await eventually {
+            engine.prepareCount >= 2 && pipeline.networkRetryTask == nil
+                && pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed
+        })
         let afterFirstReturn = engine.prepareCount
 
         network.change(to: .offline)
         network.change(to: .wifi)
+        #expect(await eventually { returns.sleepers == 1 })
+        #expect(returns.asked == [0.05])
         #expect(engine.prepareCount == afterFirstReturn)
         clock.seconds += 1
+        returns.releaseOldest()
         #expect(await eventually { engine.prepareCount > afterFirstReturn })
     }
 

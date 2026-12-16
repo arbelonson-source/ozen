@@ -137,6 +137,12 @@ private struct Connector: HomeServerConnecting {
     }
 }
 
+@MainActor
+private final class Answer {
+    private(set) var value: EngineAvailability?
+    func set(_ answer: EngineAvailability) { value = answer }
+}
+
 private let ready = #"{"type":"ready","model":"ivrit","version":1}"#
 private let answeredSeconds: Double = 30
 private let unansweredSeconds: Double = 1
@@ -290,25 +296,29 @@ struct HomeServerEngineTests {
     }
 
     @Test("a hello that never finishes sending (a computer gone to sleep mid-connect) gives up within the handshake wait, not the system's minute")
+    @MainActor
     func helloSendIsTimed() async {
         let socket = ScriptedSocket(helloReply: ready)
         await socket.setHangsOnHello(true)
-        let started = ContinuousClock.now
-        let answer = await withTaskGroup(of: EngineAvailability?.self) { group in
-            group.addTask { await engine(socket, handshakeSeconds: unansweredSeconds).checkAvailability(languageCode: "he") }
-            // Far above the 1 s handshake wait and far below the system's
-            // minute: a CI simulator running every suite at once once held
-            // the 1 s timer back for over 5 s.
-            group.addTask {
-                try? await Task.sleep(for: .seconds(30))
-                return nil
+        let waits = ManualTicks()
+        let server = HomeServerEngine(
+            address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket),
+            handshakeSeconds: unansweredSeconds,
+            handshakeSleep: {
+                await waits.sleep($0 / .seconds(1))
+                try Task.checkCancellation()
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-        #expect(answer?.unavailability?.kind == .homeServerUnreachable)
-        #expect(started.duration(to: .now) < .seconds(20))
+        )
+        let answered = Answer()
+        let check = Task { await answered.set(server.checkAvailability(languageCode: "he")) }
+        #expect(await eventually { waits.sleepers == 1 })
+        #expect(waits.asked == [unansweredSeconds])
+        #expect(answered.value == nil)
+        waits.releaseOldest()
+        #expect(await eventually { answered.value != nil })
+        #expect(answered.value?.unavailability?.kind == .homeServerUnreachable)
+        await socket.drop()
+        await check.value
     }
 
     @Test("an address without a scheme gets ws and the default port; a given port or wss is kept; nonsense is refused")
