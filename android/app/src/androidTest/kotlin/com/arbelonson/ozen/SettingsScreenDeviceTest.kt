@@ -20,12 +20,15 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.semantics.SemanticsActions
@@ -79,6 +82,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -141,6 +145,8 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.arbelonson.ozen.ui.SettingRow
+import com.arbelonson.ozen.ui.TrailingValue
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -2747,6 +2753,39 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Failure details", useUnmergedTree = true).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals("the label was squeezed beside its value", 1, layouts.single().lineCount)
         compose.onNodeWithText(detail, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrow() {
+        val narrow = mutableStateOf(true)
+        val title = "Haushaltsgeräusche und mehr"
+        val value = "Geräusche zu Hause"
+        var opened = false
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val density = LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density, if (narrow.value) 2f else 1f)) {
+                    Column(Modifier.width(if (narrow.value) 156.dp else 300.dp)) {
+                        SettingRow(
+                            title = title,
+                            onClick = { opened = true },
+                            trailing = { TrailingValue(value) },
+                        )
+                    }
+                }
+            }
+        }
+        val label = compose.onNodeWithText(title, useUnmergedTree = true)
+        val selection = compose.onNodeWithText(value, useUnmergedTree = true)
+        label.assertIsDisplayed()
+        selection.assertIsDisplayed()
+        assertTrue(selection.getUnclippedBoundsInRoot().top >= label.getUnclippedBoundsInRoot().bottom)
+        compose.onNodeWithText(title).performClick()
+        compose.runOnIdle {
+            assertTrue(opened)
+            narrow.value = false
+        }
+        assertTrue(selection.getUnclippedBoundsInRoot().top < label.getUnclippedBoundsInRoot().bottom)
     }
 
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
