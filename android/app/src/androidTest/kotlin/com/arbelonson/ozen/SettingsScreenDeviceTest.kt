@@ -3138,6 +3138,7 @@ class SettingsScreenDeviceTest {
             reopenSettings = false,
             hebrew = true,
             resizePicker = true,
+            useSystemBack = true,
             verifyEveryLevel = true,
         )
     }
@@ -3272,11 +3273,15 @@ class SettingsScreenDeviceTest {
                         compose.onNodeWithText(soundFloorName(option)).performScrollTo()
                             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, option == chosen))
                     }
-                    leavePicker()
-                    compose.onNode(hasText(title) and hasText(chosenValue)).assertIsDisplayed()
                     compose.runOnIdle {
                         assertEquals(initial.copy(minimumImportance = chosen), preferences.value)
                     }
+                    leavePicker()
+                    compose.runOnIdle {
+                        assertTrue("System Back did not close the picker for $chosen", !pickerOpen.value)
+                        assertTrue("System Back closed the Settings fixture for $chosen", settingsOpen.value)
+                    }
+                    compose.onNode(hasText(title) and hasText(chosenValue)).assertIsDisplayed()
                 }
                 return
             }
