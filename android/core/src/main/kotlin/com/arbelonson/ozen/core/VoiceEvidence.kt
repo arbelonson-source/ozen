@@ -7,6 +7,7 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
     private var context = FloatArray(CONTEXT_SAMPLES)
     private val chunks = ArrayList<Chunk>()
     private var start = 0
+    private var silentRun = 0
     private var received = 0
 
     fun append(samples: FloatArray) {
@@ -16,6 +17,8 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
             val chunk = pending.copyOfRange(0, CHUNK_SAMPLES)
             pending = pending.copyOfRange(CHUNK_SAMPLES, pending.size)
             val silent = isSilent(chunk)
+            silentRun = if (silent) silentRun + 1 else 0
+            if (silentRun == SILENT_CHUNKS_BEFORE_FORGETTING) (score as? FramedVoiceScorer)?.forget?.invoke()
             val probability = if (silent) 0f else score(context + chunk)
             val frames = if (silent || probability == null) null else (score as? FramedVoiceScorer)?.lastFrames
             context = chunk.copyOfRange(CHUNK_SAMPLES - CONTEXT_SAMPLES, CHUNK_SAMPLES)
@@ -94,6 +97,7 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         const val VOICE_THRESHOLD = 0.5f
         const val SILENT_RMS = 0.0005f
         const val QUIET_BLOCK_SAMPLES = 512
+        const val SILENT_CHUNKS_BEFORE_FORGETTING = 3
 
         fun longestGap(pause: Int): Int = pause - 2 * FRAME_SAMPLES
 
