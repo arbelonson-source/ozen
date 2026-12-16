@@ -2004,6 +2004,75 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theSoundAlertChoiceSurvivesSwitchingSettingsToHebrew() {
+        val before = app.settings.current.value
+        try {
+            app.settings.change {
+                it.appLanguage = AppLanguage.System
+                it.soundAlerts = SoundAlertPreferences.default
+            }
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
+            compose.onNodeWithText("Emergency only").performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                app.settings.current.value.soundAlerts.minimumImportance == SoundEvent.Importance.Critical
+            }
+            val selection = app.settings.current.value.soundAlerts
+            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Same as the phone").performScrollTo().performClick()
+            compose.onNodeWithText("עברית").performClick()
+            compose.waitUntil(5_000) { app.settings.current.value.appLanguage == AppLanguage.Hebrew }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("הגדרות").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(selection, app.settings.current.value.soundAlerts)
+            compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד")).performScrollTo().assertIsDisplayed()
+
+            val pickerOpen = mutableStateOf(false)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    val density = LocalDensity.current.density
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density, 2f),
+                        LocalLayoutDirection provides LayoutDirection.Rtl,
+                    ) {
+                        Column(Modifier.width(300.dp)) {
+                            if (pickerOpen.value) {
+                                SoundAlertsScreen(
+                                    preferences = selection,
+                                    onChange = {},
+                                    nearMiss = { null },
+                                    onFeel = { _, _ -> },
+                                    onSoundsOnly = {},
+                                    onClose = { pickerOpen.value = false },
+                                )
+                            } else {
+                                SettingRow(
+                                    title = "צלילים בבית",
+                                    onClick = { pickerOpen.value = true },
+                                    trailing = { TrailingValue(soundFloorName(selection.minimumImportance)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val row = compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד")).assertIsDisplayed()
+            val value = compose.onNodeWithText("חירום בלבד", useUnmergedTree = true).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            value.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue(!hasClippedSettingsText(layouts.single(), "חירום בלבד"))
+            row.performClick()
+            compose.onNodeWithText("חירום בלבד").performScrollTo()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+            assertEquals(selection, app.settings.current.value.soundAlerts)
+        } finally {
+            app.settings.change {
+                it.appLanguage = before.appLanguage
+                it.soundAlerts = before.soundAlerts
+            }
+        }
+    }
+
+    @Test
     fun theSpokenLanguageIsChosenByItsSpokenNameAndIsWhatTheEnginesAreGiven() {
         val before = app.settings.current.value.languageCode
         try {
