@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.semantics.SemanticsActions
@@ -2758,14 +2759,26 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrow() {
+        assertSettingsValueStaysVisibleInNarrowRow()
+    }
+
+    @Test
+    fun aHebrewSettingsValueStaysVisibleAndOpensItsPickerWhenTheRowIsNarrow() {
+        assertSettingsValueStaysVisibleInNarrowRow(hebrew = true)
+    }
+
+    private fun assertSettingsValueStaysVisibleInNarrowRow(hebrew: Boolean = false) {
         val rowWidth = mutableStateOf<androidx.compose.ui.unit.Dp?>(156.dp)
-        val title = "Haushaltsgeräusche und mehr"
-        val value = "Geräusche zu Hause"
+        val title = if (hebrew) "צלילים בבית ועוד" else "Haushaltsgeräusche und mehr"
+        val value = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
         var opened = false
         compose.runOnUiThread {
             compose.activity.setContent {
                 val density = LocalDensity.current.density
-                CompositionLocalProvider(LocalDensity provides Density(density, if (rowWidth.value == 156.dp) 2f else 1f)) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density, if (rowWidth.value == 156.dp) 2f else 1f),
+                    LocalLayoutDirection provides if (hebrew) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                ) {
                     val rowContainer = rowWidth.value?.let { Modifier.width(it) } ?: Modifier.fillMaxWidth()
                     Column(rowContainer) {
                         SettingRow(
@@ -2785,22 +2798,24 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(title).performClick()
         compose.runOnIdle {
             assertTrue(opened)
-            rowWidth.value = 300.dp
+            rowWidth.value = if (hebrew) null else 300.dp
         }
-        label.assertIsDisplayed()
-        selection.assertIsDisplayed()
-        val intermediateLabel = label.getUnclippedBoundsInRoot()
-        val intermediateValue = selection.getUnclippedBoundsInRoot()
-        val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
-        val measuredWidth = intermediateRow.right - intermediateRow.left
-        android.util.Log.i(
-            "SettingsRowGeometry",
-            "300dp requested, measured row: ${measuredWidth}, " +
-                "title/value budget: ${measuredWidth - 48.dp}, " +
-                "label: $intermediateLabel, value: $intermediateValue",
-        )
+        if (!hebrew) {
+            label.assertIsDisplayed()
+            selection.assertIsDisplayed()
+            val intermediateLabel = label.getUnclippedBoundsInRoot()
+            val intermediateValue = selection.getUnclippedBoundsInRoot()
+            val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+            val measuredWidth = intermediateRow.right - intermediateRow.left
+            android.util.Log.i(
+                "SettingsRowGeometry",
+                "300dp requested, measured row: ${measuredWidth}, " +
+                    "title/value budget: ${measuredWidth - 48.dp}, " +
+                    "label: $intermediateLabel, value: $intermediateValue",
+            )
 
-        compose.runOnIdle { rowWidth.value = null }
+            compose.runOnIdle { rowWidth.value = null }
+        }
         label.assertIsDisplayed()
         selection.assertIsDisplayed()
         val labelBounds = label.getUnclippedBoundsInRoot()
@@ -2809,6 +2824,10 @@ class SettingsScreenDeviceTest {
             "Expected side-by-side placement at the available screen width. Label: $labelBounds, value: $valueBounds",
             valueBounds.top < labelBounds.bottom && labelBounds.top < valueBounds.bottom,
         )
+        if (hebrew) {
+            assertTrue("Expected value to the left of the Hebrew label. Label: $labelBounds, value: $valueBounds",
+                valueBounds.right <= labelBounds.left)
+        }
     }
 
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
