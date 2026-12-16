@@ -81,10 +81,21 @@ struct OzenApp: App {
     }
     #endif
 
+    private var walkRecording: AnyView? {
+        #if DEBUG
+        if VoiceOverWalkFixtures.steps.contains("recording") || VoiceOverWalkFixtures.steps.contains("recordingPartway") {
+            return AnyView(VoiceOverWalkRecordingScreen(viewModel: viewModel))
+        }
+        #endif
+        return nil
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
-                if viewModel.hasCompletedOnboarding {
+                if let walkRecording {
+                    walkRecording
+                } else if viewModel.hasCompletedOnboarding {
                     LiveCaptionView(viewModel: viewModel)
                 } else {
                     OnboardingView(viewModel: viewModel)

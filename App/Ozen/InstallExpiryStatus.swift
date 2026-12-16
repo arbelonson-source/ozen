@@ -15,6 +15,13 @@ final class InstallExpiryStatus {
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var hasRead = false
 
+    #if DEBUG
+    func seedForScreenshots(expiresAt date: Date) {
+        loading = Task {}
+        expiresAt = date
+    }
+    #endif
+
     /// Reads the profile the first time; later calls wait for that read.
     func load() async {
         if loading == nil {

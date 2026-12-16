@@ -184,11 +184,9 @@ struct TranscribeRecordingView: View {
         List {
             Section {
                 if done.stoppedBy != nil {
-                    Label(FileTranscription.Done.partialTitle, systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline)
+                    resultHeading(FileTranscription.Done.partialTitle, systemImage: "exclamationmark.triangle.fill")
                 } else {
-                    Label(tr("ההקלטה הומרה לטקסט", "Recording turned into text"), systemImage: "checkmark.circle.fill")
-                        .font(.headline)
+                    resultHeading(tr("ההקלטה הומרה לטקסט", "Recording turned into text"), systemImage: "checkmark.circle.fill")
                 }
                 Text(done.name)
                 if done.history.keepsText {
@@ -234,6 +232,16 @@ struct TranscribeRecordingView: View {
         }
     }
 
+    /// One heading for VoiceOver, so the headings rotor lands on the result
+    /// and the icon is not read as "Selected" or "Warning".
+    private func resultHeading(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.headline)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func leave() {
         if let onClose {
             onClose()
@@ -268,7 +276,7 @@ struct TranscribeRecordingView: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(ConversationStats.spokenDuration(line.startSeconds) + ".")
+                    .accessibilityLabel(ConversationStats.spokenDuration(line.startSeconds))
                 Text(CaptionSpeechText.label(before: "", caption: CaptionLayout.directed(line.text, languageCode: code), languageCode: code))
                     .font(.system(size: model.lineSize(bodySize: bodySize)))
             }

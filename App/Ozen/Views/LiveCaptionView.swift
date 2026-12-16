@@ -419,7 +419,8 @@ struct LiveCaptionView: View {
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
-                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit)) {
+                let line = viewModel.segments.first { $0.id == hit.segmentID }
+                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit), line: line?.text, languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode) {
                     withAnimation(reduceMotion ? nil : .default) { visibleKeywordHit = nil }
                 }
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
@@ -1552,18 +1553,26 @@ struct LiveCaptionView: View {
         }
         let critical = alert.event.importance == .critical
         announceAlert(
-            critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
+            SoundAlertBanner.spoken(alert),
             critical: critical,
             queued: queued
         )
     }
 
     private func announceHeardWord(_ hit: KeywordHit) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
+        guard UIAccessibility.isVoiceOverRunning else {
+            #if DEBUG
+            VoiceOverWalkFixtures.logAnnouncement(KeywordPill.text(for: hit, speaker: viewModel.speakerName(for: hit)), posted: false)
+            #endif
+            return
+        }
         let line = viewModel.segments.first { $0.id == hit.segmentID }
         let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
         let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
         UIAccessibility.post(notification: .announcement, argument: announcement)
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(announcement.string, posted: true)
+        #endif
     }
 
     /// A doorbell, an alarm or her name, read out by VoiceOver as soon as
@@ -1574,7 +1583,11 @@ struct LiveCaptionView: View {
     /// or "Captions stopped" a moment later left "Attention! Smoke alarm"
     /// unheard.
     private func announceAlert(_ text: String, critical: Bool = false, queued: Bool = false) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
+        let voiceOverRunning = UIAccessibility.isVoiceOverRunning
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(text, posted: voiceOverRunning)
+        #endif
+        guard voiceOverRunning else { return }
         guard critical || queued else {
             UIAccessibility.post(notification: .announcement, argument: text)
             return
@@ -1933,8 +1946,8 @@ struct LiveCaptionView: View {
                 .ozenGlassButton(prominent: true)
                 .tint(statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
-                .accessibilityValue(current.actionLabel == nil ? "" : current.title)
-                .accessibilityHint(current.stateDetail ?? "")
+                .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
+                .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
             statusStateLine(current)
@@ -1946,6 +1959,11 @@ struct LiveCaptionView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func failureReason(_ current: PhasePresentation) -> String {
+        guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
+        return current.stateDetail ?? ""
     }
 
     /// Room for two lines of the button's words at the bar's largest text
