@@ -65,6 +65,25 @@ L
 run
 grep -q "Every test that started also finished" "$tmp/out" || fail "test cases of a finished test listed"
 
+cat > "$tmp/log" <<'L'
+◇ Test "a read after Try again has started another read is not taken" started.
+✔ Test "a read after Try again has started 2026-12-09 16:39:02.592839+0000 Ozen[1:2] [VoiceDBClient] Error fetching voices
+another read is not taken" passed after 0.001 seconds.
+L
+run
+grep -q "Every test that started also finished" "$tmp/out" || fail "pass line split by another log line not joined"
+
+cat > "$tmp/log" <<'L'
+◇ Test "A" started.
+◇ Test "B" started.
+✔ Test "A 2026-12-09 16:39:02.592839+0000 Ozen[1:2] diagnostic
+✔ Test "B" passed after 0.001 seconds.
+L
+run
+grep -q "1 test(s) started and never finished" "$tmp/out" || fail "a pass line after a broken one was swallowed"
+grep -q '^  "A"$' "$tmp/out" || fail "the test with the broken pass line not listed"
+if grep -q '^  "B"$' "$tmp/out"; then fail "a test that passed listed as unfinished"; fi
+
 printf 'Compiling Foo.swift\nLinking Ozen\n' > "$tmp/log"
 run
 grep -q "the build did not reach the tests" "$tmp/out" || fail "missing banner not reported"
