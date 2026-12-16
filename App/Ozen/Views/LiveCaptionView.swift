@@ -1923,6 +1923,8 @@ struct LiveCaptionView: View {
                         .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight - 14)
                 }
                 .ozenGlassButton(prominent: true)
+                // Keep the action at its fitting height even when a long state explanation wraps below it.
+                .fixedSize(horizontal: false, vertical: true)
                 .tint(statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? "" : current.title)
@@ -1930,6 +1932,7 @@ struct LiveCaptionView: View {
                 .accessibilityShowsLargeContentViewer()
             }
             statusStateLine(current)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
             if let progress = current.progress {
                 ProgressView(value: progress)
