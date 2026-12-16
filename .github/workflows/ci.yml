@@ -154,8 +154,44 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+  # The iPhone job is what waits longest for a runner, and most changes touch
+  # nothing it builds. A job-level "if", not a "paths" filter: a skipped job
+  # counts as passed, where a workflow that never ran leaves its checks waiting.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.diff.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # A branch is compared whole against master, not push by push: a later
+      # Android commit must not hide an earlier Swift one. Master and every
+      # run that isn't a push always test. A script the iPhone job starts
+      # calling goes in this list. The shared tests also read files outside
+      # it (docs, server/, android/); the OzenKit job runs them whenever this
+      # workflow runs (a docs-only push never starts it).
+      - name: Does this touch what the iPhone job builds or tests?
+        id: diff
+        run: |
+          set -euo pipefail
+          ios=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/master ]; then
+            git diff -z --no-renames --name-only origin/master...HEAD | tr '\0' '\n' > "$RUNNER_TEMP/changed"
+            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests)\.sh$)' \
+              "$RUNNER_TEMP/changed" || ios=false
+          fi
+          echo "iPhone job needed: $ios"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   app:
     name: Ozen app (iOS Simulator)
+    needs: changes
+    # "!= false", not "== true": if the job above breaks, test anyway.
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
     # Normally about seven minutes; a hung test fails the run instead.
     timeout-minutes: 30
