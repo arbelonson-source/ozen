@@ -148,6 +148,9 @@ class ModelDownloadServiceDeviceTest {
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
+        // Android can start the service after the download has failed, and until
+        // it does there is no service and no notification to see either.
+        compose.waitUntil("a failed download left nothing in the shade, like a finished one", 15_000) { ended() != null }
         compose.waitUntil(15_000) { !ModelDownloadService.running && shown() == null }
         val notice = ended()
         assertNotNull("a failed download left nothing in the shade, like a finished one", notice)
