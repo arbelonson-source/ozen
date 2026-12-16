@@ -33,6 +33,9 @@ struct LiveCaptionView: View {
     /// The buttons at the bottom slide away while captions run on their
     /// own, so they don't cover the newest line (see `ControlBarAutoHide`).
     @State private var controlsHidden = false
+    #if DEBUG
+    @State private var screenshotPauseEntryCount = 0
+    #endif
     @State private var lastTouchAt = Date().timeIntervalSince1970
     @State private var controlBarHeight: CGFloat = 96
     @State private var barWidth: CGFloat = 0
@@ -1955,9 +1958,19 @@ struct LiveCaptionView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel(current.actionLabel ?? current.title)
-        .accessibilityValue(current.actionLabel == nil ? "" : current.title)
+        .accessibilityValue(captionActionAccessibilityValue(current))
         .accessibilityHint(current.stateDetail ?? "")
         .accessibilityShowsLargeContentViewer()
+    }
+
+    private func captionActionAccessibilityValue(_ current: PhasePresentation) -> String {
+        let value = current.actionLabel == nil ? "" : current.title
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTestTraceCaptionPause") {
+            return "\(value); Pause entries: \(screenshotPauseEntryCount)"
+        }
+        #endif
+        return value
     }
 
     /// Room for two lines of the button's words at the bar's largest text
@@ -2146,7 +2159,7 @@ struct LiveCaptionView: View {
     private func perform(_ action: PhasePresentation.Action) {
         #if DEBUG
         if action == .pause, ProcessInfo.processInfo.arguments.contains("-uiTestTraceCaptionPause") {
-            print("Ozen Pause trace: action entered, phase=\(viewModel.phase)")
+            screenshotPauseEntryCount += 1
         }
         #endif
         switch action {

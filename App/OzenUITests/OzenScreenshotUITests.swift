@@ -2568,6 +2568,7 @@ extension OzenScreenshotUITests {
             XCTFail("The visible Hebrew Pause label was unavailable.")
             return
         }
+        XCTAssertTrue((pause.value as? String)?.hasSuffix("Pause entries: 0") == true, app.debugDescription)
         let actionFrame = pause.frame
         let labelFrame = label.frame
         print("Ozen Pause trace: label tap=\(useLabel), button=\(actionFrame), label=\(labelFrame)")
@@ -2581,7 +2582,11 @@ extension OzenScreenshotUITests {
         }
         let resume = app.buttons["המשך כתוביות"].firstMatch
         if !resume.isHittable { _ = showControlBarFreshly(app) }
+        let actionAfterTap = resume.exists ? resume : pause
+        let valueAfterTap = actionAfterTap.value as? String ?? ""
+        print("Ozen Pause trace after tap: label tap=\(useLabel), value=\(valueAfterTap)")
         capture(app, name: useLabel ? "hebrew-pause-label-trace" : "hebrew-pause-standard-trace")
+        XCTAssertTrue(valueAfterTap.hasSuffix("Pause entries: 1"), "Pause action trace after tap: \(valueAfterTap)")
         XCTAssertTrue(resume.isHittable, app.debugDescription)
     }
 
