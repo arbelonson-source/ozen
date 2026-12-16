@@ -2013,7 +2013,15 @@ class SettingsScreenDeviceTest {
         verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker = true)
     }
 
-    private fun verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker: Boolean) {
+    @Test
+    fun keyboardFocusReturnsBesideTheHebrewSoundAlertRowAfterBack() {
+        verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker = false, verifyKeyboardReturn = true)
+    }
+
+    private fun verifyHebrewSoundAlertSettingsAtLargestText(
+        reopenDisabledPicker: Boolean,
+        verifyKeyboardReturn: Boolean = false,
+    ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
@@ -2029,7 +2037,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change {
                 it.appLanguage = AppLanguage.Hebrew
-                it.soundAlerts = if (reopenDisabledPicker) {
+                it.soundAlerts = if (reopenDisabledPicker || verifyKeyboardReturn) {
                     selection.copy(minimumImportance = SoundEvent.Importance.Medium)
                 } else {
                     selection
@@ -2042,6 +2050,37 @@ class SettingsScreenDeviceTest {
 
             compose.onAllNodesWithText("הגדרות").onFirst().performClick()
             val alertRow = compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד"))
+            if (verifyKeyboardReturn) {
+                val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
+                fun activateFromKeyboard(label: String) {
+                    val target = compose.onAllNodes(hasText(label) and focused)
+                    repeat(16) {
+                        if (target.fetchSemanticsNodes().isEmpty()) shell("input keyevent KEYCODE_TAB")
+                    }
+                    target.assertCountEquals(1)
+                    shell("input keyevent KEYCODE_ENTER")
+                }
+
+                compose.onNodeWithText("צלילים בבית").performScrollTo().assertIsDisplayed()
+                activateFromKeyboard("צלילים בבית")
+                compose.onNodeWithText("חירום בלבד").performScrollTo().assertIsDisplayed()
+                activateFromKeyboard("חירום בלבד")
+                compose.waitUntil(5_000) { app.settings.current.value.soundAlerts == selection }
+                shell("input keyevent KEYCODE_BACK")
+
+                val focusedNodes = compose.onAllNodes(focused).fetchSemanticsNodes()
+                val focusedLabels = focusedNodes.flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+                val expectedReturn = focused and (
+                    hasText("צלילים בבית") or hasText("התראה בטלפון כשהמסך כבוי")
+                )
+                assertEquals(
+                    "Focus immediately after Back: $focusedLabels",
+                    1,
+                    compose.onAllNodes(expectedReturn).fetchSemanticsNodes().size,
+                )
+                compose.onNode(expectedReturn).assertIsDisplayed()
+                return
+            }
             if (reopenDisabledPicker) {
                 compose.onNodeWithText("צלילים בבית").performScrollTo().performClick()
                 compose.onNodeWithText("חירום בלבד").performScrollTo().performClick()
