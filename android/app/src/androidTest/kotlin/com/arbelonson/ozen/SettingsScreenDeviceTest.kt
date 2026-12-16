@@ -3083,6 +3083,17 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerChangesLevelWithEnterAfterReenablingAlerts() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            toggleSoundAlerts = true,
+            tabThroughDisabledOptions = true,
+            selectLevelWithKeyboard = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3098,6 +3109,7 @@ class SettingsScreenDeviceTest {
         verifySelectedOptions: Boolean = false,
         tapDisabledOption: Boolean = false,
         tabThroughDisabledOptions: Boolean = false,
+        selectLevelWithKeyboard: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3234,7 +3246,17 @@ class SettingsScreenDeviceTest {
             if (chooseNewLevel) option.performClick()
             if (toggleSoundAlerts) {
                 val alertsSwitch = compose.onNodeWithText("התראות על צלילים")
-                alertsSwitch.performScrollTo().performClick()
+                val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
+                val focusedSwitch = compose.onAllNodes(hasText("התראות על צלילים") and focused)
+                if (selectLevelWithKeyboard) {
+                    repeat(8) {
+                        if (focusedSwitch.fetchSemanticsNodes().isEmpty()) sendKeyEvent("KEYCODE_TAB")
+                    }
+                    focusedSwitch.assertCountEquals(1)
+                    sendKeyEvent("KEYCODE_ENTER")
+                } else {
+                    alertsSwitch.performScrollTo().performClick()
+                }
                 compose.runOnIdle {
                     assertEquals(
                         initial.copy(isEnabled = false, minimumImportance = SoundEvent.Importance.Critical),
@@ -3250,8 +3272,6 @@ class SettingsScreenDeviceTest {
                     }
                 }
                 if (tabThroughDisabledOptions) {
-                    val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
-                    val focusedSwitch = compose.onAllNodes(hasText("התראות על צלילים") and focused)
                     val focusedBack = compose.onAllNodes(hasText(back) and focused)
                     val focusedLevel = compose.onAllNodes(
                         SoundEvent.Importance.entries.map { hasText(soundFloorName(it)) }
@@ -3287,9 +3307,18 @@ class SettingsScreenDeviceTest {
                     alternate.performScrollTo().assertIsEnabled().performClick()
                     alternate.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 }
+                if (selectLevelWithKeyboard) {
+                    val focusedAlternate = compose.onAllNodes(hasText(previousValue) and focused)
+                    repeat(8) {
+                        if (focusedAlternate.fetchSemanticsNodes().isEmpty()) sendKeyEvent("KEYCODE_TAB")
+                    }
+                    focusedAlternate.assertCountEquals(1)
+                    sendKeyEvent("KEYCODE_ENTER")
+                    alternate.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                }
             }
             leavePicker()
-            val newLevelSelected = chooseNewLevel && !tapDisabledOption
+            val newLevelSelected = chooseNewLevel && !tapDisabledOption && !selectLevelWithKeyboard
             val selectedValue = if (newLevelSelected) updatedValue else previousValue
             val expectedPreferences = if (newLevelSelected) {
                 initial.copy(minimumImportance = SoundEvent.Importance.Critical)
