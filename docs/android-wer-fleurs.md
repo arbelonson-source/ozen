@@ -202,6 +202,10 @@ iPhone, from the code only: the on-device Whisper engine (`Sources/OzenPlatform/
 
 Raw output, the driver script and the scoring table: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run14-pad-and-pause/` (one folder per run; `wer/tokens.jsonl` has every token with its time since the start of the stream and since the end of the clip, in the field named `msAfterSpeechEnd`). The first attempt at pause 1.0 is in the folder ending `-crashed-app-uninstalled`.
 
+## CPU use
+
+What these window settings cost in CPU, 0.4.0 against master: [android-battery-cpu.md](android-battery-cpu.md).
+
 ## Per-clip errors (fair count)
 
 | clip | words | plain | app 0.7 s | app 0.5 s | app 1.0 s | app 0.7 s, full window |
