@@ -166,6 +166,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.fail
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
@@ -2065,6 +2066,27 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun tabCanReachTheHebrewSoundPickerBackButtonAtDoubleText() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            activateBackWithKeyboard = true,
+            traceBackTraversal = true,
+        )
+    }
+
+    @Test
+    fun tabCanReachTheHebrewSoundPickerBackButtonAtDefaultText() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            activateBackWithKeyboard = true,
+            traceBackTraversal = true,
+            textScale = 1f,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
@@ -2073,6 +2095,8 @@ class SettingsScreenDeviceTest {
         recreateOpenPicker: Boolean = false,
         useScreenTouch: Boolean = false,
         activateBackWithKeyboard: Boolean = false,
+        traceBackTraversal: Boolean = false,
+        textScale: Float = 2f,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2095,10 +2119,10 @@ class SettingsScreenDeviceTest {
                     selection
                 }
             }
-            shell("settings put system font_scale 2.0")
-            compose.waitForTheSystemRebuildAt(2f)
+            shell("settings put system font_scale $textScale")
+            compose.waitForTheSystemRebuildAt(textScale)
             compose.activityRule.scenario.recreate()
-            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == textScale }
 
             compose.onAllNodesWithText("הגדרות").onFirst().performClick()
             val alertRow = compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד"))
@@ -2163,7 +2187,32 @@ class SettingsScreenDeviceTest {
                         assertFalse("Activity recreation switched the picker to touch mode", compose.activity.window.decorView.isInTouchMode)
                     }
                 }
-                if (activateBackWithKeyboard) {
+                if (traceBackTraversal) {
+                    val back = hasText("חזרה") or hasContentDescription("חזרה")
+                    val backButton = back and SemanticsMatcher.expectValue(
+                        SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button,
+                    )
+                    compose.onAllNodes(backButton).assertCountEquals(1)
+                    val focusedBack = compose.onAllNodes(backButton and focused)
+                    val visited = mutableSetOf<Int>()
+                    val labels = mutableListOf<String>()
+                    val focusableCount = compose.onAllNodes(
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused),
+                    ).fetchSemanticsNodes().size
+                    repeat(focusableCount + 2) {
+                        if (focusedBack.fetchSemanticsNodes().isNotEmpty()) return@repeat
+                        val current = compose.onAllNodes(focused).fetchSemanticsNodes().firstOrNull()
+                        if (current != null) {
+                            labels += current.config.getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString()
+                            if (!visited.add(current.id)) {
+                                fail("Tab cycled without focusing the Back button at font scale $textScale: $labels")
+                            }
+                        }
+                        shell("input keyevent KEYCODE_TAB")
+                    }
+                    assertEquals("Focused labels at font scale $textScale: $labels", 1, focusedBack.fetchSemanticsNodes().size)
+                    shell("input keyevent KEYCODE_ENTER")
+                } else if (activateBackWithKeyboard) {
                     activateFromKeyboard("חזרה")
                 } else {
                     shell("input keyevent KEYCODE_BACK")
