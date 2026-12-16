@@ -3073,6 +3073,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerSkipsDisabledLevelsWhenTabbing() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            toggleSoundAlerts = true,
+            tabThroughDisabledOptions = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3087,6 +3097,7 @@ class SettingsScreenDeviceTest {
         openWithKeyboard: Boolean = false,
         verifySelectedOptions: Boolean = false,
         tapDisabledOption: Boolean = false,
+        tabThroughDisabledOptions: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3238,7 +3249,39 @@ class SettingsScreenDeviceTest {
                         assertTrue(!preferences.value.isEnabled)
                     }
                 }
-                alertsSwitch.performScrollTo().performClick()
+                if (tabThroughDisabledOptions) {
+                    val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
+                    val focusedSwitch = compose.onAllNodes(hasText("התראות על צלילים") and focused)
+                    val focusedBack = compose.onAllNodes(hasText(back) and focused)
+                    val focusedLevel = compose.onAllNodes(
+                        SoundEvent.Importance.entries.map { hasText(soundFloorName(it)) }
+                            .reduce { left, right -> left or right } and focused,
+                    )
+                    var reachedSwitch = false
+                    var reachedBack = false
+                    repeat(8) {
+                        sendKeyEvent("KEYCODE_TAB")
+                        focusedLevel.assertCountEquals(0)
+                        reachedSwitch = reachedSwitch || focusedSwitch.fetchSemanticsNodes().isNotEmpty()
+                        reachedBack = reachedBack || focusedBack.fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertTrue("Tab did not reach the alert switch", reachedSwitch)
+                    assertTrue("Tab did not reach Back", reachedBack)
+                    compose.runOnIdle {
+                        assertEquals(initial.copy(isEnabled = false, minimumImportance = SoundEvent.Importance.Critical), preferences.value)
+                    }
+                    repeat(8) {
+                        if (focusedSwitch.fetchSemanticsNodes().isEmpty()) sendKeyEvent("KEYCODE_TAB")
+                    }
+                    focusedSwitch.assertCountEquals(1)
+                    sendKeyEvent("KEYCODE_ENTER")
+                    repeat(8) {
+                        if (focusedLevel.fetchSemanticsNodes().isEmpty()) sendKeyEvent("KEYCODE_TAB")
+                    }
+                    focusedLevel.assertCountEquals(1)
+                } else {
+                    alertsSwitch.performScrollTo().performClick()
+                }
                 option.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 if (tapDisabledOption) {
                     alternate.performScrollTo().assertIsEnabled().performClick()
