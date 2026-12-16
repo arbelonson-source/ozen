@@ -891,7 +891,7 @@ private fun KeepScreenOn(keep: Boolean) {
 }
 
 @Composable
-private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
+internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken: UILanguage, phoneVariant: String) {
     val pending by pairing.pending.collectAsStateWithLifecycle()
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
@@ -972,11 +972,12 @@ private fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoken
                 if (offered == null || refused) {
                     TextButton(onClick = { pairing.paired.value = false }) { Text(tr("סגירה", "Close")) }
                 } else {
-                    TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                    // Side by side, the two overlapped at the largest text.
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = { if (backup.downloadBackup()) pairing.paired.value = false else refused = true }) { Text(tr("להוריד גיבוי", "Download the backup")) }
+                        TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) }
+                    }
                 }
-            },
-            dismissButton = if (offered == null || refused) null else {
-                { TextButton(onClick = { pairing.paired.value = false }) { Text(tr("לא עכשיו", "Not now")) } }
             },
         )
     }

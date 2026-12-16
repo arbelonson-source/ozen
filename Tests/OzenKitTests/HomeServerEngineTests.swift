@@ -2252,6 +2252,9 @@ struct HomeServerCoverTests {
             audio.push(voice)
             try await Task.sleep(for: .milliseconds(10))
         }
+        // The pipeline has to have heard the talk before the computer goes:
+        // a check that comes before any of it was read finds a quiet room.
+        #expect(await eventually { captions.stats.speechChunks > 0 })
         server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
         let asked = server.prepareCount
