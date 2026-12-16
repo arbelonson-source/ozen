@@ -349,7 +349,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { cellularHistory.append(allowed) }
     }
 
-    func emit(_ token: TranscriptToken) {
+    @discardableResult
+    func emit(_ token: TranscriptToken) -> AsyncThrowingStream<TranscriptToken, Error>.Continuation.YieldResult? {
         lock.withLock { tokenContinuation }?.yield(token)
     }
 

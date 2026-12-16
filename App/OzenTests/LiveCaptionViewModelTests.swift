@@ -699,10 +699,18 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.phase == .paused)
         #expect(viewModel.segments.last?.text == initial)
 
+        let late = TranscriptToken(utteranceID: UUID(), text: "Late result from before Pause", isFinal: true, timestamp: 2)
+        #expect(await eventually(within: .seconds(5)) {
+            if case .terminated? = engine.emit(late) { return true }
+            return false
+        })
+        #expect(viewModel.phase == .paused)
+        #expect(viewModel.segments.last?.text == initial)
+
         await viewModel.togglePause()
         #expect(viewModel.isListening)
         let resumed = "Caption after continuing"
-        engine.emit(TranscriptToken(utteranceID: UUID(), text: resumed, isFinal: true, timestamp: 2))
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: resumed, isFinal: true, timestamp: 3))
         #expect(await eventually { viewModel.segments.last?.text == resumed })
     }
 
