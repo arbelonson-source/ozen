@@ -2867,12 +2867,22 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerKeepsItsOptionsWhenSettingsWidens() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            resizePicker = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
         chooseNewLevel: Boolean = true,
         tapFullWidthValue: Boolean = false,
         recreateHost: Boolean = false,
+        resizePicker: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -2882,6 +2892,7 @@ class SettingsScreenDeviceTest {
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
         val settingsOpen = mutableStateOf(true)
+        val fullWidth = mutableStateOf(tapFullWidthValue)
         var pickerOpens = 0
         var adjacentTaps = 0
         val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
@@ -2897,17 +2908,20 @@ class SettingsScreenDeviceTest {
                         LocalDensity provides Density(density, 2f),
                         LocalLayoutDirection provides if (hebrew) LayoutDirection.Rtl else LayoutDirection.Ltr,
                     ) {
+                        val rowWidth = if (fullWidth.value) Modifier.fillMaxWidth() else Modifier.width(300.dp)
                         if (pickerOpen.value) {
-                            SoundAlertsScreen(
-                                preferences = preferences.value,
-                                onChange = { preferences.value = it },
-                                nearMiss = { null },
-                                onFeel = { _, _ -> },
-                                onSoundsOnly = {},
-                                onClose = { pickerOpen.value = false },
-                            )
+                            Column(if (resizePicker) rowWidth else Modifier.fillMaxWidth()) {
+                                SoundAlertsScreen(
+                                    preferences = preferences.value,
+                                    onChange = { preferences.value = it },
+                                    nearMiss = { null },
+                                    onFeel = { _, _ -> },
+                                    onSoundsOnly = {},
+                                    onClose = { pickerOpen.value = false },
+                                )
+                            }
                         } else if (settingsOpen.value) {
-                            Column(if (tapFullWidthValue) Modifier.fillMaxWidth() else Modifier.width(300.dp)) {
+                            Column(rowWidth) {
                                 SettingRow(
                                     title = title,
                                     onClick = {
@@ -2945,6 +2959,17 @@ class SettingsScreenDeviceTest {
                 originalRow.performClick()
             }
             val option = compose.onNodeWithText(updatedValue).performScrollTo().assertIsDisplayed()
+            if (resizePicker) {
+                val narrowBounds = option.getUnclippedBoundsInRoot()
+                compose.runOnIdle { fullWidth.value = true }
+                val wideBounds = option.performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue(
+                    "The alert picker did not widen",
+                    wideBounds.right - wideBounds.left > narrowBounds.right - narrowBounds.left,
+                )
+                compose.onNodeWithText(previousValue).performScrollTo().assertIsDisplayed()
+                option.performScrollTo()
+            }
             if (chooseNewLevel) option.performClick()
             compose.onNodeWithText(back).performClick()
             val selectedValue = if (chooseNewLevel) updatedValue else previousValue
