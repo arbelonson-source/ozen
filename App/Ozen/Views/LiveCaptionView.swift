@@ -1937,6 +1937,10 @@ struct LiveCaptionView: View {
                     .frame(maxWidth: 160)
             }
         }
+        // Without its own container, the sort priority given where this
+        // view is placed merged the column into the button, and the button's
+        // frame (the tap point of a standard tap) took in the explanation.
+        .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
     }
 
