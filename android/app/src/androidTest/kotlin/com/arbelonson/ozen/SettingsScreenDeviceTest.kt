@@ -2837,7 +2837,12 @@ class SettingsScreenDeviceTest {
         assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = true)
     }
 
-    private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings: Boolean) {
+    @Test
+    fun aNarrowHebrewSettingsRowShowsTheNewSoundAlertChoice() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings = false, hebrew = true)
+    }
+
+    private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(reopenSettings: Boolean, hebrew: Boolean = false) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
             isEnabled = true,
@@ -2846,12 +2851,19 @@ class SettingsScreenDeviceTest {
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
         val settingsOpen = mutableStateOf(true)
+        val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
+        val previousValue = if (hebrew) "צלילי בית ומעלה" else "Haushaltsgeräusche und mehr"
+        val updatedValue = if (hebrew) "חירום בלבד" else "Nur Notfall"
+        val back = if (hebrew) "חזרה" else "Zurück"
         try {
             compose.runOnUiThread {
-                com.arbelonson.ozen.core.Localization.language = UILanguage.German
+                com.arbelonson.ozen.core.Localization.language = if (hebrew) UILanguage.Hebrew else UILanguage.German
                 compose.activity.setContent {
                     val density = LocalDensity.current.density
-                    CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density, 2f),
+                        LocalLayoutDirection provides if (hebrew) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) {
                         if (pickerOpen.value) {
                             SoundAlertsScreen(
                                 preferences = preferences.value,
@@ -2864,7 +2876,7 @@ class SettingsScreenDeviceTest {
                         } else if (settingsOpen.value) {
                             Column(Modifier.width(300.dp)) {
                                 SettingRow(
-                                    title = "Geräusche zu Hause",
+                                    title = title,
                                     onClick = { pickerOpen.value = true },
                                     trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
                                 )
@@ -2882,12 +2894,9 @@ class SettingsScreenDeviceTest {
                     }
                 }
             }
-            val title = "Geräusche zu Hause"
-            val previousValue = "Haushaltsgeräusche und mehr"
-            val updatedValue = "Nur Notfall"
             compose.onNode(hasText(title) and hasText(previousValue)).performClick()
             compose.onNodeWithText(updatedValue).performScrollTo().performClick()
-            compose.onNodeWithText("Zurück").performClick()
+            compose.onNodeWithText(back).performClick()
             val row = compose.onNode(hasText(title) and hasText(updatedValue)).assertIsDisplayed()
             if (reopenSettings) {
                 compose.onNodeWithText("Schließen").performClick()
@@ -2904,6 +2913,12 @@ class SettingsScreenDeviceTest {
             val rowBounds = row.getUnclippedBoundsInRoot()
             assertTrue("Selected value exceeded its row", bounds.left >= rowBounds.left &&
                 bounds.right <= rowBounds.right && bounds.top >= rowBounds.top && bounds.bottom <= rowBounds.bottom)
+            if (hebrew) {
+                val rowImage = row.captureToImage().asAndroidBitmap()
+                app.openFileOutput("settings-row-300dp.png", android.content.Context.MODE_PRIVATE).use { output ->
+                    check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+                }
+            }
         } finally {
             compose.runOnUiThread {
                 preferences.value = initial
