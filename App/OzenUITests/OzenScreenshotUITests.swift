@@ -2431,6 +2431,31 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(newestFrame.maxY <= barFrame.minY && windowFrame.contains(newestFrame), app.debugDescription)
     }
 
+    func testNotificationBannerAndNewestCloudFallbackCaptionAtDefaultText() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshots", "cloudLanguageFallbackEnglish",
+            "-uiTestShowAwayAlertsBanner",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ]
+        app.launch()
+
+        let banner = app.descendants(matching: .any)["awayAlertsBlockedBanner"].firstMatch
+        let newest = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        guard banner.waitForExistence(timeout: 10), newest.waitForExistence(timeout: 10),
+              showControlBarFreshly(app) else {
+            XCTFail("The alert banner, fallback caption, or toolbar was absent. \(app.debugDescription)")
+            return
+        }
+
+        let bannerFrame = banner.frame
+        let captionFrame = newest.frame
+        let overlap = bannerFrame.intersection(captionFrame)
+        print("Default text cloud fallback: banner \(bannerFrame), newest caption \(captionFrame), intersection \(overlap)")
+        capture(app, name: "cloud-fallback-notification-banner-default-text")
+    }
+
     func testEnglishCaptionScreenAtLargestText() throws {
         try checkCaptionScreenAtLargestText(variant: "galleryDark", pictures: "english-largest-text-captions")
     }

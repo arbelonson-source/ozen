@@ -183,7 +183,7 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.english)
         case .cloudLanguageFallbackEnglish:
             viewModel.setAppLanguage(.english)
-            viewModel.notifyWhenInBackground = false
+            viewModel.notifyWhenInBackground = ProcessInfo.processInfo.arguments.contains("-uiTestShowAwayAlertsBanner")
             _ = viewModel.takeFirstAppearance()
             viewModel.pipeline.seedCloudLanguageFallbackForScreenshots()
             viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
