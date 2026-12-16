@@ -7,6 +7,8 @@ import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServer
 import com.arbelonson.ozen.core.HomeServerCheck
+import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelChoice
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
@@ -65,7 +67,9 @@ class EngineSettings(
             // new one's comes along (its "may be misheard" cutoffs, and the
             // name saved with each conversation); one chosen by hand stays.
             val followsPhoneModel = it.whisperModelVariant == it.phoneModel.variant
+            val picked = it.phoneModel.takeIf { model -> model.file == it.handPickedModelFile && model in PhoneModelCatalog.offered(language) }
             it.spokenLanguage = language
+            if (picked != null) it.phoneModelFile = PhoneModelChoice.storedFile(language, picked)
             if (followsPhoneModel) it.whisperModelVariant = it.phoneModel.variant
         }
         followLanguage(previous)

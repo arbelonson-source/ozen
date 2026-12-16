@@ -86,6 +86,19 @@ class EngineSettingsTest {
         folder.deleteRecursively()
     }
 
+    @Test
+    fun `the recommended model picked by hand stays through a change to Hebrew and back`() {
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        val file = settings.current.value.phoneModel.file
+        settings.change { it.handPickedModelFile = file }
+        engineSettings.chooseSpokenLanguage(UILanguage.Hebrew)
+        assertEquals(file, saved().phoneModel.file)
+        assertEquals(saved().phoneModel.variant, saved().whisperModelVariant)
+        engineSettings.chooseSpokenLanguage(UILanguage.English)
+        assertEquals(file, saved().phoneModel.file)
+        assertNull(saved().phoneModelFile)
+    }
+
     private fun saved(): AppSettings {
         settings.waitForWrites()
         return SettingsHolder(SettingsStore(settingsFile)).current.value

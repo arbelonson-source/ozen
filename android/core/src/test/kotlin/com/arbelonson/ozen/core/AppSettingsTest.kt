@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertNotEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -22,6 +23,14 @@ private fun <T> withSettingsFolder(prefix: String, body: (File) -> T): T {
 }
 
 class AppSettingsTest {
+    @Test
+    fun `a pick made by hand is saved and read back, and settings saved before it existed have none`() {
+        assertNull(AppSettings.fromJson("""{"phoneModelFile":"ggml-base-q5_1.bin"}""").handPickedModelFile)
+        val picked = AppSettings.default.copy().apply { handPickedModelFile = "ggml-base-q5_1.bin" }
+        assertEquals("ggml-base-q5_1.bin", AppSettings.fromJson(picked.toJson()).handPickedModelFile)
+        assertNotEquals(AppSettings.default, picked)
+    }
+
     @Test
     fun `the display she starts with, large dark text, not bold, names shown, the screen kept on, every helper on`() {
         val display = AppSettings.default.display

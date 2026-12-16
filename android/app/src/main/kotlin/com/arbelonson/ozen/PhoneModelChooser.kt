@@ -123,8 +123,6 @@ class PhoneModelChooser(
 
     private var pickedByHand = false
 
-    private var handPickedFile: String? = null
-
     private var stopDownload: AtomicBoolean? = null
 
     private var replaced: String? = null
@@ -172,7 +170,7 @@ class PhoneModelChooser(
     }
 
     override fun choose(file: String, byHand: Boolean) {
-        if (byHand) rememberChoiceAgainstWarning(file)
+        if (byHand) rememberChoiceAgainstWarning(file) else forgetHandPick()
         queuedForLanguage = null
         pickedByHand = byHand
         picks += 1
@@ -196,7 +194,7 @@ class PhoneModelChooser(
             if (another && !stale) return
             if (queued != null || stale) stopQueued()
             else if (previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
-            if (!stale && (current.phoneModel.file == handPickedFile || PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage))) return
+            if (!stale && (current.phoneModel.file == current.handPickedModelFile || PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage))) return
             val fitted = PhoneModelEstimate.recommend(current.spokenLanguage, speed, totalMemory())
             if (fitted == current.phoneModel) return
             choose(fitted.file)
@@ -228,6 +226,10 @@ class PhoneModelChooser(
     }
 
     override fun inUseBytes(): Long? = File(modelFolder, settings.current.value.phoneModel.file).takeIf { it.isFile }?.length()
+
+    private fun forgetHandPick() {
+        if (settings.current.value.handPickedModelFile != null) settings.change { it.handPickedModelFile = null }
+    }
 
     private fun rememberChoiceAgainstWarning(file: String) {
         val current = settings.current.value
@@ -294,11 +296,11 @@ class PhoneModelChooser(
     private fun use(model: PhoneModel) {
         val before = settings.current.value.phoneModel
         if (queuedForLanguage == model.file) queuedForLanguage = null
-        handPickedFile = model.file.takeIf { pickedByHand }
         synchronized(lock) {
             settings.change {
                 it.phoneModelFile = PhoneModelChoice.storedFile(it.spokenLanguage, model)
                 it.whisperModelVariant = model.variant
+                it.handPickedModelFile = model.file.takeIf { pickedByHand }
             }
         }
         if (before.file != model.file) applied()
@@ -479,6 +481,8 @@ class PhoneModelChooser(
     override fun followTheTest(): Boolean {
         if (checkState.value !is PhoneCheckState.Running) return false
         following = true
+        pickedByHand = false
+        forgetHandPick()
         return true
     }
 }
