@@ -90,7 +90,7 @@ def main(out):
     kept = []
     if os.path.exists(out):
         with open(out) as handle:
-            kept = [line.rstrip("\n") for line in handle if line.split("\t")[1:2] == ["freesound"]]
+            kept = [line.rstrip("\n") for line in handle if line.split("\t")[1:2] in (["freesound"], ["soundbible"])]
     with open(out, "w") as handle:
         handle.write("file\tsplit\tlabel\tlicence\tuploader\ttitle\tsha256\tbytes\turl\n")
         handle.write("\n".join(rows + kept) + "\n")
