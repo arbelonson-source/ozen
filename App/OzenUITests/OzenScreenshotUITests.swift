@@ -2582,6 +2582,41 @@ extension OzenScreenshotUITests {
         _ = pauseCloudFallbackFromVisibleToolbar(app, tapLabel: true)
     }
 
+    func testCloudFallbackPauseAtHighestStandardText() {
+        checkCloudFallbackPauseAtTextBoundary(category: "UICTContentSizeCategoryXXXL", captureName: "highest-standard")
+    }
+
+    func testCloudFallbackPauseAtFirstAccessibilityText() {
+        checkCloudFallbackPauseAtTextBoundary(category: "UICTContentSizeCategoryAccessibilityM", captureName: "first-accessibility")
+    }
+
+    private func checkCloudFallbackPauseAtTextBoundary(category: String, captureName: String) {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshots", "cloudLanguageFallbackEnglish",
+            "-UIPreferredContentSizeCategoryName", category,
+        ]
+        app.launch()
+
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let pause = toolbar.buttons["Pause captions"].firstMatch
+        let explanation = toolbar.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
+        ).firstMatch
+        let window = app.windows.firstMatch
+        guard showControlBarFreshly(app), pause.isHittable, explanation.exists else {
+            XCTFail("The action or explanation was unavailable at \(category). \(app.debugDescription)")
+            return
+        }
+        let actionFrame = pause.frame
+        let explanationFrame = explanation.frame
+        print("Caption action at \(category): action \(actionFrame), explanation \(explanationFrame)")
+        XCTAssertTrue(window.frame.contains(actionFrame) && window.frame.contains(explanationFrame))
+        capture(app, name: "cloud-fallback-\(captureName)-before-pause")
+        defer { capture(app, name: "cloud-fallback-\(captureName)-after-pause") }
+        _ = pauseCloudFallbackFromVisibleToolbar(app)
+    }
+
     func testCloudFallbackPauseOffersContinueAtDefaultText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
