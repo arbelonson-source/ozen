@@ -36,6 +36,7 @@ enum ScreenshotFixtures {
         /// field and the footer can be screenshotted.
         case cloud
         case cloudEnglish
+        case cloudLanguageFallbackEnglish
         /// The README's gallery: English buttons over English captions.
         /// `english` keeps the Hebrew conversation, as an English-speaking
         /// family member would see the app on her phone.
@@ -82,7 +83,7 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        if variant == .homeServer || variant == .cloud || variant == .cloudEnglish {
+        if variant == .homeServer || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default
             seeded.engine = variant == .homeServer ? .homeServer : .cloud
             if variant != .homeServer { seeded.cloudProvider = .gemini }
@@ -180,6 +181,11 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.hebrew)
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)
+        case .cloudLanguageFallbackEnglish:
+            viewModel.setAppLanguage(.english)
+            _ = viewModel.takeFirstAppearance()
+            viewModel.pipeline.seedCloudLanguageFallbackForScreenshots()
+            viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
         case .galleryDark:
             break
         case .galleryLight:

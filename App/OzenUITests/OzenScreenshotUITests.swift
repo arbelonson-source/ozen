@@ -2299,6 +2299,26 @@ final class OzenScreenshotUITests: XCTestCase {
 extension OzenScreenshotUITests {
     private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
+    func testCloudFallbackPauseOffersContinueAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let resume = app.buttons["Continue captions"].firstMatch
+        let window = app.windows.firstMatch
+        guard showControlBarFreshly(app), pause.isHittable, window.frame.contains(pause.frame) else {
+            XCTFail("Pause was outside the visible toolbar before the tap. Window: \(window.frame); Pause: \(pause.frame)")
+            return
+        }
+        print("Pause frame before the tap: \(pause.frame)")
+        capture(app, name: "cloud-fallback-before-pause")
+        pause.tap()
+        if !resume.isHittable { _ = showControlBarFreshly(app) }
+        capture(app, name: "cloud-fallback-after-pause")
+        XCTAssertTrue(resume.isHittable, "Continue was unavailable after one standard Pause tap. \(app.debugDescription)")
+    }
+
     private func largestTextProblems(_ app: XCUIApplication) -> [String] {
         let textual: Set<String> = ["text", "button", "field", "switch", "link", "segments", "picker", "slider", "stepper"]
         var found: [String] = []
