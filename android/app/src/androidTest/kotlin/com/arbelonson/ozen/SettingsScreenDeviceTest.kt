@@ -3007,6 +3007,18 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerRetainsSelectedSemanticsWhenItNarrows() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            chooseNewLevel = false,
+            resizePicker = true,
+            narrowPicker = true,
+            verifySelectedOptions = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3019,12 +3031,13 @@ class SettingsScreenDeviceTest {
         narrowAfterSelection: Boolean = false,
         narrowPicker: Boolean = false,
         openWithKeyboard: Boolean = false,
+        verifySelectedOptions: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
             isEnabled = true,
-            minimumImportance = SoundEvent.Importance.Medium,
+            minimumImportance = if (verifySelectedOptions) SoundEvent.Importance.Critical else SoundEvent.Importance.Medium,
         )
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
@@ -3034,8 +3047,16 @@ class SettingsScreenDeviceTest {
         var pickerOpens = 0
         var adjacentTaps = 0
         val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
-        val previousValue = if (hebrew) "צלילי בית ומעלה" else "Haushaltsgeräusche und mehr"
-        val updatedValue = if (hebrew) "חירום בלבד" else "Nur Notfall"
+        val previousValue = when {
+            verifySelectedOptions -> "חירום בלבד"
+            hebrew -> "צלילי בית ומעלה"
+            else -> "Haushaltsgeräusche und mehr"
+        }
+        val updatedValue = when {
+            verifySelectedOptions -> "צלילי בית ומעלה"
+            hebrew -> "חירום בלבד"
+            else -> "Nur Notfall"
+        }
         val back = if (hebrew) "חזרה" else "Zurück"
         fun installSettings() {
             compose.runOnUiThread {
@@ -3125,8 +3146,15 @@ class SettingsScreenDeviceTest {
                 originalRow.performClick()
             }
             val option = compose.onNodeWithText(updatedValue).performScrollTo().assertIsDisplayed()
+            fun verifySelectedLevel() {
+                SoundEvent.Importance.entries.forEach { importance ->
+                    compose.onNodeWithText(soundFloorName(importance)).performScrollTo()
+                        .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, importance == initial.minimumImportance))
+                }
+            }
             if (resizePicker) {
-                val before = option.getUnclippedBoundsInRoot()
+                if (verifySelectedOptions) verifySelectedLevel()
+                val before = option.performScrollTo().getUnclippedBoundsInRoot()
                 compose.runOnIdle { fullWidth.value = !narrowPicker }
                 val after = option.performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
                 val beforeWidth = before.right - before.left
@@ -3134,6 +3162,7 @@ class SettingsScreenDeviceTest {
                 val resized = if (narrowPicker) afterWidth < beforeWidth else afterWidth > beforeWidth
                 assertTrue("The alert picker did not resize from $beforeWidth to $afterWidth", resized)
                 compose.onNodeWithText(previousValue).performScrollTo().assertIsDisplayed()
+                if (verifySelectedOptions) verifySelectedLevel()
                 option.performScrollTo()
             }
             if (chooseNewLevel) option.performClick()
