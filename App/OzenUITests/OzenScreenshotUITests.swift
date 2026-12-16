@@ -2543,6 +2543,48 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(app.descendants(matching: .any)["homeServerBackupRow"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    func testTraceStandardHebrewPauseTapAtLargestText() {
+        traceHebrewPauseTap(useLabel: false)
+    }
+
+    func testTraceHebrewPauseLabelTapAtLargestText() {
+        traceHebrewPauseTap(useLabel: true)
+    }
+
+    private func traceHebrewPauseTap(useLabel: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-uiTestFallbackHebrew", "-uiTestTraceCaptionPause",
+        ] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["השהיית כתוביות"].firstMatch
+        guard showControlBarFreshly(app), pause.isHittable else {
+            XCTFail("The Hebrew Pause button was unreachable. \(app.debugDescription)")
+            return
+        }
+        let label = pause.staticTexts["השהיית כתוביות"].firstMatch
+        guard label.exists else {
+            XCTFail("The visible Hebrew Pause label was unavailable.")
+            return
+        }
+        let actionFrame = pause.frame
+        let labelFrame = label.frame
+        print("Ozen Pause trace: label tap=\(useLabel), button=\(actionFrame), label=\(labelFrame)")
+        if useLabel {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: labelFrame.midX - window.frame.minX, dy: labelFrame.midY - window.frame.minY
+            )).tap()
+        } else {
+            pause.tap()
+        }
+        let resume = app.buttons["המשך כתוביות"].firstMatch
+        if !resume.isHittable { _ = showControlBarFreshly(app) }
+        capture(app, name: useLabel ? "hebrew-pause-label-trace" : "hebrew-pause-standard-trace")
+        XCTAssertTrue(resume.isHittable, app.debugDescription)
+    }
+
     func testHebrewFallbackPauseOffersContinueAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-uiTestFallbackHebrew"] + Self.largestText

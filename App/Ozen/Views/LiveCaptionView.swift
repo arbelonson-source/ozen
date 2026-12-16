@@ -2144,6 +2144,11 @@ struct LiveCaptionView: View {
     }
 
     private func perform(_ action: PhasePresentation.Action) {
+        #if DEBUG
+        if action == .pause, ProcessInfo.processInfo.arguments.contains("-uiTestTraceCaptionPause") {
+            print("Ozen Pause trace: action entered, phase=\(viewModel.phase)")
+        }
+        #endif
         switch action {
         case .none:
             break
