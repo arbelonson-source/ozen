@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -2045,12 +2046,23 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun aScreenTouchSwitchesInputModeInTheHebrewSoundPicker() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            leaveWithTouch = true,
+            useScreenTouch = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
         verifyFocusRecovery: Boolean = false,
         leaveWithTouch: Boolean = false,
         recreateOpenPicker: Boolean = false,
+        useScreenTouch: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2094,14 +2106,35 @@ class SettingsScreenDeviceTest {
                 compose.onNodeWithText("צלילים בבית").performScrollTo().assertIsDisplayed()
                 activateFromKeyboard("צלילים בבית")
                 val criticalOption = compose.onNodeWithText("חירום בלבד").performScrollTo().assertIsDisplayed()
-                if (leaveWithTouch) {
+                fun tapOnScreen(node: SemanticsNodeInteraction) {
+                    val center = node.fetchSemanticsNode().boundsInWindow.center
+                    val offset = compose.runOnIdle {
+                        val decor = compose.activity.window.decorView
+                        val screen = IntArray(2).also(decor::getLocationOnScreen)
+                        val window = IntArray(2).also(decor::getLocationInWindow)
+                        Offset((screen[0] - window[0]).toFloat(), (screen[1] - window[1]).toFloat())
+                    }
+                    val point = center + offset
+                    shell("input touchscreen tap ${point.x.toInt()} ${point.y.toInt()}")
+                }
+
+                if (useScreenTouch) {
+                    compose.runOnIdle {
+                        assertFalse("Keyboard entry did not leave the activity in keyboard mode", compose.activity.window.decorView.isInTouchMode)
+                    }
+                    tapOnScreen(criticalOption)
+                    compose.runOnIdle {
+                        assertTrue("Activity still in keyboard mode immediately after screen tap", compose.activity.window.decorView.isInTouchMode)
+                    }
+                } else if (leaveWithTouch) {
                     criticalOption.performTouchInput { click() }
                 } else {
                     activateFromKeyboard("חירום בלבד")
                 }
                 compose.waitUntil(5_000) { app.settings.current.value.soundAlerts == selection }
                 if (leaveWithTouch) {
-                    compose.onNodeWithText("חזרה").performTouchInput { click() }
+                    val back = compose.onNodeWithText("חזרה")
+                    if (useScreenTouch) tapOnScreen(back) else back.performTouchInput { click() }
                     alertRow.assertIsDisplayed()
                     compose.runOnIdle {
                         assertTrue("Touch mode was not active after the touch selection", compose.activity.window.decorView.isInTouchMode)
