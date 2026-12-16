@@ -2985,6 +2985,17 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theNarrowHebrewSoundAlertPickerOpensFromTheKeyboard() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            chooseNewLevel = false,
+            useSystemBack = true,
+            openWithKeyboard = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -2996,6 +3007,7 @@ class SettingsScreenDeviceTest {
         tapNarrowValue: Boolean = false,
         narrowAfterSelection: Boolean = false,
         narrowPicker: Boolean = false,
+        openWithKeyboard: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -3062,20 +3074,38 @@ class SettingsScreenDeviceTest {
                 }
             }
         }
+        fun sendKeyEvent(key: String) {
+            val command = InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("input keyevent $key")
+            ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+        }
+
         fun leavePicker() {
             if (useSystemBack) {
-                val command = InstrumentationRegistry.getInstrumentation().uiAutomation
-                    .executeShellCommand("input keyevent KEYCODE_BACK")
-                ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+                sendKeyEvent("KEYCODE_BACK")
             } else {
                 compose.onNodeWithText(back).performClick()
             }
         }
 
+        fun openPickerFromKeyboard(value: String) {
+            val focusedRow = compose.onAllNodes(
+                hasText(title) and hasText(value) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.Focused, true),
+            )
+            repeat(4) {
+                if (focusedRow.fetchSemanticsNodes().isEmpty()) sendKeyEvent("KEYCODE_TAB")
+            }
+            focusedRow.assertCountEquals(1)
+            sendKeyEvent("KEYCODE_ENTER")
+        }
+
         try {
             installSettings()
             val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
-            if (tapValue) {
+            if (openWithKeyboard) {
+                openPickerFromKeyboard(previousValue)
+            } else if (tapValue) {
                 compose.onNodeWithText(previousValue, useUnmergedTree = true).performTouchInput {
                     click(Offset(center.x * 0.2f, center.y))
                 }
@@ -3145,7 +3175,7 @@ class SettingsScreenDeviceTest {
                 }
             }
             if (useSystemBack || narrowAfterSelection || narrowPicker) {
-                row.performClick()
+                if (openWithKeyboard) openPickerFromKeyboard(selectedValue) else row.performClick()
                 option.performScrollTo().assertIsDisplayed()
                 compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
                 leavePicker()
