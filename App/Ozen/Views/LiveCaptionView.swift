@@ -1916,20 +1916,7 @@ struct LiveCaptionView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityHint(current.stateDetail ?? "")
             } else {
-                Button {
-                    perform(current.action)
-                } label: {
-                    statusButtonLabel(current, color: .white)
-                        .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight - 14)
-                }
-                .ozenGlassButton(prominent: true)
-                // Keep the action at its fitting height even when a long state explanation wraps below it.
-                .fixedSize(horizontal: false, vertical: true)
-                .tint(statusButtonFill(current))
-                .accessibilityLabel(current.actionLabel ?? current.title)
-                .accessibilityValue(current.actionLabel == nil ? "" : current.title)
-                .accessibilityHint(current.stateDetail ?? "")
-                .accessibilityShowsLargeContentViewer()
+                captionActionButton(current)
             }
             statusStateLine(current)
                 .allowsHitTesting(false)
@@ -1941,6 +1928,36 @@ struct LiveCaptionView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func captionActionButton(_ current: PhasePresentation) -> some View {
+        let button = Button {
+            perform(current.action)
+        } label: {
+            statusButtonLabel(current, color: .white)
+                .padding(.horizontal, usesAccessibilityStatusText ? 16 : 0)
+                .padding(.vertical, usesAccessibilityStatusText ? 8 : 0)
+                .frame(maxWidth: .infinity, minHeight: usesAccessibilityStatusText ? Self.statusButtonHeight : Self.statusButtonHeight - 14)
+                .contentShape(Capsule())
+        }
+
+        return Group {
+            if usesAccessibilityStatusText {
+                // Keep the tap target on the filled capsule when the explanation wraps below it.
+                button
+                    .buttonStyle(.plain)
+                    .background(statusButtonFill(current), in: Capsule())
+            } else {
+                button
+                    .ozenGlassButton(prominent: true)
+                    .tint(statusButtonFill(current))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(current.actionLabel ?? current.title)
+        .accessibilityValue(current.actionLabel == nil ? "" : current.title)
+        .accessibilityHint(current.stateDetail ?? "")
+        .accessibilityShowsLargeContentViewer()
     }
 
     /// Room for two lines of the button's words at the bar's largest text
