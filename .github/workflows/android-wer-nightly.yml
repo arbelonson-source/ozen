@@ -174,6 +174,19 @@ jobs:
           path: ~/ozen-alarm-set
           key: ${{ steps.keys.outputs.clips }}
           restore-keys: ${{ steps.keys.outputs.clips }}-part-
+      - name: Install Swift 6.1.3
+        timeout-minutes: 10
+        run: |
+          base=https://download.swift.org/swift-6.1.3-release/ubuntu2404/swift-6.1.3-RELEASE
+          file=swift-6.1.3-RELEASE-ubuntu24.04.tar.gz
+          fetch() { curl -fsSL --connect-timeout 30 --speed-limit 10000 --speed-time 60 --retry 5 --retry-max-time 480 --retry-all-errors --retry-delay 5 -o "$@"; }
+          fetch "$RUNNER_TEMP/$file" "$base/$file"
+          fetch "$RUNNER_TEMP/$file.sig" "$base/$file.sig"
+          gpg --import .github/swift-all-keys.asc
+          gpg --verify "$RUNNER_TEMP/$file.sig" "$RUNNER_TEMP/$file"
+          mkdir -p "$RUNNER_TEMP/swift"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/swift" --strip-components=1
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
       - name: Download or check the recordings
         timeout-minutes: 150
         run: |
