@@ -202,6 +202,10 @@ iPhone, from the code only: the on-device Whisper engine (`Sources/OzenPlatform/
 
 Raw output, the driver script and the scoring table: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run14-pad-and-pause/` (one folder per run; `wer/tokens.jsonl` has every token with its time since the start of the stream and since the end of the clip, in the field named `msAfterSpeechEnd`). The first attempt at pause 1.0 is in the folder ending `-crashed-app-uninstalled`.
 
+## CPU use
+
+What these window settings cost in CPU, 0.4.0 against master: [android-battery-cpu.md](android-battery-cpu.md).
+
 ## Per-clip errors (fair count)
 
 | clip | words | plain | app 0.7 s | app 0.5 s | app 1.0 s | app 0.7 s, full window |
@@ -259,6 +263,23 @@ The voice is followed in the model's own 32 ms readings and the line stops at th
 | Base, after | 77.5% | 79.3% | 4 / 4 | 2.6 s |
 
 Ozen Hebrew, fair words wrong in the clips that changed: he-34 4 to 0, he-12 7 to 5, he-26 2 to 0, he-01 6 to 4, he-32 5 to 4. Base's worse clips are he-10 (11 to 12 of 12), he-23 (11 to 13 of 11), he-26 (6 to 7 of 11) and he-32 (11 to 13 of 18), where Base gets most words wrong either way. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run19-android-quiet-endings/`.
+
+## The voice model's memory over a quiet stretch (2026-12-11)
+
+Silero keeps a memory from one 256 ms chunk to the next. Chunks below the silence floor are not scored (to save battery), so after a quiet stretch it still held what it heard before. Now it is cleared once three silent chunks (0.77 s) have passed in a row, the way a new stream starts.
+
+`WerBaselineDeviceTest` starts the voice model afresh for every clip, so it cannot show this. A second, temporary test did: each clip got the memory the clip before it left behind, as in a captioning session that stays on through a quiet room. Same 36 clips, Ozen Hebrew, builder emulators, one run each, master `4518fde62`.
+
+| voice memory | master | cleared at the first silent chunk | cleared after three (now) |
+|---|---|---|---|
+| new for each clip, fair wrong (519) | 20.4% (106) | 20.6% (107) | 20.4% (106) |
+| carried between clips, fair wrong (519) | 32.0% (166), 4 clips with no line | 20.6% (107) | 20.4% (106) |
+| carried, clips better / worse than master | | 8 / 0 | 8 / 0 |
+| carried, median wait, end of clip to finished line | 31.4 s (32 clips with a line) | 31.9 s | 31.4 s |
+
+Clearing at the very first silent chunk also cleared it inside a sentence: he-23 got one word worse here, and on the iPhone he-15 lost two more words with its second line ([iPhone](iphone-wer-fleurs.md#the-voice-models-memory-over-a-quiet-stretch-2026-12-11)). Waiting for three chunks gives the same words on all 36 clips as master when the memory is new for each clip.
+
+What this does not show: no real room or phone was recorded. A room above the floor (-66 dBFS) is scored as before and nothing changes there. Base, Small and other languages were not run. Waits are emulator seconds. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run25-silero-reset-on-silence/`.
 
 ## The nightly guard
 

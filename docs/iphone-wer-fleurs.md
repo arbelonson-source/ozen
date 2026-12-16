@@ -36,6 +36,8 @@ Words wrong, fair count.
 
 All five clips that came out as two lines are in this table. The section below shows what was found later: all five mostly came right once a line was no longer ended under a soft voice. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
 
+[A later check](iphone-carry-over.md) found that nothing carries over from one pass to the next, and that the ends of these five clips never reached the model.
+
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
 
 ## Quiet sentence endings (2026-12-11)
@@ -66,6 +68,19 @@ Fair words wrong in the clips that changed:
 The two delays should not be read as a speed-up. The runner for the after runs was faster (a live pass took a median 21 s against 28 s), and these are simulator seconds. A line can now wait up to about 0.26 s more while the voice model reads past it, which these runs are far too coarse to show. When a soft voice follows a sentence (a quiet TV), the line can be finished up to about 3 s later and may include some of that voice. Not tried on a real phone.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run21-iphone-quiet-endings/`.
+
+## The voice model's memory over a quiet stretch (2026-12-11)
+
+The same change and the same two tests as [on Android](android-wer-fleurs.md#the-voice-models-memory-over-a-quiet-stretch-2026-12-11), on all 36 clips, iOS Simulator, GitHub Mac, master `4518fde62` (runs 48749133544 and 48773345809).
+
+| voice memory | master | cleared at the first silent chunk | cleared after three (now) |
+|---|---|---|---|
+| new for each clip, fair wrong (519) | 26.8% (139) | 27.2% (141) | 26.8% (139) |
+| carried between clips, fair wrong (519) | 32.4% (168), 3 clips with no line | not run | 26.8% (139) |
+| carried, clips better / worse than master | | | 4 / 0 |
+| carried, median wait, end of clip to finished line | 27.7 s (33 clips with a line) | | 35.0 s |
+
+The waits are simulator seconds from different runners and do not compare: with the memory new for each clip they were 30.6 s on master, 34.2 s and 33.3 s with the two rules.
 
 ## Running it
 

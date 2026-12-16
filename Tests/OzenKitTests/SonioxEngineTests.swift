@@ -137,7 +137,7 @@ struct StreamHeard {
     var error: Error?
 }
 
-func waitUntil(within seconds: Double = 10, _ check: () async -> Bool) async -> Bool {
+func waitUntil(within seconds: Double = 60, _ check: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while !(await check()) {
         guard ContinuousClock.now < deadline else { return false }
@@ -149,6 +149,7 @@ func waitUntil(within seconds: Double = 10, _ check: () async -> Bool) async -> 
 @Suite("SonioxEngine")
 struct SonioxEngineTests {
     private let frames = SonioxSpeechTests.frames
+    private let openingNeverTimesOut: SonioxEngine.OpeningTimer = { _ in { try await Task.sleep(for: .seconds(3_600)) } }
 
     private func engine(_ dialer: StreamDialer, http: FakeCloudHTTP = FakeCloudHTTP(), key: String? = "sx-test", pingSeconds: Double = 5, pongSeconds: Double = 8) -> SonioxEngine {
         SonioxEngine(http: http, connector: dialer, pingSeconds: pingSeconds, pongSeconds: pongSeconds, apiKey: { key })
@@ -194,7 +195,7 @@ struct SonioxEngineTests {
     func stoppedSenderLeavesTheNextStreamAlone() async {
         let first = StreamSocket(holdsAudio: true)
         let second = StreamSocket()
-        let soniox = SonioxEngine(connector: StreamDialers([first, second]), apiKey: { "sx-test" })
+        let soniox = SonioxEngine(connector: StreamDialers([first, second]), pingSeconds: 3_600, openingTimer: openingNeverTimesOut, apiKey: { "sx-test" })
         let stopped = Task {
             for try await _ in soniox.stream(languageCode: "he", audio: audio(chunks: 1, ends: false)) {}
         }
@@ -339,7 +340,7 @@ struct SonioxEngineTests {
         let socket = StreamSocket(afterEnd: [frames.last!])
         let (audio, microphone) = AsyncStream<[Float]>.makeStream()
         microphone.yield([Float](repeating: 0.05, count: 1_600))
-        let soniox = engine(StreamDialer(socket), pingSeconds: 0.05, pongSeconds: 5)
+        let soniox = SonioxEngine(connector: StreamDialer(socket), pingSeconds: 0.05, pongSeconds: 3_600, openingTimer: openingNeverTimesOut, apiKey: { "sx-test" })
         let listening = Task { await listen(soniox, audio) }
         // Waited for, not slept for: a busy CI runner got to the first
         // ping only after a 500 ms sleep was over. A second ping is only

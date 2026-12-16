@@ -163,6 +163,42 @@ struct VoiceEvidenceTests {
         #expect(recorder.inputs[0][VoiceEvidence.contextSamples - 1] == 0)
     }
 
+    private func heard(around silences: [Int]) -> Int? {
+        final class Memory { var heard = 0 }
+        let memory = Memory()
+        let intake = SpeechIntake(
+            voiceScorer: { _ in
+                defer { memory.heard += 1 }
+                return memory.heard == 0 ? 0.9 : 0.1
+            },
+            forgetVoice: { memory.heard = 0 }
+        )
+        let sound = [Float](repeating: 0.01, count: chunk)
+        var length = chunk * 2
+        intake.append(sound)
+        intake.append(sound)
+        for count in silences {
+            intake.append([Float](repeating: 0, count: chunk * count))
+            intake.append(sound)
+            length += chunk * (count + 1)
+        }
+        return intake.voicedChunks(upTo: length)
+    }
+
+    @Test("after a long silence the voice model starts afresh")
+    func longSilenceStartsAfresh() {
+        #expect(heard(around: [3]) == 2)
+        #expect(heard(around: [40]) == 2)
+        #expect(heard(around: [3, 3]) == 3)
+    }
+
+    @Test("a short silence inside a sentence keeps the voice model's memory, and short ones do not add up")
+    func shortSilenceKeepsMemory() {
+        #expect(heard(around: [1]) == 1)
+        #expect(heard(around: [2]) == 1)
+        #expect(heard(around: [2, 2]) == 1)
+    }
+
     @Test("a short quiet burst in an otherwise silent window is still scored")
     func shortBurstIsScored() {
         let recorder = Recorder([0.9])
