@@ -2876,6 +2876,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerPreservesItsValueOnSystemBack() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            chooseNewLevel = false,
+            useSystemBack = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -2883,6 +2893,7 @@ class SettingsScreenDeviceTest {
         tapFullWidthValue: Boolean = false,
         recreateHost: Boolean = false,
         resizePicker: Boolean = false,
+        useSystemBack: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -2948,6 +2959,16 @@ class SettingsScreenDeviceTest {
                 }
             }
         }
+        fun leavePicker() {
+            if (useSystemBack) {
+                val command = InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .executeShellCommand("input keyevent KEYCODE_BACK")
+                ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            } else {
+                compose.onNodeWithText(back).performClick()
+            }
+        }
+
         try {
             installSettings()
             val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
@@ -2971,7 +2992,7 @@ class SettingsScreenDeviceTest {
                 option.performScrollTo()
             }
             if (chooseNewLevel) option.performClick()
-            compose.onNodeWithText(back).performClick()
+            leavePicker()
             val selectedValue = if (chooseNewLevel) updatedValue else previousValue
             val expectedPreferences = if (chooseNewLevel) {
                 initial.copy(minimumImportance = SoundEvent.Importance.Critical)
@@ -3010,6 +3031,14 @@ class SettingsScreenDeviceTest {
                 app.openFileOutput("settings-row-300dp.png", android.content.Context.MODE_PRIVATE).use { output ->
                     check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                 }
+            }
+            if (useSystemBack) {
+                row.performClick()
+                option.performScrollTo().assertIsDisplayed()
+                compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
+                leavePicker()
+                row.assertIsDisplayed()
+                compose.runOnIdle { assertEquals(initial, preferences.value) }
             }
         } finally {
             compose.runOnUiThread {
