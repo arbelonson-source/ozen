@@ -2765,6 +2765,56 @@ extension OzenScreenshotUITests {
         checkLandscapeFallbackCaptionScroll(useMeasuredDrag: true)
     }
 
+    func testLandscapeFallbackToolbarKeepsTheEarlierCaptionInView() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        app.launch()
+        device.orientation = .landscapeLeft
+
+        let window = app.windows.firstMatch
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            window.frame.width > window.frame.height
+        }, object: nil)
+        guard XCTWaiter.wait(for: [landscape], timeout: 10) == .completed,
+              app.buttons["showControlsButton"].waitForExistence(timeout: 15) else {
+            XCTFail("The landscape caption toolbar did not reach its hidden state.")
+            return
+        }
+
+        let earlier = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "עוד לא ברור לי אם")).firstMatch
+        let jump = app.buttons.matching(NSPredicate(format: "label CONTAINS 'new line' OR label CONTAINS 'To the last line'")).firstMatch
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let pause = toolbar.buttons["Pause captions"].firstMatch
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        let before = earlier.frame
+        capture(app, name: "landscape-history-before-revealing-toolbar")
+
+        let start = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+        let end = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        guard jump.waitForExistence(timeout: 5) else {
+            XCTFail("The transcript did not leave the newest caption. \(app.debugDescription)")
+            return
+        }
+        guard pause.isHittable else {
+            XCTFail("The toolbar did not become reachable while reading history. \(app.debugDescription)")
+            return
+        }
+        let after = earlier.frame
+        let visible = CGRect(
+            x: window.frame.minX, y: window.frame.minY,
+            width: window.frame.width, height: toolbar.frame.minY - window.frame.minY
+        )
+        print("Landscape history: earlier caption before \(before), after \(after), above toolbar \(visible)")
+        capture(app, name: "landscape-history-after-revealing-toolbar")
+        XCTAssertTrue(jump.isHittable, "The transcript returned to following the newest caption.")
+        XCTAssertTrue(earlier.exists && visible.intersects(after), "The earlier caption moved outside the visible transcript.")
+    }
+
     func testRevealingLandscapeFallbackToolbarKeepsNewestCaptionVisible() {
         checkLandscapeFallbackCaptionScroll(useMeasuredDrag: false, verifyRevealOnly: true)
     }
