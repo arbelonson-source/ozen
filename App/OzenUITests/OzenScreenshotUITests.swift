@@ -2551,7 +2551,11 @@ extension OzenScreenshotUITests {
         traceHebrewPauseTap(useLabel: true)
     }
 
-    private func traceHebrewPauseTap(useLabel: Bool) {
+    func testTraceHebrewPauseButtonCenterAtLargestText() {
+        traceHebrewPauseTap(useLabel: false, tapReportedCenter: true)
+    }
+
+    private func traceHebrewPauseTap(useLabel: Bool, tapReportedCenter: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = [
             "-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-uiTestFallbackHebrew", "-uiTestTraceCaptionPause",
@@ -2571,11 +2575,15 @@ extension OzenScreenshotUITests {
         XCTAssertTrue((pause.value as? String)?.hasSuffix("Pause entries: 0") == true, app.debugDescription)
         let actionFrame = pause.frame
         let labelFrame = label.frame
-        print("Ozen Pause trace: label tap=\(useLabel), button=\(actionFrame), label=\(labelFrame)")
-        if useLabel {
+        let tapDescription = useLabel ? "label center" : (tapReportedCenter ? "reported button center" : "standard")
+        print("Ozen Pause trace: tap=\(tapDescription), button=\(actionFrame), label=\(labelFrame)")
+        if useLabel || tapReportedCenter {
             let window = app.windows.firstMatch
+            let frame = useLabel ? labelFrame : actionFrame
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            print("Ozen Pause trace: tap=\(tapDescription), point=\(point)")
             window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-                dx: labelFrame.midX - window.frame.minX, dy: labelFrame.midY - window.frame.minY
+                dx: point.x - window.frame.minX, dy: point.y - window.frame.minY
             )).tap()
         } else {
             pause.tap()
@@ -2584,8 +2592,8 @@ extension OzenScreenshotUITests {
         if !resume.isHittable { _ = showControlBarFreshly(app) }
         let actionAfterTap = resume.exists ? resume : pause
         let valueAfterTap = actionAfterTap.value as? String ?? ""
-        print("Ozen Pause trace after tap: label tap=\(useLabel), value=\(valueAfterTap)")
-        capture(app, name: useLabel ? "hebrew-pause-label-trace" : "hebrew-pause-standard-trace")
+        print("Ozen Pause trace after tap: tap=\(tapDescription), value=\(valueAfterTap)")
+        capture(app, name: "hebrew-pause-\(tapDescription.replacingOccurrences(of: " ", with: "-"))-trace")
         XCTAssertTrue(valueAfterTap.hasSuffix("Pause entries: 1"), "Pause action trace after tap: \(valueAfterTap)")
         XCTAssertTrue(resume.isHittable, app.debugDescription)
     }
