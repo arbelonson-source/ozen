@@ -66,6 +66,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
     // like a button, and the hint went away with large text.
     val button = statusAction(status.action)
     val detail = status.stateDetail
+    val largeText = LocalDensity.current.fontScale > 1.3f
     val state = @Composable { modifier: Modifier ->
         Column(
             // A download's bar is read with the state, in one stop: the bar
@@ -82,7 +83,8 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
                 } else {
                     Icon(status.icon, contentDescription = null, tint = tone, modifier = Modifier.size(18.dp).testTag(STATUS_ICON))
                 }
-                val inline = detail != null && !status.isBusy && status.progress == null
+                // Beside the title at large text, a long detail got a third of the width.
+                val inline = detail != null && !largeText && !status.isBusy && status.progress == null
                 Text(
                     text = status.title,
                     color = if (quiet) tone else colors.onSurface,
@@ -94,7 +96,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
                     Text(text = detail.orEmpty(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f, fill = false))
                 }
             }
-            if (detail != null && (status.isBusy || status.progress != null)) {
+            if (detail != null && (largeText || status.isBusy || status.progress != null)) {
                 Text(text = detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             }
             status.progress?.let { progress ->
@@ -117,7 +119,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
     val padding = Modifier.fillMaxWidth().heightIn(min = OzenSpacing.MinTouch).padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit)
     // With large text the button gets a row of its own rather than squeezing
     // its words; it is never only an icon.
-    if (button == null || LocalDensity.current.fontScale > 1.3f) {
+    if (button == null || largeText) {
         Column(padding, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit, Alignment.CenterVertically)) {
             state(Modifier)
             action(Modifier.fillMaxWidth())
