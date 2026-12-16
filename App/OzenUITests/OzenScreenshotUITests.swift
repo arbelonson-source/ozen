@@ -2395,6 +2395,28 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(back.exists, "\(prefix): the way back from the conversation is gone")
     }
 
+    func testLongCloudFallbackExplanationLeavesTheNewestCaptionVisibleAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+        _ = showControlBarFreshly(app)
+
+        let action = app.buttons["Pause captions"].firstMatch
+        let newest = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let window = app.windows.firstMatch
+        capture(app, name: "long-cloud-fallback-largest-text")
+        guard action.exists, newest.exists, bar.exists else {
+            XCTFail("The fallback action, caption, or toolbar was absent. \(app.debugDescription)")
+            return
+        }
+        print("Cloud fallback layout: window \(window.frame), action \(action.frame), bar \(bar.frame), newest caption \(newest.frame)")
+        XCTAssertTrue(window.frame.contains(action.frame), app.debugDescription)
+        XCTAssertTrue(action.isHittable, app.debugDescription)
+        XCTAssertTrue(newest.frame.maxY <= bar.frame.minY && window.frame.contains(newest.frame), app.debugDescription)
+    }
+
     func testEnglishCaptionScreenAtLargestText() throws {
         try checkCaptionScreenAtLargestText(variant: "galleryDark", pictures: "english-largest-text-captions")
     }
