@@ -1798,13 +1798,22 @@ struct HomeServerCoverTests {
         defer { captions.stop() }
         captions.homeServerRecheckSeconds = 60
         captions.homeServerWaitSeconds = 60
+        // The test says when the retry comes due: on its own 0.2 s it was
+        // often over before a busy machine let the recording start.
+        let retries = ManualTicks()
+        captions.retrySleep = { await retries.sleep($0) }
+        // A recording is cut off 5 s past its length on the real clock.
+        captions.enrollmentStallSeconds = 600
         await captions.start(settings: serverSettings)
-        #expect(await eventually { captions.scheduledRetry != nil })
+        #expect(await eventually { captions.scheduledRetry != nil && retries.sleepers == 1 })
+        #expect(retries.asked == [0.2])
 
         let recording = Task { await captions.captureEnrollmentSamples(seconds: 1) }
         #expect(await eventually { captions.isRecordingVoice })
         server.availability = .available
-        try? await Task.sleep(for: .milliseconds(400))
+        #expect(retries.sleepers == 1)
+        retries.releaseOldest()
+        #expect(await eventually { captions.scheduledRetry == nil })
         audio.push([Float](repeating: 0.1, count: 16_000))
         let sample = await recording.value
         #expect(sample.count == 16_000)
@@ -2243,6 +2252,9 @@ struct HomeServerCoverTests {
             audio.push(voice)
             try await Task.sleep(for: .milliseconds(10))
         }
+        // The pipeline has to have heard the talk before the computer goes:
+        // a check that comes before any of it was read finds a quiet room.
+        #expect(await eventually { captions.stats.speechChunks > 0 })
         server.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
         let asked = server.prepareCount
