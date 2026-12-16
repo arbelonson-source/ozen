@@ -2399,22 +2399,34 @@ extension OzenScreenshotUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
         app.launch()
-        _ = showControlBarFreshly(app)
 
         let action = app.buttons["Pause captions"].firstMatch
         let newest = app.descendants(matching: .any).matching(identifier: "captionRow")
             .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
         let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let explanation = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
+        ).firstMatch
         let window = app.windows.firstMatch
-        capture(app, name: "long-cloud-fallback-largest-text")
-        guard action.exists, newest.exists, bar.exists else {
-            XCTFail("The fallback action, caption, or toolbar was absent. \(app.debugDescription)")
+        guard showControlBarFreshly(app), action.exists, newest.exists, bar.exists, explanation.exists else {
+            XCTFail("The fallback action, explanation, caption, or toolbar was absent. \(app.debugDescription)")
             return
         }
-        print("Cloud fallback layout: window \(window.frame), action \(action.frame), bar \(bar.frame), newest caption \(newest.frame)")
-        XCTAssertTrue(window.frame.contains(action.frame), app.debugDescription)
-        XCTAssertTrue(action.isHittable, app.debugDescription)
-        XCTAssertTrue(newest.frame.maxY <= bar.frame.minY && window.frame.contains(newest.frame), app.debugDescription)
+        capture(app, name: "long-cloud-fallback-largest-text")
+        guard showControlBarFreshly(app) else {
+            XCTFail("The caption controls could not be revealed after taking the screenshot.")
+            return
+        }
+        let actionIsHittable = action.isHittable
+        let actionFrame = action.frame
+        let explanationFrame = explanation.frame
+        let barFrame = bar.frame
+        let newestFrame = newest.frame
+        let windowFrame = window.frame
+        print("Cloud fallback layout: window \(windowFrame), action \(actionFrame), explanation \(explanationFrame), bar \(barFrame), newest caption \(newestFrame)")
+        XCTAssertTrue(actionIsHittable, app.debugDescription)
+        XCTAssertTrue(windowFrame.contains(actionFrame), app.debugDescription)
+        XCTAssertTrue(newestFrame.maxY <= barFrame.minY && windowFrame.contains(newestFrame), app.debugDescription)
     }
 
     func testEnglishCaptionScreenAtLargestText() throws {
