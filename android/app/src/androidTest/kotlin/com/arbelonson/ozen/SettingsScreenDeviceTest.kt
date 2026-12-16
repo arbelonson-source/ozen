@@ -2036,11 +2036,21 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun keyboardFocusReturnsToHebrewSoundAlertsAfterRecreatingThePicker() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            recreateOpenPicker = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
         verifyFocusRecovery: Boolean = false,
         leaveWithTouch: Boolean = false,
+        recreateOpenPicker: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2100,6 +2110,16 @@ class SettingsScreenDeviceTest {
                     compose.onAllNodes(focused and hasText("צלילים בבית")).assertCountEquals(0)
                     return
                 }
+                if (recreateOpenPicker) {
+                    compose.activityRule.scenario.recreate()
+                    compose.onNodeWithText("חזרה").assertIsDisplayed()
+                    compose.onNode(
+                        hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+                    ).performScrollTo().assertIsDisplayed()
+                    compose.runOnIdle {
+                        assertFalse("Activity recreation switched the picker to touch mode", compose.activity.window.decorView.isInTouchMode)
+                    }
+                }
                 shell("input keyevent KEYCODE_BACK")
 
                 val focusedNodes = compose.onAllNodes(focused).fetchSemanticsNodes()
@@ -2126,7 +2146,8 @@ class SettingsScreenDeviceTest {
                     1,
                     compose.onAllNodes(expectedReturn).fetchSemanticsNodes().size,
                 )
-                compose.onNode(expectedReturn).assertIsDisplayed()
+                compose.onNode(expectedReturn and hasText("חירום בלבד")).assertIsDisplayed()
+                assertEquals(selection, app.settings.current.value.soundAlerts)
                 return
             }
             if (reopenDisabledPicker) {
