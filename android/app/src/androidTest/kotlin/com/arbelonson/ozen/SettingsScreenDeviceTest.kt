@@ -79,6 +79,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Outline
@@ -2823,6 +2824,18 @@ class SettingsScreenDeviceTest {
                 val layouts = mutableListOf<TextLayoutResult>()
                 node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val layout = layouts.single()
+                val input = layout.layoutInput
+                val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                val longestWord = text.split(' ').maxBy { word ->
+                    measurer.measure(word, style = input.style, softWrap = false).size.width
+                }
+                val wordWidth = measurer.measure(longestWord, style = input.style, softWrap = false).size.width
+                android.util.Log.i(
+                    "SettingsRowGeometry",
+                    "300dp at double text: max width ${input.constraints.maxWidth}px, " +
+                        "line break ${input.style.lineBreak}, hyphens ${input.style.hyphens}, " +
+                        "widest word $longestWord (${wordWidth}px)",
+                )
                 val lineEnds = (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }
                 val splitWords = lineEnds.filter { end ->
                     end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
