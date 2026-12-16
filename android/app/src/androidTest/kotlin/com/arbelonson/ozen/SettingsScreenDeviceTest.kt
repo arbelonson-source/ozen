@@ -2005,6 +2005,15 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun theHebrewSoundAlertRowIsReachableFromSettingsAtLargestText() {
+        verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker = false)
+    }
+
+    @Test
+    fun theHebrewSoundAlertLevelsStayDisabledWhenThePickerReopens() {
+        verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker = true)
+    }
+
+    private fun verifyHebrewSoundAlertSettingsAtLargestText(reopenDisabledPicker: Boolean) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
@@ -2020,7 +2029,11 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change {
                 it.appLanguage = AppLanguage.Hebrew
-                it.soundAlerts = selection
+                it.soundAlerts = if (reopenDisabledPicker) {
+                    selection.copy(minimumImportance = SoundEvent.Importance.Medium)
+                } else {
+                    selection
+                }
             }
             shell("settings put system font_scale 2.0")
             compose.waitForTheSystemRebuildAt(2f)
@@ -2029,13 +2042,38 @@ class SettingsScreenDeviceTest {
 
             compose.onAllNodesWithText("הגדרות").onFirst().performClick()
             val alertRow = compose.onNode(hasText("צלילים בבית") and hasText("חירום בלבד"))
-            alertRow.performScrollTo().assertIsDisplayed().performClick()
+            if (reopenDisabledPicker) {
+                compose.onNodeWithText("צלילים בבית").performScrollTo().performClick()
+                compose.onNodeWithText("חירום בלבד").performScrollTo().performClick()
+                compose.waitUntil(5_000) { app.settings.current.value.soundAlerts == selection }
+            } else {
+                alertRow.performScrollTo().assertIsDisplayed().performClick()
+            }
             compose.onNode(
                 hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
             ).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("חזרה").performClick()
-            alertRow.assertIsDisplayed()
-            assertEquals(selection, app.settings.current.value.soundAlerts)
+            if (reopenDisabledPicker) {
+                val disabled = selection.copy(isEnabled = false)
+                compose.onNodeWithText("התראות על צלילים").performScrollTo().performClick()
+                compose.waitUntil(5_000) { app.settings.current.value.soundAlerts == disabled }
+                compose.onNodeWithText("חזרה").performClick()
+                compose.onNode(hasText("צלילים בבית") and hasText("כבוי"))
+                    .performScrollTo().performClick()
+
+                compose.onNode(
+                    hasText("חירום בלבד") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+                ).performScrollTo().assertIsNotEnabled()
+                SoundEvent.Importance.entries.filter { it != SoundEvent.Importance.Critical }.forEach { importance ->
+                    compose.onNodeWithText(soundFloorName(importance)).performScrollTo().assertIsNotEnabled()
+                }
+                compose.onNodeWithText(soundFloorName(SoundEvent.Importance.Medium))
+                    .performScrollTo().performTouchInput { click() }
+                compose.runOnIdle { assertEquals(disabled, app.settings.current.value.soundAlerts) }
+            } else {
+                compose.onNodeWithText("חזרה").performClick()
+                alertRow.assertIsDisplayed()
+                assertEquals(selection, app.settings.current.value.soundAlerts)
+            }
         } finally {
             fontScale.toFloatOrNull()?.let { shell("settings put system font_scale $it") }
                 ?: shell("settings delete system font_scale")
