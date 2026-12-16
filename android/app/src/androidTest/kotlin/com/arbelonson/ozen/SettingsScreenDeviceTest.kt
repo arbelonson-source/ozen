@@ -2773,9 +2773,15 @@ class SettingsScreenDeviceTest {
         assertSettingsValueStaysVisibleInNarrowRow(germanValue = "Aus")
     }
 
+    @Test
+    fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowAtDefaultText() {
+        assertSettingsValueStaysVisibleInNarrowRow(intermediateFontScale = 1f)
+    }
+
     private fun assertSettingsValueStaysVisibleInNarrowRow(
         hebrew: Boolean = false,
         germanValue: String = "Geräusche zu Hause",
+        intermediateFontScale: Float = 2f,
     ) {
         val rowWidth = mutableStateOf<androidx.compose.ui.unit.Dp?>(156.dp)
         val title = if (hebrew) "צלילים בבית ועוד" else "Haushaltsgeräusche und mehr"
@@ -2784,8 +2790,13 @@ class SettingsScreenDeviceTest {
         compose.runOnUiThread {
             compose.activity.setContent {
                 val density = LocalDensity.current.density
+                val fontScale = when (rowWidth.value) {
+                    156.dp -> 2f
+                    300.dp -> intermediateFontScale
+                    else -> 1f
+                }
                 CompositionLocalProvider(
-                    LocalDensity provides Density(density, if (rowWidth.value != null) 2f else 1f),
+                    LocalDensity provides Density(density, fontScale),
                     LocalLayoutDirection provides if (hebrew) LayoutDirection.Rtl else LayoutDirection.Ltr,
                 ) {
                     val rowContainer = rowWidth.value?.let { Modifier.width(it) } ?: Modifier.fillMaxWidth()
@@ -2840,7 +2851,7 @@ class SettingsScreenDeviceTest {
                 val wordWidth = measurer.measure(longestWord, style = input.style, softWrap = false).size.width
                 android.util.Log.i(
                     "SettingsRowGeometry",
-                    "300dp at double text: max width ${input.constraints.maxWidth}px, " +
+                    "300dp at font scale $intermediateFontScale: max width ${input.constraints.maxWidth}px, " +
                         "line break ${input.style.lineBreak}, hyphens ${input.style.hyphens}, " +
                         "widest word $longestWord (${wordWidth}px)",
                 )
@@ -2850,7 +2861,7 @@ class SettingsScreenDeviceTest {
                 }
                 android.util.Log.i(
                     "SettingsRowGeometry",
-                    "300dp at double text: $text, lines ${layout.lineCount}, ends $lineEnds, " +
+                    "300dp at font scale $intermediateFontScale: $text, lines ${layout.lineCount}, ends $lineEnds, " +
                         "in-word breaks $splitWords, size ${layout.size}, " +
                         "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
                 )
