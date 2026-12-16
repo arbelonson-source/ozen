@@ -2488,6 +2488,34 @@ extension OzenScreenshotUITests {
         }
     }
 
+    func testCloudFallbackPauseOffersContinueAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let resume = app.buttons["Continue captions"].firstMatch
+        guard showControlBarFreshly(app), pause.isHittable else {
+            XCTFail("Pause could not be reached in cloud fallback. \(app.debugDescription)")
+            return
+        }
+        capture(app, name: "cloud-fallback-before-pause")
+        guard showControlBarFreshly(app), pause.isHittable else {
+            XCTFail("Pause could not be reached after capturing the initial state. \(app.debugDescription)")
+            return
+        }
+        pause.tap()
+
+        let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            resume.exists && resume.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 10), .completed, app.debugDescription)
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        XCTAssertTrue(caption.exists && app.windows.firstMatch.frame.contains(caption.frame), app.debugDescription)
+        capture(app, name: "cloud-fallback-after-pause")
+    }
+
     func testCloudFallbackActionReturnsAfterRotatingToPortraitAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
