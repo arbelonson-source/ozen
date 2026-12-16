@@ -2768,10 +2768,18 @@ class SettingsScreenDeviceTest {
         assertSettingsValueStaysVisibleInNarrowRow(hebrew = true)
     }
 
-    private fun assertSettingsValueStaysVisibleInNarrowRow(hebrew: Boolean = false) {
+    @Test
+    fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowWithAShortValue() {
+        assertSettingsValueStaysVisibleInNarrowRow(germanValue = "Aus")
+    }
+
+    private fun assertSettingsValueStaysVisibleInNarrowRow(
+        hebrew: Boolean = false,
+        germanValue: String = "Geräusche zu Hause",
+    ) {
         val rowWidth = mutableStateOf<androidx.compose.ui.unit.Dp?>(156.dp)
         val title = if (hebrew) "צלילים בבית ועוד" else "Haushaltsgeräusche und mehr"
-        val value = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
+        val value = if (hebrew) "צלילים בבית" else germanValue
         var opened = false
         compose.runOnUiThread {
             compose.activity.setContent {
