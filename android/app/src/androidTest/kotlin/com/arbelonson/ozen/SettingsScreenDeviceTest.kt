@@ -2848,7 +2848,7 @@ class SettingsScreenDeviceTest {
                 check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
             }
 
-            val overflowingTexts = mutableListOf<String>()
+            val clippedTexts = mutableListOf<String>()
             for ((node, text) in listOf(label to title, selection to value)) {
                 val layouts = mutableListOf<TextLayoutResult>()
                 node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -2878,14 +2878,28 @@ class SettingsScreenDeviceTest {
                 val lineExtents = (0 until layout.lineCount).map { line ->
                     layout.getLineLeft(line) to layout.getLineRight(line)
                 }
+                val textBounds = node.getUnclippedBoundsInRoot()
                 android.util.Log.i(
                     "SettingsRowGeometry",
                     "$text: paragraph width ${layout.multiParagraph.width}px, " +
-                        "line extents $lineExtents, text bounds ${node.getUnclippedBoundsInRoot()}",
+                        "line extents $lineExtents, text bounds $textBounds",
                 )
-                if (layout.hasVisualOverflow) overflowingTexts.add(text)
+                val lastLine = layout.lineCount - 1
+                val fullTextVisible = lastLine >= 0 &&
+                    layout.getLineEnd(lastLine, visibleEnd = true) >= text.trimEnd().length &&
+                    (0..lastLine).none { layout.isLineEllipsized(it) }
+                val linesFit = lineExtents.all { (left, right) ->
+                    left >= -1f && right <= layout.size.width + 1f
+                }
+                val insideRow = textBounds.left >= intermediateRow.left &&
+                    textBounds.right <= intermediateRow.right &&
+                    textBounds.top >= intermediateRow.top &&
+                    textBounds.bottom <= intermediateRow.bottom
+                if (!fullTextVisible || !linesFit || !insideRow || layout.didOverflowHeight) {
+                    clippedTexts.add(text)
+                }
             }
-            assertTrue("Text overflow at $intermediateWidth: $overflowingTexts", overflowingTexts.isEmpty())
+            assertTrue("Text clipping at $intermediateWidth: $clippedTexts", clippedTexts.isEmpty())
             compose.runOnIdle { rowWidth.value = null }
         }
         label.assertIsDisplayed()
