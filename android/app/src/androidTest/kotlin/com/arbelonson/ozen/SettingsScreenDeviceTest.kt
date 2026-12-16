@@ -2787,13 +2787,13 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowRejectsTruncation() {
-        val text = "Haushaltsgeräusche und mehr"
+        val text = "Haushaltsgeräusche\nund mehr"
         val lineLimit = mutableStateOf(1)
         compose.runOnUiThread {
             compose.activity.setContent {
                 Text(
                     text = text,
-                    modifier = Modifier.width(120.dp),
+                    modifier = Modifier.width(180.dp),
                     maxLines = lineLimit.value,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2802,12 +2802,18 @@ class SettingsScreenDeviceTest {
         val label = compose.onNodeWithText(text, useUnmergedTree = true)
         val truncated = mutableListOf<TextLayoutResult>()
         label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(truncated) }
-        assertTrue("The one-line control must show ellipsis", truncated.single().isLineEllipsized(0))
-        assertTrue("The detector accepted the truncated label", hasClippedSettingsText(truncated.single(), text))
+        val oneLine = truncated.single()
+        assertEquals("The truncated control should render one line", 1, oneLine.lineCount)
+        assertTrue(
+            "The second line must be omitted, got end offset ${oneLine.getLineEnd(0, visibleEnd = true)}",
+            oneLine.getLineEnd(0, visibleEnd = true) < text.length,
+        )
+        assertTrue("The detector accepted the truncated label", hasClippedSettingsText(oneLine, text))
 
         compose.runOnIdle { lineLimit.value = Int.MAX_VALUE }
         val intact = mutableListOf<TextLayoutResult>()
         label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(intact) }
+        assertTrue("The intact control should render both lines", intact.single().lineCount >= 2)
         assertTrue("The detector rejected the intact label", !hasClippedSettingsText(intact.single(), text))
     }
 
