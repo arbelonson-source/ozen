@@ -984,9 +984,19 @@ final class OzenScreenshotUITests: XCTestCase {
         )
     }
 
-    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false, checkReopen: Bool = false, reenableAfterReopen: Bool = false) {
+    func testQuietHoursRestoresEditedScheduleWhenReenabledAfterRelaunch() {
+        assertQuietHoursScrollFramesAtLargestText(
+            hebrewPortrait: false, checkInteraction: true, checkReopen: true,
+            reenableAfterReopen: true, relaunchBeforeReopen: true
+        )
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false, checkReopen: Bool = false, reenableAfterReopen: Bool = false, relaunchBeforeReopen: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
+        if relaunchBeforeReopen {
+            app.launchArguments += ["-uiTestSettingsID", UUID().uuidString]
+        }
         XCUIDevice.shared.orientation = openInLandscape ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
@@ -1080,6 +1090,15 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
         guard checkReopen else { return }
+        if relaunchBeforeReopen {
+            app.terminate()
+            XCUIDevice.shared.orientation = .landscapeLeft
+            app.launch()
+            guard waitForLandscape() else {
+                XCTFail("Captions did not relaunch in landscape.")
+                return
+            }
+        }
 
         tapBarButtonWhenReachable(app, settings, "largest-text Settings", opens: "settingsScreen")
         guard sheet.exists, waitForLandscape(), scrollToSchedule(switchOnly: reenableAfterReopen) != nil else {
