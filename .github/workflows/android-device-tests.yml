@@ -167,6 +167,13 @@ jobs:
           disable-animations: true
           working-directory: android
           script: bash ../scripts/device-tests/run-instrument.sh
+      - name: Print Settings row measurements
+        if: always() && contains(inputs.classes, 'aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrow')
+        working-directory: android
+        run: |
+          if [ -f app/build/logcat.txt ]; then
+            grep -F 'SettingsRowGeometry' app/build/logcat.txt || true
+          fi
       - name: Count the tests that ran
         if: always()
         working-directory: android
