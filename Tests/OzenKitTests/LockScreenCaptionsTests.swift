@@ -316,7 +316,8 @@ struct PipelineCaptionsChangedTests {
         let engine = FakeEngine()
         // As the tokens' times, or the stale-commit safety net can finish
         // the line between them on a slow machine: one call too many.
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), now: { 1_001 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
         var calls = 0
         pipeline.onCaptionsChanged = { calls += 1 }
         await pipeline.start(settings: AppSettings.default)
