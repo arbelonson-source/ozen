@@ -581,7 +581,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
 @Composable
 private fun PhoneModelSection(current: AppSettings, models: PhoneModels) {
     SectionHeader(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { models.refreshInstalled() } }
+    LaunchedEffect(Unit) { models.lookAgain() }
     Column(modifier = Modifier.padding(horizontal = 16.dp)) { PhoneModelPicker(current, models, chooseBestAfterTest = false) }
     GroupFootnote(
         tr(

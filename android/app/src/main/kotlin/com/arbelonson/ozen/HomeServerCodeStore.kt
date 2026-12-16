@@ -18,12 +18,16 @@ interface CodeCipher {
 }
 
 class HomeServerCodeStore(private val file: File, private val cipher: CodeCipher) {
+    private class Saved(val code: String?)
+
     @Volatile
-    private var held: String? = null
+    private var held: Saved? = null
 
     private val oneAtATime = Any()
 
-    fun read(): String? = held ?: StartupResources.awayFromMain { synchronized(oneAtATime) { held ?: open().also { held = it } } }
+    fun read(): String? = (held ?: StartupResources.awayFromMain { synchronized(oneAtATime) { held ?: look()?.also { held = it } } })?.code
+
+    private fun look(): Saved? = open()?.let(::Saved) ?: Saved(null).takeIf { !file.exists() }
 
     private fun open(): String? = try {
         String(cipher.open(file.readBytes()), Charsets.UTF_8).ifEmpty { null }

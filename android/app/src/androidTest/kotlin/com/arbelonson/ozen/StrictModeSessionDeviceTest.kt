@@ -92,23 +92,29 @@ class StrictModeSessionDeviceTest {
     @Test
     fun aScreenThatIsLeakedIsReportedAsOzens() {
         val held = mutableListOf<Activity>()
+        // What the app did as it started is already in there when this runs first; a later session reports it.
+        val earlier = StrictModeWatch.Seen("DiskReadViolation", "OzenApplication.startingBeforeThisTest", "")
+        StrictModeWatch.seen += earlier
+        val before = StrictModeWatch.seen.size
         try {
             onMain { StrictModeWatch.install() }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                repeat(3) {
+                // Android counts the screens it expects only while a watch is on, so screens closed
+                // between sessions are never taken off: after other tests it takes more than a few.
+                fun reported() = StrictModeWatch.seen.drop(before).any { it.kind == "InstanceCountViolation" && it.where?.startsWith("MainActivity") == true }
+                while (!reported() && held.size < 60) {
                     scenario.onActivity { held += it }
                     scenario.recreate()
+                    collectLeaks(times = 1)
                 }
-                waitFor(60, "report of the leaked screen") {
-                    collectLeaks()
-                    StrictModeWatch.seen.any { it.kind == "InstanceCountViolation" && it.where?.startsWith("MainActivity") == true }
-                }
+                assertTrue("no report of the leaked screen, holding ${held.size}", reported())
             }
         } finally {
             onMain { StrictModeWatch.stop() }
             held.clear()
-            StrictModeWatch.seen.clear()
+            StrictModeWatch.seen.subList(before, StrictModeWatch.seen.size).clear()
         }
+        assertTrue("the leak test threw away what was seen before it", StrictModeWatch.seen.remove(earlier))
     }
 
     @Test
@@ -483,8 +489,8 @@ class StrictModeSessionDeviceTest {
         assertTrue("StrictMode no longer reports the main thread: ${StrictMode.getThreadPolicy()}", StrictModeWatch.seen.size > before)
     }
 
-    private fun collectLeaks() {
-        repeat(6) {
+    private fun collectLeaks(times: Int = 6) {
+        repeat(times) {
             Runtime.getRuntime().gc()
             System.runFinalization()
             SystemClock.sleep(500)
