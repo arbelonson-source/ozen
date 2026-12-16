@@ -2508,17 +2508,27 @@ extension OzenScreenshotUITests {
         return true
     }
 
+    func testCloudFallbackPauseOffersContinueAtDefaultText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+
+        capture(app, name: "cloud-fallback-default-text-before-pause")
+        defer { capture(app, name: "cloud-fallback-default-text-after-pause") }
+        _ = pauseCloudFallbackFromVisibleToolbar(app)
+    }
+
     func testCloudFallbackPauseOffersContinueAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
         app.launch()
 
         capture(app, name: "cloud-fallback-before-pause")
+        defer { capture(app, name: "cloud-fallback-after-pause") }
         guard pauseCloudFallbackFromVisibleToolbar(app) else { return }
         let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
             .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
         XCTAssertTrue(caption.exists && app.windows.firstMatch.frame.contains(caption.frame), app.debugDescription)
-        capture(app, name: "cloud-fallback-after-pause")
     }
 
     func testClosingSettingsPreservesPausedCloudFallbackCaptionAtLargestText() {
