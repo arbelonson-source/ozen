@@ -2,6 +2,7 @@ package com.arbelonson.ozen.whisper
 
 import android.content.Context
 import android.util.Log
+import com.arbelonson.ozen.core.FramedVoiceScorer
 import com.arbelonson.ozen.core.SileroScores
 import com.arbelonson.ozen.core.VoiceEvidence
 import java.io.File
@@ -13,6 +14,14 @@ class SileroVoiceScorer private constructor(private var handle: Long) : AutoClos
         if (handle == 0L || input.size != VoiceEvidence.CONTEXT_SAMPLES + VoiceEvidence.CHUNK_SAMPLES) return null
         val frames = WhisperCpp.vadFrames(handle, input.copyOfRange(VoiceEvidence.CONTEXT_SAMPLES, input.size)) ?: return null
         return SileroScores.noisyOr(frames)
+    }
+
+    fun framed(): FramedVoiceScorer = FramedVoiceScorer { input ->
+        if (input.size != VoiceEvidence.CONTEXT_SAMPLES + VoiceEvidence.CHUNK_SAMPLES) {
+            null
+        } else {
+            frames(input.copyOfRange(VoiceEvidence.CONTEXT_SAMPLES, input.size))
+        }
     }
 
     @Synchronized

@@ -174,13 +174,16 @@ class PhoneModelSettingsDeviceTest {
             openSection()
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().performClick()
             compose.waitUntil(5_000) { app.settings.current.value.phoneModelFile == "ggml-small-q5_1.bin" }
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_90)
-            compose.waitForIdle()
+            compose.turnTheScreen(sideways = true)
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().assertIsSelected()
             assertNotNull(app.settings.current.value.phoneModelFile)
         } finally {
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_0)
             shell("settings put system font_scale 1.0")
+            try {
+                compose.waitForTheSystemRebuildAt(1f)
+            } finally {
+                compose.turnTheScreen(sideways = false)
+            }
         }
     }
 
