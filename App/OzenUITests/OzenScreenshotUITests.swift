@@ -974,7 +974,11 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, openInLandscape: true)
     }
 
-    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false) {
+    func testQuietHoursSavedEndWhenSettingsReopensInLandscapeAtLargestText() {
+        assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, checkInteraction: true, checkReopen: true)
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false, checkReopen: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
         XCUIDevice.shared.orientation = openInLandscape ? .landscapeLeft : .portrait
@@ -1022,47 +1026,64 @@ final class OzenScreenshotUITests: XCTestCase {
         ]
         let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.64))
         let to = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.48))
-        for step in 0..<24 {
-            let viewport = sheet.frame.intersection(window.frame)
-            print("Quiet Hours scroll step \(step): viewport \(viewport)")
-            for (name, row) in rows {
-                let frame = row.exists ? String(describing: row.frame) : "absent"
-                print("Quiet Hours scroll step \(step): \(name) \(frame)")
-            }
-            let explanationVisible = explanation.exists &&
-                viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY))
-            let scheduleVisible = !openInLandscape || rows.dropFirst().allSatisfy { _, row in
-                row.exists && !row.frame.isEmpty && viewport.contains(row.frame)
-            }
-            if explanationVisible, scheduleVisible {
-                if checkInteraction {
-                    let end = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch
-                    let increment = end.buttons["Increment"].firstMatch
-                    let toggle = sheet.switches["quietHoursToggle"].firstMatch
-                    guard increment.exists, toggle.exists,
-                          viewport.contains(increment.frame), viewport.contains(toggle.frame) else {
-                        XCTFail("The end increment and switch did not both enter the viewport. \(app.debugDescription)")
-                        return
-                    }
-                    XCTAssertTrue(end.label.contains("07:00"), app.debugDescription)
-                    increment.tap()
-                    let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "08:00"), object: end)
-                    XCTAssertEqual(XCTWaiter.wait(for: [adjusted], timeout: 5), .completed, app.debugDescription)
-                    XCTAssertEqual(toggle.value as? String, "1")
-                    // SwiftUI exposes the full-width row, with a fixed-size switch at its trailing edge.
-                    let trailingEdge = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-                    trailingEdge.withOffset(CGVector(dx: -26, dy: 0)).tap()
-                    let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
-                    XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
-                    let close = app.buttons["Close"].firstMatch
-                    XCTAssertTrue(close.isHittable, app.debugDescription)
-                    close.tap()
+        func scrollToSchedule() -> CGRect? {
+            for step in 0..<24 {
+                let viewport = sheet.frame.intersection(window.frame)
+                print("Quiet Hours scroll step \(step): viewport \(viewport)")
+                for (name, row) in rows {
+                    let frame = row.exists ? String(describing: row.frame) : "absent"
+                    print("Quiet Hours scroll step \(step): \(name) \(frame)")
                 }
-                return
+                let explanationVisible = explanation.exists &&
+                    viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY))
+                let scheduleVisible = !openInLandscape || rows.dropFirst().allSatisfy { _, row in
+                    row.exists && !row.frame.isEmpty && viewport.contains(row.frame)
+                }
+                if explanationVisible, scheduleVisible {
+                    return viewport
+                }
+                from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
             }
-            from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
+            XCTFail("The expected Quiet Hours rows did not enter the viewport during the scroll trace.")
+            return nil
         }
-        XCTFail("The expected Quiet Hours rows did not enter the viewport during the scroll trace.")
+        guard let viewport = scrollToSchedule(), checkInteraction else { return }
+        let end = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch
+        let increment = end.buttons["Increment"].firstMatch
+        let toggle = sheet.switches["quietHoursToggle"].firstMatch
+        guard increment.exists, toggle.exists,
+              viewport.contains(increment.frame), viewport.contains(toggle.frame) else {
+            XCTFail("The end increment and switch did not both enter the viewport. \(app.debugDescription)")
+            return
+        }
+        XCTAssertTrue(end.label.contains("07:00"), app.debugDescription)
+        increment.tap()
+        let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "08:00"), object: end)
+        XCTAssertEqual(XCTWaiter.wait(for: [adjusted], timeout: 5), .completed, app.debugDescription)
+        XCTAssertEqual(toggle.value as? String, "1")
+        if !checkReopen {
+            // SwiftUI exposes the full-width row, with a fixed-size switch at its trailing edge.
+            let trailingEdge = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            trailingEdge.withOffset(CGVector(dx: -26, dy: 0)).tap()
+            let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+        }
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+        guard checkReopen else { return }
+
+        tapBarButtonWhenReachable(app, settings, "largest-text Settings", opens: "settingsScreen")
+        guard sheet.exists, waitForLandscape(), scrollToSchedule() != nil else {
+            XCTFail("Settings did not reopen to the Quiet Hours scroll path in landscape.")
+            return
+        }
+        let start = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Starts")).firstMatch
+        XCTAssertTrue(start.label.contains("22:00"), app.debugDescription)
+        XCTAssertTrue(end.label.contains("08:00"), app.debugDescription)
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
     }
 
     func testQuietHoursControlFramesWhenSettingsOpensDirectlyInLandscapeAtLargestText() {
