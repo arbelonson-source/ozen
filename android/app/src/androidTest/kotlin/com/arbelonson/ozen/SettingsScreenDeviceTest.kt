@@ -3015,6 +3015,7 @@ class SettingsScreenDeviceTest {
             chooseNewLevel = false,
             resizePicker = true,
             narrowPicker = true,
+            useSystemBack = true,
             verifySelectedOptions = true,
         )
     }
@@ -3211,6 +3212,8 @@ class SettingsScreenDeviceTest {
             }
             compose.runOnIdle {
                 assertEquals(expectedPreferences, preferences.value)
+                assertTrue("Back did not close the alert picker", !pickerOpen.value)
+                assertTrue("Back closed the Settings fixture", settingsOpen.value)
                 assertEquals("The alert picker should open exactly once", 1, pickerOpens)
                 assertEquals("The adjacent row received the tap", 0, adjacentTaps)
             }
@@ -3251,7 +3254,7 @@ class SettingsScreenDeviceTest {
                     check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                 }
             }
-            if (useSystemBack || narrowAfterSelection || narrowPicker || toggleSoundAlerts) {
+            if (!verifySelectedOptions && (useSystemBack || narrowAfterSelection || narrowPicker || toggleSoundAlerts)) {
                 if (openWithKeyboard) openPickerFromKeyboard(selectedValue) else row.performClick()
                 option.performScrollTo().assertIsDisplayed()
                 if (toggleSoundAlerts) {
