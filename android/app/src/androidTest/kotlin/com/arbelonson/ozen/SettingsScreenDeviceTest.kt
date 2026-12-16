@@ -2906,6 +2906,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun aNarrowHebrewSettingsRowOpensFromTheSelectedValueArea() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            chooseNewLevel = false,
+            tapNarrowValue = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -2914,6 +2924,7 @@ class SettingsScreenDeviceTest {
         recreateHost: Boolean = false,
         resizePicker: Boolean = false,
         useSystemBack: Boolean = false,
+        tapNarrowValue: Boolean = false,
         narrowAfterSelection: Boolean = false,
         narrowPicker: Boolean = false,
     ) {
@@ -2926,6 +2937,7 @@ class SettingsScreenDeviceTest {
         val pickerOpen = mutableStateOf(false)
         val settingsOpen = mutableStateOf(true)
         val fullWidth = mutableStateOf(tapFullWidthValue || narrowPicker)
+        val tapValue = tapFullWidthValue || tapNarrowValue
         var pickerOpens = 0
         var adjacentTaps = 0
         val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
@@ -2963,7 +2975,7 @@ class SettingsScreenDeviceTest {
                                     },
                                     trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
                                 )
-                                if (tapFullWidthValue) {
+                                if (tapValue) {
                                     SettingRow(title = "מילים חשובות", onClick = { adjacentTaps++ })
                                 }
                                 if (reopenSettings) {
@@ -2994,7 +3006,7 @@ class SettingsScreenDeviceTest {
         try {
             installSettings()
             val originalRow = compose.onNode(hasText(title) and hasText(previousValue))
-            if (tapFullWidthValue) {
+            if (tapValue) {
                 compose.onNodeWithText(previousValue, useUnmergedTree = true).performTouchInput {
                     click(Offset(center.x * 0.2f, center.y))
                 }
