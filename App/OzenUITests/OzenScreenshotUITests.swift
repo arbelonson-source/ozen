@@ -970,12 +970,31 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, checkInteraction: true)
     }
 
-    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false) {
+    func testQuietHoursControlFramesWhenScrollingFromDisplayDirectlyInLandscapeAtLargestText() {
+        assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, openInLandscape: true)
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = openInLandscape ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
+
+        let window = app.windows.firstMatch
+        func waitForLandscape() -> Bool {
+            let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = window.frame
+                return !frame.isEmpty && frame.width > frame.height
+            }, object: nil)
+            return XCTWaiter.wait(for: [landscape], timeout: 10) == .completed
+        }
+        if openInLandscape {
+            guard waitForLandscape() else {
+                XCTFail("The captions window did not open in landscape.")
+                return
+            }
+        }
 
         let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
         tapBarButtonWhenReachable(app, settings, "largest-text Settings", opens: "settingsScreen")
@@ -985,14 +1004,9 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
 
-        let window = app.windows.firstMatch
-        if !hebrewPortrait {
+        if !hebrewPortrait, !openInLandscape {
             XCUIDevice.shared.orientation = .landscapeLeft
-            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let frame = window.frame
-                return !frame.isEmpty && frame.width > frame.height
-            }, object: nil)
-            guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed else {
+            guard waitForLandscape() else {
                 XCTFail("Settings did not rotate to landscape.")
                 return
             }
@@ -1015,7 +1029,12 @@ final class OzenScreenshotUITests: XCTestCase {
                 let frame = row.exists ? String(describing: row.frame) : "absent"
                 print("Quiet Hours scroll step \(step): \(name) \(frame)")
             }
-            if explanation.exists, viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY)) {
+            let explanationVisible = explanation.exists &&
+                viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY))
+            let scheduleVisible = !openInLandscape || rows.dropFirst().allSatisfy { _, row in
+                row.exists && !row.frame.isEmpty && viewport.contains(row.frame)
+            }
+            if explanationVisible, scheduleVisible {
                 if checkInteraction {
                     let end = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch
                     let increment = end.buttons["Increment"].firstMatch
@@ -1041,7 +1060,7 @@ final class OzenScreenshotUITests: XCTestCase {
             }
             from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
         }
-        XCTFail("The explanation did not enter the viewport during the scroll trace.")
+        XCTFail("The expected Quiet Hours rows did not enter the viewport during the scroll trace.")
     }
 
     func testQuietHoursControlFramesWhenSettingsOpensDirectlyInLandscapeAtLargestText() {
