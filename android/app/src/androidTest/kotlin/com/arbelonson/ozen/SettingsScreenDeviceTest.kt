@@ -2896,6 +2896,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertPickerKeepsItsOptionsWhenSettingsNarrows() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            resizePicker = true,
+            narrowPicker = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -2905,6 +2915,7 @@ class SettingsScreenDeviceTest {
         resizePicker: Boolean = false,
         useSystemBack: Boolean = false,
         narrowAfterSelection: Boolean = false,
+        narrowPicker: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -2914,7 +2925,7 @@ class SettingsScreenDeviceTest {
         val preferences = mutableStateOf(initial)
         val pickerOpen = mutableStateOf(false)
         val settingsOpen = mutableStateOf(true)
-        val fullWidth = mutableStateOf(tapFullWidthValue)
+        val fullWidth = mutableStateOf(tapFullWidthValue || narrowPicker)
         var pickerOpens = 0
         var adjacentTaps = 0
         val title = if (hebrew) "צלילים בבית" else "Geräusche zu Hause"
@@ -2992,13 +3003,13 @@ class SettingsScreenDeviceTest {
             }
             val option = compose.onNodeWithText(updatedValue).performScrollTo().assertIsDisplayed()
             if (resizePicker) {
-                val narrowBounds = option.getUnclippedBoundsInRoot()
-                compose.runOnIdle { fullWidth.value = true }
-                val wideBounds = option.performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
-                assertTrue(
-                    "The alert picker did not widen",
-                    wideBounds.right - wideBounds.left > narrowBounds.right - narrowBounds.left,
-                )
+                val before = option.getUnclippedBoundsInRoot()
+                compose.runOnIdle { fullWidth.value = !narrowPicker }
+                val after = option.performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+                val beforeWidth = before.right - before.left
+                val afterWidth = after.right - after.left
+                val resized = if (narrowPicker) afterWidth < beforeWidth else afterWidth > beforeWidth
+                assertTrue("The alert picker did not resize from $beforeWidth to $afterWidth", resized)
                 compose.onNodeWithText(previousValue).performScrollTo().assertIsDisplayed()
                 option.performScrollTo()
             }
@@ -3052,7 +3063,7 @@ class SettingsScreenDeviceTest {
                     check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                 }
             }
-            if (useSystemBack || narrowAfterSelection) {
+            if (useSystemBack || narrowAfterSelection || narrowPicker) {
                 row.performClick()
                 option.performScrollTo().assertIsDisplayed()
                 compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
