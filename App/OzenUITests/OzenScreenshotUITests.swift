@@ -2488,7 +2488,7 @@ extension OzenScreenshotUITests {
         }
     }
 
-    private func pauseCloudFallbackFromVisibleToolbar(_ app: XCUIApplication) -> Bool {
+    private func pauseCloudFallbackFromVisibleToolbar(_ app: XCUIApplication, tapLabel: Bool = false) -> Bool {
         let pause = app.buttons["Pause captions"].firstMatch
         let resume = app.buttons["Continue captions"].firstMatch
         let window = app.windows.firstMatch
@@ -2496,7 +2496,21 @@ extension OzenScreenshotUITests {
             XCTFail("Pause was outside the visible toolbar before the tap. Window: \(window.frame); Pause: \(pause.frame)")
             return false
         }
-        pause.tap()
+        if tapLabel {
+            let label = pause.staticTexts["Pause captions"].firstMatch
+            guard label.exists, pause.frame.contains(label.frame), !label.frame.isEmpty else {
+                XCTFail("The Pause label frame was unavailable. Button: \(pause.frame); label: \(label.frame)")
+                return false
+            }
+            let buttonFrame = pause.frame
+            let point = CGPoint(x: label.frame.midX, y: label.frame.midY)
+            print("Pause label tap: \(point); button: \(buttonFrame); label: \(label.frame)")
+            pause.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: point.x - buttonFrame.minX, dy: point.y - buttonFrame.minY
+            )).tap()
+        } else {
+            pause.tap()
+        }
 
         if !resume.isHittable {
             _ = showControlBarFreshly(app)
@@ -2506,6 +2520,15 @@ extension OzenScreenshotUITests {
             return false
         }
         return true
+    }
+
+    func testCloudFallbackPauseLabelTapOffersContinueAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        defer { capture(app, name: "cloud-fallback-after-pause-label-tap") }
+        _ = pauseCloudFallbackFromVisibleToolbar(app, tapLabel: true)
     }
 
     func testCloudFallbackPauseOffersContinueAtDefaultText() {
