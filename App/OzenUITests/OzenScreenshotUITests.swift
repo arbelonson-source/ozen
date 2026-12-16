@@ -978,7 +978,13 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, checkInteraction: true, checkReopen: true)
     }
 
-    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false, checkReopen: Bool = false) {
+    func testQuietHoursRestoresSavedScheduleWhenReenabledAfterReopeningSettings() {
+        assertQuietHoursScrollFramesAtLargestText(
+            hebrewPortrait: false, checkInteraction: true, checkReopen: true, reenableAfterReopen: true
+        )
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false, openInLandscape: Bool = false, checkReopen: Bool = false, reenableAfterReopen: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
         XCUIDevice.shared.orientation = openInLandscape ? .landscapeLeft : .portrait
@@ -1017,16 +1023,17 @@ final class OzenScreenshotUITests: XCTestCase {
         }
 
         let explanation = sheet.staticTexts["quietHoursFootnote"].firstMatch
+        let toggle = sheet.switches["quietHoursToggle"].firstMatch
         let rows = [
             ("Display", sheet.staticTexts[hebrewPortrait ? "תצוגה" : "Display"].firstMatch),
-            ("switch", sheet.switches["quietHoursToggle"].firstMatch),
+            ("switch", toggle),
             ("Starts", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", hebrewPortrait ? "מתחילות" : "Starts")).firstMatch),
             ("Ends", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", hebrewPortrait ? "מסתיימות" : "Ends")).firstMatch),
             ("explanation", explanation),
         ]
         let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.64))
         let to = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.48))
-        func scrollToSchedule() -> CGRect? {
+        func scrollToSchedule(switchOnly: Bool = false) -> CGRect? {
             for step in 0..<24 {
                 let viewport = sheet.frame.intersection(window.frame)
                 print("Quiet Hours scroll step \(step): viewport \(viewport)")
@@ -1039,7 +1046,8 @@ final class OzenScreenshotUITests: XCTestCase {
                 let scheduleVisible = !openInLandscape || rows.dropFirst().allSatisfy { _, row in
                     row.exists && !row.frame.isEmpty && viewport.contains(row.frame)
                 }
-                if explanationVisible, scheduleVisible {
+                let switchVisible = toggle.exists && !toggle.frame.isEmpty && viewport.contains(toggle.frame)
+                if switchOnly ? switchVisible : (explanationVisible && scheduleVisible) {
                     return viewport
                 }
                 from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
@@ -1050,7 +1058,6 @@ final class OzenScreenshotUITests: XCTestCase {
         guard let viewport = scrollToSchedule(), checkInteraction else { return }
         let end = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch
         let increment = end.buttons["Increment"].firstMatch
-        let toggle = sheet.switches["quietHoursToggle"].firstMatch
         guard increment.exists, toggle.exists,
               viewport.contains(increment.frame), viewport.contains(toggle.frame) else {
             XCTFail("The end increment and switch did not both enter the viewport. \(app.debugDescription)")
@@ -1061,22 +1068,28 @@ final class OzenScreenshotUITests: XCTestCase {
         let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "08:00"), object: end)
         XCTAssertEqual(XCTWaiter.wait(for: [adjusted], timeout: 5), .completed, app.debugDescription)
         XCTAssertEqual(toggle.value as? String, "1")
-        if !checkReopen {
+        func setQuietHours(_ enabled: Bool) {
             // SwiftUI exposes the full-width row, with a fixed-size switch at its trailing edge.
             let trailingEdge = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             trailingEdge.withOffset(CGVector(dx: -26, dy: 0)).tap()
-            let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
-            XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed, app.debugDescription)
         }
+        if !checkReopen || reenableAfterReopen { setQuietHours(false) }
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
         guard checkReopen else { return }
 
         tapBarButtonWhenReachable(app, settings, "largest-text Settings", opens: "settingsScreen")
-        guard sheet.exists, waitForLandscape(), scrollToSchedule() != nil else {
+        guard sheet.exists, waitForLandscape(), scrollToSchedule(switchOnly: reenableAfterReopen) != nil else {
             XCTFail("Settings did not reopen to the Quiet Hours scroll path in landscape.")
             return
+        }
+        if reenableAfterReopen {
+            XCTAssertEqual(toggle.value as? String, "0", app.debugDescription)
+            setQuietHours(true)
+            guard scrollToSchedule() != nil else { return }
         }
         let start = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Starts")).firstMatch
         XCTAssertTrue(start.label.contains("22:00"), app.debugDescription)
