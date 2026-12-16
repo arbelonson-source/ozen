@@ -20,6 +20,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -2765,7 +2766,8 @@ class SettingsScreenDeviceTest {
             compose.activity.setContent {
                 val density = LocalDensity.current.density
                 CompositionLocalProvider(LocalDensity provides Density(density, if (narrow.value) 2f else 1f)) {
-                    Column(Modifier.width(if (narrow.value) 156.dp else 300.dp)) {
+                    val rowContainer = if (narrow.value) Modifier.width(156.dp) else Modifier.fillMaxWidth()
+                    Column(rowContainer) {
                         SettingRow(
                             title = title,
                             onClick = { opened = true },
@@ -2785,7 +2787,14 @@ class SettingsScreenDeviceTest {
             assertTrue(opened)
             narrow.value = false
         }
-        assertTrue(selection.getUnclippedBoundsInRoot().top < label.getUnclippedBoundsInRoot().bottom)
+        label.assertIsDisplayed()
+        selection.assertIsDisplayed()
+        val labelBounds = label.getUnclippedBoundsInRoot()
+        val valueBounds = selection.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected side-by-side placement at the available screen width. Label: $labelBounds, value: $valueBounds",
+            valueBounds.top < labelBounds.bottom && labelBounds.top < valueBounds.bottom,
+        )
     }
 
     // In German at the phone's largest text, "Haushaltsgeräusche und mehr"
