@@ -2787,16 +2787,26 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowRejectsTruncation() {
-        val text = "Haushaltsgeräusche\nund mehr"
+        assertSettingsClippingDetectorRejectsMissingLine("Haushaltsgeräusche\nund mehr", LayoutDirection.Ltr)
+    }
+
+    @Test
+    fun aHebrewSettingsValueStaysVisibleAndOpensItsPickerWhenTheRowIsNarrowRejectsTruncation() {
+        assertSettingsClippingDetectorRejectsMissingLine("צלילים בבית\nועוד", LayoutDirection.Rtl)
+    }
+
+    private fun assertSettingsClippingDetectorRejectsMissingLine(text: String, direction: LayoutDirection) {
         val lineLimit = mutableStateOf(1)
         compose.runOnUiThread {
             compose.activity.setContent {
-                Text(
-                    text = text,
-                    modifier = Modifier.width(180.dp),
-                    maxLines = lineLimit.value,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Text(
+                        text = text,
+                        modifier = Modifier.width(180.dp),
+                        maxLines = lineLimit.value,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         val label = compose.onNodeWithText(text, useUnmergedTree = true)
