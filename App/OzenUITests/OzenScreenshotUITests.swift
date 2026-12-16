@@ -2516,6 +2516,40 @@ extension OzenScreenshotUITests {
         capture(app, name: "cloud-fallback-after-pause")
     }
 
+    func testClosingSettingsPreservesPausedCloudFallbackCaptionAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let resume = app.buttons["Continue captions"].firstMatch
+        guard showControlBarFreshly(app), pause.isHittable else {
+            XCTFail("Pause was unavailable. \(app.debugDescription)")
+            return
+        }
+        pause.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        tapBarButtonWhenReachable(app, settings, "paused-caption Settings", opens: "settingsScreen")
+        guard sheet.waitForExistence(timeout: 10) else {
+            XCTFail("Settings did not open from the paused caption screen. \(app.debugDescription)")
+            return
+        }
+        app.buttons["Close"].firstMatch.tap()
+
+        guard showControlBarFreshly(app) else {
+            XCTFail("The toolbar did not return after closing Settings.")
+            return
+        }
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        XCTAssertTrue(resume.isHittable, app.debugDescription)
+        XCTAssertTrue(caption.exists && app.windows.firstMatch.frame.contains(caption.frame), app.debugDescription)
+        capture(app, name: "cloud-fallback-paused-after-settings")
+    }
+
     func testCloudFallbackActionReturnsAfterRotatingToPortraitAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
