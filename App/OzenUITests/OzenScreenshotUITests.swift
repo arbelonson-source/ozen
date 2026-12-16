@@ -2437,7 +2437,8 @@ extension OzenScreenshotUITests {
         app.launch()
 
         let pause = app.buttons["Pause captions"].firstMatch
-        let explanation = pause.staticTexts.matching(
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let explanation = toolbar.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
         ).firstMatch
         let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
@@ -2462,7 +2463,8 @@ extension OzenScreenshotUITests {
         app.launch()
 
         let pause = app.buttons["Pause captions"].firstMatch
-        let detail = pause.staticTexts.matching(
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let detail = toolbar.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
         ).firstMatch
         let reveal = app.descendants(matching: .any)["showControlsButton"].firstMatch
