@@ -36,6 +36,8 @@ Words wrong, fair count.
 
 All five clips that came out as two lines are in this table. Why the endings are lost has not been looked into: the audio may have been cut before the engine saw it, or the model may have stopped early. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
 
+[A later check](iphone-carry-over.md) found that nothing carries over from one pass to the next, and that the ends of these five clips never reached the model.
+
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
 
 ## Running it
