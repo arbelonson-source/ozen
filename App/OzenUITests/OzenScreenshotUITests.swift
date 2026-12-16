@@ -2543,6 +2543,36 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(app.descendants(matching: .any)["homeServerBackupRow"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    func testHebrewFallbackPauseOffersContinueAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish", "-uiTestFallbackHebrew"] + Self.largestText
+        app.launch()
+
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let pause = toolbar.buttons["השהיית כתוביות"].firstMatch
+        let resume = toolbar.buttons["המשך כתוביות"].firstMatch
+        let explanation = toolbar.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "ממשיכים בזיהוי שבטלפון")
+        ).firstMatch
+        let window = app.windows.firstMatch
+        guard showControlBarFreshly(app), pause.isHittable, explanation.exists else {
+            XCTFail("The Hebrew action or explanation was unavailable. \(app.debugDescription)")
+            return
+        }
+        let pauseFrame = pause.frame
+        let explanationFrame = explanation.frame
+        print("Hebrew toolbar frames: Pause \(pauseFrame); explanation \(explanationFrame)")
+        XCTAssertTrue(window.frame.contains(pauseFrame) && window.frame.contains(explanationFrame))
+        XCTAssertFalse(pauseFrame.intersects(explanationFrame), "Pause overlaps the Hebrew explanation.")
+        capture(app, name: "hebrew-fallback-before-pause")
+        pause.tap()
+        if !resume.isHittable { _ = showControlBarFreshly(app) }
+        defer { capture(app, name: "hebrew-fallback-after-pause") }
+        XCTAssertTrue(resume.isHittable, app.debugDescription)
+        let caption = app.staticTexts["זאת הכתובית האחרונה."].firstMatch
+        XCTAssertTrue(caption.exists && window.frame.contains(caption.frame), app.debugDescription)
+    }
+
     func testCloudFallbackPauseLabelTapOffersContinueAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText

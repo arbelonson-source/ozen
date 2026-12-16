@@ -190,11 +190,12 @@ enum ScreenshotFixtures {
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)
         case .cloudLanguageFallbackEnglish:
-            viewModel.setAppLanguage(.english)
+            let hebrew = ProcessInfo.processInfo.arguments.contains("-uiTestFallbackHebrew")
+            viewModel.setAppLanguage(hebrew ? .hebrew : .english)
             viewModel.notifyWhenInBackground = ProcessInfo.processInfo.arguments.contains("-uiTestShowAwayAlertsBanner")
             _ = viewModel.takeFirstAppearance()
             viewModel.pipeline.seedCloudLanguageFallbackForScreenshots()
-            viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
+            viewModel.pipeline.addLineForScreenshots(hebrew ? "זאת הכתובית האחרונה." : "This is the newest caption.")
         case .galleryDark:
             break
         case .galleryLight:
