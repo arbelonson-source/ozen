@@ -2817,6 +2817,65 @@ class SettingsScreenDeviceTest {
         assertTrue("The detector rejected the intact label", !hasClippedSettingsText(intact.single(), text))
     }
 
+    @Test
+    fun aNarrowSettingsRowShowsTheNewSoundAlertChoice() {
+        val previousLanguage = com.arbelonson.ozen.core.Localization.language
+        val initial = SoundAlertPreferences.default.copy(
+            isEnabled = true,
+            minimumImportance = SoundEvent.Importance.Medium,
+        )
+        val preferences = mutableStateOf(initial)
+        val pickerOpen = mutableStateOf(false)
+        try {
+            compose.runOnUiThread {
+                com.arbelonson.ozen.core.Localization.language = UILanguage.German
+                compose.activity.setContent {
+                    val density = LocalDensity.current.density
+                    CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
+                        if (pickerOpen.value) {
+                            SoundAlertsScreen(
+                                preferences = preferences.value,
+                                onChange = { preferences.value = it },
+                                nearMiss = { null },
+                                onFeel = { _, _ -> },
+                                onSoundsOnly = {},
+                                onClose = { pickerOpen.value = false },
+                            )
+                        } else {
+                            SettingRow(
+                                title = "Geräusche zu Hause",
+                                modifier = Modifier.width(300.dp),
+                                onClick = { pickerOpen.value = true },
+                                trailing = { TrailingValue(soundFloorName(preferences.value.minimumImportance)) },
+                            )
+                        }
+                    }
+                }
+            }
+            val title = "Geräusche zu Hause"
+            val previousValue = "Haushaltsgeräusche und mehr"
+            val updatedValue = "Nur Notfall"
+            compose.onNode(hasText(title) and hasText(previousValue)).performClick()
+            compose.onNodeWithText(updatedValue).performScrollTo().performClick()
+            compose.onNodeWithText("Zurück").performClick()
+            val row = compose.onNode(hasText(title) and hasText(updatedValue)).assertIsDisplayed()
+            compose.onNodeWithText(previousValue, useUnmergedTree = true).assertDoesNotExist()
+            val value = compose.onNodeWithText(updatedValue, useUnmergedTree = true).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            value.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue("The selected value was clipped", !hasClippedSettingsText(layouts.single(), updatedValue))
+            val bounds = value.getUnclippedBoundsInRoot()
+            val rowBounds = row.getUnclippedBoundsInRoot()
+            assertTrue("Selected value exceeded its row", bounds.left >= rowBounds.left &&
+                bounds.right <= rowBounds.right && bounds.top >= rowBounds.top && bounds.bottom <= rowBounds.bottom)
+        } finally {
+            compose.runOnUiThread {
+                preferences.value = initial
+                com.arbelonson.ozen.core.Localization.language = previousLanguage
+            }
+        }
+    }
+
     private fun hasClippedSettingsText(layout: TextLayoutResult, text: String): Boolean {
         val lastLine = layout.lineCount - 1
         return lastLine < 0 || layout.didOverflowHeight ||
