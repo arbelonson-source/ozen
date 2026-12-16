@@ -2886,6 +2886,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSettingsRowKeepsItsNewValueWhenItNarrowsAgain() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            resizePicker = true,
+            narrowAfterSelection = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -2894,6 +2904,7 @@ class SettingsScreenDeviceTest {
         recreateHost: Boolean = false,
         resizePicker: Boolean = false,
         useSystemBack: Boolean = false,
+        narrowAfterSelection: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -3005,6 +3016,15 @@ class SettingsScreenDeviceTest {
                 assertEquals("The adjacent row received the tap", 0, adjacentTaps)
             }
             val row = compose.onNode(hasText(title) and hasText(selectedValue)).assertIsDisplayed()
+            if (narrowAfterSelection) {
+                val wideBounds = row.getUnclippedBoundsInRoot()
+                compose.runOnIdle { fullWidth.value = false }
+                val narrowBounds = row.assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue(
+                    "The selected Settings row did not narrow",
+                    narrowBounds.right - narrowBounds.left < wideBounds.right - wideBounds.left,
+                )
+            }
             if (recreateHost) {
                 compose.activityRule.scenario.recreate()
                 installSettings()
@@ -3032,13 +3052,13 @@ class SettingsScreenDeviceTest {
                     check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                 }
             }
-            if (useSystemBack) {
+            if (useSystemBack || narrowAfterSelection) {
                 row.performClick()
                 option.performScrollTo().assertIsDisplayed()
                 compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
                 leavePicker()
                 row.assertIsDisplayed()
-                compose.runOnIdle { assertEquals(initial, preferences.value) }
+                compose.runOnIdle { assertEquals(expectedPreferences, preferences.value) }
             }
         } finally {
             compose.runOnUiThread {
