@@ -2488,6 +2488,43 @@ extension OzenScreenshotUITests {
         }
     }
 
+    func testCloudFallbackActionReturnsAfterRotatingToPortraitAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        app.launch()
+
+        let window = app.windows.firstMatch
+        func rotate(to orientation: UIDeviceOrientation, landscape: Bool) -> Bool {
+            device.orientation = orientation
+            let orientationChanged = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = window.frame
+                return !frame.isEmpty && (landscape ? frame.width > frame.height : frame.height > frame.width)
+            }, object: nil)
+            return XCTWaiter.wait(for: [orientationChanged], timeout: 10) == .completed
+        }
+
+        guard rotate(to: .landscapeLeft, landscape: true), rotate(to: .portrait, landscape: false),
+              showControlBarFreshly(app) else {
+            XCTFail("The caption window or toolbar did not return to portrait. \(app.debugDescription)")
+            return
+        }
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let toolbar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let explanation = toolbar.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "the phone carries on by itself")
+        ).firstMatch
+        let caption = app.descendants(matching: .any).matching(identifier: "captionRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", "This is the newest caption.")).firstMatch
+        XCTAssertTrue(pause.isHittable, app.debugDescription)
+        XCTAssertTrue(explanation.exists, app.debugDescription)
+        XCTAssertTrue(caption.exists && window.frame.contains(caption.frame), app.debugDescription)
+        capture(app, name: "cloud-fallback-after-rotation")
+    }
+
     func testSettingsOpensAndReturnsToTheCloudFallbackCaptionAtLargestText() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
