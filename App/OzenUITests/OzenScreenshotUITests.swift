@@ -966,7 +966,11 @@ final class OzenScreenshotUITests: XCTestCase {
         assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: true)
     }
 
-    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool) {
+    func testQuietHoursControlFramesWhenEditingAfterShortScrollsInLandscapeAtLargestText() {
+        assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false, checkInteraction: true)
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool, checkInteraction: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
         XCUIDevice.shared.orientation = .portrait
@@ -1012,6 +1016,27 @@ final class OzenScreenshotUITests: XCTestCase {
                 print("Quiet Hours scroll step \(step): \(name) \(frame)")
             }
             if explanation.exists, viewport.contains(CGPoint(x: explanation.frame.midX, y: explanation.frame.midY)) {
+                if checkInteraction {
+                    let end = sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch
+                    let increment = end.buttons["Increment"].firstMatch
+                    let toggle = sheet.switches["quietHoursToggle"].firstMatch
+                    guard increment.exists, toggle.exists,
+                          viewport.contains(increment.frame), viewport.contains(toggle.frame) else {
+                        XCTFail("The end increment and switch did not both enter the viewport. \(app.debugDescription)")
+                        return
+                    }
+                    XCTAssertTrue(end.label.contains("07:00"), app.debugDescription)
+                    increment.tap()
+                    let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "08:00"), object: end)
+                    XCTAssertEqual(XCTWaiter.wait(for: [adjusted], timeout: 5), .completed, app.debugDescription)
+                    XCTAssertEqual(toggle.value as? String, "1")
+                    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+                    let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
+                    XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+                    let close = app.buttons["Close"].firstMatch
+                    XCTAssertTrue(close.isHittable, app.debugDescription)
+                    close.tap()
+                }
                 return
             }
             from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
