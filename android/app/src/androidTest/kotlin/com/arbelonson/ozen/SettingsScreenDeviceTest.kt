@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Outline
@@ -2783,6 +2785,42 @@ class SettingsScreenDeviceTest {
         assertSettingsValueStaysVisibleInNarrowRow(intermediateWidth = 320.dp)
     }
 
+    @Test
+    fun aSettingsValueStaysVisibleAndOpensItsPageWhenTheRowIsNarrowRejectsTruncation() {
+        val text = "Haushaltsgeräusche und mehr"
+        val lineLimit = mutableStateOf(1)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                Text(
+                    text = text,
+                    modifier = Modifier.width(120.dp),
+                    maxLines = lineLimit.value,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val label = compose.onNodeWithText(text, useUnmergedTree = true)
+        val truncated = mutableListOf<TextLayoutResult>()
+        label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(truncated) }
+        assertTrue("The one-line control must show ellipsis", truncated.single().isLineEllipsized(0))
+        assertTrue("The detector accepted the truncated label", hasClippedSettingsText(truncated.single(), text))
+
+        compose.runOnIdle { lineLimit.value = Int.MAX_VALUE }
+        val intact = mutableListOf<TextLayoutResult>()
+        label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(intact) }
+        assertTrue("The detector rejected the intact label", !hasClippedSettingsText(intact.single(), text))
+    }
+
+    private fun hasClippedSettingsText(layout: TextLayoutResult, text: String): Boolean {
+        val lastLine = layout.lineCount - 1
+        return lastLine < 0 || layout.didOverflowHeight ||
+            layout.getLineEnd(lastLine, visibleEnd = true) < text.trimEnd().length ||
+            (0..lastLine).any { line ->
+                layout.isLineEllipsized(line) || layout.getLineLeft(line) < -1f ||
+                    layout.getLineRight(line) > layout.size.width + 1f
+            }
+    }
+
     private fun assertSettingsValueStaysVisibleInNarrowRow(
         hebrew: Boolean = false,
         germanValue: String = "Geräusche zu Hause",
@@ -2884,18 +2922,11 @@ class SettingsScreenDeviceTest {
                     "$text: paragraph width ${layout.multiParagraph.width}px, " +
                         "line extents $lineExtents, text bounds $textBounds",
                 )
-                val lastLine = layout.lineCount - 1
-                val fullTextVisible = lastLine >= 0 &&
-                    layout.getLineEnd(lastLine, visibleEnd = true) >= text.trimEnd().length &&
-                    (0..lastLine).none { layout.isLineEllipsized(it) }
-                val linesFit = lineExtents.all { (left, right) ->
-                    left >= -1f && right <= layout.size.width + 1f
-                }
                 val insideRow = textBounds.left >= intermediateRow.left &&
                     textBounds.right <= intermediateRow.right &&
                     textBounds.top >= intermediateRow.top &&
                     textBounds.bottom <= intermediateRow.bottom
-                if (!fullTextVisible || !linesFit || !insideRow || layout.didOverflowHeight) {
+                if (hasClippedSettingsText(layout, text) || !insideRow) {
                     clippedTexts.add(text)
                 }
             }
