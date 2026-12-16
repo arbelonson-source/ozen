@@ -139,10 +139,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -328,6 +330,8 @@ fun SettingsScreen(
     var showingGuide by rememberSaveable { mutableStateOf(false) }
     var showingSupport by rememberSaveable { mutableStateOf(false) }
     var showingSounds by rememberSaveable { mutableStateOf(false) }
+    var restoreSoundsFocus by rememberSaveable { mutableStateOf(false) }
+    val inputMode = LocalInputModeManager.current
     var showingImportantWords by rememberSaveable { mutableStateOf(false) }
     var showingEnrollment by rememberSaveable { mutableStateOf(false) }
     var showingNight by rememberSaveable { mutableStateOf(false) }
@@ -383,7 +387,12 @@ fun SettingsScreen(
                         listed = current.keywordAlerts.isNotEmpty(),
                         onOpen = { showingImportantWords = true },
                         sounds = current.soundAlerts,
-                        onSounds = { showingSounds = true },
+                        onSounds = {
+                            restoreSoundsFocus = inputMode.inputMode == InputMode.Keyboard
+                            showingSounds = true
+                        },
+                        restoreSoundsFocus = page == SettingsPage.Main && restoreSoundsFocus,
+                        onSoundsFocusRestored = { restoreSoundsFocus = false },
                         onNight = { showingNight = true },
                         notifyInBackground = current.notifyWhenInBackground,
                         onNotifyInBackground = { on -> settings.change { it.notifyWhenInBackground = on } },
@@ -1231,6 +1240,8 @@ private fun AlertsSection(
     onOpen: () -> Unit,
     sounds: SoundAlertPreferences,
     onSounds: () -> Unit,
+    restoreSoundsFocus: Boolean,
+    onSoundsFocusRestored: () -> Unit,
     onNight: () -> Unit,
     notifyInBackground: Boolean,
     onNotifyInBackground: (Boolean) -> Unit,
@@ -1238,6 +1249,15 @@ private fun AlertsSection(
     onQuietHours: (QuietHours) -> Unit,
 ) {
     val context = LocalContext.current
+    val soundsFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(restoreSoundsFocus) {
+        if (restoreSoundsFocus) {
+            withFrameNanos {}
+            if (inputMode.inputMode == InputMode.Keyboard) soundsFocus.requestFocus()
+            onSoundsFocusRestored()
+        }
+    }
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
     var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
@@ -1275,6 +1295,7 @@ private fun AlertsSection(
             SettingRow(
                 tr("צלילים בבית", "Sounds at home"),
                 icon = Icons.Rounded.Hearing,
+                modifier = Modifier.focusRequester(soundsFocus),
                 onClick = onSounds,
                 trailing = { TrailingValue(if (sounds.isEnabled) soundFloorName(sounds.minimumImportance) else tr("כבוי", "Off")) },
             )
