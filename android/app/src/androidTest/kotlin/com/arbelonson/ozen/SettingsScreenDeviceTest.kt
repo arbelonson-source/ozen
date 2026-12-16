@@ -3307,6 +3307,15 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun loweringTheHebrewSoundAlertLevelRemovesTheNewlyIncludedGroupNotes() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            verifyLoweredThresholdNotes = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3325,6 +3334,7 @@ class SettingsScreenDeviceTest {
         selectLevelWithKeyboard: Boolean = false,
         verifyEveryLevel: Boolean = false,
         verifySilencedNotes: Boolean = false,
+        verifyLoweredThresholdNotes: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3480,6 +3490,24 @@ class SettingsScreenDeviceTest {
                 option.performScrollTo()
             }
             if (chooseNewLevel) option.performClick()
+            if (verifyLoweredThresholdNotes) {
+                val criticalNote = "על הצלילים האלה לא תקבלו התראה עכשיו, כי למעלה נבחר ״חירום בלבד״."
+                val mediumNote = "על הצלילים האלה לא תקבלו התראה עכשיו, כי למעלה נבחר ״צלילי בית ומעלה״."
+                val criticalNotes = compose.onAllNodesWithText(criticalNote)
+                criticalNotes.assertCountEquals(3)
+                criticalNotes[1].performScrollTo().assertIsDisplayed()
+                val mediumSound = compose.onNodeWithText("רעם")
+                mediumSound.performScrollTo().assertIsNotEnabled()
+
+                compose.onNodeWithText(previousValue).performScrollTo().performClick()
+                criticalNotes.assertCountEquals(0)
+                val remainingNotes = compose.onAllNodesWithText(mediumNote)
+                remainingNotes.assertCountEquals(1)
+                mediumSound.performScrollTo().assertIsDisplayed().assertIsEnabled()
+                remainingNotes.onFirst().performScrollTo().assertIsDisplayed()
+                compose.runOnIdle { assertEquals(initial, preferences.value) }
+                return
+            }
             if (verifySilencedNotes) {
                 fun checkNote(text: String) {
                     val note = compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst()
