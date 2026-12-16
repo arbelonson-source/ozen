@@ -2822,8 +2822,11 @@ class SettingsScreenDeviceTest {
         return lastLine < 0 || layout.didOverflowHeight ||
             layout.getLineEnd(lastLine, visibleEnd = true) < text.trimEnd().length ||
             (0..lastLine).any { line ->
-                layout.isLineEllipsized(line) || layout.getLineLeft(line) < -1f ||
-                    layout.getLineRight(line) > layout.size.width + 1f
+                val left = layout.getLineLeft(line)
+                val right = layout.getLineRight(line)
+                // A right-aligned line can start inside a paragraph wider than the text box.
+                layout.isLineEllipsized(line) || left < -1f ||
+                    right > layout.multiParagraph.width + 1f || right - left > layout.size.width + 1f
             }
     }
 
