@@ -2027,10 +2027,20 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun touchTakesOverAfterOpeningTheHebrewSoundPickerWithTheKeyboard() {
+        verifyHebrewSoundAlertSettingsAtLargestText(
+            reopenDisabledPicker = false,
+            verifyKeyboardReturn = true,
+            leaveWithTouch = true,
+        )
+    }
+
     private fun verifyHebrewSoundAlertSettingsAtLargestText(
         reopenDisabledPicker: Boolean,
         verifyKeyboardReturn: Boolean = false,
         verifyFocusRecovery: Boolean = false,
+        leaveWithTouch: Boolean = false,
     ) {
         val before = app.settings.current.value
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -2073,9 +2083,23 @@ class SettingsScreenDeviceTest {
 
                 compose.onNodeWithText("צלילים בבית").performScrollTo().assertIsDisplayed()
                 activateFromKeyboard("צלילים בבית")
-                compose.onNodeWithText("חירום בלבד").performScrollTo().assertIsDisplayed()
-                activateFromKeyboard("חירום בלבד")
+                val criticalOption = compose.onNodeWithText("חירום בלבד").performScrollTo().assertIsDisplayed()
+                if (leaveWithTouch) {
+                    criticalOption.performTouchInput { click() }
+                } else {
+                    activateFromKeyboard("חירום בלבד")
+                }
                 compose.waitUntil(5_000) { app.settings.current.value.soundAlerts == selection }
+                if (leaveWithTouch) {
+                    compose.onNodeWithText("חזרה").performTouchInput { click() }
+                    alertRow.assertIsDisplayed()
+                    compose.runOnIdle {
+                        assertTrue("Touch mode was not active after the touch selection", compose.activity.window.decorView.isInTouchMode)
+                        assertEquals(selection, app.settings.current.value.soundAlerts)
+                    }
+                    compose.onAllNodes(focused and hasText("צלילים בבית")).assertCountEquals(0)
+                    return
+                }
                 shell("input keyevent KEYCODE_BACK")
 
                 val focusedNodes = compose.onAllNodes(focused).fetchSemanticsNodes()
@@ -2096,9 +2120,7 @@ class SettingsScreenDeviceTest {
                     return
                 }
 
-                val expectedReturn = focused and (
-                    hasText("צלילים בבית") or hasText("התראה בטלפון כשהמסך כבוי")
-                )
+                val expectedReturn = focused and hasText("צלילים בבית")
                 assertEquals(
                     "Focus immediately after Back: $focusedLabels",
                     1,
