@@ -355,9 +355,18 @@ struct ModelManagerView: View {
 private struct RatingDots: View {
     let label: String
     let value: Int
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Beside its dots, "Geschwindigkeit" broke in the middle of the word at
+    // the largest text size.
+    private var layout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
+        layout {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -103,7 +103,7 @@ struct RecommendedBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.18), in: Capsule())
+            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
     }
 
