@@ -109,7 +109,7 @@ private fun RowLayout(
         val titleFloor = titleM.minIntrinsicWidth(constraints.maxHeight).coerceAtMost(contentWidth)
         val trailingWidth = (contentWidth - titleFloor - gap).coerceAtLeast(0)
         // Give controls and long translated values their own line when neither can fit beside the title.
-        val stacked = trailingM != null && trailingM.minIntrinsicWidth(constraints.maxHeight) > trailingWidth
+        val stacked = trailingM != null && trailingM.maxIntrinsicWidth(constraints.maxHeight) > trailingWidth
         val trailingP = trailingM?.measure(loose.copy(maxWidth = if (stacked) contentWidth else trailingWidth))
         val titleWidth = if (stacked || trailingP == null) contentWidth else contentWidth - trailingP.width - gap
         val titleP = titleM.measure(loose.copy(maxWidth = titleWidth.coerceAtLeast(0)))
