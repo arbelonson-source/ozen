@@ -3019,6 +3019,16 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun disabledHebrewSoundAlertsIgnoreATapOnADifferentAlertLevel() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            toggleSoundAlerts = true,
+            tapDisabledOption = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3032,6 +3042,7 @@ class SettingsScreenDeviceTest {
         narrowPicker: Boolean = false,
         openWithKeyboard: Boolean = false,
         verifySelectedOptions: Boolean = false,
+        tapDisabledOption: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3175,12 +3186,25 @@ class SettingsScreenDeviceTest {
                         preferences.value,
                     )
                 }
+                val alternate = compose.onNodeWithText(previousValue)
+                if (tapDisabledOption) {
+                    alternate.performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+                    compose.runOnIdle {
+                        assertEquals(SoundEvent.Importance.Critical, preferences.value.minimumImportance)
+                        assertTrue(!preferences.value.isEnabled)
+                    }
+                }
                 alertsSwitch.performScrollTo().performClick()
                 option.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                if (tapDisabledOption) {
+                    alternate.performScrollTo().assertIsEnabled().performClick()
+                    alternate.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                }
             }
             leavePicker()
-            val selectedValue = if (chooseNewLevel) updatedValue else previousValue
-            val expectedPreferences = if (chooseNewLevel) {
+            val newLevelSelected = chooseNewLevel && !tapDisabledOption
+            val selectedValue = if (newLevelSelected) updatedValue else previousValue
+            val expectedPreferences = if (newLevelSelected) {
                 initial.copy(minimumImportance = SoundEvent.Importance.Critical)
             } else {
                 initial
@@ -3211,7 +3235,7 @@ class SettingsScreenDeviceTest {
                 compose.onNodeWithText("Einstellungen").performClick()
                 row.assertIsDisplayed()
             }
-            val unselectedValue = if (chooseNewLevel) previousValue else updatedValue
+            val unselectedValue = if (newLevelSelected) previousValue else updatedValue
             compose.onNodeWithText(unselectedValue, useUnmergedTree = true).assertDoesNotExist()
             val value = compose.onNodeWithText(selectedValue, useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
@@ -3230,7 +3254,10 @@ class SettingsScreenDeviceTest {
             if (useSystemBack || narrowAfterSelection || narrowPicker || toggleSoundAlerts) {
                 if (openWithKeyboard) openPickerFromKeyboard(selectedValue) else row.performClick()
                 option.performScrollTo().assertIsDisplayed()
-                if (toggleSoundAlerts) option.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                if (toggleSoundAlerts) {
+                    compose.onNodeWithText(selectedValue).performScrollTo()
+                        .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                }
                 compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
                 leavePicker()
                 row.assertIsDisplayed()
