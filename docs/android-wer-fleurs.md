@@ -172,7 +172,7 @@ What this says: no clip loses its line to the result filter, and normalisation m
 
 ### iPhone
 
-The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here.
+The iPhone does not shorten the encoder window for any model, Ozen Hebrew included. WhisperKit's Core ML encoder takes a fixed 30 s input and the engine pads the audio to it (`WhisperKitEngine.swift` notes that every pass re-decodes a whole padded 30 s window); the decoding options carry no window-shortening setting. So the shortened-window garbage is Android-only, and the iPhone already behaves like the full-window run. Not measured on a phone here. The iPhone app's own pipeline was measured in the iOS Simulator on 2026-12-10: [iphone-wer-fleurs.md](iphone-wer-fleurs.md).
 
 ## Line-end pad and the pause that ends a line (run14)
 
