@@ -2676,6 +2676,14 @@ extension OzenScreenshotUITests {
     }
 
     func testLandscapeFallbackCaptionCanBeScrolledAboveTheToolbarAtLargestText() {
+        checkLandscapeFallbackCaptionScroll(useMeasuredDrag: false)
+    }
+
+    func testShortDragCanRevealLandscapeFallbackCaptionAtLargestText() {
+        checkLandscapeFallbackCaptionScroll(useMeasuredDrag: true)
+    }
+
+    private func checkLandscapeFallbackCaptionScroll(useMeasuredDrag: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
         let device = XCUIDevice.shared
@@ -2717,15 +2725,26 @@ extension OzenScreenshotUITests {
         let origin = window.coordinate(withNormalizedOffset: .zero)
         let availableHeight = toolbar.frame.minY - window.frame.minY
         let start = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.3))
-        let end = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.8))
-        start.press(forDuration: 0.05, thenDragTo: end)
+        if useMeasuredDrag {
+            let desiredTop = window.frame.minY + max(0, availableHeight - shownFrame.height) / 2
+            let distance = desiredTop - shownFrame.minY
+            if abs(distance) > 1 {
+                let endY = min(availableHeight - 1, max(1, availableHeight * 0.3 + distance))
+                let end = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: endY))
+                print("Measured landscape drag: \(endY - availableHeight * 0.3) points; desired caption top: \(desiredTop)")
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+            }
+        } else {
+            let end = origin.withOffset(CGVector(dx: window.frame.width / 2, dy: availableHeight * 0.8))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
 
         let visible = window.frame.intersection(CGRect(
             x: window.frame.minX, y: window.frame.minY,
             width: window.frame.width, height: toolbar.frame.minY - window.frame.minY
         ))
         let scrolledFrame = caption.frame
-        capture(app, name: "landscape-fallback-caption-after-scroll")
+        capture(app, name: useMeasuredDrag ? "landscape-fallback-caption-after-short-drag" : "landscape-fallback-caption-after-scroll")
         print("Landscape caption frames: hidden \(hiddenFrame), shown \(shownFrame), scrolled \(scrolledFrame), above toolbar \(visible)")
         XCTAssertTrue(pause.isHittable, "Pause became unreachable after scrolling.")
         XCTAssertTrue(visible.contains(scrolledFrame), "Caption text was outside the region above the toolbar after scrolling.")
