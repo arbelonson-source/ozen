@@ -43,7 +43,8 @@ struct WordFixesReviewTests {
     @Test("a saved fix cannot turn a repeated invented thanks into text the quiet-room guard lets through")
     func guardSeesTheHeardText() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.wordFixes = [fix("תודה", "Thanks")]
         await pipeline.start(settings: settings)
@@ -57,7 +58,8 @@ struct WordFixesReviewTests {
     @Test("a saved fix that rewrites a clearly voiced repeated thanks keeps its voice count, so the line still shows")
     func fixKeepsTheVoiceCount() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1 })
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.wordFixes = [fix("תודה", "Thanks")]
         await pipeline.start(settings: settings)
@@ -69,7 +71,8 @@ struct WordFixesReviewTests {
     @Test("a hand correction reads the line as it is now, survives the engine's later text, and moves the keyword highlight")
     func handCorrection() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1_001 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "Avi")]
         await pipeline.start(settings: settings)
@@ -92,7 +95,8 @@ struct WordFixesReviewTests {
     @Test("a second correction of the same word stays when the engine rewrites the line")
     func secondCorrectionOfSameWordStays() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1_001 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval", isFinal: false, timestamp: 1_000))
@@ -107,7 +111,8 @@ struct WordFixesReviewTests {
     @Test("a hand correction of a word the line no longer has comes back nil, so it is not taken as done or kept for the line")
     func handCorrectionOfAWordNoLongerThere() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1_001 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval", isFinal: false, timestamp: 1_000))
@@ -123,7 +128,8 @@ struct WordFixesReviewTests {
     @Test("a later fix for a word doesn't take over an earlier fix of the same word with a prefix letter")
     func laterFixKeepsEarlierPrefixedFix() async {
         let engine = FakeEngine()
-        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, now: { 1_001 })
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "לנועה נועה", isFinal: false, timestamp: 1_000))

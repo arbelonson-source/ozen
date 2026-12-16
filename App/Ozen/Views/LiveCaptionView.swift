@@ -1850,7 +1850,7 @@ struct LiveCaptionView: View {
                 Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
             .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
@@ -1880,7 +1880,7 @@ struct LiveCaptionView: View {
                 Text(tr("להגיד", "Say"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
             .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
@@ -1907,7 +1907,7 @@ struct LiveCaptionView: View {
                 Text(tr("ניקוי", "Clear"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
             .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
@@ -1928,7 +1928,7 @@ struct LiveCaptionView: View {
                 Text(tr("הגדרות", "Settings"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
             .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
