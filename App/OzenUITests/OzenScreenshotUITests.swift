@@ -959,8 +959,16 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testQuietHoursControlFramesWhenScrollingFromDisplayAfterRotationAtLargestText() {
+        assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: false)
+    }
+
+    func testQuietHoursControlFramesWhenScrollingFromDisplayInHebrewPortraitAtLargestText() {
+        assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: true)
+    }
+
+    private func assertQuietHoursScrollFramesAtLargestText(hebrewPortrait: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "quietHoursEnabledEnglish"] + Self.largestText
+        app.launchArguments = ["-uiTestScreenshots", hebrewPortrait ? "quietHoursAllDayHebrew" : "quietHoursEnabledEnglish"] + Self.largestText
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
@@ -973,27 +981,29 @@ final class OzenScreenshotUITests: XCTestCase {
             return
         }
 
-        XCUIDevice.shared.orientation = .landscapeLeft
         let window = app.windows.firstMatch
-        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let frame = window.frame
-            return !frame.isEmpty && frame.width > frame.height
-        }, object: nil)
-        guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed else {
-            XCTFail("Settings did not rotate to landscape.")
-            return
+        if !hebrewPortrait {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = window.frame
+                return !frame.isEmpty && frame.width > frame.height
+            }, object: nil)
+            guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed else {
+                XCTFail("Settings did not rotate to landscape.")
+                return
+            }
         }
 
         let explanation = sheet.staticTexts["quietHoursFootnote"].firstMatch
         let rows = [
-            ("Display", sheet.staticTexts["Display"].firstMatch),
+            ("Display", sheet.staticTexts[hebrewPortrait ? "תצוגה" : "Display"].firstMatch),
             ("switch", sheet.switches["quietHoursToggle"].firstMatch),
-            ("Starts", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Starts")).firstMatch),
-            ("Ends", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "Ends")).firstMatch),
+            ("Starts", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", hebrewPortrait ? "מתחילות" : "Starts")).firstMatch),
+            ("Ends", sheet.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", hebrewPortrait ? "מסתיימות" : "Ends")).firstMatch),
             ("explanation", explanation),
         ]
-        let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.64))
-        let to = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+        let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.64))
+        let to = sheet.coordinate(withNormalizedOffset: CGVector(dx: hebrewPortrait ? 0.88 : 0.12, dy: 0.48))
         for step in 0..<24 {
             let viewport = sheet.frame.intersection(window.frame)
             print("Quiet Hours scroll step \(step): viewport \(viewport)")
