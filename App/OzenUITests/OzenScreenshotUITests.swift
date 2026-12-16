@@ -2412,6 +2412,8 @@ extension OzenScreenshotUITests {
             XCTFail("The fallback action, explanation, caption, or toolbar was absent. \(app.debugDescription)")
             return
         }
+        let notificationBanner = app.descendants(matching: .any)["awayAlertsBlockedBanner"].firstMatch
+        XCTAssertFalse(notificationBanner.exists, "The notification banner covers the caption in this fixture.")
         capture(app, name: "long-cloud-fallback-largest-text")
         guard showControlBarFreshly(app) else {
             XCTFail("The caption controls could not be revealed after taking the screenshot.")
