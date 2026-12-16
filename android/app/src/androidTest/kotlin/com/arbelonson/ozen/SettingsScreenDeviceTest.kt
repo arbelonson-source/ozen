@@ -2848,6 +2848,7 @@ class SettingsScreenDeviceTest {
                 check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
             }
 
+            val overflowingTexts = mutableListOf<String>()
             for ((node, text) in listOf(label to title, selection to value)) {
                 val layouts = mutableListOf<TextLayoutResult>()
                 node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -2874,8 +2875,17 @@ class SettingsScreenDeviceTest {
                         "in-word breaks $splitWords, size ${layout.size}, " +
                         "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
                 )
-                assertTrue("$text overflowed at $intermediateWidth", !layout.hasVisualOverflow)
+                val lineExtents = (0 until layout.lineCount).map { line ->
+                    layout.getLineLeft(line) to layout.getLineRight(line)
+                }
+                android.util.Log.i(
+                    "SettingsRowGeometry",
+                    "$text: paragraph width ${layout.multiParagraph.width}px, " +
+                        "line extents $lineExtents, text bounds ${node.getUnclippedBoundsInRoot()}",
+                )
+                if (layout.hasVisualOverflow) overflowingTexts.add(text)
             }
+            assertTrue("Text overflow at $intermediateWidth: $overflowingTexts", overflowingTexts.isEmpty())
             compose.runOnIdle { rowWidth.value = null }
         }
         label.assertIsDisplayed()
