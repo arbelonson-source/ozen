@@ -3143,6 +3143,15 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewPickerExplainsWhySoundGroupsAreSilencedAtDoubleText() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            verifySilencedNotes = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3160,6 +3169,7 @@ class SettingsScreenDeviceTest {
         tabThroughDisabledOptions: Boolean = false,
         selectLevelWithKeyboard: Boolean = false,
         verifyEveryLevel: Boolean = false,
+        verifySilencedNotes: Boolean = false,
         toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
@@ -3315,6 +3325,22 @@ class SettingsScreenDeviceTest {
                 option.performScrollTo()
             }
             if (chooseNewLevel) option.performClick()
+            if (verifySilencedNotes) {
+                fun checkNote(text: String) {
+                    val note = compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst()
+                    note.performScrollTo().assertIsDisplayed()
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    note.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                    assertFalse("The silenced-group explanation was clipped", hasClippedSettingsText(layouts.single(), text))
+                }
+                checkNote("על הצלילים האלה לא תקבלו התראה עכשיו, כי למעלה נבחר ״חירום בלבד״.")
+                compose.onNodeWithText("התראות על צלילים").performScrollTo().performClick()
+                checkNote("ההתראות על צלילים כבויות, ולכן לא תקבלו התראה על הצלילים האלה.")
+                compose.runOnIdle {
+                    assertEquals(initial.copy(isEnabled = false, minimumImportance = SoundEvent.Importance.Critical), preferences.value)
+                }
+                return
+            }
             if (toggleSoundAlerts) {
                 val alertsSwitch = compose.onNodeWithText("התראות על צלילים")
                 val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
