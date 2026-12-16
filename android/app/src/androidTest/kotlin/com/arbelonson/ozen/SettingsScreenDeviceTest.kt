@@ -2998,6 +2998,15 @@ class SettingsScreenDeviceTest {
         )
     }
 
+    @Test
+    fun theHebrewSoundAlertChoiceSurvivesTurningAlertsOffAndOn() {
+        assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
+            reopenSettings = false,
+            hebrew = true,
+            toggleSoundAlerts = true,
+        )
+    }
+
     private fun assertNarrowSettingsRowShowsTheNewSoundAlertChoice(
         reopenSettings: Boolean,
         hebrew: Boolean = false,
@@ -3010,6 +3019,7 @@ class SettingsScreenDeviceTest {
         narrowAfterSelection: Boolean = false,
         narrowPicker: Boolean = false,
         openWithKeyboard: Boolean = false,
+        toggleSoundAlerts: Boolean = false,
     ) {
         val previousLanguage = com.arbelonson.ozen.core.Localization.language
         val initial = SoundAlertPreferences.default.copy(
@@ -3127,6 +3137,18 @@ class SettingsScreenDeviceTest {
                 option.performScrollTo()
             }
             if (chooseNewLevel) option.performClick()
+            if (toggleSoundAlerts) {
+                val alertsSwitch = compose.onNodeWithText("התראות על צלילים")
+                alertsSwitch.performScrollTo().performClick()
+                compose.runOnIdle {
+                    assertEquals(
+                        initial.copy(isEnabled = false, minimumImportance = SoundEvent.Importance.Critical),
+                        preferences.value,
+                    )
+                }
+                alertsSwitch.performScrollTo().performClick()
+                option.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+            }
             leavePicker()
             val selectedValue = if (chooseNewLevel) updatedValue else previousValue
             val expectedPreferences = if (chooseNewLevel) {
@@ -3176,9 +3198,10 @@ class SettingsScreenDeviceTest {
                     check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                 }
             }
-            if (useSystemBack || narrowAfterSelection || narrowPicker) {
+            if (useSystemBack || narrowAfterSelection || narrowPicker || toggleSoundAlerts) {
                 if (openWithKeyboard) openPickerFromKeyboard(selectedValue) else row.performClick()
                 option.performScrollTo().assertIsDisplayed()
+                if (toggleSoundAlerts) option.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 compose.runOnIdle { assertEquals("The picker did not reopen", 2, pickerOpens) }
                 leavePicker()
                 row.assertIsDisplayed()
