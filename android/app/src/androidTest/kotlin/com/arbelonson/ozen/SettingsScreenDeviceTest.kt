@@ -2862,77 +2862,75 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(title).performClick()
         compose.runOnIdle {
             assertTrue(opened)
-            rowWidth.value = if (hebrew) null else intermediateWidth
+            rowWidth.value = intermediateWidth
             opened = false
         }
-        if (!hebrew) {
-            label.assertIsDisplayed()
-            selection.assertIsDisplayed()
-            compose.onNodeWithText(title).performClick()
-            compose.runOnIdle { assertTrue(opened) }
-            val intermediateLabel = label.getUnclippedBoundsInRoot()
-            val intermediateValue = selection.getUnclippedBoundsInRoot()
-            val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
-            val measuredWidth = intermediateRow.right - intermediateRow.left
+        label.assertIsDisplayed()
+        selection.assertIsDisplayed()
+        compose.onNodeWithText(title).performClick()
+        compose.runOnIdle { assertTrue(opened) }
+        val intermediateLabel = label.getUnclippedBoundsInRoot()
+        val intermediateValue = selection.getUnclippedBoundsInRoot()
+        val intermediateRow = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        val measuredWidth = intermediateRow.right - intermediateRow.left
+        android.util.Log.i(
+            "SettingsRowGeometry",
+            "$intermediateWidth requested, measured row: ${measuredWidth}, " +
+                "title/value budget: ${measuredWidth - 48.dp}, " +
+                "label: $intermediateLabel, value: $intermediateValue",
+        )
+
+        val rowImage = compose.onNodeWithText(title).captureToImage().asAndroidBitmap()
+        app.openFileOutput("settings-row-300dp.png", android.content.Context.MODE_PRIVATE).use { output ->
+            check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+        }
+
+        val clippedTexts = mutableListOf<String>()
+        for ((node, text) in listOf(label to title, selection to value)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            val input = layout.layoutInput
+            val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+            val longestWord = text.split(' ').maxBy { word ->
+                measurer.measure(word, style = input.style, softWrap = false).size.width
+            }
+            val wordWidth = measurer.measure(longestWord, style = input.style, softWrap = false).size.width
             android.util.Log.i(
                 "SettingsRowGeometry",
-                "$intermediateWidth requested, measured row: ${measuredWidth}, " +
-                    "title/value budget: ${measuredWidth - 48.dp}, " +
-                    "label: $intermediateLabel, value: $intermediateValue",
+                "$intermediateWidth at font scale $intermediateFontScale: max width ${input.constraints.maxWidth}px, " +
+                    "line break ${input.style.lineBreak}, hyphens ${input.style.hyphens}, " +
+                    "widest word $longestWord (${wordWidth}px)",
             )
-
-            val rowImage = compose.onNodeWithText(title).captureToImage().asAndroidBitmap()
-            app.openFileOutput("settings-row-300dp.png", android.content.Context.MODE_PRIVATE).use { output ->
-                check(rowImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+            val lineEnds = (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }
+            val splitWords = lineEnds.filter { end ->
+                end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
             }
-
-            val clippedTexts = mutableListOf<String>()
-            for ((node, text) in listOf(label to title, selection to value)) {
-                val layouts = mutableListOf<TextLayoutResult>()
-                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                val layout = layouts.single()
-                val input = layout.layoutInput
-                val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
-                val longestWord = text.split(' ').maxBy { word ->
-                    measurer.measure(word, style = input.style, softWrap = false).size.width
-                }
-                val wordWidth = measurer.measure(longestWord, style = input.style, softWrap = false).size.width
-                android.util.Log.i(
-                    "SettingsRowGeometry",
-                    "$intermediateWidth at font scale $intermediateFontScale: max width ${input.constraints.maxWidth}px, " +
-                        "line break ${input.style.lineBreak}, hyphens ${input.style.hyphens}, " +
-                        "widest word $longestWord (${wordWidth}px)",
-                )
-                val lineEnds = (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }
-                val splitWords = lineEnds.filter { end ->
-                    end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
-                }
-                android.util.Log.i(
-                    "SettingsRowGeometry",
-                    "$intermediateWidth at font scale $intermediateFontScale: $text, lines ${layout.lineCount}, ends $lineEnds, " +
-                        "in-word breaks $splitWords, size ${layout.size}, " +
-                        "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
-                )
-                val lineExtents = (0 until layout.lineCount).map { line ->
-                    layout.getLineLeft(line) to layout.getLineRight(line)
-                }
-                val textBounds = node.getUnclippedBoundsInRoot()
-                android.util.Log.i(
-                    "SettingsRowGeometry",
-                    "$text: paragraph width ${layout.multiParagraph.width}px, " +
-                        "line extents $lineExtents, text bounds $textBounds",
-                )
-                val insideRow = textBounds.left >= intermediateRow.left &&
-                    textBounds.right <= intermediateRow.right &&
-                    textBounds.top >= intermediateRow.top &&
-                    textBounds.bottom <= intermediateRow.bottom
-                if (hasClippedSettingsText(layout, text) || !insideRow) {
-                    clippedTexts.add(text)
-                }
+            android.util.Log.i(
+                "SettingsRowGeometry",
+                "$intermediateWidth at font scale $intermediateFontScale: $text, lines ${layout.lineCount}, ends $lineEnds, " +
+                    "in-word breaks $splitWords, size ${layout.size}, " +
+                    "width overflow ${layout.didOverflowWidth}, height overflow ${layout.didOverflowHeight}",
+            )
+            val lineExtents = (0 until layout.lineCount).map { line ->
+                layout.getLineLeft(line) to layout.getLineRight(line)
             }
-            assertTrue("Text clipping at $intermediateWidth: $clippedTexts", clippedTexts.isEmpty())
-            compose.runOnIdle { rowWidth.value = null }
+            val textBounds = node.getUnclippedBoundsInRoot()
+            android.util.Log.i(
+                "SettingsRowGeometry",
+                "$text: paragraph width ${layout.multiParagraph.width}px, " +
+                    "line extents $lineExtents, text bounds $textBounds",
+            )
+            val insideRow = textBounds.left >= intermediateRow.left &&
+                textBounds.right <= intermediateRow.right &&
+                textBounds.top >= intermediateRow.top &&
+                textBounds.bottom <= intermediateRow.bottom
+            if (hasClippedSettingsText(layout, text) || !insideRow) {
+                clippedTexts.add(text)
+            }
         }
+        assertTrue("Text clipping at $intermediateWidth: $clippedTexts", clippedTexts.isEmpty())
+        compose.runOnIdle { rowWidth.value = null }
         label.assertIsDisplayed()
         selection.assertIsDisplayed()
         val labelBounds = label.getUnclippedBoundsInRoot()
