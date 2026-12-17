@@ -1777,36 +1777,30 @@ struct LiveCaptionView: View {
             // button room for its words beside the others, it takes a row.
             if statusOwnRow {
                 statusControl
+                    .dynamicTypeSize(...primaryStatusMaximumSize)
                     .accessibilitySortPriority(1)
             }
             // At large text "Einstellungen", or "Microphone", is wider
             // than a button's usual room. Where the four don't fit side by
             // side with their words whole, they take two rows.
-            if statusOwnRow && showsWholeBarWords {
-                ViewThatFits(in: .horizontal) {
+            Group {
+                if statusOwnRow && showsWholeBarWords {
+                    ViewThatFits(in: .horizontal) {
+                        barButtonRow
+                        barButtonGrid
+                    }
+                } else {
                     barButtonRow
-                    barButtonGrid
                 }
-            } else {
-                barButtonRow
             }
+            // Keep the fixed-width controls within the viewport at large sizes.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         // VoiceOver reaches the pause button first, then the others in
         // their order on screen.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlBar")
         .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in barWidth = width }
-        // At the accessibility text sizes the buttons' padding grew past
-        // their fixed width until the bar was wider than the phone, and
-        // took the captions with it: both edges of every line were cut
-        // off. The bar stops growing at the largest ordinary size; a long
-        // press still shows a button's name in large type.
-        // The same happened at the default size on a 375-point iPhone (13
-        // mini, SE): four buttons 56 points wide plus the glass style's
-        // padding, the gaps and the bar's own margins came to more than
-        // the screen, and every caption line lost its edges. The buttons
-        // now narrow down to `buttonMinimumWidth` before that happens.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 8)
@@ -1990,6 +1984,10 @@ struct LiveCaptionView: View {
                     .frame(maxWidth: 160)
             }
         }
+        // Without its own container, the sort priority given where this
+        // view is placed merged the column into the button, and the button's
+        // frame (the tap point of a standard tap) took in the explanation.
+        .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
     }
 
@@ -2024,8 +2022,8 @@ struct LiveCaptionView: View {
                     .symbolEffect(.bounce, value: reduceMotion ? "" : current.actionImage)
             }
             Text(current.actionLabel ?? current.title)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .lineLimit(usesAccessibilityStatusText ? nil : 2)
+                .minimumScaleFactor(usesAccessibilityStatusText ? 1 : 0.8)
                 .multilineTextAlignment(.center)
         }
         .font(.headline)
@@ -2071,8 +2069,19 @@ struct LiveCaptionView: View {
     /// row everywhere: held sideways, a second row took half the height of
     /// the screen from the captions while the bar was wide enough for the
     /// button's words beside the other four.
+    private var usesAccessibilityStatusText: Bool {
+        dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact
+    }
+
+    private var primaryStatusMaximumSize: DynamicTypeSize {
+        guard usesAccessibilityStatusText else { return .xxxLarge }
+        // Preserve room for the newest caption beneath warnings on narrow phones.
+        return horizontalSizeClass == .compact ? .accessibility1 : .accessibility5
+    }
+
     private var statusOwnRow: Bool {
-        barWidth < (dynamicTypeSize >= .xxLarge ? Self.statusInlineMinimumBarWidthLargeText : Self.statusInlineMinimumBarWidth)
+        usesAccessibilityStatusText ||
+            barWidth < (dynamicTypeSize >= .xxLarge ? Self.statusInlineMinimumBarWidthLargeText : Self.statusInlineMinimumBarWidth)
     }
 
     /// Room for the four other buttons and a status button wide enough for
