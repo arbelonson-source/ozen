@@ -700,6 +700,7 @@ public final class LiveCaptionViewModel {
             // was at launch until the app relaunches.
             synthesizer?.refreshVoice()
         } else {
+            cameraLight.stop()
             awayCatchUp.screenLeft(at: now)
             refreshNotificationsAllowed()
         }
@@ -2002,6 +2003,7 @@ public final class LiveCaptionViewModel {
         get { settings.flashCameraLight }
         set {
             settings.flashCameraLight = newValue
+            if !newValue { cameraLight.stop() }
             persist()
         }
     }

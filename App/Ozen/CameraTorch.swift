@@ -22,7 +22,6 @@ final class CameraTorch: TorchLight {
             weLit = on
             return true
         } catch {
-            weLit = false
             return false
         }
     }

@@ -61,7 +61,7 @@ public final class TorchRunner {
             await previous?.value
             var lit = false
             defer {
-                if lit { _ = light.set(false) }
+                if lit { Self.turnOff(light) }
                 if !Task.isCancelled { self?.running = nil }
             }
             for step in steps {
@@ -72,8 +72,7 @@ public final class TorchRunner {
                 }
                 lit = true
                 try? await sleep(step.onSeconds)
-                _ = light.set(false)
-                lit = false
+                lit = !Self.turnOff(light)
                 if Task.isCancelled { return }
                 try? await sleep(step.offSeconds)
             }
@@ -81,9 +80,16 @@ public final class TorchRunner {
         return true
     }
 
+    @discardableResult
+    private static func turnOff(_ light: any TorchLight) -> Bool {
+        for _ in 0..<3 where light.set(false) { return true }
+        return false
+    }
+
     public func stop() {
         task?.cancel()
         running = nil
+        Self.turnOff(light)
     }
 
     public func finished() async {

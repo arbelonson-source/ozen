@@ -102,7 +102,6 @@ struct SoundAlertsView: View {
         Section {
             if CameraTorch.exists {
                 Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
-                    .disabled(!viewModel.soundAlertPreferences.isEnabled)
                     .accessibilityIdentifier("flashCameraLightToggle")
             } else {
                 Label(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), systemImage: "flashlight.off.fill")

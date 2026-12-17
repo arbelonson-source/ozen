@@ -7,10 +7,15 @@ private final class FakeLight: TorchLight {
     var calls: [Bool] = []
     var refuses = false
     var isLit = false
+    var offFailures = 0
 
     func set(_ on: Bool) -> Bool {
         calls.append(on)
         if on && refuses { return false }
+        if !on && offFailures > 0 {
+            offFailures -= 1
+            return false
+        }
         isLit = on
         return true
     }
@@ -101,6 +106,38 @@ struct TorchFlashTests {
         runner.stop()
         await runner.finished()
         #expect(!light.isLit)
+    }
+
+    @Test("a failed switch-off is tried again, so the light is not left on")
+    func failedOffRetries() async {
+        let light = FakeLight()
+        light.offFailures = 2
+        let runner = TorchRunner(light: light, sleep: Clock().sleep)
+        _ = runner.run([TorchFlash.Step(onSeconds: 0.7, offSeconds: 0.5)], importance: .critical)
+        await runner.finished()
+        #expect(!light.isLit)
+    }
+
+    @Test("a switch-off that keeps failing is still tried again when the pattern ends")
+    func failedOffKeepsOwnership() async {
+        let light = FakeLight()
+        light.offFailures = 4
+        let runner = TorchRunner(light: light, sleep: Clock().sleep)
+        _ = runner.run([TorchFlash.Step(onSeconds: 0.7, offSeconds: 0.5)], importance: .critical)
+        await runner.finished()
+        #expect(!light.isLit)
+    }
+
+    @Test("stop turns the light off at once, without waiting for the pattern's task to run")
+    func stopIsImmediate() async {
+        let light = FakeLight()
+        let runner = TorchRunner(light: light, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        _ = runner.run([TorchFlash.Step(onSeconds: 5, offSeconds: 5)], importance: .critical)
+        await Task.yield()
+        #expect(light.isLit)
+        runner.stop()
+        #expect(!light.isLit)
+        await runner.finished()
     }
 
     @Test("a door heard during an emergency's flashing doesn't cut it short, but another emergency does")
