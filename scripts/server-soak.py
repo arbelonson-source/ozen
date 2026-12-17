@@ -49,10 +49,15 @@ FILES_BAND = 2
 DELAY_BAND_SECONDS = 0.5
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def free_ports(count):
+    held = [socket.socket() for _ in range(count)]
+    try:
+        for s in held:
+            s.bind(("127.0.0.1", 0))
+        return [s.getsockname()[1] for s in held]
+    finally:
+        for s in held:
+            s.close()
 
 
 def room_audio(folder, first):
@@ -257,7 +262,7 @@ async def soak(args):
     out = args.out or tempfile.mkdtemp(prefix="ozen-soak-")
     os.makedirs(out, exist_ok=True)
     token = secrets.token_urlsafe(12)
-    port, tls_port = free_port(), free_port()
+    port, tls_port = free_ports(2)
     certificates = tempfile.mkdtemp(prefix="ozen-soak-cert-")
     cert_path, _ = lan_tls.ensure_certificate(certificates)
     log = os.path.join(out, "server.log")

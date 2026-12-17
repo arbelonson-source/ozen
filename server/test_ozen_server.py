@@ -552,9 +552,24 @@ class HungUpMidPass(unittest.TestCase):
         self.assertEqual(state["peak"], 1, "two passes were on the card at once")
 
 
-def warm_the_shared_threads(threads=8):
+def warm_the_shared_threads():
+    pool_size = min(32, (os.cpu_count() or 1) + 4)
+    threads = min(8, pool_size)
     together = threading.Barrier(threads, timeout=10)
     return asyncio.gather(*(asyncio.to_thread(together.wait) for _ in range(threads)))
+
+
+class SoakScriptPorts(unittest.TestCase):
+    def test_two_ports_asked_for_together_are_never_the_same(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "server-soak.py")
+        spec = importlib.util.spec_from_file_location("server_soak", path)
+        soak = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"soundfile": mock.MagicMock()}):
+            spec.loader.exec_module(soak)
+        for _ in range(200):
+            ports = soak.free_ports(2)
+            self.assertEqual(len(set(ports)), 2)
 
 
 class ThreadsThatKeepMemory(unittest.TestCase):
