@@ -20,7 +20,7 @@ class ClickableRoleSourceTest {
     fun `every labelled clickable also says what kind of control it is`() {
         val missing = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }.flatMap { file ->
             val text = file.readText()
-            Regex("""\.clickable\(""").findAll(text).mapNotNull { match ->
+            Regex("""\.clickable\s*\(""").findAll(text).mapNotNull { match ->
                 val open = match.range.last
                 val arguments = argumentsAt(text, open)
                 val line = text.substring(0, open).count { it == '\n' } + 1
