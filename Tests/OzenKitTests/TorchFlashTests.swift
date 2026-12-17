@@ -30,6 +30,22 @@ private final class Clock {
     }
 }
 
+@MainActor
+private final class Held {
+    var waits: [Double] = []
+    func sleep(_ seconds: Double) async throws {
+        waits.append(seconds)
+        var never = AsyncStream<Void> { _ in }.makeAsyncIterator()
+        _ = await never.next()
+        try Task.checkCancellation()
+    }
+}
+
+@MainActor
+private func yieldUntil(_ condition: () -> Bool) async {
+    for _ in 0..<10_000 where !condition() { await Task.yield() }
+}
+
 @Suite("TorchFlash")
 @MainActor
 struct TorchFlashTests {
@@ -96,12 +112,13 @@ struct TorchFlashTests {
         #expect(!light.isLit)
     }
 
-    @Test("stopping while lit turns the light off")
+    @Test("stopping while lit turns the light off", .timeLimit(.minutes(1)))
     func stopWhileLit() async {
         let light = FakeLight()
-        let runner = TorchRunner(light: light, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        let held = Held()
+        let runner = TorchRunner(light: light, sleep: held.sleep)
         _ = runner.run([TorchFlash.Step(onSeconds: 5, offSeconds: 5)], importance: .critical)
-        await Task.yield()
+        await yieldUntil { light.isLit }
         #expect(light.isLit)
         runner.stop()
         await runner.finished()
@@ -128,25 +145,56 @@ struct TorchFlashTests {
         #expect(!light.isLit)
     }
 
-    @Test("stop turns the light off at once, without waiting for the pattern's task to run")
+    @Test("stop turns the light off at once, without waiting for the pattern's task to run", .timeLimit(.minutes(1)))
     func stopIsImmediate() async {
         let light = FakeLight()
-        let runner = TorchRunner(light: light, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        let held = Held()
+        let runner = TorchRunner(light: light, sleep: held.sleep)
         _ = runner.run([TorchFlash.Step(onSeconds: 5, offSeconds: 5)], importance: .critical)
-        await Task.yield()
+        await yieldUntil { light.isLit }
         #expect(light.isLit)
         runner.stop()
         #expect(!light.isLit)
         await runner.finished()
     }
 
-    @Test("a door heard during an emergency's flashing doesn't cut it short, but another emergency does")
+    @Test("stopping before the first step ends the pattern at once and the light is never switched on", .timeLimit(.minutes(1)))
+    func stopBeforeFirstStep() async {
+        let light = FakeLight()
+        let held = Held()
+        let runner = TorchRunner(light: light, sleep: held.sleep)
+        _ = runner.run(Array(repeating: TorchFlash.Step(onSeconds: 60, offSeconds: 60), count: 8), importance: .critical)
+        runner.stop()
+        await runner.finished()
+        #expect(!light.calls.contains(true))
+        #expect(held.waits.isEmpty)
+        #expect(!light.isLit)
+        #expect(!runner.isRunning)
+    }
+
+    @Test("stopping in the middle of a long pattern ends all of it at once, without starting the next step", .timeLimit(.minutes(1)))
+    func stopMidPattern() async {
+        let light = FakeLight()
+        let held = Held()
+        let runner = TorchRunner(light: light, sleep: held.sleep)
+        _ = runner.run(Array(repeating: TorchFlash.Step(onSeconds: 60, offSeconds: 60), count: 8), importance: .critical)
+        await yieldUntil { held.waits.count == 1 }
+        runner.stop()
+        await runner.finished()
+        #expect(held.waits == [60])
+        #expect(light.calls.filter { $0 }.count == 1)
+        #expect(!light.isLit)
+        #expect(!runner.isRunning)
+    }
+
+    @Test("a door heard during an emergency's flashing doesn't cut it short, but another emergency does", .timeLimit(.minutes(1)))
     func takeover() async {
         let light = FakeLight()
-        let runner = TorchRunner(light: light, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        let held = Held()
+        let runner = TorchRunner(light: light, sleep: held.sleep)
         let step = [TorchFlash.Step(onSeconds: 5, offSeconds: 5)]
         #expect(runner.run(step, importance: .critical))
-        await Task.yield()
+        await yieldUntil { light.isLit }
         #expect(!runner.run(step, importance: .high))
         #expect(runner.run(step, importance: .critical))
         runner.stop()
