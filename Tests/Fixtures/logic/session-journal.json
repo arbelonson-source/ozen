@@ -121,7 +121,8 @@
      "at": 2
     },
     {
-     "restart": true
+     "restart": true,
+     "onDisk": ["one", "two"]
     },
     {
      "append": "three",
@@ -218,7 +219,8 @@
      "at": 2
     },
     {
-     "restart": true
+     "restart": true,
+     "onDisk": ["keep 1", "drop me"]
     },
     {
      "append": "keep 2",
@@ -232,7 +234,9 @@
      "removeContaining": "drop"
     },
     {
-     "restart": true
+     "restart": true,
+     "onDisk": ["keep 1", "keep 2"],
+     "absentFromDisk": ["drop me", "drop too"]
     }
    ],
    "entries": [
@@ -251,14 +255,14 @@
    "ops": [
     {
      "bulk": {
-      "count": 300,
+      "count": 236,
       "length": 400
      }
     }
    ],
    "count": 117,
-   "firstAt": 184,
-   "lastAt": 300
+   "firstAt": 120,
+   "lastAt": 236
   },
   {
    "note": "a few hundred short lines stay whole, the size is what cuts",
@@ -790,9 +794,15 @@
    ],
    "report": {
     "offset": 7200,
+    "changes": [
+     {
+      "from": 1700001800,
+      "offset": 10800
+     }
+    ],
     "lines": [
      "2023-11-15 00:13:20 listening",
-     "2023-11-15 01:13:20 stopped"
+     "2023-11-15 02:13:20 stopped"
     ]
    }
   }
