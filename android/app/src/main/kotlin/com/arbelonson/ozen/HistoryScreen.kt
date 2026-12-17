@@ -1245,7 +1245,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClickLabel = jump) { onJump(said) }
+                    .clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
                     .onHold { menu = true }
                     .semantics {
                         customActions = listOf(CustomAccessibilityAction(copy) { copyLine(); true })
