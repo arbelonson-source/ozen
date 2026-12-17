@@ -3975,7 +3975,9 @@ class CaptionPipeline(
      * credit problem needs a person to fix it, not a periodic retry, and
      * `PhasePresentation` already gives them a way to Settings for those.
      * Goes back to the cloud once it can be reached again and nobody is
-     * mid-sentence.
+     * mid-sentence. The quick checks after a network return wait while
+     * [replayOwedUntil] is set, as for the home computer; they last a few
+     * checks, after which a model that hasn't written it is not waited for.
      */
     private fun recheckCloud(connectionBack: Boolean = false) {
         cloudRecheck?.cancel()
@@ -3990,7 +3992,8 @@ class CaptionPipeline(
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.Cloud) return@launch
                 if (!coverCanBeReplaced) continue
-                if (soonChecks > 0) soonChecks -= 1
+                val early = soonChecks > 0
+                if (early) soonChecks -= 1
                 val cloud = probeEngine(chosen)
                 cloud.forgetAvailability()
                 if (cloud.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
@@ -4000,6 +4003,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
+                if (early && replayOwedUntil != null) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not

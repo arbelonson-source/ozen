@@ -106,7 +106,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     }
 
     /// The next `prepare` asks the computer again however lately it answered.
-    func forgetApproval() { verified = nil }
+    /// `async` like the protocol's: a plain method loses, in an `await` call, to the protocol's empty default.
+    public func forgetApproval() async { verified = nil }
 
     public func prepare(
         languageCode: String,

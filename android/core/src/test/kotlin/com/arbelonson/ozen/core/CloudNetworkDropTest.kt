@@ -116,7 +116,7 @@ class CloudNetworkDropTest {
 
         delay(2_000)
         rig.phoneLine("bananas grow yellow")
-        val soFar = listOf("apples are red", "bananas grow…", "yellow")
+        val soFar = if (silent) listOf("apples are red", "bananas grow…", "yellow") else listOf("apples are red", "bananas grow yellow")
         assertTrue(eventually { rig.lines == soFar }, "${rig.lines}")
         rig.level = 0.3f
         delay(3_000)
@@ -223,7 +223,7 @@ class CloudNetworkDropTest {
         assertTrue(!eventually(150.0) { !rig.onPhone }, "left the phone ${rig.seconds - back} s after the network returned")
         assertEquals(1, rig.dialer.dialed)
         rig.phoneLine("figs ripen late")
-        assertTrue(eventually { rig.lines == listOf("apples are red", "bananas grow…", "yellow", "figs ripen late") }, "${rig.lines}")
+        assertTrue(eventually { rig.lines == listOf("apples are red", "bananas grow yellow", "figs ripen late") }, "${rig.lines}")
 
         rig.http.blackHole = false
         assertTrue(eventually(200.0) { rig.onCloud }, "never back once the service answers again")
@@ -246,6 +246,31 @@ class CloudNetworkDropTest {
             assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
             assertEquals(before + 2, http.requests.size)
         }
+    }
+
+    @Test
+    fun `a quick return to the cloud waits for the phone's model to write the cut-off sentence`() = runTest {
+        val rig = Rig(this)
+        rig.phone.reportsSpeechPositions = true
+        rig.start()
+        rig.speakLineAThenHalfOfLineB()
+        rig.loseNetwork()
+        rig.first.drop(IOException("Software caused connection abort"))
+        assertTrue(eventually(30.0) { rig.onPhone }, "no handover")
+        assertTrue(eventually { rig.samplesOnPhone(0.2f) >= 3 * 16_000 })
+        rig.level = 0f
+        rig.regainNetwork()
+        delay(12_000)
+        assertTrue(rig.onPhone, "went back to the cloud before the phone's model wrote the cut-off sentence: ${rig.lines}")
+        rig.phone.emit(
+            TranscriptToken(
+                utteranceID = java.util.UUID.randomUUID(), text = "bananas grow yellow", isFinal = true,
+                timestamp = virtualNow(), speechEndSample = rig.phone.samplesSeen.size,
+            ),
+        )
+        assertTrue(eventually(30.0) { rig.onCloud }, "never back on the cloud once the sentence was written")
+        assertEquals("bananas grow yellow", rig.lines.last(), "${rig.lines}")
+        rig.captions.stop()
     }
 
     @Test
