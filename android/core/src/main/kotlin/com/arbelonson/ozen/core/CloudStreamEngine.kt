@@ -122,6 +122,7 @@ class CloudStreamEngine(
      */
     private var approvedKey: String? = null
     private var approvedAt: TimeMark? = null
+    private var approvalGeneration = 0
     private var endSent = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
@@ -158,11 +159,13 @@ class CloudStreamEngine(
             )
         }
         val key = currentKey() ?: return EngineAvailability.Unavailable(CloudSpeechError.KeyMissing.unavailability)
-        val trusted = synchronized(lock) {
+        val generation = synchronized(lock) {
             val at = approvedAt
-            approvedKey == key && at != null && at.elapsedNow() < approvalSeconds.seconds
+            if (approvedKey == key && at != null && at.elapsedNow() < approvalSeconds.seconds) {
+                return EngineAvailability.Available
+            }
+            approvalGeneration
         }
-        if (trusted) return EngineAvailability.Available
         val response = try {
             http.send(service.keyCheckRequest(key))
         } catch (error: CancellationException) {
@@ -173,7 +176,11 @@ class CloudStreamEngine(
         if (response.status !in 200 until 300) {
             return EngineAvailability.Unavailable(service.failure(response).unavailability)
         }
+        currentCoroutineContext().ensureActive()
         synchronized(lock) {
+            if (generation != approvalGeneration) {
+                return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
+            }
             approvedKey = key
             approvedAt = timeSource.markNow()
         }
@@ -401,7 +408,7 @@ class CloudStreamEngine(
                 }
                 is CloudStreamReply.Failure -> {
                     lines.cutOff(now)?.let { tokens.trySend(it) }
-                    if (reply.error.needsPerson) forgetApproval()
+                    if (reply.error.needsPerson || reply.error == CloudSpeechError.SecureLinkFailed) forgetApproval()
                     withContext(NonCancellable) { socket.close() }
                     throw reply.error
                 }
@@ -433,8 +440,14 @@ class CloudStreamEngine(
         return CloudSpeechError.Offline
     }
 
+    override suspend fun forgetAvailability() = forgetApproval()
+
     private fun forgetApproval() {
-        synchronized(lock) { approvedKey = null }
+        synchronized(lock) {
+            approvalGeneration += 1
+            approvedKey = null
+            approvedAt = null
+        }
     }
 
     private fun markEndSent() {
