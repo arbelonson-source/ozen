@@ -497,11 +497,6 @@
       true
      ]
     ]
-   },
-   "alertAtRisk": true,
-   "why": "DISAGREEMENT, an alert is lost: the iPhone drops the whole keyword alert when its on/off switch has the wrong type (Sources/OzenKit/KeywordAlerts.swift:31 reads it with a plain try); the Android phone keeps it switched on (KeywordAlerts.kt:44)",
-   "ios": {
-    "keywords": []
    }
   },
   {
@@ -620,15 +615,6 @@
      9,
      5
     ]
-   },
-   "alertAtRisk": true,
-   "why": "DISAGREEMENT, the Quiet Hours window moves: the Android phone only reads whole numbers written without a decimal point (QuietHours.kt:64), so a start hour of 9.0 becomes 22 and stays on; the iPhone reads it as 9",
-   "android": {
-    "quietHours": [
-     true,
-     22,
-     5
-    ]
    }
   },
   {
@@ -642,11 +628,6 @@
    "expect": {
     "soundEnabled": false,
     "soundMinimum": 3
-   },
-   "why": "DISAGREEMENT, the sound-alert floor: the Android phone does not read 3.0 as 3 (SoundEvents.kt:328) and falls back to medium; the on/off switch is kept. Only the floor is lost, no alert is switched off",
-   "alertAtRisk": false,
-   "android": {
-    "soundMinimum": 1
    }
   },
   {
