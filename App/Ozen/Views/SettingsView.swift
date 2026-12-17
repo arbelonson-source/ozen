@@ -831,7 +831,7 @@ struct SettingsView: View {
         case .needsEncryptedAddress:
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.readable(.orange))
-        case .answeredWrongly, .secureMismatch, .languageNotCovered:
+        case .answeredWrongly, .busy, .secureMismatch, .languageNotCovered:
             Label(text, systemImage: "desktopcomputer.trianglebadge.exclamationmark")
                 .foregroundStyle(.readable(.orange))
         }
@@ -853,6 +853,8 @@ struct SettingsView: View {
             tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://")
         case .answeredWrongly:
             HomeServer.answeredWronglyText()
+        case .busy:
+            HomeServer.busyText()
         case .secureMismatch:
             HomeServer.secureMismatchText()
         case .languageNotCovered:
