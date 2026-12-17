@@ -62,12 +62,13 @@ struct SoundAnalysisObserverTests {
     }
 
     @Test("a failed request is noted and the stream carries on")
-    func failure() throws {
+    func failure() {
         let (_, continuation) = AsyncStream<SoundObservation>.makeStream()
         let observer = ClassificationObserver(continuation: continuation, minimumConfidence: 0.3)
         #expect(!observer.hasFailed)
-        let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-        observer.request(request, didFailWithError: NSError(domain: "test", code: 1))
+        observer.request(StandInRequest(), didFailWithError: NSError(domain: "test", code: 1))
         #expect(observer.hasFailed)
     }
 }
+
+private final class StandInRequest: NSObject, SNRequest {}
