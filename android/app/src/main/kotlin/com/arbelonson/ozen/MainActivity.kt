@@ -377,8 +377,7 @@ class MainActivity : ComponentActivity() {
 
     private fun chooseAppLanguage(language: AppLanguage) {
         (application as OzenApplication).settings.change { it.appLanguage = language }
-        PerAppLanguage.publish(this, language)
-        showAppLanguage()
+        if (PerAppLanguage.publish(this, language)) applyAppLanguage() else showAppLanguage()
     }
 
     /**
@@ -386,9 +385,13 @@ class MainActivity : ComponentActivity() {
      * rebuilt so every screen is drawn again in it; Settings stays open through it (see onSaveInstanceState).
      */
     private fun showAppLanguage() {
+        applyAppLanguage()
+        recreate()
+    }
+
+    private fun applyAppLanguage() {
         StartCaptionsRequest.applyAppLanguage((application as OzenApplication).settings)
         NotificationChannelNames.refresh(this)
-        recreate()
     }
 
     private fun askForNotifications() {

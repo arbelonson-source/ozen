@@ -29,4 +29,13 @@ class PerAppLanguageTest {
         assertEquals("", PerAppLanguage.tagFor(AppLanguage.System))
         for (language in UILanguage.entries) assertEquals(language, UILanguage.match(PerAppLanguage.tagFor(AppLanguage.following(language))))
     }
+
+    @Test
+    fun `the phone restarts the screen itself only when the list it holds changes, so the app restarts it otherwise`() {
+        assertEquals(true, PerAppLanguage.changesPhoneList(emptyList(), AppLanguage.French))
+        assertEquals(true, PerAppLanguage.changesPhoneList(listOf("en"), AppLanguage.French))
+        assertEquals(true, PerAppLanguage.changesPhoneList(listOf("fr"), AppLanguage.System))
+        assertEquals(false, PerAppLanguage.changesPhoneList(listOf("fr"), AppLanguage.French))
+        assertEquals(false, PerAppLanguage.changesPhoneList(emptyList(), AppLanguage.System))
+    }
 }

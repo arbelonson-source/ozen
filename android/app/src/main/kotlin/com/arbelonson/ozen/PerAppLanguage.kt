@@ -22,10 +22,14 @@ object PerAppLanguage {
         return (0 until list.size()).map { list[it].toLanguageTag() }
     }
 
-    fun publish(context: Context, language: AppLanguage) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val manager = context.getSystemService(LocaleManager::class.java) ?: return
-        val wanted = LocaleList.forLanguageTags(tagFor(language))
-        if (manager.applicationLocales != wanted) manager.applicationLocales = wanted
+    fun changesPhoneList(phoneTags: List<String>, language: AppLanguage): Boolean =
+        phoneTags != listOfNotNull(tagFor(language).ifEmpty { null })
+
+    fun publish(context: Context, language: AppLanguage): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val manager = context.getSystemService(LocaleManager::class.java) ?: return false
+        if (!changesPhoneList(phoneTags(context), language)) return false
+        manager.applicationLocales = LocaleList.forLanguageTags(tagFor(language))
+        return true
     }
 }
