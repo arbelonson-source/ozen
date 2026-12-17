@@ -202,6 +202,10 @@ iPhone, from the code only: the on-device Whisper engine (`Sources/OzenPlatform/
 
 Raw output, the driver script and the scoring table: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run14-pad-and-pause/` (one folder per run; `wer/tokens.jsonl` has every token with its time since the start of the stream and since the end of the clip, in the field named `msAfterSpeechEnd`). The first attempt at pause 1.0 is in the folder ending `-crashed-app-uninstalled`.
 
+## CPU use
+
+What these window settings cost in CPU, 0.4.0 against master: [android-battery-cpu.md](android-battery-cpu.md).
+
 ## Per-clip errors (fair count)
 
 | clip | words | plain | app 0.7 s | app 0.5 s | app 1.0 s | app 0.7 s, full window |
@@ -260,9 +264,26 @@ The voice is followed in the model's own 32 ms readings and the line stops at th
 
 Ozen Hebrew, fair words wrong in the clips that changed: he-34 4 to 0, he-12 7 to 5, he-26 2 to 0, he-01 6 to 4, he-32 5 to 4. Base's worse clips are he-10 (11 to 12 of 12), he-23 (11 to 13 of 11), he-26 (6 to 7 of 11) and he-32 (11 to 13 of 18), where Base gets most words wrong either way. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run19-android-quiet-endings/`.
 
+## The voice model's memory over a quiet stretch (2026-12-11)
+
+Silero keeps a memory from one 256 ms chunk to the next. Chunks below the silence floor are not scored (to save battery), so after a quiet stretch it still held what it heard before. Now it is cleared once three silent chunks (0.77 s) have passed in a row, the way a new stream starts.
+
+`WerBaselineDeviceTest` starts the voice model afresh for every clip, so it cannot show this. A second, temporary test did: each clip got the memory the clip before it left behind, as in a captioning session that stays on through a quiet room. Same 36 clips, Ozen Hebrew, builder emulators, one run each, master `4518fde62`.
+
+| voice memory | master | cleared at the first silent chunk | cleared after three (now) |
+|---|---|---|---|
+| new for each clip, fair wrong (519) | 20.4% (106) | 20.6% (107) | 20.4% (106) |
+| carried between clips, fair wrong (519) | 32.0% (166), 4 clips with no line | 20.6% (107) | 20.4% (106) |
+| carried, clips better / worse than master | | 8 / 0 | 8 / 0 |
+| carried, median wait, end of clip to finished line | 31.4 s (32 clips with a line) | 31.9 s | 31.4 s |
+
+Clearing at the very first silent chunk also cleared it inside a sentence: he-23 got one word worse here, and on the iPhone he-15 lost two more words with its second line ([iPhone](iphone-wer-fleurs.md#the-voice-models-memory-over-a-quiet-stretch-2026-12-11)). Waiting for three chunks gives the same words on all 36 clips as master when the memory is new for each clip.
+
+What this does not show: no real room or phone was recorded. A room above the floor (-66 dBFS) is scored as before and nothing changes there. Base, Small and other languages were not run. Waits are emulator seconds. Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run25-silero-reset-on-silence/`.
+
 ## The nightly guard
 
-No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Android words wrong"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
+No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Nightly guards"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
 
 - the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
 - a clip has no result (the run never got to it, or a test crashed), or
@@ -281,7 +302,7 @@ Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, bu
 
 Only for a change whose effect on the words-wrong score was measured and reviewed: a new Hebrew model file, a change to the engine's windows, filter or pauses, or to the scoring in `wer.py` (which also changes the clip counts the guard checks). A drop of 2.0 points or more is never "updated away" to make a run green: find the change that did it, or measure and review it as a deliberate trade, and say so in the pull request.
 
-1. Run the same step on the change's branch: dispatch "Android words wrong" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
+1. Run the same step on the change's branch: dispatch "Nightly guards" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
 2. Write the new baseline from that run's output:
 
        python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)

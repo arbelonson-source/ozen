@@ -168,6 +168,26 @@ class TranscribeRecordingDeviceTest {
     }
 
     @Test
+    fun aModelThatArrivesWhileTheRecordingsPageIsUpIsOfferedAtTheNextChoice() {
+        val aside = ModelFilesAside(context.filesDir)
+        aside.hold()
+        val arrived = File(context.filesDir, PhoneModelCatalog.OZEN_HEBREW_FILE)
+        fun offered() = (transcriber.state.value as? FileTranscription.Ready)?.downloaded?.map { it.file }
+        try {
+            val recording = lecture(3, "arrives.wav")
+            instrumentation.runOnMainSync { transcriber.open(recording) }
+            waitFor(30_000, "the ready page") { offered() != null }
+            assertEquals(emptyList<String>(), offered())
+            arrived.writeBytes(ByteArray(10))
+            instrumentation.runOnMainSync { transcriber.chooseLanguage(UILanguage.Hebrew) }
+            waitFor(10_000, "the model that arrived") { offered() == listOf(arrived.name) }
+        } finally {
+            arrived.delete()
+            aside.putBack()
+        }
+    }
+
+    @Test
     fun cancellingStopsTheWorkQuicklyAndLeavesNothingInHistory() {
         val uri = lecture(240, "Cancel me.wav")
         val before = app.captions.savedConversations.list().size

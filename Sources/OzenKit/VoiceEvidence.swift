@@ -6,6 +6,7 @@ public struct VoiceEvidence {
     public static let voiceThreshold: Float = 0.5
     public static let silentRMS: Float = 0.0005
     public static let quietBlockSamples = 512
+    public static let silentChunksBeforeForgetting = 3
 
     public typealias Scorer = ([Float]) -> Float?
 
@@ -14,10 +15,14 @@ public struct VoiceEvidence {
     private var context = [Float](repeating: 0, count: VoiceEvidence.contextSamples)
     private var chunks: [(end: Int, voiced: Bool?)] = []
     private var start = 0
+    private var silentRun = 0
     private var received = 0
 
-    public init(score: @escaping Scorer) {
+    private let forget: () -> Void
+
+    public init(score: @escaping Scorer, forget: @escaping () -> Void = {}) {
         self.score = score
+        self.forget = forget
     }
 
     public mutating func append(_ samples: [Float]) {
@@ -26,7 +31,10 @@ public struct VoiceEvidence {
         while pending.count >= Self.chunkSamples {
             let chunk = Array(pending.prefix(Self.chunkSamples))
             pending.removeFirst(Self.chunkSamples)
-            let probability = Self.isSilent(chunk) ? 0 : score(context + chunk)
+            let silent = Self.isSilent(chunk)
+            silentRun = silent ? silentRun + 1 : 0
+            if silentRun == Self.silentChunksBeforeForgetting { forget() }
+            let probability = silent ? 0 : score(context + chunk)
             context = Array(chunk.suffix(Self.contextSamples))
             chunks.append((end: received - pending.count, voiced: probability.map { $0 >= Self.voiceThreshold }))
         }

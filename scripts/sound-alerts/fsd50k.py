@@ -1,9 +1,12 @@
 import csv
 import hashlib
+import http.client
 import io
 import struct
 import json
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 import zlib
@@ -11,18 +14,29 @@ import zlib
 RECORD = "https://zenodo.org/api/records/4060432/files/"
 PART = 3221225472
 AGENT = {"User-Agent": "sound-alert-measurement/1.0"}
+TRIES = 5
+
+
+def fetch(request, timeout):
+    for attempt in range(1, TRIES + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as reply:
+                return reply.read()
+        except (OSError, http.client.HTTPException) as error:
+            permanent = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+            if permanent or attempt == TRIES:
+                raise
+            time.sleep(10 * attempt)
 
 
 def get(url, start, end):
     request = urllib.request.Request(url, headers={**AGENT, "Range": "bytes=%d-%d" % (start, end)})
-    with urllib.request.urlopen(request, timeout=120) as reply:
-        return reply.read()
+    return fetch(request, 120)
 
 
 def download(name):
     request = urllib.request.Request(RECORD + name + "/content", headers=AGENT)
-    with urllib.request.urlopen(request, timeout=300) as reply:
-        return reply.read()
+    return fetch(request, 300)
 
 
 class Entry:
