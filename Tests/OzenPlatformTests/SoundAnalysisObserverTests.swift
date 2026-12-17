@@ -35,13 +35,13 @@ struct SoundAnalysisObserverTests {
 
     @Test("sounds the app does not track give nothing, however sure the classifier is")
     func unmapped() async {
-        let seen = await run([[("speech", 0.99), ("music", 0.98), ("cat", 0.9), ("not_a_label", 1.0)]])
+        let seen = await run([[("speech", 0.99), ("chatter", 0.98), ("singing", 0.9), ("not_a_label", 1.0)]])
         #expect(seen.isEmpty)
     }
 
     @Test("a tracked sound buried under speech and chatter is still forwarded, most important first")
     func buried() async {
-        let seen = await run([[("speech", 0.95), ("chatter", 0.9), ("door_bell", 0.5), ("fire", 0.4), ("cat", 0.8)]])
+        let seen = await run([[("speech", 0.95), ("chatter", 0.9), ("door_bell", 0.5), ("fire", 0.4), ("whispering", 0.8)]])
         #expect(seen.map(\.identifier) == ["fire", "door_bell"])
     }
 
