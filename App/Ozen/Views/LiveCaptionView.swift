@@ -1783,13 +1783,15 @@ struct LiveCaptionView: View {
             // At large text "Einstellungen", or "Microphone", is wider
             // than a button's usual room. Where the four don't fit side by
             // side with their words whole, they take two rows.
-            if statusOwnRow && showsWholeBarWords {
-                ViewThatFits(in: .horizontal) {
+            Group {
+                if statusOwnRow && showsWholeBarWords {
+                    ViewThatFits(in: .horizontal) {
+                        barButtonRow
+                        barButtonGrid
+                    }
+                } else {
                     barButtonRow
-                    barButtonGrid
                 }
-            } else {
-                barButtonRow
             }
             // Keep the fixed-width controls within the viewport at large sizes.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
