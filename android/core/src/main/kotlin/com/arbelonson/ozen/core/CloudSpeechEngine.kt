@@ -285,6 +285,7 @@ class CloudSpeechEngine(
                                     utteranceID = utteranceID,
                                     text = CaptionStabilizer.markingCutOff(shown),
                                     isFinal = true,
+                                    isCutOff = true,
                                     timestamp = nowSeconds(),
                                 ),
                             )
