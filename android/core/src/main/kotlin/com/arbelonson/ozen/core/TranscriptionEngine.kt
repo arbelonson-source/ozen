@@ -68,6 +68,8 @@ data class TranscriptToken(
     val uncertainWords: List<String> = emptyList(),
     /** Set by the pipeline, which knows which engine and model are running. */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /** A final for a line the lost connection cut short: shown as it stands, but not finished. */
+    val isCutOff: Boolean = false,
     /** Set by the pipeline: the spoken language the engine was listening in. */
     val languageCode: String? = null,
     /**
@@ -349,6 +351,9 @@ interface TranscriptionEngine {
      */
     val reportsDecodeProgress: Boolean get() = false
 
+    /** Whether its tokens say where in the audio they end ([TranscriptToken.speechEndSample]). */
+    val reportsSpeechPositions: Boolean get() = false
+
     /**
      * How the engine says how many input samples its decoding has got
      * through, counted from the first sample of the stream: audio it read
@@ -381,6 +386,12 @@ interface TranscriptionEngine {
 
     /** [prepare] without caring about progress, for callers (and tests) that only want the yes/no answer. */
     suspend fun checkAvailability(languageCode: String): EngineAvailability = prepare(languageCode) {}
+
+    /**
+     * An engine that remembers a good answer for a while forgets it, so the
+     * next [checkAvailability] really asks.
+     */
+    suspend fun forgetAvailability() {}
 
     /**
      * Gives back what the engine holds outside Kotlin's memory, the

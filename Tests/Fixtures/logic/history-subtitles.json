@@ -1,0 +1,240 @@
+{
+ "about": "Cases for HistorySubtitles, a saved conversation shared as subtitles (.srt), read by both OzenKitTests (HistorySubtitlesSharedCasesTests, Swift) and core HistorySubtitlesSharedCasesTest (Kotlin). Each case: a conversation that started at startedAt and ended at endedAt (null when unknown), in language, with segments [start timestamp, text, speaker name]. A start of 0 is a line with no time. expected is HistorySubtitles.srt of it. Times are seconds since the epoch; cues are relative to startedAt.",
+ "cases": [
+  {
+   "name": "empty conversation",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1010,
+   "segments": [],
+   "expected": ""
+  },
+  {
+   "name": "one line, end of conversation far away (capped at 7 s)",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1010,
+   "segments": [
+    [
+     1002,
+     "Hello",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:02,000 --> 00:00:09,000\nHello\n"
+  },
+  {
+   "name": "one line, no end known (3 s)",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": null,
+   "segments": [
+    [
+     1000,
+     "Hello",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:00,000 --> 00:00:03,000\nHello\n"
+  },
+  {
+   "name": "two lines, each ends where the next starts",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1005,
+   "segments": [
+    [
+     1001,
+     "A",
+     null
+    ],
+    [
+     1004,
+     "B",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:04,000\nA\n\n2\n00:00:04,000 --> 00:00:05,000\nB\n"
+  },
+  {
+   "name": "out of order times are held at the earlier line's start",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1008,
+   "segments": [
+    [
+     1005,
+     "A",
+     null
+    ],
+    [
+     1002,
+     "B",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:05,000 --> 00:00:05,500\nA\n\n2\n00:00:05,000 --> 00:00:08,000\nB\n"
+  },
+  {
+   "name": "a very long gap ends the cue after 7 s",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1101,
+   "segments": [
+    [
+     1001,
+     "A",
+     null
+    ],
+    [
+     1100,
+     "B",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:08,000\nA\n\n2\n00:01:40,000 --> 00:01:41,000\nB\n"
+  },
+  {
+   "name": "a line with no time starts with the line before",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1008,
+   "segments": [
+    [
+     1002,
+     "A",
+     null
+    ],
+    [
+     0,
+     "B",
+     null
+    ],
+    [
+     1006,
+     "C",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:02,000 --> 00:00:02,500\nA\n\n2\n00:00:02,000 --> 00:00:06,000\nB\n\n3\n00:00:06,000 --> 00:00:08,000\nC\n"
+  },
+  {
+   "name": "Hebrew gets the right-to-left mark",
+   "language": "he",
+   "startedAt": 1000,
+   "endedAt": 1003,
+   "segments": [
+    [
+     1001,
+     "שלום עולם",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:03,000\n\u200Fשלום עולם\n"
+  },
+  {
+   "name": "Hebrew speaker name",
+   "language": "he",
+   "startedAt": 1000,
+   "endedAt": 1003,
+   "segments": [
+    [
+     1001,
+     "שלום",
+     "דנה"
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:03,000\n\u200Fדנה: שלום\n"
+  },
+  {
+   "name": "multi-line text becomes one line",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1004,
+   "segments": [
+    [
+     1001,
+     "first\nsecond  \n\n third",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:04,000\nfirst second third\n"
+  },
+  {
+   "name": "speaker name before the text",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1004,
+   "segments": [
+    [
+     1001,
+     "Hi",
+     "Dana"
+    ],
+    [
+     1002,
+     "Hello",
+     "Unknown speaker"
+    ],
+    [
+     1003,
+     "Hey",
+     "Speaker 2"
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:02,000\nDana: Hi\n\n2\n00:00:02,000 --> 00:00:03,000\nHello\n\n3\n00:00:03,000 --> 00:00:04,000\nSpeaker 2: Hey\n"
+  },
+  {
+   "name": "blank lines are left out and numbering stays whole",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1004,
+   "segments": [
+    [
+     1001,
+     "A",
+     null
+    ],
+    [
+     1002,
+     "  \n ",
+     null
+    ],
+    [
+     1003,
+     "B",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:03,000 --> 00:00:04,000\nB\n"
+  },
+  {
+   "name": "a conversation ending before its last line gives that line 3 s",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1001,
+   "segments": [
+    [
+     1004,
+     "A",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:04,000 --> 00:00:07,000\nA\n"
+  },
+  {
+   "name": "a time before the conversation began counts as its start",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1003,
+   "segments": [
+    [
+     990,
+     "A",
+     null
+    ]
+   ],
+   "expected": "1\n00:00:00,000 --> 00:00:03,000\nA\n"
+  }
+ ]
+}
