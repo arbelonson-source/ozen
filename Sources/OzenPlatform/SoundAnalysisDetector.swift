@@ -158,7 +158,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
 /// the top few confident labels of each window. A failure is only noted:
 /// the detector's loop sets up a new analyzer rather than ending the
 /// stream of observations.
-private final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sendable {
+final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sendable {
     private let continuation: AsyncStream<SoundObservation>.Continuation
     private let minimumConfidence: Double
     private let lock = NSLock()
@@ -181,7 +181,10 @@ private final class ClassificationObserver: NSObject, SNResultsObserving, @unche
         // TV is on, pushing a doorbell or kettle further down and dropping
         // it before it ever reaches `SoundEventPolicy`. Filtering by catalog
         // membership instead keeps every sound this app tracks.
-        let candidates = classification.classifications.map { (identifier: $0.identifier, confidence: $0.confidence) }
+        forward(classification.classifications.map { (identifier: $0.identifier, confidence: $0.confidence) }, timestamp: timestamp)
+    }
+
+    func forward(_ candidates: [(identifier: String, confidence: Double)], timestamp: TimeInterval) {
         for observation in SoundEventCatalog.matchingObservations(from: candidates, minimumConfidence: minimumConfidence, timestamp: timestamp) {
             continuation.yield(observation)
         }
