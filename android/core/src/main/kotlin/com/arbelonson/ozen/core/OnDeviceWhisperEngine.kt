@@ -189,6 +189,7 @@ class OnDeviceWhisperEngine(
     }
 
     override val reportsDecodeProgress: Boolean get() = true
+    override val reportsSpeechPositions: Boolean get() = true
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
         synchronized(lock) { decodeProgress = report }

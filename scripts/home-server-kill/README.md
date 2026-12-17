@@ -20,7 +20,12 @@ Options:
 - `-Pozen.kill.lineGap=1` seconds of silence between sentences (default 3)
 - `-Pozen.kill.failure=STOP` freeze the server instead of killing it
 - `-Pozen.kill.recheck=10` seconds between the phone's looks for the computer
-  (default: the app's own 60, which makes a run take up to four minutes)
+  (default: the app's own 60)
+- `-Pozen.kill.down=90` seconds the server stays dead after the phone's model
+  took over (default 8)
+
+The tones cover 506 words, about five minutes of talk with 1 s between
+sentences.
 
 It prints how long each handover took and fails if any word is missing or shows
 twice. It runs in real time, so it is not part of the CI tests; the same

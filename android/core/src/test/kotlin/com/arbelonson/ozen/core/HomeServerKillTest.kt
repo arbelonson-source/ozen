@@ -89,6 +89,7 @@ private fun toneWords(audio: FloatArray): List<String> {
 /** The phone's own model, standing in: it ends a line at a 0.7 s pause, as the real one does. */
 private class TonePhoneEngine : TranscriptionEngine {
     override val kind = TranscriptionEngineKind.WhisperKit
+    override val reportsSpeechPositions = true
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         delay(LOAD_SECONDS.seconds)
@@ -108,11 +109,12 @@ private class TonePhoneEngine : TranscriptionEngine {
         var heard = FloatArray(0)
         var id = UUID.randomUUID()
         var shown = ""
+        var gone = 0
         suspend fun say(words: FloatArray, final: Boolean) {
             val text = toneWords(words).joinToString(" ")
             if (text.isNotEmpty() && (final || text != shown)) {
                 shown = text
-                send(TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = System.currentTimeMillis() / 1000.0))
+                send(TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = System.currentTimeMillis() / 1000.0, speechEndSample = gone + words.size))
             }
         }
         for (first in waiting) {
@@ -122,6 +124,7 @@ private class TonePhoneEngine : TranscriptionEngine {
                 val end = pauseEnd(heard) ?: break
                 say(heard.copyOfRange(0, end), final = true)
                 heard = heard.copyOfRange(end, heard.size)
+                gone += end
                 id = UUID.randomUUID()
                 shown = ""
             }
@@ -176,7 +179,7 @@ private class ToneServer(private val port: Int, private val code: String) {
     }
 }
 
-private data class Run(val lineGap: Int, val failure: String, val recheckSeconds: Double?)
+private data class Run(val lineGap: Int, val failure: String, val recheckSeconds: Double?, val downSeconds: Double)
 
 @Tag("home-server-kill")
 class HomeServerKillTest {
@@ -188,6 +191,7 @@ class HomeServerKillTest {
             lineGap = ((setting("lineGap")?.toDouble() ?: 3.0) * RATE).toInt(),
             failure = setting("failure") ?: "KILL",
             recheckSeconds = setting("recheck")?.toDouble(),
+            downSeconds = setting("down")?.toDouble() ?: 8.0,
         )
         val port = ServerSocket(0).use { it.localPort }
         val code = UUID.randomUUID().toString()
@@ -251,7 +255,7 @@ class HomeServerKillTest {
         val toPhone = waitFor("captions from the phone", 40) { listening(TranscriptionEngineKind.WhisperKit) }
         val wordsAtCover = talk.wordsSaid
         waitFor("the phone captioning what is said", 30) { words(captions).any { it >= wordsAtCover } }
-        delay(8.seconds)
+        delay(run.downSeconds.seconds)
         if (run.failure == "STOP") server.signal("CONT") else {
             server.end()
             server.start()

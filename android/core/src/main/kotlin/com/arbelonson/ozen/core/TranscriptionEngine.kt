@@ -351,6 +351,9 @@ interface TranscriptionEngine {
      */
     val reportsDecodeProgress: Boolean get() = false
 
+    /** Whether its tokens say where in the audio they end ([TranscriptToken.speechEndSample]). */
+    val reportsSpeechPositions: Boolean get() = false
+
     /**
      * How the engine says how many input samples its decoding has got
      * through, counted from the first sample of the stream: audio it read
