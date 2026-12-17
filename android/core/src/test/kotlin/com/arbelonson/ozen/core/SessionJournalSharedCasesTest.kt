@@ -1,8 +1,8 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
-import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -25,10 +25,8 @@ class SessionJournalSharedCasesTest {
         temporary.deleteAll()
     }
 
-    private fun text(item: JsonObject) =
+    private fun lineText(item: JsonObject) =
         item.getValue("text").jsonPrimitive.content.repeat(item["repeat"]?.jsonPrimitive?.int ?: 1) + (item["suffix"]?.jsonPrimitive?.content ?: "")
-
-    private fun hundredths(time: Double) = String.format(Locale.ROOT, "%.2f", time)
 
     @Test
     fun `the journal keeps, clips, restores and trims lines the same on this platform`() {
@@ -41,7 +39,17 @@ class SessionJournalSharedCasesTest {
             for (op in item.getValue("ops").jsonArray.map { it.jsonObject }) {
                 when {
                     "append" in op -> journal.append(op.getValue("append").jsonPrimitive.content.repeat(op["repeat"]?.jsonPrimitive?.int ?: 1), op.getValue("at").jsonPrimitive.double)
-                    "restart" in op -> journal = SessionJournal(file)
+                    "restart" in op -> {
+                        journal.entries()
+                        val onDisk = if (file.exists()) file.readText(Charsets.UTF_8) else ""
+                        for (wanted in op["onDisk"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }) {
+                            if (wanted !in onDisk) failures += "${item.getValue("note").jsonPrimitive.content}: $wanted is not in the file before the restart"
+                        }
+                        for (unwanted in op["absentFromDisk"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }) {
+                            if (unwanted in onDisk) failures += "${item.getValue("note").jsonPrimitive.content}: $unwanted is still in the file before the restart"
+                        }
+                        journal = SessionJournal(file)
+                    }
                     "raw" in op -> file.writeBytes(op.getValue("raw").jsonPrimitive.content.toByteArray(Charsets.UTF_8))
                     "removeContaining" in op -> {
                         val word = op.getValue("removeContaining").jsonPrimitive.content
@@ -70,16 +78,21 @@ class SessionJournalSharedCasesTest {
             val entries = journal.entries()
             val note = item.getValue("note").jsonPrimitive.content
             if ("entries" in item) {
-                val actual = entries.map { "${hundredths(it.at)} ${it.text}" }
-                val expected = item.getValue("entries").jsonArray.map { it.jsonObject }.map { "${hundredths(it.getValue("at").jsonPrimitive.double)} ${text(it)}" }
-                if (actual != expected) failures += "$note: table $expected, Kotlin $actual"
+                val wanted = item.getValue("entries").jsonArray.map { it.jsonObject }
+                val actual = entries.map { "${it.at} ${it.text}" }
+                val expected = wanted.map { "${it.getValue("at").jsonPrimitive.double} ${lineText(it)}" }
+                val same = entries.size == wanted.size && entries.zip(wanted).all { (entry, row) -> abs(entry.at - row.getValue("at").jsonPrimitive.double) < 1e-9 && entry.text == lineText(row) }
+                if (!same) failures += "$note: table $expected, Kotlin $actual"
             } else {
                 val actual = listOf(entries.size, entries.firstOrNull()?.at?.toInt() ?: -1, entries.lastOrNull()?.at?.toInt() ?: -1)
                 val expected = listOf("count", "firstAt", "lastAt").map { item.getValue(it).jsonPrimitive.int }
                 if (actual != expected) failures += "$note: table $expected, Kotlin $actual"
             }
             item["report"]?.jsonObject?.let { report ->
-                val actual = journal.reportLines(report.getValue("offset").jsonPrimitive.int)
+                val changes = report["changes"]?.jsonArray.orEmpty().map { it.jsonObject }
+                val actual = journal.reportLines { time ->
+                    (changes.lastOrNull { time >= it.getValue("from").jsonPrimitive.double } ?: report).getValue("offset").jsonPrimitive.int
+                }
                 val expected = report.getValue("lines").jsonArray.map { it.jsonPrimitive.content }
                 if (actual != expected) failures += "$note: table $expected, Kotlin $actual"
             }
