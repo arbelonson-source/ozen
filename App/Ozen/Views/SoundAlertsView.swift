@@ -50,6 +50,7 @@ struct SoundAlertsView: View {
             }
 
             SoundsOnlySection(viewModel: viewModel)
+            cameraLightSection
             if viewModel.soundAlertPreferences.isEnabled {
                 Section { NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground) }
             }
@@ -97,6 +98,18 @@ struct SoundAlertsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private var cameraLightSection: some View {
+        Section {
+            if CameraTorch.exists {
+                Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
+                    .disabled(!viewModel.soundAlertPreferences.isEnabled)
+                    .accessibilityIdentifier("flashCameraLightToggle")
+            } else {
+                Label(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), systemImage: "flashlight.off.fill")
+            }
+        }
+    }
+
     /// Each kind of alert vibrates differently, which only helps once she
     /// knows which is which: these let her, or whoever sets the phone up
     /// with her, feel each one.
@@ -119,6 +132,7 @@ struct SoundAlertsView: View {
             // Captions may be listening behind this screen.
             guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
             AlertHapticPlayer.shared.play(vibration)
+            viewModel.flashCameraLight(for: vibration, importance: importance)
         } label: {
             Label(title, systemImage: "iphone.radiowaves.left.and.right")
         }

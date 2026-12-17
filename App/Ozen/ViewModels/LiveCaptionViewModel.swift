@@ -1971,6 +1971,30 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    public var flashCameraLight: Bool {
+        get { settings.flashCameraLight }
+        set {
+            settings.flashCameraLight = newValue
+            persist()
+        }
+    }
+
+    @ObservationIgnored private lazy var cameraLight = TorchRunner(light: CameraTorch.shared)
+
+    public func flashCameraLight(for vibration: AlertVibration, importance: SoundEvent.Importance) {
+        guard settings.flashCameraLight else { return }
+        let lit: SoundEvent.Importance
+        if vibration == .keyword {
+            lit = .high
+        } else if TorchFlash.shouldFlash(isOn: true, importance: importance) {
+            lit = importance
+        } else {
+            return
+        }
+        guard let steps = TorchFlash.pattern(for: lit, reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
+        cameraLight.run(steps, importance: lit)
+    }
+
     public var speakerSimilarityThreshold: Float {
         get { settings.speakerSimilarityThreshold }
         set {

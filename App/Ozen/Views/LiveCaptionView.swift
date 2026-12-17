@@ -2067,6 +2067,7 @@ struct LiveCaptionView: View {
     private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
         guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
         AlertHapticPlayer.shared.play(vibration)
+        viewModel.flashCameraLight(for: vibration, importance: importance)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }
 
