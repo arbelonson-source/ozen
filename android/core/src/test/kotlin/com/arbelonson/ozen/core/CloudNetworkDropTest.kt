@@ -162,6 +162,25 @@ class CloudNetworkDropTest {
     }
 
     @Test
+    fun `a network that returns before the broken connection is noticed still brings the cloud back soon`() = runTest {
+        val rig = Rig(this)
+        rig.start()
+        rig.speakLineAThenHalfOfLineB()
+        rig.level = 0f
+        rig.loseNetwork()
+        delay(1_000)
+        rig.regainNetwork()
+        delay(500)
+        val noticed = rig.seconds
+        rig.first.drop(IOException("Software caused connection abort"))
+        assertTrue(eventually(400.0) { rig.onCloud && rig.dialer.dialed == 2 }, "never back on the cloud")
+        val returned = rig.seconds - noticed
+        println("network back before the drop was noticed: on the cloud $returned s later")
+        assertTrue(returned <= 12.0, "back on the cloud after $returned s")
+        rig.captions.stop()
+    }
+
+    @Test
     fun `a network back while the phone's model is still getting ready is not forgotten`() = runTest {
         val rig = Rig(this)
         rig.start()

@@ -399,6 +399,8 @@ class CaptionPipeline(
      */
     var cloudReturnCheckSeconds: Double = 5.0
     private var connectionReports = 0
+    private var cloudNetworkLost = false
+    private var cloudNetworkReturned = false
     private var homeComputerTriedAfterPhoneModel = false
     val currentCloudRecheckSeconds: Double
         get() = cloudRecheckSeconds * (1 shl cloudFlaps).toDouble()
@@ -1023,6 +1025,10 @@ class CaptionPipeline(
         val run = UUID.randomUUID()
         runID = run
         sessionAudioStart = recentAudio.totalAppended
+        if (settings.engine == TranscriptionEngineKind.Cloud) {
+            cloudNetworkLost = false
+            cloudNetworkReturned = false
+        }
         lastFinalHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
@@ -3809,7 +3815,7 @@ class CaptionPipeline(
                     cloudFlaps = 0
                 }
                 cloudSwitchedBackAt = null
-                recheckCloud(connectionBack = cloudFlaps == 0 && connectionReports != reportsAtFailure && lastNetwork?.isConnected == true)
+                recheckCloud(connectionBack = cloudFlaps == 0 && (connectionReports != reportsAtFailure || cloudNetworkReturned) && lastNetwork?.isConnected == true)
             }
         } finally {
             coverSettled(failure)
@@ -4338,6 +4344,14 @@ class CaptionPipeline(
         lastNetwork = conditions
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
+        if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {
+            if (!conditions.isConnected) {
+                cloudNetworkLost = true
+                cloudNetworkReturned = false
+            } else if (cloudNetworkLost) {
+                cloudNetworkReturned = true
+            }
+        }
         if (conditions.isConnected) {
             connectionReports += 1
             if (cloudRecheck?.isActive == true && cloudFlaps == 0) recheckCloud(connectionBack = true)
