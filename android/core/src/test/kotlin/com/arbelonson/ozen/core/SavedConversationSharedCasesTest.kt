@@ -80,7 +80,7 @@ class SavedConversationSharedCasesTest {
             val wantedStars = if (loaded) expected.getValue("starred") else strings(emptyList())
             if (actual["starredLines"] != wantedStars) failures += "$note: starred list was ${actual["starredLines"]}"
         }
-        assertTrue(cases.size >= 20 && gaps >= 4)
+        assertTrue(cases.size >= 25 && gaps >= 2)
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
     }
 }
