@@ -557,11 +557,28 @@ struct HomeServerEngineTests {
         #expect(HomeServerCheck(availability: silent, seconds: 0.3) == .unreachable)
     }
 
+    @Test("a computer with every session taken is said to be busy, not to have answered wrongly, and is retried")
+    func busyIsSaidPlainly() async {
+        let reply = #"{"type":"error","code":"busy","detail":""}"#
+        let availability = await engine(ScriptedSocket(helloReply: reply)).checkAvailability(languageCode: "he")
+        #expect(HomeServerCheck(availability: availability, seconds: 0.1) == .busy)
+        let why = availability.unavailability
+        #expect(why?.kind == .homeServerUnreachable)
+        #expect(HomeServer.busy(why))
+        #expect(!HomeServer.busy(EngineUnavailability(kind: .homeServerUnreachable, detail: "no answer")))
+        #expect(AutoRecoveryPolicy.schedule(for: PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why)) == .glitch)
+        Localization.$override.withValue(.english) {
+            let text = "The home computer is busy with other phones. Ozen tries again in a moment."
+            #expect(HomeServer.answeredWronglyText(detail: why?.detail) == text)
+            #expect(HomeServer.busyText() == text)
+            #expect(HomeServer.addressCoverDetail(detail: why?.detail) == text + " · Tap to pause")
+        }
+    }
+
     @Test("a computer that turns the phone away for any reason but the code, or answers something else, is not answering; only a refused code needs a person")
     func otherRefusalsAreNotACodeProblem() async {
         for reply in [
             #"{"type":"error","code":"bad_request","detail":"hello expected"}"#,
-            #"{"type":"error","code":"busy","detail":""}"#,
             #"{"type":"text","utterance":0,"text":"שלום","final":false}"#,
             #"{"type":"report_saved","name":"report.txt"}"#,
             "not json",
@@ -580,7 +597,6 @@ struct HomeServerEngineTests {
     func answeredWronglyIsNamed() async {
         for reply in [
             #"{"type":"error","code":"bad_request","detail":"hello expected"}"#,
-            #"{"type":"error","code":"busy","detail":""}"#,
             #"{"type":"report_saved","name":"report.txt"}"#,
             "not json",
         ] {
