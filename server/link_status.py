@@ -1,6 +1,9 @@
+import contextlib
 import errno
 import html
 import os
+import tempfile
+import time
 
 PROBLEM_FILE = "encrypted-link-problem.txt"
 PAGE_FILE = "pairing.html"
@@ -10,6 +13,8 @@ END = "<!--/encrypted-link-problem-->"
 LAST_FILE = "last-problem.txt"
 LAST_START = "<!--last-problem-->"
 LAST_END = "<!--/last-problem-->"
+LOCK_WAIT_SECONDS = 5.0
+LOCK_STALE_SECONDS = 30.0
 
 
 def server_release(folder=os.path.dirname(os.path.abspath(__file__))):
@@ -126,15 +131,61 @@ def clear_problem(folder, *kinds):
         pass
 
 
+@contextlib.contextmanager
+def page_lock(path):
+    lock = path + ".lock"
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    held = False
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            held = True
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - os.stat(lock).st_mtime > LOCK_STALE_SECONDS:
+                    os.remove(lock)
+                    continue
+        except OSError:
+            break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        if held:
+            with contextlib.suppress(OSError):
+                os.remove(lock)
+
+
+def atomic_write(path, text, mode=0o600):
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=".pairing-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        with contextlib.suppress(OSError):
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(temp)
+        raise
+
+
+def write_page(path, page, folder):
+    with page_lock(path):
+        atomic_write(path, put_block(page, notice_block(folder)))
+
+
 def refresh_page(folder):
     path = os.path.join(folder, PAGE_FILE)
-    if not os.path.exists(path):
-        return
-    with open(path, encoding="utf-8") as f:
-        page = f.read()
-    updated = put_block(page, notice_block(folder))
-    if updated != page:
-        mode = os.stat(path).st_mode & 0o777
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(updated)
-        os.chmod(path, mode)
+    with page_lock(path):
+        if not os.path.exists(path):
+            return
+        with open(path, encoding="utf-8") as f:
+            page = f.read()
+        updated = put_block(page, notice_block(folder))
+        if updated != page:
+            atomic_write(path, updated, os.stat(path).st_mode & 0o777)

@@ -730,6 +730,7 @@ class OnDemandTranscriber:
             return
         self._loaded, self._loading = loading.result(), None
         self.last_used = self._clock()
+        problem_gone("models", "critical")
 
     async def loaded(self):
         if self._loaded is not None:
@@ -742,9 +743,12 @@ class OnDemandTranscriber:
                 self._loading = None
             error.models_unavailable = True
             log.error("could not load the speech models (%s); the phone uses its own model until they can", error)
+            note_problem("The speech models could not be loaded, so phones use their own model. The graphics card may be "
+                         "out of memory or its driver too old. Ozen tries again when the next phone connects.", "models")
             raise
         if self._loading is loading:
             self._loaded, self._loading = transcriber, None
+        problem_gone("models", "critical")
         return transcriber
 
     async def transcribe(self, *args, **kwargs):
