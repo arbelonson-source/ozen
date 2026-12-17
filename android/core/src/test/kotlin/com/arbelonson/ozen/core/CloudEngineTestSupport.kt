@@ -30,6 +30,8 @@ internal class FakeCloudHTTP(
 
         class Status(val status: Int, val body: String) : Answer()
 
+        class Delayed(val response: suspend () -> CloudHTTPResponse) : Answer()
+
         data object Offline : Answer()
 
         data object Timeout : Answer()
@@ -73,6 +75,7 @@ internal class FakeCloudHTTP(
                 CloudHTTPResponse(200, reply.toString().toByteArray(Charsets.UTF_8))
             }
             is Answer.Status -> CloudHTTPResponse(answer.status, answer.body.toByteArray(Charsets.UTF_8))
+            is Answer.Delayed -> answer.response()
             Answer.Offline -> throw IOException("not connected to the internet")
             Answer.Timeout -> throw java.net.SocketTimeoutException("timed out")
         }
@@ -100,7 +103,7 @@ internal class StreamSocket(
     private val endsAudio: (String) -> Boolean = { it == SonioxSpeech.END },
 ) : HomeServerSocket {
     private val lock = Any()
-    private val answersPings = answersPings
+    private var answersPings = answersPings
     private var framesHeld = false
     private var confirmLimit = confirmsAudio
     private var unsettled = false
@@ -129,6 +132,10 @@ internal class StreamSocket(
     val heldAudio: Int get() = synchronized(lock) { heldSends.size }
 
     override val framesWaiting: Boolean get() = synchronized(lock) { queue.isNotEmpty() || unsettled }
+
+    fun stopAnsweringPings() {
+        synchronized(lock) { answersPings = false }
+    }
 
     fun stopConfirming() {
         synchronized(lock) { confirmLimit = 0 }

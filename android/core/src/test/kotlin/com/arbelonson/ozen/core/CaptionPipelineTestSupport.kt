@@ -362,6 +362,7 @@ class FakeEngine(
     /** Whether this engine says how far its decoding has got, like the phone's model; see [reportDecoded]. */
     var reportsDecoding = false
     override val reportsDecodeProgress: Boolean get() = reportsDecoding
+    override var reportsSpeechPositions = false
     @Volatile private var decodeReport: ((Int, Int) -> Unit)? = null
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
