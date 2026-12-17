@@ -183,6 +183,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     /// phone's model; see `reportDecoded`.
     var reportsDecoding = false
     var reportsDecodeProgress: Bool { reportsDecoding }
+    var reportsSpeechPositions = false
     private var decodeReport: (@Sendable (Int, Int) -> Void)?
 
     /// Parks `setDecodeProgress` until the test opens it.

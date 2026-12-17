@@ -145,6 +145,16 @@ public final class CaptionPipeline {
     /// dropped connection kept a phone that is never stopped on its own
     /// model for good.
     public var homeServerRecheckSeconds: Double = 60
+    /// A computer that restarted is back within seconds, and talk that never
+    /// goes quiet needs answers in a row, a minute apart: after the phone's
+    /// model takes over, checks start this far apart for
+    /// `homeServerReturnSeconds`, however long each one takes to give up.
+    /// Once it answers, the answers still missing for a switch at a breath
+    /// are asked for this far apart too. Not for a computer that keeps dropping, which
+    /// keeps its longer wait.
+    public var homeServerReturnCheckSeconds: Double = 5
+    public var homeServerReturnSeconds: Double = 60
+    var homeClock: () -> ContinuousClock.Instant = { .now }
     /// With no backup on the phone, captions stop when the home computer
     /// can't be reached, and once the quick retries run out it is asked
     /// this often. Shorter than the switch-back minute: here nothing is
@@ -215,6 +225,9 @@ public final class CaptionPipeline {
     /// How long a breath is looked for after a check that allows that
     /// switch, before waiting for the next check a minute later.
     public var switchBackBreathWaitSeconds: Double = 10
+    /// How the cloud checks and that breath are waited for, so a test
+    /// decides when the time has passed.
+    public var cloudRecheckSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// A computer that answers the check but drops again soon after
     /// captions went back to it (one that hangs on audio stalls for 35 s
     /// first) would otherwise be switched to every minute, each time
@@ -232,6 +245,14 @@ public final class CaptionPipeline {
     public var cloudFlapWindowSeconds: Double = 300
     private var cloudSwitchedBackAt: ContinuousClock.Instant?
     private var cloudFlaps = 0
+    /// A phone back online asks the cloud at once instead of at the next
+    /// `cloudRecheckSeconds`, and for a few checks after, this far apart:
+    /// the first may come before the connection carries anything, and talk
+    /// that never goes quiet needs answers in a row. Not for a connection
+    /// that keeps dropping, which keeps its longer wait.
+    public var cloudReturnCheckSeconds: Double = 5
+    private var connectionReports = 0
+    private var lastCloudNetworkReturn: TimeInterval?
     private var homeComputerTriedAfterPhoneModel = false
     public var currentCloudRecheckSeconds: Double {
         cloudRecheckSeconds * Double(1 << cloudFlaps)
@@ -244,6 +265,7 @@ public final class CaptionPipeline {
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
     private var lastFinalHeard: (position: Int, text: String, endedAt: Int)?
+    private var cutOffHeard: (position: Int, text: String)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
     private var replayDedupe: [String] = []
@@ -263,11 +285,14 @@ public final class CaptionPipeline {
         let dedupe: [String]
         let dedupeEndedAt: Int?
         let firstHeard: [UUID: Int]
+        let heardAt: Int?
+        let cutOff: (position: Int, text: String)?
     }
     private var pendingReplayFrom: ReplayFrom?
     private var unheardReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
+    static let replayPauseSteps = 7
     nonisolated static let replayMaxSeconds = 20.0
     /// How much live audio the phone's model may hear after the replay
     /// before words it shows can no longer be the replay's.
@@ -494,7 +519,7 @@ public final class CaptionPipeline {
     /// later update the engine sends for `engineID` carries the whole
     /// sentence, so the words already said (`spoken`) are cut off and the
     /// remainder goes to the line `target`.
-    private var splitRoutes: [UUID: (target: UUID, spoken: [String])] = [:]
+    private var splitRoutes: [UUID: (target: UUID, spoken: [String], parts: [UUID])] = [:]
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -562,6 +587,10 @@ public final class CaptionPipeline {
     /// Samples of replay the engine hears before the live audio, which the
     /// voice reader never gets.
     private var replayedSamples = 0
+    /// Where the speech ends in the audio replayed to the engine, until a
+    /// finished line of its own reaches there (within half a second).
+    private var replayOwedUntil: Int?
+    private var pendingReplayOwed: Int?
     /// Every `start()` gets a fresh run id; async continuations from an
     /// earlier run (a progress callback arriving after a restart, say)
     /// compare against it and drop themselves instead of clobbering state.
@@ -742,6 +771,7 @@ public final class CaptionPipeline {
         runID = run
         sessionAudioStart = recentAudio.totalAppended
         lastFinalHeard = nil
+        cutOffHeard = nil
         utteranceFirstHeard = [:]
         let replay = pendingReplay
         unheardReplayFrom = pendingReplayFrom
@@ -966,6 +996,7 @@ public final class CaptionPipeline {
             guard runID == run else { return }
         }
         replayedSamples = replay.count
+        replayOwedUntil = replay.isEmpty || !engine.reportsSpeechPositions ? nil : pendingReplayOwed
         forgetHeardVoices()
         let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if awaitsConnection {
@@ -979,6 +1010,7 @@ public final class CaptionPipeline {
             await engine.setConnectionReport(nil)
             guard runID == run else { return }
         }
+        lastCloudNetworkReturn = nil
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -2240,6 +2272,12 @@ public final class CaptionPipeline {
         return segments
     }
 
+    /// Shows the phone continuing captions when the cloud cannot caption the chosen language.
+    public func seedCloudLanguageFallbackForScreenshots() {
+        isCoveringForCloud = true
+        coverReason = .cloudLanguageNotCovered
+    }
+
     /// The seeded conversation with captions stopped, as on a phone that
     /// listened and was paused, for screens that only show then.
     public func pauseForScreenshots() {
@@ -2474,6 +2512,9 @@ public final class CaptionPipeline {
     func handle(token incoming: TranscriptToken) {
         defer { finishCrossedOverlap() }
         stats.tokensReceived += 1
+        if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
+            replayOwedUntil = nil
+        }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
@@ -2482,9 +2523,16 @@ public final class CaptionPipeline {
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
             let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
-            utteranceFirstHeard[incoming.utteranceID] = incoming.isFinal ? nil : heardAt
-            if incoming.isFinal, !cleaned.isEmpty {
+            // A line cut off by a lost connection was never finished: the replay hears it again.
+            let finished = incoming.isFinal && !incoming.isCutOff
+            utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
+            if finished, !cleaned.isEmpty {
                 lastFinalHeard = (heardAt, cleaned, recentAudio.totalAppended)
+            }
+            if incoming.isCutOff, !cleaned.isEmpty {
+                cutOffHeard = (heardAt, cleaned)
+            } else if finished {
+                cutOffHeard = nil
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
@@ -2507,6 +2555,8 @@ public final class CaptionPipeline {
             if incoming.isFinal {
                 splitRoutes[incoming.utteranceID] = nil
                 splitRouteOwner[route.target] = nil
+                // A cut-off sentence is replayed, and every line it was split into goes with it.
+                if !incoming.isCutOff { route.parts.forEach { utteranceFirstHeard[$0] = nil } }
             }
             guard let rest = Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
                 if incoming.isFinal { commitWithoutNewWords(route.target) }
@@ -2583,6 +2633,10 @@ public final class CaptionPipeline {
         guard silencePhraseGuard.admits(heardToken, at: now()) else {
             if token.isFinal { commitWithoutNewWords(token.utteranceID) }
             return
+        }
+        if endsReplayOverlapAtLiveSpeech(token) {
+            replayedLines = []
+            replayDedupe = []
         }
         dropLinesTheReplayRewrites()
         let span = noteSpan(of: token)
@@ -2986,7 +3040,8 @@ public final class CaptionPipeline {
         let rest = cutLine.rest
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
-        splitRoutes[engineID] = (newID, spoken)
+        splitRoutes[engineID] = (newID, spoken, (splitRoutes[engineID]?.parts ?? []) + [newID])
+        if let heard = utteranceFirstHeard[engineID] { utteranceFirstHeard[newID] = heard }
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID
         if splitSuccessors.count > 32 { splitSuccessors = [:] }
@@ -3345,11 +3400,15 @@ public final class CaptionPipeline {
     }
 
     private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
+        let networkAlreadyReturned = activeSettings?.engine == .cloud &&
+            lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
+        lastCloudNetworkReturn = nil
         tearDownSession()
         let failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        let reportsAtFailure = connectionReports
         pendingCover = onPhone == nil ? nil : failure
         phase = .failed(failure)
         logEvent(.failed(failure))
@@ -3363,7 +3422,11 @@ public final class CaptionPipeline {
             break
         }
         if let onPhone {
-            Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure) }
+            Task { [weak self] in
+                await self?.coverForCloud(
+                    with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, networkAlreadyReturned: networkAlreadyReturned
+                )
+            }
             return
         }
         scheduleAutoRecovery(for: failure)
@@ -3380,7 +3443,13 @@ public final class CaptionPipeline {
     /// See `isCoveringForCloud`. Only a model that is already on the phone
     /// takes over: a surprise download of hundreds of megabytes is not a
     /// fair way to find out the cloud stopped.
-    private func coverForCloud(with settings: AppSettings, after failure: PipelineFailure, retryIfNotCovered: Bool = true) async {
+    private func coverForCloud(
+        with settings: AppSettings,
+        after failure: PipelineFailure,
+        reportsAtFailure: Int,
+        networkAlreadyReturned: Bool = false,
+        retryIfNotCovered: Bool = true
+    ) async {
         defer { coverSettled(after: failure) }
         // Someone may have stopped, retried or restarted captions since
         // the failure; then the engine cache is theirs to fill, not ours.
@@ -3450,7 +3519,8 @@ public final class CaptionPipeline {
                 cloudFlaps = 0
             }
             cloudSwitchedBackAt = nil
-            recheckCloud()
+            let networkReturned = networkAlreadyReturned || connectionReports != reportsAtFailure
+            recheckCloud(connectionBack: cloudFlaps == 0 && networkReturned && lastNetwork?.isConnected == true)
         }
     }
 
@@ -3504,28 +3574,51 @@ public final class CaptionPipeline {
         pendingReplayDedupe = from.dedupe
         let rate = Self.sampleRate
         let begin = from.begin
-        let (tail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
+        let (heardTail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
+        let slack = tailEnd - heardTail.count > begin ? Int(Self.replayMarginSeconds * rate) : 0
         var detector = EnergyVoiceDetector()
-        var heardSpeech = false
-        var index = 0
         let step = Int(rate / 10)
-        while index < tail.count {
-            let end = min(index + step, tail.count)
-            if detector.isSpeech(Array(tail[index..<end])) { heardSpeech = true }
-            index = end
+        let speech = stride(from: 0, to: heardTail.count, by: step).map {
+            detector.isSpeech(Array(heardTail[$0..<min($0 + step, heardTail.count)]))
         }
-        guard heardSpeech else {
+        // The margin can reach back into the line before the last finished one,
+        // which would then show again: start at the first pause in it instead.
+        var skipped = 0
+        if let heardAt = from.heardAt, slack == 0 {
+            let pause = Self.firstPause(speech[...])
+            if let pause, tailEnd - heardTail.count + pause * step < heardAt { skipped = pause }
+        }
+        guard speech.dropFirst(skipped).contains(true) else {
             pendingReplayDedupe = []
             return
         }
+        let tail = Array(heardTail.dropFirst(skipped * step))
         pendingReplay = tail
+        pendingReplayOwed = speech.lastIndex(of: true).map { ($0 - skipped + 1) * step }
         let windowStart = tailEnd - tail.count
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.
         if windowStart > begin, let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
-        let slack = windowStart > begin ? Int(Self.replayMarginSeconds * rate) : 0
-        let inside = Set(from.firstHeard.filter { $0.value >= windowStart + slack }.keys)
-        pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside.contains($0.id) }.map(\.id))
+        var inside = from.firstHeard.filter { $0.value >= windowStart + slack }
+        // An unfinished line that began before the replayed audio stays on screen: trim against its words.
+        // Its first preview can come long after it began, so in a window the cap cut
+        // short only a pause before that preview shows that the line starts inside.
+        if let cut = from.cutOff {
+            let before = max((cut.position - windowStart) / step, 0)
+            if cut.position < windowStart + slack || slack > 0 && Self.firstPause(speech.prefix(before)) == nil {
+                pendingReplayDedupe = Self.comparableWords(cut.text)
+                inside = inside.filter { $0.value != cut.position }
+            }
+        }
+        pendingReplayedLines = Set(segments.filter { $0.isCommitted && inside[$0.id] != nil }.map(\.id))
+    }
+
+    /// Where the first quiet as long as the one that ends a line starts, in steps of `speech`.
+    private static func firstPause(_ speech: ArraySlice<Bool>) -> Int? {
+        guard speech.count >= replayPauseSteps else { return nil }
+        return (0...(speech.count - replayPauseSteps)).first { first in
+            !speech.dropFirst(first).prefix(replayPauseSteps).contains(true)
+        }
     }
 
     private func replayFromNow() -> ReplayFrom {
@@ -3535,7 +3628,10 @@ public final class CaptionPipeline {
             begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
             dedupe = Self.comparableWords(heard.text)
         }
-        return ReplayFrom(begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, firstHeard: utteranceFirstHeard)
+        return ReplayFrom(
+            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, firstHeard: utteranceFirstHeard,
+            heardAt: lastFinalHeard?.position, cutOff: cutOffHeard
+        )
     }
 
     /// The lines the engine that failed never finished were kept, cut off,
@@ -3615,12 +3711,22 @@ public final class CaptionPipeline {
     /// when the line finishes (see `finishCrossedOverlap`).
     private func endReplayOverlap(run: UUID) {
         guard runID == run else { return }
+        // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
+        guard replayOwedUntil == nil else { return }
         guard replayUtterance == nil else {
             replayGraceCrossedMidUtterance = true
             return
         }
         replayedLines = []
         replayDedupe = []
+    }
+
+    /// With the replay still owed a finished line the overlap does not end at
+    /// `replayWordsGraceSeconds`, since the engine may write it later than
+    /// that: words that begin after the replayed audio are the live speech's.
+    private func endsReplayOverlapAtLiveSpeech(_ token: TranscriptToken) -> Bool {
+        guard replayOwedUntil != nil, replayedSamples > 0, let start = token.speechStartSample else { return false }
+        return start >= replayedSamples
     }
 
     /// The grace passed while a replay line was open: once that line is
@@ -3673,19 +3779,31 @@ public final class CaptionPipeline {
     }
 
     /// See `homeServerRecheckSeconds`. Goes back to the chosen settings
-    /// once the computer answers and nobody is mid-sentence.
+    /// once the computer answers and nobody is mid-sentence. The quick checks
+    /// count from here, with the phone's model ready. None of them switches back
+    /// while `replayOwedUntil` is set, since a restart would lose the sentence;
+    /// after 12 answers a model that still hasn't written it is not going to.
     private func recheckHomeServer() {
+        let ready = homeClock()
         homeServerRecheck?.cancel()
         homeServerRecheck = Task { [weak self] in
             var answered = 0
+            var checkStarted: ContinuousClock.Instant?
             while !Task.isCancelled {
-                guard let seconds = self?.currentHomeServerRecheckSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let wait = self?.homeServerCheckWait(
+                    sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
+                ) else { return }
+                try? await Task.sleep(for: wait)
+                checkStarted = .now
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
                 else { return }
                 guard self.coverCanBeReplaced else { continue }
+                let early = self.isHurryingHome(ready.duration(to: self.homeClock()))
                 let server = self.probeEngine(for: chosen)
+                // Answers this close together would come from the engine's
+                // memory of the last one, not from the computer.
+                await server.forgetApproval()
                 guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
                       !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
                 else {
@@ -3693,6 +3811,7 @@ public final class CaptionPipeline {
                     continue
                 }
                 answered += 1
+                if early, self.replayOwedUntil != nil, answered < 12 { continue }
                 guard await self.switchBackMomentCame(answeredChecks: answered) else { continue }
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -3710,23 +3829,49 @@ public final class CaptionPipeline {
         }
     }
 
+    private func isHurryingHome(_ sinceFallBack: Duration) -> Bool {
+        homeServerFlaps == 0 && sinceFallBack < .seconds(homeServerReturnSeconds)
+    }
+
+    /// The quick checks are timed from the start of the one before, so a
+    /// computer that is off and takes seconds to give up on doesn't stretch them.
+    func homeServerCheckWait(sinceFallBack: Duration, sinceLastStart: Duration?, answered: Int) -> Duration {
+        let confirming = homeServerFlaps == 0 && answered > 0 && answered < switchBackAfterAnsweredChecks
+        guard isHurryingHome(sinceFallBack) || confirming else { return .seconds(currentHomeServerRecheckSeconds) }
+        let apart = Duration.seconds(min(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds))
+        return max(.zero, apart - (sinceLastStart ?? .zero))
+    }
+
     /// See `cloudRecheckSeconds`. Only for a dropped connection: a key or
     /// credit problem needs a person to fix it, not a periodic retry, and
     /// `PhasePresentation` already gives them a way to Settings for those.
     /// Goes back to the cloud once it can be reached again and nobody is
-    /// mid-sentence.
-    private func recheckCloud() {
+    /// mid-sentence. The quick checks after a network return wait while
+    /// `replayOwedUntil` is set, as for the home computer; they last a few
+    /// checks, after which a model that hasn't written it is not waited for.
+    private func recheckCloud(connectionBack: Bool = false) {
         cloudRecheck?.cancel()
+        let hurried = connectionBack ? switchBackAfterAnsweredChecks + 2 : 0
         cloudRecheck = Task { [weak self] in
             var answered = 0
+            var soonChecks = hurried
+            var atOnce = connectionBack
             while !Task.isCancelled {
-                guard let seconds = self?.currentCloudRecheckSeconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                if !atOnce {
+                    guard let seconds = soonChecks > 0 ? self?.cloudReturnCheckSeconds : self?.currentCloudRecheckSeconds,
+                          let sleep = self?.cloudRecheckSleep
+                    else { return }
+                    await sleep(seconds)
+                }
+                atOnce = false
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .cloud
                 else { return }
                 guard self.coverCanBeReplaced else { continue }
+                let early = soonChecks > 0
+                if early { soonChecks -= 1 }
                 let cloud = self.probeEngine(for: chosen)
+                await cloud.forgetApproval()
                 guard await cloud.checkAvailability(languageCode: chosen.languageCode) == .available,
                       !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
                 else {
@@ -3734,6 +3879,7 @@ public final class CaptionPipeline {
                     continue
                 }
                 answered += 1
+                if early, self.replayOwedUntil != nil { continue }
                 guard await self.switchBackMomentCame(answeredChecks: answered) else { continue }
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -4027,6 +4173,13 @@ public final class CaptionPipeline {
         let previous = lastNetwork
         lastNetwork = conditions
         getWaitingModelReadyIfAllowed(on: conditions)
+        if conditions.isConnected {
+            if let previous, previous != conditions, activeEngineKind == .cloud, phase.isListening {
+                lastCloudNetworkReturn = now()
+            }
+            connectionReports += 1
+            if cloudRecheck != nil, cloudFlaps == 0 { recheckCloud(connectionBack: true) }
+        }
         guard networkRetryTask == nil, !systemInterrupted, let kind = phase.failure?.engineUnavailability?.kind else { return }
         let returned: Bool
         switch kind {
@@ -4425,8 +4578,11 @@ public final class CaptionPipeline {
               PhoneModelLanguage.anyModelWrites(onPhone.spokenLanguage)
         else { return }
         onPhone.engine = .whisperKit
+        let reportsAtFailure = connectionReports
         pendingCover = failure
-        Task { [weak self] in await self?.coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false) }
+        Task { [weak self] in
+            await self?.coverForCloud(with: onPhone, after: failure, reportsAtFailure: reportsAtFailure, retryIfNotCovered: false)
+        }
     }
 
     /// With no model on the phone to take over, an unreachable home
@@ -4593,7 +4749,7 @@ public final class CaptionPipeline {
         logEvent(.note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = nil
         recovery.reset()
-        await coverForCloud(with: onPhone, after: failure, retryIfNotCovered: false)
+        await coverForCloud(with: onPhone, after: failure, reportsAtFailure: connectionReports, retryIfNotCovered: false)
         return true
     }
 

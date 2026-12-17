@@ -40,6 +40,8 @@ actor StreamSocket: HomeServerSocket {
 
     var heldAudio: Int { heldSends.count }
 
+    func stopAnsweringPings() { answersPings = false }
+
     func releaseAudio() {
         let held = heldSends
         heldSends = []

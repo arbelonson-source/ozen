@@ -160,6 +160,50 @@ class ModelDownloadServiceDeviceTest {
         assertEquals(null, app.settings.current.value.phoneModelFile)
     }
 
+    private fun actionTitled(notification: Notification, title: String) =
+        notification.actions?.firstOrNull { it.title.toString() == title }
+
+    @Test
+    fun theProgressNotificationHasACancelActionThatStopsTheDownload() {
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Speech model on the phone").performScrollTo()
+        compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+        assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+        compose.waitUntil(15_000) { runningInTheForeground() && shown() != null }
+        val cancel = actionTitled(shown()!!, "Cancel")
+        assertNotNull("the progress notification has no Cancel action", cancel)
+        cancel!!.actionIntent.send()
+        compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Idle }
+        compose.waitUntil(10_000) { !ModelDownloadService.running && shown() == null && !runningInTheForeground() }
+        release.countDown()
+        Thread.sleep(2_000)
+        assertEquals(null, app.settings.current.value.phoneModelFile)
+    }
+
+    @Test
+    fun theFailureNoticeHasATryAgainActionThatStartsTheDownloadAgain() {
+        app.captions.modelFetcher = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                RandomAccessFile(appendingTo, "rw").use { it.setLength(target.bytes) }
+                received(target.bytes - from)
+            }
+
+            override fun sha256(file: File): String = "0".repeat(64)
+        }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Speech model on the phone").performScrollTo()
+        compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+        compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
+        compose.waitUntil(15_000) { ended() != null }
+        val again = actionTitled(ended()!!, "Try again")
+        assertNotNull("the failure notice has no Try again action", again)
+        app.captions.modelFetcher = held
+        again!!.actionIntent.send()
+        assertTrue("trying again never fetched the model", started.await(15, TimeUnit.SECONDS))
+        release.countDown()
+        compose.waitUntil(15_000) { app.settings.current.value.phoneModelFile == target.file }
+    }
+
     @Test
     fun aDownloadThatLosesWiFiKeepsTheServiceUpAndFinishesWhenWiFiIsBack() {
         val cellularBefore = app.settings.current.value.allowCellularModelDownload
