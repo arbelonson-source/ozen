@@ -42,7 +42,7 @@ class ModelDownloadService : Service() {
             finish()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_RETRY) models.retryDownload()
+        if (intent?.action == ACTION_RETRY) intent.getStringExtra(EXTRA_FILE)?.let { models.retryDownload(it) }
         running = true
         getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
         if (wake == null) wake = DownloadWakeLock.of(this)
@@ -125,6 +125,7 @@ class ModelDownloadService : Service() {
         const val ENDED_NOTIFICATION_ID = 3
         const val ACTION_CANCEL = "com.arbelonson.ozen.action.CANCEL_MODEL_DOWNLOAD"
         const val ACTION_RETRY = "com.arbelonson.ozen.action.RETRY_MODEL_DOWNLOAD"
+        const val EXTRA_FILE = "com.arbelonson.ozen.extra.MODEL_FILE"
         private const val CANCEL_REQUEST = 3
         private const val RETRY_REQUEST = 4
         private const val UPDATE_MILLISECONDS = 1_000L
@@ -159,8 +160,9 @@ class ModelDownloadService : Service() {
             context, CANCEL_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
         )
 
-        internal fun retryIntent(context: Context): PendingIntent = PendingIntent.getForegroundService(
-            context, RETRY_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_RETRY), PendingIntent.FLAG_IMMUTABLE,
+        internal fun retryIntent(context: Context, file: String): PendingIntent = PendingIntent.getForegroundService(
+            context, RETRY_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_RETRY).putExtra(EXTRA_FILE, file),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
         private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null, title, intent).build()
@@ -212,7 +214,7 @@ class ModelDownloadService : Service() {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open(context))
                 .setAutoCancel(true)
-            if (state is PhoneModelSwitch.Failed) builder.addAction(action(tr("נסו שוב", "Try again"), retryIntent(context)))
+            if (state is PhoneModelSwitch.Failed) builder.addAction(action(tr("נסו שוב", "Try again"), retryIntent(context, state.file)))
             return builder.build()
         }
 

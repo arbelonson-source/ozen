@@ -814,7 +814,7 @@ class PhoneModelChooserTest {
         scope.runCurrent()
         assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
         corrupt = false
-        chooser.retryDownload()
+        chooser.retryDownload("ggml-base-q5_1.bin")
         scope.runCurrent()
         assertEquals(listOf("ggml-base-q5_1.bin", "ggml-base-q5_1.bin"), fetched)
         assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
@@ -830,7 +830,7 @@ class PhoneModelChooserTest {
         assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
         settings.change { it.allowCellularModelDownload = false }
         network = NetworkConditions.cellular
-        chooser.retryDownload()
+        chooser.retryDownload("ggml-base-q5_1.bin")
         scope.runCurrent()
         assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), chooser.switching.value)
         assertEquals(1, fetched.size)
@@ -839,10 +839,64 @@ class PhoneModelChooserTest {
     @Test
     fun `trying again when nothing failed does nothing`() {
         have("ggml-ozen-a3-q5_0.bin")
-        chooser.retryDownload()
+        have("ggml-small-q5_1.bin")
+        chooser.choose("ggml-small-q5_1.bin")
+        chooser.retryDownload("ggml-base-q5_1.bin")
         scope.runCurrent()
         assertEquals(emptyList<String>(), fetched)
         assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again for a model the person has since moved on from does not download it`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        chooser.choose("ggml-small-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-small-q5_1.bin"), chooser.switching.value)
+        corrupt = false
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin", "ggml-small-q5_1.bin"), fetched)
+        assertEquals(PhoneModelSwitch.Failed("ggml-small-q5_1.bin"), chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after another model was switched to does not download the failed one`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-small-q5_1.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        chooser.choose("ggml-small-q5_1.bin")
+        corrupt = false
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `trying again in a fresh process, with no choice made in it yet, downloads the model the notice named`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `cancelling a download that has begun writing shows the part it left and lets it be deleted`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        whenReceived = { chooser.cancelDownload() }
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue("ggml-base-q5_1.bin" in chooser.partial.value)
+        assertNull(saved().phoneModelFile)
     }
 
     private fun runOutTheWaits() {

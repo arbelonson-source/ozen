@@ -73,8 +73,11 @@ interface PhoneModels {
     /** Stops the download or the wait in progress; an unfinished file stays for the next try to carry on from. */
     fun cancelDownload() {}
 
-    /** Starts again a download that gave up, on the same terms as choosing the model: the Wi-Fi and mobile data setting still decides. */
-    fun retryDownload() {}
+    /**
+     * Starts again the named model's download that gave up, on the same terms as choosing it: the Wi-Fi and mobile data setting still decides.
+     * Ignored once the person has chosen something else since, so a late tap never fetches a model they did not ask for.
+     */
+    fun retryDownload(file: String) {}
 
     suspend fun delete(file: String): PhoneModelDeletion.Result
 
@@ -284,9 +287,12 @@ class PhoneModelChooser(
         }
     }
 
-    override fun retryDownload() {
+    override fun retryDownload(file: String) {
         synchronized(lock) {
-            val file = (switchState.value as? PhoneModelSwitch.Failed)?.file ?: return
+            val state = switchState.value
+            val failedHere = state is PhoneModelSwitch.Failed && state.file == file
+            val freshProcess = picks == 0 && state is PhoneModelSwitch.Idle && file !in installedState.value
+            if (!failedHere && !freshProcess) return
             failures = 0
             start(file)
         }
@@ -403,7 +409,11 @@ class PhoneModelChooser(
                     }
                 }
             }
-            if (stopped.get()) return@launch
+            if (stopped.get()) {
+                installedState.value = onDisk()
+                partialState.value = leftovers()
+                return@launch
+            }
             stopDownload = null
             refreshInstalled()
             if (outcome.isSuccess) {
