@@ -241,6 +241,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// WhisperKit model variant, e.g. "small" or "large-v3_turbo". See
     /// `WhisperModelCatalog` for the options actually offered.
     public var whisperModelVariant: String
+    /// The model last picked by hand, cleared by an automatic pick; nil in
+    /// settings saved before it existed.
+    public var handPickedWhisperVariant: String?
     /// Off by default and only relevant to the Apple engine: iOS may not
     /// ship an on-device Hebrew model on every version, and the only way
     /// to use Apple's recognizer then is to let it send audio to Apple's
@@ -353,6 +356,23 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var spokenLanguage: UILanguage {
         get { UILanguage.match(languageTag: languageCode) ?? .hebrew }
         set { languageCode = newValue.languageCode.identifier }
+    }
+
+    /// Whether the model in use was picked by hand and can still be used
+    /// for `language`; one trained for Hebrew alone cannot.
+    public func keepsHandPick(in language: UILanguage) -> Bool {
+        handPickedWhisperVariant == whisperModelVariant
+            && (language == .hebrew || WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly != true)
+    }
+
+    /// Whether a change to `language` takes that language's recommended
+    /// model: the model in use is the old one's recommendation, or the one
+    /// kept while that downloads, and was not picked by hand; or it was
+    /// trained for Hebrew alone and Hebrew is no longer spoken.
+    public func followsRecommendation(into language: UILanguage, kept: String?) -> Bool {
+        if language != .hebrew, WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly == true { return true }
+        return !keepsHandPick(in: language)
+            && (whisperModelVariant == recommendedWhisperVariant || whisperModelVariant == kept)
     }
 
     /// The Whisper model recommended for the spoken language.
@@ -549,7 +569,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case engine, languageCode, preferredInputUID, speakerProfiles, creditLine
-        case whisperModelVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
+        case whisperModelVariant, handPickedWhisperVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
         case hapticOnSpeechResume, speakerSimilarityThreshold, speakerThresholdScale
         case keywordAlerts, soundAlerts, saveHistory
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
@@ -571,6 +591,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         // the current build's text wins.
         creditLine = defaults.creditLine
         whisperModelVariant = container.lenient(String.self, forKey: .whisperModelVariant) ?? defaults.whisperModelVariant
+        handPickedWhisperVariant = container.lenient(String.self, forKey: .handPickedWhisperVariant)
         allowServerFallbackForAppleSpeech = container.lenient(Bool.self, forKey: .allowServerFallbackForAppleSpeech) ?? defaults.allowServerFallbackForAppleSpeech
         cloudModel = container.lenient(String.self, forKey: .cloudModel).flatMap { $0.isEmpty ? nil : $0 } ?? defaults.cloudModel
         cloudProvider = container.lenient(CloudProvider.self, forKey: .cloudProvider) ?? .openRouter

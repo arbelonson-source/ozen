@@ -21,6 +21,8 @@ sealed class BackupModelStatus {
 }
 
 object BackupModel {
+    fun appliesTo(engine: TranscriptionEngineKind): Boolean = engine == TranscriptionEngineKind.HomeServer || engine == TranscriptionEngineKind.Cloud
+
     fun status(
         engine: TranscriptionEngineKind,
         installed: Boolean,
@@ -32,7 +34,7 @@ object BackupModel {
         allowCellular: Boolean,
         runsHere: Boolean,
     ): BackupModelStatus {
-        if (engine != TranscriptionEngineKind.HomeServer && engine != TranscriptionEngineKind.Cloud) return BackupModelStatus.NotNeeded
+        if (!appliesTo(engine)) return BackupModelStatus.NotNeeded
         if (!runsHere) return BackupModelStatus.TooLittleMemory
         if (installed) return BackupModelStatus.Ready
         if (downloading != null) return BackupModelStatus.Downloading(downloading)

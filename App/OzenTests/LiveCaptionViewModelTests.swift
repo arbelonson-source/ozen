@@ -509,6 +509,32 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().whisperModelVariant == "small")
     }
 
+    @Test("a model picked by hand stays when the language changes after a restart, until an automatic pick replaces it")
+    func handPickSurvivesRestart() async throws {
+        let store = temporaryStore()
+        var saved = AppSettings.default
+        saved.languageCode = "en"
+        saved.whisperModelVariant = "base"
+        let slow = LivePassMeasurement(variant: "base", averageSeconds: InferenceCadence.baseSeconds * 1.5, passes: DeviceModelAdvisor.minimumMeasuredPasses)
+        let check = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: ["openai_whisper-base", "openai_whisper-small"], measurement: slow, checkedAt: 5)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .arabic, on: check) == "small")
+        saved.deviceModelCheck = check
+        try store.save(saved)
+
+        let first = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        #expect(first.settings.recommendedWhisperVariant == "base")
+        await first.chooseModel("base")
+
+        let restarted = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        await restarted.setSpokenLanguage(.arabic)
+        #expect(store.load().whisperModelVariant == "base")
+
+        await restarted.setSpokenLanguage(.english)
+        await restarted.setWhisperModel("base")
+        await restarted.setSpokenLanguage(.arabic)
+        #expect(store.load().whisperModelVariant == "small")
+    }
+
     @Test("the caption screen's model offer, taken, switches to the model recommended for the spoken language")
     func betterModelOfferFollowsTheLanguage() async {
         let store = temporaryStore()

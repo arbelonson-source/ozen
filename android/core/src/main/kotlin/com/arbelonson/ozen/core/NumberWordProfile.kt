@@ -97,7 +97,7 @@ internal class NumberWordProfile(entry: JsonObject) {
          */
         internal const val OTHERWISE_NORMALIZED = "\u0130\u2000\u2001"
 
-        private val byLanguage: Map<String, NumberWordProfile> by lazy { load() }
+        private val byLanguage: Map<String, NumberWordProfile> by ReadOnce { load() }
 
         /**
          * Whether a word is a counting word in any language with a list. The articles that are

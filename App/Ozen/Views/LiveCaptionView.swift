@@ -419,7 +419,8 @@ struct LiveCaptionView: View {
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
-                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit)) {
+                let line = viewModel.segments.first { $0.id == hit.segmentID }
+                KeywordHitPill(hit: hit, speakerName: viewModel.speakerName(for: hit), line: line?.text, languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode) {
                     withAnimation(reduceMotion ? nil : .default) { visibleKeywordHit = nil }
                 }
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
@@ -1552,18 +1553,26 @@ struct LiveCaptionView: View {
         }
         let critical = alert.event.importance == .critical
         announceAlert(
-            critical ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"]) : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"]),
+            SoundAlertBanner.spoken(alert),
             critical: critical,
             queued: queued
         )
     }
 
     private func announceHeardWord(_ hit: KeywordHit) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
+        guard UIAccessibility.isVoiceOverRunning else {
+            #if DEBUG
+            VoiceOverWalkFixtures.logAnnouncement(KeywordPill.text(for: hit, speaker: viewModel.speakerName(for: hit)), posted: false)
+            #endif
+            return
+        }
         let line = viewModel.segments.first { $0.id == hit.segmentID }
         let languageCode = line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode
         let announcement = CaptionSpeechText.heardWord(hit.match, speaker: viewModel.speakerName(for: hit), line: line?.text, languageCode: languageCode)
         UIAccessibility.post(notification: .announcement, argument: announcement)
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(announcement.string, posted: true)
+        #endif
     }
 
     /// A doorbell, an alarm or her name, read out by VoiceOver as soon as
@@ -1574,7 +1583,11 @@ struct LiveCaptionView: View {
     /// or "Captions stopped" a moment later left "Attention! Smoke alarm"
     /// unheard.
     private func announceAlert(_ text: String, critical: Bool = false, queued: Bool = false) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
+        let voiceOverRunning = UIAccessibility.isVoiceOverRunning
+        #if DEBUG
+        VoiceOverWalkFixtures.logAnnouncement(text, posted: voiceOverRunning)
+        #endif
+        guard voiceOverRunning else { return }
         guard critical || queued else {
             UIAccessibility.post(notification: .announcement, argument: text)
             return
@@ -1708,7 +1721,7 @@ struct LiveCaptionView: View {
     private var isCoveredBySheet: Bool {
         openedConversation != nil || showingMicPicker || showingSettings || showingTypeToSpeak
             || showingBigText || namingSegment != nil || fixingWordFromSegment != nil
-            || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked
+            || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked || viewModel.backupOfferedAfterPairing
     }
 
     /// Once as the bar starts to move, and again when it has stopped: the
@@ -1767,19 +1780,16 @@ struct LiveCaptionView: View {
                     .dynamicTypeSize(...primaryStatusMaximumSize)
                     .accessibilitySortPriority(1)
             }
-            HStack(alignment: .center, spacing: 8) {
-                micButton
-                if statusOwnRow {
-                    Spacer(minLength: 0)
-                } else {
-                    statusControl
-                        .frame(maxWidth: .infinity)
-                        .layoutPriority(-1)
-                        .accessibilitySortPriority(1)
+            // At large text "Einstellungen", or "Microphone", is wider
+            // than a button's usual room. Where the four don't fit side by
+            // side with their words whole, they take two rows.
+            if statusOwnRow && showsWholeBarWords {
+                ViewThatFits(in: .horizontal) {
+                    barButtonRow
+                    barButtonGrid
                 }
-                typeToSpeakButton
-                clearButton
-                settingsButton
+            } else {
+                barButtonRow
             }
             // Keep the fixed-width controls within the viewport at large sizes.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1800,7 +1810,42 @@ struct LiveCaptionView: View {
         .foregroundStyle(theme.chrome)
     }
 
-    private var micButton: some View {
+    private var showsWholeBarWords: Bool {
+        dynamicTypeSize >= .xLarge
+    }
+
+    private var barButtonRow: some View {
+        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        return HStack(alignment: .center, spacing: 8) {
+            micButton(maxWidth: width)
+            if statusOwnRow {
+                Spacer(minLength: 0)
+            } else {
+                statusControl
+                    .frame(maxWidth: .infinity)
+                    .layoutPriority(-1)
+                    .accessibilitySortPriority(1)
+            }
+            typeToSpeakButton(maxWidth: width)
+            clearButton(maxWidth: width)
+            settingsButton(maxWidth: width)
+        }
+    }
+
+    private var barButtonGrid: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                micButton(maxWidth: .infinity)
+                typeToSpeakButton(maxWidth: .infinity)
+            }
+            HStack(spacing: 8) {
+                clearButton(maxWidth: .infinity)
+                settingsButton(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
@@ -1810,9 +1855,9 @@ struct LiveCaptionView: View {
                 Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
@@ -1826,7 +1871,7 @@ struct LiveCaptionView: View {
     /// long as it talks (see `TypeToSpeakView`), so cutting it off here,
     /// without first reopening the sheet and finding its own Stop button,
     /// gets real conversation moving again as soon as possible.
-    private var typeToSpeakButton: some View {
+    private func typeToSpeakButton(maxWidth: CGFloat?) -> some View {
         Button {
             if viewModel.isSpeaking {
                 viewModel.stopSpeaking()
@@ -1840,9 +1885,9 @@ struct LiveCaptionView: View {
                 Text(tr("להגיד", "Say"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(viewModel.isSpeaking ? tr("עצירת הדיבור", "Stop speaking") : tr("להגיד משהו בקול", "Say something out loud"))
@@ -1857,7 +1902,7 @@ struct LiveCaptionView: View {
     /// put the trash exactly where Say had been, and with History on one
     /// tap there wiped the screen without a word. Now it stays put, greyed
     /// while there is nothing to clear, and always asks, as on Android.
-    private var clearButton: some View {
+    private func clearButton(maxWidth: CGFloat?) -> some View {
         Button {
             clearQuestion = viewModel.clearQuestion
         } label: {
@@ -1867,9 +1912,9 @@ struct LiveCaptionView: View {
                 Text(tr("ניקוי", "Clear"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen"))
@@ -1878,7 +1923,7 @@ struct LiveCaptionView: View {
         .accessibilityIdentifier("clearButton")
     }
 
-    private var settingsButton: some View {
+    private func settingsButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingSettings = true
         } label: {
@@ -1888,9 +1933,9 @@ struct LiveCaptionView: View {
                 Text(tr("הגדרות", "Settings"))
                     .font(.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: 56, minHeight: Self.buttonMinimumHeight)
+            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
         .ozenGlassButton()
         .accessibilityLabel(tr("הגדרות", "Settings"))
@@ -1925,8 +1970,8 @@ struct LiveCaptionView: View {
                 .ozenGlassButton(prominent: true)
                 .tint(statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
-                .accessibilityValue(current.actionLabel == nil ? "" : current.title)
-                .accessibilityHint(current.stateDetail ?? "")
+                .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
+                .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
             statusStateLine(current)
@@ -1938,6 +1983,11 @@ struct LiveCaptionView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func failureReason(_ current: PhasePresentation) -> String {
+        guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
+        return current.stateDetail ?? ""
     }
 
     /// Room for two lines of the button's words at the bar's largest text
@@ -2041,6 +2091,7 @@ struct LiveCaptionView: View {
     /// default text size. Four of them and the gaps then fit a 375-point
     /// phone with room to spare.
     private static let buttonMinimumWidth: CGFloat = 32
+    private static let barButtonMaximumWidth: CGFloat = 56
     /// With the glass style's own padding, a target of at least 52 points.
     private static let buttonMinimumHeight: CGFloat = 44
 
@@ -2062,7 +2113,7 @@ struct LiveCaptionView: View {
     /// vibration and the VoiceOver announcement still come from here, once.
     private var isCoveredByAlertScreen: Bool {
         showingMicPicker || showingSettings || showingTypeToSpeak || showingBigText || showingNameAlertForm
-            || openedConversation != nil || namingSegment != nil || fixingWordFromSegment != nil
+            || openedConversation != nil || namingSegment != nil || fixingWordFromSegment != nil || viewModel.backupOfferedAfterPairing
     }
 
     /// Vibrates for an alert while the sound classifier looks away, so the

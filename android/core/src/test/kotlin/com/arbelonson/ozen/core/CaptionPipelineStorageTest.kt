@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -22,7 +23,7 @@ private fun TestScope.makeStoragePipeline(
     val engine = FakeEngine()
     val audio = FakeAudioCapturer()
     engine.pendingDownload = pendingDownload
-    val freeSpace: (() -> Long?)? = storage?.let { { it.available() } }
+    val freeSpace: (suspend () -> Long?)? = storage?.let { { it.available() } }
     val pipeline = captionPipeline(
         audio = audio,
         engineFactory = { engine },
@@ -36,6 +37,30 @@ private fun TestScope.makeStoragePipeline(
 }
 
 class CaptionPipelineStorageTest {
+    @Test
+    fun `a stop while the phone is still being asked for its free space stands when the answer comes`() = runTest {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Long>()
+        val engine = FakeEngine().apply { pendingDownload = 626 }
+        val pipeline = captionPipeline(
+            audio = FakeAudioCapturer(),
+            engineFactory = { engine },
+            network = FakeNetworkMonitor(NetworkConditions.wifi),
+            availableStorageBytes = {
+                asked.complete(Unit)
+                answer.await()
+            },
+        )
+        val starting = launch { pipeline.start(AppSettings.default) }
+        asked.await()
+        pipeline.stop()
+        answer.complete(0)
+        starting.join()
+
+        assertEquals(PipelinePhase.Idle, pipeline.phase)
+        assertEquals(0, engine.prepareCount)
+    }
+
     @Test
     fun `a phone without room for the model says so, with how much to free, and doesn't start the download`() = runTest {
         val storage = FakeStorage(300)

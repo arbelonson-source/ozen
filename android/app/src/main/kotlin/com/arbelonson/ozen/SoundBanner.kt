@@ -16,6 +16,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.ui.OzenColors
@@ -162,6 +163,7 @@ internal fun NoticeBanner(
             .background(container)
             .then(if (phoneAsksForMoreContrast()) Modifier.border(2.dp, content, shape) else Modifier)
             .then(modifier)
+            .semantics { heading() }
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
