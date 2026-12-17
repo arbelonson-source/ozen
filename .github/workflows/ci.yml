@@ -271,9 +271,10 @@ jobs:
           echo "Using simulator: ${DEVICE#* } ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Build and test
-        # Ends the nightly run as a failure, where the job's own limit would
-        # end it as "cancelled".
-        timeout-minutes: ${{ github.event_name == 'push' && 30 || 50 }}
+        # Ends the run as a failure, where the job's own limit would end it
+        # as "cancelled" before the raw log and result bundle are kept: a
+        # test that hangs then leaves nothing to say which one it was.
+        timeout-minutes: ${{ github.event_name == 'push' && 26 || 50 }}
         run: |
           set -o pipefail
           # The slowest suites of OzenKit, which a push already runs on Linux

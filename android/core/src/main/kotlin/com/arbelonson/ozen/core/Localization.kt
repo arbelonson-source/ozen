@@ -33,7 +33,9 @@ enum class UILanguage(
     val script: String? get() = if (this == ChineseSimplified) "Hans" else null
 
     /** Dates and weekdays in this language, however the phone is set. */
-    val formattingLocale: Locale get() = Locale.forLanguageTag(if (this == ChineseSimplified) "zh-Hans" else languageCode)
+    val localeTag: String get() = if (this == ChineseSimplified) "zh-Hans" else languageCode
+
+    val formattingLocale: Locale get() = Locale.forLanguageTag(localeTag)
 
     fun locale(keepingRegionOf: Locale): Locale {
         val builder = Locale.Builder().setLanguage(languageCode)
@@ -144,8 +146,12 @@ enum class AppLanguage(val rawValue: String, private val fixed: UILanguage?) {
     fun resolved(preferredLanguages: List<String>): UILanguage =
         fixed ?: preferredLanguages.firstNotNullOfOrNull { UILanguage.match(it) } ?: UILanguage.Hebrew
 
+    val chosen: UILanguage? get() = fixed
+
     companion object {
         fun fromRawValue(rawValue: String): AppLanguage? = entries.firstOrNull { it.rawValue == rawValue }
+
+        fun following(language: UILanguage): AppLanguage = entries.first { it.fixed == language }
     }
 }
 

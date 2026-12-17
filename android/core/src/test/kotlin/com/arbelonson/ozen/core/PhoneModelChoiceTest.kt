@@ -32,4 +32,13 @@ class PhoneModelChoiceTest {
         assertEquals(small.file, PhoneModelChoice.storedFile(UILanguage.English, small))
         assertEquals(turbo.file, PhoneModelChoice.storedFile(UILanguage.Hebrew, turbo))
     }
+
+    @Test
+    fun `a failed switch offers try again only for a model the language offers`() {
+        val hebrewOnly = PhoneModelCatalog.all.first { it.isHebrewOnly }
+        assertEquals(true, PhoneModelChoice.canRetry(PhoneModelSwitch.Failed(hebrewOnly.file), UILanguage.Hebrew))
+        assertEquals(false, PhoneModelChoice.canRetry(PhoneModelSwitch.Failed(hebrewOnly.file), UILanguage.English))
+        assertEquals(true, PhoneModelChoice.canRetry(PhoneModelSwitch.Failed(small.file), UILanguage.English))
+        assertEquals(false, PhoneModelChoice.canRetry(PhoneModelSwitch.Idle, UILanguage.English))
+    }
 }

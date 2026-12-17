@@ -2272,6 +2272,12 @@ public final class CaptionPipeline {
         return segments
     }
 
+    /// Shows the phone continuing captions when the cloud cannot caption the chosen language.
+    public func seedCloudLanguageFallbackForScreenshots() {
+        isCoveringForCloud = true
+        coverReason = .cloudLanguageNotCovered
+    }
+
     /// The seeded conversation with captions stopped, as on a phone that
     /// listened and was paused, for screens that only show then.
     public func pauseForScreenshots() {
