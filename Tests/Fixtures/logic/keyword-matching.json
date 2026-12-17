@@ -1756,6 +1756,1786 @@
   {
    "alerts": [
     {
+     "phrase": "אלון"
+    }
+   ],
+   "text": "אלו ן בוא",
+   "note": "a Hebrew name split in two by the recognizer, the first half ending in a final letter, still matches",
+   "matches": [
+    {
+     "phrase": "אלון",
+     "matchedText": "אלו ן",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "צביקה"
+    }
+   ],
+   "text": "צבי קה בוא",
+   "note": "a Hebrew name split in two by the recognizer still matches",
+   "matches": [
+    {
+     "phrase": "צביקה",
+     "matchedText": "צבי קה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Işık"
+    }
+   ],
+   "text": "ISIK gel",
+   "note": "Turkish capital dotless I in the caption, dotless i in the saved name",
+   "matches": [
+    {
+     "phrase": "Işık",
+     "matchedText": "ISIK",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Işık"
+    }
+   ],
+   "text": "ışık gel",
+   "note": "Turkish dotless i in the caption and the saved name",
+   "matches": [
+    {
+     "phrase": "Işık",
+     "matchedText": "ışık",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "İlker"
+    }
+   ],
+   "text": "ilker gel",
+   "note": "saved with the dotted capital İ, captioned in plain lowercase",
+   "matches": [
+    {
+     "phrase": "İlker",
+     "matchedText": "ilker",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "İlker"
+    }
+   ],
+   "text": "İLKER gel",
+   "note": "capital dotted İ on both sides",
+   "matches": [
+    {
+     "phrase": "İlker",
+     "matchedText": "İLKER",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ilker"
+    }
+   ],
+   "text": "ılker gel",
+   "note": "dotless ı typed, caption with the dotted capital İ",
+   "matches": [
+    {
+     "phrase": "Ilker",
+     "matchedText": "ılker",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ilker"
+    }
+   ],
+   "text": "İlker gel",
+   "note": "saved with a plain capital I, captioned with the dotted capital İ",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Ilker",
+     "matchedText": "İlker",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Çağla"
+    }
+   ],
+   "text": "cagla gel",
+   "note": "Turkish letters ç and ğ folded to c and g",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Çağla",
+     "matchedText": "cagla",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Çağla"
+    }
+   ],
+   "text": "ÇAĞLA gel",
+   "note": "Turkish capitals Ç and Ğ",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Çağla",
+     "matchedText": "ÇAĞLA",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ömer"
+    }
+   ],
+   "text": "omer geldi",
+   "note": "Turkish ö folded to o",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Ömer",
+     "matchedText": "omer",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Şule"
+    }
+   ],
+   "text": "sule geldi",
+   "note": "Turkish ş folded to s",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Şule",
+     "matchedText": "sule",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ali"
+    }
+   ],
+   "text": "Ali'ye söyle",
+   "note": "Turkish suffix after an apostrophe",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Ali",
+     "matchedText": "Ali'ye",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ali"
+    }
+   ],
+   "text": "Alinin kitabı",
+   "note": "a longer Turkish word that only starts with the name is not the name",
+   "language": "tr",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ayşe"
+    }
+   ],
+   "text": "Ayşe'nin evi",
+   "note": "Turkish possessive after an apostrophe",
+   "language": "tr",
+   "matches": [
+    {
+     "phrase": "Ayşe",
+     "matchedText": "Ayşe'nin",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "محمد"
+    }
+   ],
+   "text": "مُحَمَّد جاء",
+   "note": "Arabic vowel marks and shadda are dropped",
+   "matches": [
+    {
+     "phrase": "محمد",
+     "matchedText": "مُحَمَّد",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "إبراهيم"
+    }
+   ],
+   "text": "ابراهيم جاء",
+   "note": "Arabic alef with hamza below, caption without",
+   "matches": [
+    {
+     "phrase": "إبراهيم",
+     "matchedText": "ابراهيم",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ابراهيم"
+    }
+   ],
+   "text": "إبراهيم جاء",
+   "note": "Arabic plain alef saved, caption with hamza below",
+   "matches": [
+    {
+     "phrase": "ابراهيم",
+     "matchedText": "إبراهيم",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مومن"
+    }
+   ],
+   "text": "مؤمن جاء",
+   "note": "Arabic hamza on waw",
+   "matches": [
+    {
+     "phrase": "مومن",
+     "matchedText": "مؤمن",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "رئيس"
+    }
+   ],
+   "text": "الرئيس هنا",
+   "note": "Arabic definite article attached",
+   "matches": [
+    {
+     "phrase": "رئيس",
+     "matchedText": "الرئيس",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "فاطمه"
+    }
+   ],
+   "text": "فاطمة جاءت",
+   "note": "ta marbuta saved as ha, caption with ta marbuta",
+   "matches": [
+    {
+     "phrase": "فاطمه",
+     "matchedText": "فاطمة",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "فاطمة"
+    }
+   ],
+   "text": "فاطمه جاءت",
+   "note": "ta marbuta saved, caption with ha",
+   "matches": [
+    {
+     "phrase": "فاطمة",
+     "matchedText": "فاطمه",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "علي"
+    }
+   ],
+   "text": "عـلـي جاء",
+   "note": "Arabic tatweel inside a word",
+   "matches": [
+    {
+     "phrase": "علي",
+     "matchedText": "عـلـي",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "علي"
+    }
+   ],
+   "text": "عَلِيّ جاء",
+   "note": "Arabic vowel marks and shadda on a short name",
+   "matches": [
+    {
+     "phrase": "علي",
+     "matchedText": "عَلِيّ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "آمنة"
+    }
+   ],
+   "text": "امنه جاءت",
+   "note": "alef madda saved, caption with a plain alef and ha for ta marbuta",
+   "matches": [
+    {
+     "phrase": "آمنة",
+     "matchedText": "امنه",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "أمنية"
+    }
+   ],
+   "text": "أمنيه جاءت",
+   "note": "alef with hamza and ya, ta marbuta as ha",
+   "matches": [
+    {
+     "phrase": "أمنية",
+     "matchedText": "أمنيه",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "عبد الله"
+    }
+   ],
+   "text": "عبدالله جاء",
+   "note": "a name saved in two words, captioned as one word",
+   "matches": [
+    {
+     "phrase": "عبد الله",
+     "matchedText": "عبدالله",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "عبدالله"
+    }
+   ],
+   "text": "عبد الله جاء",
+   "note": "a name saved as one word, captioned in two words",
+   "matches": [
+    {
+     "phrase": "عبدالله",
+     "matchedText": "عبد الله",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "كريم"
+    }
+   ],
+   "text": "ـــكريم جاء",
+   "note": "leading tatweel before the name",
+   "matches": [
+    {
+     "phrase": "كريم",
+     "matchedText": "ـــكريم",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "موسى"
+    }
+   ],
+   "text": "موسي جاء",
+   "note": "alef maqsura saved, caption with ya",
+   "matches": [
+    {
+     "phrase": "موسى",
+     "matchedText": "موسي",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "موسى"
+    }
+   ],
+   "text": "موسى جاء",
+   "note": "alef maqsura on both sides",
+   "matches": [
+    {
+     "phrase": "موسى",
+     "matchedText": "موسى",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ünal"
+    }
+   ],
+   "text": "unal geldi",
+   "note": "accent in the saved name only",
+   "matches": [
+    {
+     "phrase": "Ünal",
+     "matchedText": "unal",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Unal"
+    }
+   ],
+   "text": "Ünal geldi",
+   "note": "accent in the caption only",
+   "matches": [
+    {
+     "phrase": "Unal",
+     "matchedText": "Ünal",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Søren"
+    }
+   ],
+   "text": "Soren came",
+   "note": "letters that are not an accent mark (ø) are not folded to o",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Łukasz"
+    }
+   ],
+   "text": "Lukasz came",
+   "note": "letters that are not an accent mark (ł) are not folded to l",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Müller"
+    }
+   ],
+   "text": "Mueller came",
+   "note": "ue is not read as ü",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Müller"
+    }
+   ],
+   "text": "MÜLLER came",
+   "note": "accented capital in the caption",
+   "matches": [
+    {
+     "phrase": "Müller",
+     "matchedText": "MÜLLER",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Straße"
+    }
+   ],
+   "text": "STRASSE",
+   "note": "ss is not read as ß",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Straße"
+    }
+   ],
+   "text": "STRAßE",
+   "note": "ß kept on both sides",
+   "matches": [
+    {
+     "phrase": "Straße",
+     "matchedText": "STRAßE",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ñoño"
+    }
+   ],
+   "text": "nono",
+   "note": "ñ is a letter of its own, not n",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ñoño"
+    }
+   ],
+   "text": "Ñoño vino",
+   "note": "ñ on both sides",
+   "matches": [
+    {
+     "phrase": "Ñoño",
+     "matchedText": "Ñoño",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ολίβια"
+    }
+   ],
+   "text": "ΟΛΙΒΙΑ",
+   "note": "Greek capitals with an accented lowercase name, no final sigma",
+   "matches": [
+    {
+     "phrase": "Ολίβια",
+     "matchedText": "ΟΛΙΒΙΑ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Džej"
+    }
+   ],
+   "text": "DŽEJ",
+   "note": "capital Dž digraph",
+   "matches": [
+    {
+     "phrase": "Džej",
+     "matchedText": "DŽEJ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ﬁona"
+    }
+   ],
+   "text": "Fiona",
+   "note": "a ligature in the saved name is not expanded",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Fiona"
+    }
+   ],
+   "text": "ﬁona",
+   "note": "a ligature in the caption is not expanded",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ana"
+    }
+   ],
+   "text": "ANA",
+   "note": "capitals in the caption",
+   "matches": [
+    {
+     "phrase": "Ana",
+     "matchedText": "ANA",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ANA"
+    }
+   ],
+   "text": "ana",
+   "note": "capitals in the saved name",
+   "matches": [
+    {
+     "phrase": "ANA",
+     "matchedText": "ana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Zoë"
+    }
+   ],
+   "text": "ZOË",
+   "note": "capital diaeresis letter in the caption",
+   "matches": [
+    {
+     "phrase": "Zoë",
+     "matchedText": "ZOË",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Zoë"
+    }
+   ],
+   "text": "zoe",
+   "note": "saved with a diaeresis, captioned without",
+   "matches": [
+    {
+     "phrase": "Zoë",
+     "matchedText": "zoe",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ana María"
+    }
+   ],
+   "text": "ana maria",
+   "note": "a saved name of two words with an accent",
+   "matches": [
+    {
+     "phrase": "Ana María",
+     "matchedText": "ana maria",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dandelion",
+   "note": "a name at the start of a longer word",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan-O",
+   "note": "a hyphen splits a word, so the name stands alone",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan_O",
+   "note": "an underscore keeps the word together",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Mom"
+    }
+   ],
+   "text": "Moment",
+   "note": "a name inside a longer word",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Mom"
+    }
+   ],
+   "text": "Mom's here",
+   "note": "English possessive",
+   "matches": [
+    {
+     "phrase": "Mom",
+     "matchedText": "Mom's",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ann"
+    }
+   ],
+   "text": "Anna is here",
+   "note": "a longer word with the name at its start",
+   "language": "en",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ann"
+    }
+   ],
+   "text": "Joanna",
+   "note": "a name at the end of a longer word",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Daniel",
+   "note": "a longer name starting with the saved one",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "dan",
+   "note": "lower case",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan.",
+   "note": "full stop after the name",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "(Dan)",
+   "note": "brackets around the name",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "\"Dan\"",
+   "note": "quotes around the name",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan!!!",
+   "note": "exclamation marks after the name",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Don't",
+   "note": "a different word",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan123",
+   "note": "digits glued to the name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "123 Dan",
+   "note": "digits before the name",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan\u00a0here",
+   "note": "a no-break space between words",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan\there",
+   "note": "a tab between words",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dan"
+    }
+   ],
+   "text": "Dan\nhere",
+   "note": "a line break between words",
+   "matches": [
+    {
+     "phrase": "Dan",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": " Dan "
+    }
+   ],
+   "text": "Dan came",
+   "note": "spaces around the saved phrase are ignored",
+   "matches": [
+    {
+     "phrase": " Dan ",
+     "matchedText": "Dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "in New York New York",
+   "note": "a phrase said twice in one line is found twice, at each word index",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "New York",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "New York",
+     "matchedText": "New York",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "newyork",
+   "note": "a phrase captioned as one glued word",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "newyork",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "New  York",
+   "note": "extra spaces between the words",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "New York",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "New-York",
+   "note": "a hyphen between the words",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "New York",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "new, york",
+   "note": "a comma between the words",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "new york",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "York New",
+   "note": "the words in the other order",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "New Yorker",
+   "note": "the last word is a longer word",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "Brand New York",
+   "note": "the phrase after another word",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "New York",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "New York"
+    }
+   ],
+   "text": "NEW YORK",
+   "note": "capitals",
+   "matches": [
+    {
+     "phrase": "New York",
+     "matchedText": "NEW YORK",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ice cream"
+    }
+   ],
+   "text": "ice-cream",
+   "note": "saved with a space, captioned with a hyphen",
+   "matches": [
+    {
+     "phrase": "ice cream",
+     "matchedText": "ice cream",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ice-cream"
+    }
+   ],
+   "text": "ice cream",
+   "note": "saved with a hyphen, captioned with a space",
+   "matches": [
+    {
+     "phrase": "ice-cream",
+     "matchedText": "ice cream",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ice-cream"
+    }
+   ],
+   "text": "icecream",
+   "note": "saved with a hyphen, captioned as one glued word",
+   "matches": [
+    {
+     "phrase": "ice-cream",
+     "matchedText": "icecream",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "קופת חולים"
+    }
+   ],
+   "text": "קופת-חולים",
+   "note": "saved with a space, captioned with a hyphen",
+   "matches": [
+    {
+     "phrase": "קופת חולים",
+     "matchedText": "קופת חולים",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "קופת חולים"
+    }
+   ],
+   "text": "בקופת חולים",
+   "note": "a Hebrew prefix on the first word of a phrase",
+   "matches": [
+    {
+     "phrase": "קופת חולים",
+     "matchedText": "בקופת חולים",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "קופת חולים"
+    }
+   ],
+   "text": "קופת חולים כללית",
+   "note": "words after the phrase do not matter",
+   "matches": [
+    {
+     "phrase": "קופת חולים",
+     "matchedText": "קופת חולים",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "קופת חולים"
+    }
+   ],
+   "text": "קופת חולים קופת חולים",
+   "note": "a Hebrew phrase said twice in one line",
+   "matches": [
+    {
+     "phrase": "קופת חולים",
+     "matchedText": "קופת חולים",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "קופת חולים",
+     "matchedText": "קופת חולים",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "תל אביב"
+    }
+   ],
+   "text": "בתל אביב",
+   "note": "a Hebrew prefix on a two-word name",
+   "matches": [
+    {
+     "phrase": "תל אביב",
+     "matchedText": "בתל אביב",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "תל אביב"
+    }
+   ],
+   "text": "לתל-אביב",
+   "note": "a Hebrew prefix on a hyphenated name",
+   "matches": [
+    {
+     "phrase": "תל אביב",
+     "matchedText": "לתל אביב",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "תל אביב"
+    },
+    {
+     "phrase": "תל"
+    }
+   ],
+   "text": "בתל אביב",
+   "note": "a phrase and its first word saved as two alerts: both are found",
+   "matches": [
+    {
+     "phrase": "תל אביב",
+     "matchedText": "בתל אביב",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "תל",
+     "matchedText": "בתל",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Mary Ann"
+    }
+   ],
+   "text": "mary anne",
+   "note": "a longer last word is not the phrase",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Mary Ann"
+    },
+    {
+     "phrase": "Ann"
+    }
+   ],
+   "text": "Mary Ann",
+   "note": "a phrase and its last word saved as two alerts, the phrase first",
+   "matches": [
+    {
+     "phrase": "Mary Ann",
+     "matchedText": "Mary Ann",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Ann",
+     "matchedText": "Ann",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ann"
+    },
+    {
+     "phrase": "Mary Ann"
+    }
+   ],
+   "text": "Mary Ann",
+   "note": "the order of the saved alerts does not change the order of the matches",
+   "matches": [
+    {
+     "phrase": "Mary Ann",
+     "matchedText": "Mary Ann",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Ann",
+     "matchedText": "Ann",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana Dana Dana",
+   "note": "the same name three times in a row",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana, Dana, Dana",
+   "note": "the same name three times with commas",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana and Dana",
+   "note": "the same name twice with a word between",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Noa"
+    }
+   ],
+   "text": "Noa Dana Noa Dana",
+   "note": "two names, each said twice, come in the order they were said",
+   "matches": [
+    {
+     "phrase": "Noa",
+     "matchedText": "Noa",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Noa",
+     "matchedText": "Noa",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana came",
+   "note": "two alerts with the same phrase give one match",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "dana"
+    }
+   ],
+   "text": "Dana came",
+   "note": "two alerts differing only in case give one match",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "DANA"
+    }
+   ],
+   "text": "dana",
+   "note": "two alerts differing only in case give one match, even when captioned in lower case",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana Noa"
+    }
+   ],
+   "text": "Dana Noa Dana Noa",
+   "note": "a two-word name said twice",
+   "matches": [
+    {
+     "phrase": "Dana Noa",
+     "matchedText": "Dana Noa",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana Noa",
+     "matchedText": "Dana Noa",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana Dana"
+    }
+   ],
+   "text": "Dana Dana Dana",
+   "note": "a two-word phrase of one repeated word overlapping itself",
+   "matches": [
+    {
+     "phrase": "Dana Dana",
+     "matchedText": "Dana Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana Dana",
+     "matchedText": "Dana Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "דנה דנה דנה",
+   "note": "a Hebrew name three times in a row",
+   "matches": [
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "דנה ודנה לדנה",
+   "note": "a Hebrew name bare, with and, and with to",
+   "matches": [
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "ודנה",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "לדנה",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "דנה דנה",
+   "note": "a Hebrew name said twice, live",
+   "live": true,
+   "matches": [
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana Dana",
+   "note": "a name said twice, live",
+   "live": true,
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana Dan",
+   "note": "a half-said second name is not yet a match, live",
+   "live": true,
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana Da",
+   "note": "a name cut off after two letters, live",
+   "live": true,
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Danaher Da",
+   "note": "a longer word cut off, live",
+   "live": true,
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Σωκράτης"
+    }
+   ],
+   "text": "ΣΩΚΡΑΤΗΣ ήρθε",
+   "note": "capital final sigma in a Greek caption",
+   "matches": [
+    {
+     "phrase": "Σωκράτης",
+     "matchedText": "ΣΩΚΡΑΤΗΣ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Νίκος"
+    }
+   ],
+   "text": "ΝΙΚΟΣ ήρθε",
+   "note": "capital final sigma in a Greek caption",
+   "matches": [
+    {
+     "phrase": "Νίκος",
+     "matchedText": "ΝΙΚΟΣ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
      "phrase": "Νίκος"
     }
    ],
