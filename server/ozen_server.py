@@ -730,7 +730,12 @@ class OnDemandTranscriber:
             return
         self._loaded, self._loading = loading.result(), None
         self.last_used = self._clock()
-        problem_gone("models", "critical")
+        self._load_ok()
+
+    def _load_ok(self):
+        failed_loads.discard(id(self))
+        if not failed_loads:
+            problem_gone("models", "critical")
 
     async def loaded(self):
         if self._loaded is not None:
@@ -742,13 +747,14 @@ class OnDemandTranscriber:
             if self._loading is loading:
                 self._loading = None
             error.models_unavailable = True
+            failed_loads.add(id(self))
             log.error("could not load the speech models (%s); the phone uses its own model until they can", error)
             note_problem("The speech models could not be loaded, so phones use their own model. The graphics card may be "
                          "out of memory or its driver too old. Ozen tries again when the next phone connects.", "models")
             raise
         if self._loading is loading:
             self._loaded, self._loading = transcriber, None
-        problem_gone("models", "critical")
+        self._load_ok()
         return transcriber
 
     async def transcribe(self, *args, **kwargs):
@@ -1090,6 +1096,9 @@ class OwnerOnlyRotatingFileHandler(logging.handlers.RotatingFileHandler):
         return stream
 
 
+failed_loads = set()
+
+
 def note_problem(text, kind):
     if problem_dir:
         link_status.record_problem(problem_dir, text, kind)
@@ -1111,6 +1120,7 @@ class ProblemNote(logging.Handler):
 def watch_problems(folder):
     global problem_dir
     problem_dir = folder
+    failed_loads.clear()
     for old in [h for h in log.handlers if isinstance(h, ProblemNote)]:
         log.removeHandler(old)
     handler = ProblemNote(logging.CRITICAL)

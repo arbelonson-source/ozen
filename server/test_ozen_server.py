@@ -3849,6 +3849,34 @@ class PlainProblems(unittest.TestCase):
             asyncio.run(run())
             self.assertNotIn("speech models could not be loaded", self.read(page))
 
+    def test_the_models_notice_stays_while_either_on_demand_model_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+            primary_outcomes = [RuntimeError("card full"), object()]
+
+            def primary_load():
+                outcome = primary_outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+            primary = S.OnDemandTranscriber(primary_load, "turbo", 5, 600)
+            general = S.OnDemandTranscriber(object, "large-v3-turbo", 5, 600)
+            S.watch_problems(folder)
+            self.addCleanup(S.watch_problems, "")
+            notice = "speech models could not be loaded"
+
+            async def run():
+                with self.assertLogs(S.log, "ERROR"):
+                    with self.assertRaises(RuntimeError):
+                        await primary.loaded()
+                await general.loaded()
+                self.assertIn(notice, self.read(page))
+                await primary.loaded()
+
+            asyncio.run(run())
+            self.assertNotIn(notice, self.read(page))
+
     def test_a_refused_phone_is_the_newest_problem_and_a_good_phone_clears_it(self):
         with tempfile.TemporaryDirectory() as folder:
             page = self.page(folder)
