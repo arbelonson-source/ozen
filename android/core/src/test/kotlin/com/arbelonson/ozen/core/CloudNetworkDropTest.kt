@@ -40,6 +40,7 @@ class CloudNetworkDropTest {
             audio = audio,
             engineFactory = { if (it.engine == TranscriptionEngineKind.Cloud) cloud else phone },
             network = network,
+            audioWatchdog = AudioStallWatchdog.disabled,
         )
         var level = 0f
         var pausesEveryTwoSeconds = false
@@ -269,7 +270,7 @@ class CloudNetworkDropTest {
             ),
         )
         assertTrue(eventually(30.0) { rig.onCloud }, "never back on the cloud once the sentence was written")
-        assertEquals("bananas grow yellow", rig.lines.last(), "${rig.lines}")
+        assertEquals(listOf("apples are red", "bananas grow yellow"), rig.lines, "${rig.lines}")
         rig.captions.stop()
     }
 

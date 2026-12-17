@@ -175,4 +175,30 @@ class HomeServerKilledTest {
         captions.shows("one two three" + CaptionStabilizer.CUT_OFF_MARK, "four")
         captions.stop()
     }
+
+    @Test
+    fun `a cut-off sentence the phone's model writes late is replaced, not shown twice`() = runTest {
+        phone.reportsSpeechPositions = true
+        val captions = captions()
+        captions.startAtHome()
+        captions.hears(3.0, 0.3f)
+        computer.says(0, "one two", true)
+        captions.shows("one two")
+        captions.hears(1.0, 0f)
+        captions.hears(0.5, 0.2f)
+        computer.says(1, "three", false)
+        captions.shows("one two", "three")
+        captions.hears(1.0, 0.2f)
+
+        captions.killAndWaitForThePhone()
+        captions.hears(12.0, 0.2f)
+        phone.emit(
+            TranscriptToken(
+                utteranceID = UUID.randomUUID(), text = "three four", isFinal = true, timestamp = virtualNow(),
+                speechStartSample = 0, speechEndSample = phone.samplesSeen.size,
+            ),
+        )
+        captions.shows("one two", "three four")
+        captions.stop()
+    }
 }

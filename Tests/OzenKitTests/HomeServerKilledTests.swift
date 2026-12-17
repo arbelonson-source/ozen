@@ -220,4 +220,27 @@ struct HomeServerKilledTests {
         await shows(captions, ["one two three" + CaptionStabilizer.cutOffMark, "four"])
         captions.stop()
     }
+
+    @Test("a cut-off sentence the phone's model writes late is replaced, not shown twice")
+    func lateReplayReplacesTheHalfLine() async {
+        phone.reportsSpeechPositions = true
+        let captions = await captionsAtHome()
+        await hears(captions, 3, 0.3)
+        await computer.says(0, "one two", final: true)
+        await shows(captions, ["one two"])
+        await hears(captions, 1, 0)
+        await hears(captions, 0.5, 0.2)
+        await computer.says(1, "three", final: false)
+        await shows(captions, ["one two", "three"])
+        await hears(captions, 1, 0.2)
+
+        await killAndWaitForThePhone(captions)
+        await hears(captions, 12, 0.2)
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: "three four", isFinal: true, timestamp: Date().timeIntervalSince1970,
+            speechStartSample: 0, speechEndSample: phone.samplesSeen.count
+        ))
+        await shows(captions, ["one two", "three four"])
+        captions.stop()
+    }
 }

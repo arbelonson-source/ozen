@@ -2628,6 +2628,10 @@ public final class CaptionPipeline {
             if token.isFinal { commitWithoutNewWords(token.utteranceID) }
             return
         }
+        if endsReplayOverlapAtLiveSpeech(token) {
+            replayedLines = []
+            replayDedupe = []
+        }
         dropLinesTheReplayRewrites()
         let span = noteSpan(of: token)
         var enriched = token
@@ -3701,12 +3705,22 @@ public final class CaptionPipeline {
     /// when the line finishes (see `finishCrossedOverlap`).
     private func endReplayOverlap(run: UUID) {
         guard runID == run else { return }
+        // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
+        guard replayOwedUntil == nil else { return }
         guard replayUtterance == nil else {
             replayGraceCrossedMidUtterance = true
             return
         }
         replayedLines = []
         replayDedupe = []
+    }
+
+    /// With the replay still owed a finished line the overlap does not end at
+    /// `replayWordsGraceSeconds`, since the engine may write it later than
+    /// that: words that begin after the replayed audio are the live speech's.
+    private func endsReplayOverlapAtLiveSpeech(_ token: TranscriptToken) -> Bool {
+        guard replayOwedUntil != nil, replayedSamples > 0, let start = token.speechStartSample else { return false }
+        return start >= replayedSamples
     }
 
     /// The grace passed while a replay line was open: once that line is

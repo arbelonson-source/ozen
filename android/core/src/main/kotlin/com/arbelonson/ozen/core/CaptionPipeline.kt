@@ -2780,6 +2780,17 @@ class CaptionPipeline(
         replayDedupe = emptyList()
     }
 
+    /**
+     * With the replay still owed a finished line the overlap does not end at
+     * [REPLAY_WORDS_GRACE_SECONDS], since the engine may write it later than
+     * that: words that begin after the replayed audio are the live speech's.
+     */
+    private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
+        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        val start = token.speechStartSample ?: return false
+        return start >= replayedSamples
+    }
+
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
@@ -2905,6 +2916,10 @@ class CaptionPipeline(
         if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
+        }
+        if (endsReplayOverlapAtLiveSpeech(token)) {
+            replayedLines = emptySet()
+            replayDedupe = emptyList()
         }
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
@@ -5400,6 +5415,8 @@ class CaptionPipeline(
      */
     private fun endReplayOverlap(run: UUID) {
         if (runID != run) return
+        // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
+        if (replayOwedUntil != null) return
         if (replayUtterance != null) {
             replayGraceCrossedMidUtterance = true
             return

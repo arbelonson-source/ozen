@@ -349,7 +349,7 @@ struct CloudNetworkDropTests {
         #expect(rig.onPhone, "went back to the cloud before the phone's model wrote the cut-off sentence: \(rig.lines)")
         rig.phoneLineEndingNow("bananas grow yellow")
         #expect(await rig.run(upTo: 30) { rig.onCloud }, "never back on the cloud once the sentence was written")
-        #expect(rig.lines.last == "bananas grow yellow", "\(rig.lines)")
+        #expect(rig.lines == ["apples are red", "bananas grow yellow"], "\(rig.lines)")
     }
 
     @Test("a connection that keeps dropping is not hurried back by the network returning", .timeLimit(.minutes(2)))
