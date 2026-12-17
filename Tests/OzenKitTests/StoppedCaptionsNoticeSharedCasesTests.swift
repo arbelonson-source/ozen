@@ -152,8 +152,17 @@ struct StoppedCaptionsNoticeSharedCasesTests {
         }
         let content = Localization.$override.withValue(.english) { StoppedCaptionsNotice.content(for: .callEnded) }
         let since = Date(timeIntervalSince1970: 1_700_000_000)
-        let revised = Localization.$override.withValue(.english) { StoppedCaptionsNotice.revised(content, since: since, timeZone: Self.utc) }
-        #expect(revised.body.hasPrefix(content.body + " The first stop was at 10:13"))
+        let (revised, clock) = Localization.$override.withValue(.english) {
+            (StoppedCaptionsNotice.revised(content, since: since, timeZone: Self.utc),
+             since.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Localization.locale, timeZone: Self.utc)))
+        }
+        #expect(revised.body.hasPrefix(content.body + " The first stop was at " + clock))
+        for (region, expected) in [("US", "10:13"), ("GB", "22:13")] {
+            let local = Localization.$localeOverride.withValue(Locale(identifier: "en_" + region)) {
+                Localization.$override.withValue(.english) { StoppedCaptionsNotice.revised(content, since: since, timeZone: Self.utc) }
+            }
+            #expect(local.body.hasPrefix(content.body + " The first stop was at " + expected), "region \(region)")
+        }
         #expect(StoppedCaptionsNotice.revised(content, since: nil, timeZone: Self.utc) == content)
         #expect(cases.count >= 5)
     }
