@@ -403,6 +403,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
         }
         ReplacedModelLine(inUseBytes)
         switching?.let { LoadCrashSwitchStatus(it) }
+        if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onSwitch)
         Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.End), modifier = Modifier.fillMaxWidth()) {
             Text(
                 tr("נסו שוב", "Try again"),
@@ -412,7 +413,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
             )
             // While the lighter model downloads, or waits for a connection
             // it resumes on by itself, a second tap would do nothing.
-            if (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.Failed || switching is PhoneModelSwitch.NotEnoughRoom) Text(
+            if (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.NotEnoughRoom) Text(
                 tr("החלפה", "Switch"),
                 color = colors.primary,
                 style = MaterialTheme.typography.labelLarge,
@@ -420,6 +421,16 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
             )
         }
     }
+}
+
+@Composable
+internal fun ModelSwitchRetry(onRetry: () -> Unit) {
+    Text(
+        tr("נסו שוב", "Try again"),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(horizontal = OzenSpacing.Page).clickable(role = Role.Button, onClick = onRetry).testTag("model-switch-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+    )
 }
 
 /**

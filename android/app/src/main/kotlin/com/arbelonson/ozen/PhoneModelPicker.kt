@@ -112,7 +112,7 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         // A download that cannot go on says why under its own row; this note
         // keeps only the one about a running download, or a reason whose
         // model has no row in this list.
-        if (switching is PhoneModelSwitch.Downloading || listed.none { it.file == switching.fileOrNull }) SwitchNote(switching)
+        if (switching is PhoneModelSwitch.Downloading || listed.none { it.file == switching.fileOrNull }) SwitchNote(switching) { models.choose(it, byHand = true) }
     }
 }
 
@@ -240,6 +240,7 @@ private fun ModelRow(
                     .testTag("phone-model-trouble-" + model.file)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+            if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onSelect)
         }
     }
     if (asking) {
@@ -287,10 +288,13 @@ private fun FitLabel(fit: PhoneModelFit) {
 }
 
 @Composable
-private fun SwitchNote(switching: PhoneModelSwitch) {
+private fun SwitchNote(switching: PhoneModelSwitch, onRetry: (String) -> Unit) {
     switchNoteText(switching)?.let {
         val cautious = switching !is PhoneModelSwitch.Downloading
-        if (cautious) Caution(it) else Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (cautious) Column {
+            Caution(it)
+            if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry { onRetry(switching.file) }
+        } else Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
