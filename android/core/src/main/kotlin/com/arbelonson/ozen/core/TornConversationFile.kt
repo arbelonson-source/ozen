@@ -25,6 +25,9 @@ internal object TornConversationFile {
                     if (depth == 1 && expectKey) {
                         topKey = data.copyOfRange(keyStart + 1, index)
                         expectKey = false
+                    } else if (depth == 1) {
+                        cut = index + 1
+                        closing = "}"
                     }
                 }
                 continue
