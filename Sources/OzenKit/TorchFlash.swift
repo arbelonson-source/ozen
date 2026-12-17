@@ -30,6 +30,10 @@ public enum TorchFlash {
         }
     }
 
+    public static func mayFlash(isOn: Bool, appIsActive: Bool) -> Bool {
+        isOn && appIsActive
+    }
+
     public static func shouldFlash(isOn: Bool, importance: SoundEvent.Importance) -> Bool {
         isOn && importance == .critical
     }

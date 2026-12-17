@@ -2011,7 +2011,7 @@ public final class LiveCaptionViewModel {
     @ObservationIgnored private lazy var cameraLight = TorchRunner(light: CameraTorch.shared)
 
     public func flashCameraLight(for vibration: AlertVibration, importance: SoundEvent.Importance) {
-        guard settings.flashCameraLight else { return }
+        guard TorchFlash.mayFlash(isOn: settings.flashCameraLight, appIsActive: isAppActive) else { return }
         let lit: SoundEvent.Importance
         if vibration == .keyword {
             lit = .high

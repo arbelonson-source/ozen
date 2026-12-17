@@ -164,4 +164,11 @@ struct TorchFlashTests {
         let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on))
         #expect(back.flashCameraLight)
     }
+
+    @Test("the camera light never starts while the app is off the screen")
+    func noFlashWhileAway() {
+        #expect(TorchFlash.mayFlash(isOn: true, appIsActive: true))
+        #expect(!TorchFlash.mayFlash(isOn: true, appIsActive: false))
+        #expect(!TorchFlash.mayFlash(isOn: false, appIsActive: true))
+    }
 }
