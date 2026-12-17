@@ -6,6 +6,7 @@ import os
 import re
 import runpy
 import tempfile
+import threading
 import unittest
 import urllib.parse
 from unittest import mock
@@ -479,6 +480,80 @@ class EncryptedLinkProblem(unittest.TestCase):
             link_status.clear(folder)
             with open(page_path, encoding="utf-8") as f:
                 self.assertEqual(before, f.read())
+
+
+class PageWritesDoNotCollide(unittest.TestCase):
+    def page(self, code):
+        return f"<h1>Ozen</h1>\n<p>QR {code}</p>\n<p>end</p>"
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_page_written_between_a_refresh_read_and_its_write_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "pairing.html")
+            link_status.write_page(path, self.page("old"), folder)
+            with open(os.path.join(folder, link_status.LAST_FILE), "w", encoding="utf-8") as f:
+                f.write("phone\nA phone was turned away.\n")
+            writer = threading.Thread(target=link_status.write_page, args=(path, self.page("new"), folder))
+            real = link_status.put_block
+            started = []
+
+            def slow(page, notice):
+                if not started:
+                    started.append(True)
+                    writer.start()
+                    writer.join(0.3)
+                return real(page, notice)
+
+            with mock.patch.object(link_status, "put_block", slow):
+                link_status.refresh_page(folder)
+            writer.join(10)
+            shown = self.read(path)
+            self.assertIn("QR new", shown)
+            self.assertNotIn("QR old", shown)
+            self.assertIn("A phone was turned away.", shown)
+
+    def test_a_reader_never_sees_a_partial_page_while_two_writers_take_turns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "pairing.html")
+            link_status.write_page(path, self.page("0"), folder)
+            stop = threading.Event()
+            seen = []
+
+            def read():
+                while not stop.is_set():
+                    text = self.read(path)
+                    if not text.endswith("<p>end</p>") or "<h1>" not in text:
+                        seen.append(text)
+
+            def problems():
+                for i in range(150):
+                    link_status.record_problem(folder, f"problem {i}", "phone")
+                    link_status.clear_problem(folder, "phone")
+
+            reader, noisy = threading.Thread(target=read), threading.Thread(target=problems)
+            reader.start()
+            noisy.start()
+            for i in range(1, 150):
+                link_status.write_page(path, self.page(str(i)), folder)
+            noisy.join()
+            stop.set()
+            reader.join()
+            self.assertEqual(seen, [])
+            self.assertIn("QR 149<", self.read(path) + "<")
+            self.assertNotIn("problem", self.read(path))
+
+    def test_a_failed_write_leaves_the_old_page_and_no_scraps(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "pairing.html")
+            link_status.write_page(path, self.page("old"), folder)
+            with mock.patch.object(link_status.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    link_status.write_page(path, self.page("new"), folder)
+            self.assertIn("QR old", self.read(path))
+            self.assertEqual(sorted(os.listdir(folder)), ["pairing.html"])
 
 
 if __name__ == "__main__":
