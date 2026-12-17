@@ -2246,6 +2246,12 @@ public final class CaptionPipeline {
         phase = .paused
     }
 
+    public func failSecureLinkForScreenshots() {
+        let detail = CloudSpeechError.secureLinkFailedDetail
+        activeEngineKind = .cloud
+        phase = .failed(PipelineFailure(kind: .engineUnavailable, detail: detail, engineUnavailability: EngineUnavailability(kind: .noInternet, detail: detail)))
+    }
+
     /// One more finished line on a seeded conversation, as if just said:
     /// for the UI test that reads back while lines keep coming.
     public func addLineForScreenshots(_ text: String) {
@@ -2256,6 +2262,29 @@ public final class CaptionPipeline {
             startTimestamp: now, lastUpdateTimestamp: now, confidence: 0.9
         ))
         committedLineCount = segments.count
+    }
+
+    public func hearSoundForScreenshots(_ identifier: String) {
+        guard let event = SoundEventCatalog.event(for: identifier) else { return }
+        let alert = SoundAlert(event: event, confidence: 0.99, timestamp: now())
+        soundAlerts.append(alert)
+        bannerSoundAlert = alert
+        bannerSoundAlertRaisedAt = now()
+        screenSoundAlert = alert
+        screenSoundAlertRaisedAt = now()
+    }
+
+    public func hearKeywordForScreenshots() {
+        guard let seeded = keywordHits.first else { return }
+        keywordHits.append(KeywordHit(segmentID: seeded.segmentID, match: seeded.match, timestamp: now()))
+    }
+
+    public func loseMicrophoneForScreenshots() {
+        microphoneDrop.inputChanged(
+            from: AudioInputDescriptor(uid: "walk-usb", portName: "USB mic", portType: .usb),
+            to: AudioInputDescriptor(uid: "walk-built-in", portName: "iPhone", portType: .builtInMic),
+            isListening: true
+        )
     }
     #endif
 

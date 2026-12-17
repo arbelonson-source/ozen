@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -73,7 +74,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-        title = { Text(tr("תיקון מילה", "Fix a word")) },
+        title = { Text(tr("תיקון מילה", "Fix a word"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(tr("הקישו על המילים שנכתבו לא נכון", "Tap the words that came out wrong"), style = MaterialTheme.typography.labelLarge)

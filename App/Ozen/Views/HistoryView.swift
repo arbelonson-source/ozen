@@ -523,7 +523,7 @@ private struct SessionRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(CaptionLayout.directed(session.preview, languageCode: languageCode))
+                Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
                     .font(.body)
                     .lineLimit(2)
                     .foregroundStyle(.secondary)

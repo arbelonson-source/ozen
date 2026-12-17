@@ -229,6 +229,7 @@ enum ScreenshotFixtures {
             }
         }
 
+        VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
     }
 }
