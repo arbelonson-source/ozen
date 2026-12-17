@@ -12,8 +12,8 @@ final class CameraTorch: TorchLight {
     }
 
     func set(_ on: Bool) -> Bool {
-        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return false }
         if !on && !weLit { return true }
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return false }
         if on && (!device.isTorchAvailable || (device.torchMode == .on && !weLit)) { return false }
         do {
             try device.lockForConfiguration()
