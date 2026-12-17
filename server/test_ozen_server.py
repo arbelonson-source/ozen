@@ -9,6 +9,7 @@ import os
 import re
 import runpy
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,21 @@ class Model:
         self.beams.append(kw["beam_size"])
         self.calls.append(kw)
         return [], None
+
+
+SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def setUpModule():
+    real = S.link_status.record_problem
+
+    def keep_out_of_the_source_folder(folder, *rest):
+        if os.path.abspath(folder) != SERVER_DIR:
+            real(folder, *rest)
+
+    patcher = mock.patch.object(S.link_status, "record_problem", keep_out_of_the_source_folder)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class Beam(unittest.TestCase):
@@ -2773,6 +2789,15 @@ class LaunchScripts(unittest.TestCase):
                          ["5", "10", "20", "40", "80", "160", "300", "300", "5", "10"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_taken_port_is_retried_with_the_same_growing_wait_and_its_own_message(self):
+        home, status = self.run_loop([(1, 5)] * 3 + [(1, 0)])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.read(home, "delays").split(), ["5", "10", "20"])
+        err = self.read(home, "server.err")
+        self.assertIn("another program is using its port", err)
+        self.assertNotIn("graphics card", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
     def test_a_restart_loop_rolls_server_err_over_in_place(self):
         home, _ = self.run_loop([(1, 3), (1, 3), (1, 0)], err_bytes=5_000_001)
         self.assertEqual(os.path.getsize(os.path.join(home, "server.err.1")), 5_000_001)
@@ -3713,6 +3738,107 @@ class EncryptedLinkCannotOpen(unittest.TestCase):
             self.assertFalse(os.path.exists(problem))
 
 
+class PlainProblems(unittest.TestCase):
+    def page(self, folder):
+        path = os.path.join(folder, "pairing.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<h1>Ozen: pair a phone with this computer</h1>\n<p>code</p>")
+        return path
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_wrong_pairing_code_is_logged_by_name_and_never_repeated(self):
+        guess = "guessed-code-123"
+        ws = HelloSocket(S.json.dumps({"type": "hello", "token": guess}))
+        with self.assertLogs(S.log, "WARNING") as logged:
+            asyncio.run(S.handle(ws, None, "real-code-456", 1.0))
+        text = "\n".join(logged.output)
+        self.assertIn("wrong pairing code from", text)
+        self.assertNotIn(guess, text)
+        self.assertNotIn("real-code-456", text)
+
+    def test_a_port_that_is_taken_stops_the_server_with_one_plain_sentence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+            taken = socket.socket()
+            self.addCleanup(taken.close)
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            args = types.SimpleNamespace(host="127.0.0.1", port=port, tls_port=0, cert_dir=folder, live_interval=0.3)
+
+            class Binds:
+                def __init__(self, handler, host, port, **kwargs):
+                    self.address = (host, port)
+
+                async def __aenter__(self):
+                    with socket.socket() as probe:
+                        probe.bind(self.address)
+                    return self
+
+                async def __aexit__(self, *exc):
+                    return False
+
+            with mock.patch.object(S.websockets, "serve", Binds, create=True), \
+                    self.assertLogs(S.log, "ERROR"), self.assertRaises(SystemExit) as stopped:
+                asyncio.run(S.serve(args, None, "code", None))
+            self.assertIn(f"Another program is already using port {port}", str(stopped.exception))
+            self.assertEqual(stopped.exception.code, S.PORT_TAKEN_EXIT)
+            self.assertIn(f"Another program is already using port {port}", self.read(page))
+
+    def test_the_windows_port_taken_error_is_understood_too(self):
+        error = OSError(10048, "Only one usage of each socket address")
+        self.assertTrue(S.port_is_taken(error))
+        self.assertFalse(S.port_is_taken(OSError(errno.EACCES, "denied")))
+
+    def test_main_waits_before_a_port_taken_exit_so_the_restart_is_not_instant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async def busy(*args, **kwargs):
+                raise S.port_taken_exit(8765, folder)
+
+            with mock.patch.object(S, "serve", busy), mock.patch.object(S, "Transcriber", lambda *a: types.SimpleNamespace(
+                    transcribe=mock.AsyncMock(return_value=("", None, [])))), \
+                    mock.patch.object(S.time, "sleep") as sleep, \
+                    mock.patch.object(sys, "argv", ["ozen_server.py", "--cert-dir", folder]), \
+                    mock.patch.dict("os.environ", {"OZEN_TOKEN": "x"}), self.assertLogs(S.log, "ERROR"):
+                with self.assertRaises(SystemExit) as stopped:
+                    asyncio.run(S.main())
+            self.assertEqual(stopped.exception.code, S.PORT_TAKEN_EXIT)
+            sleep.assert_called_once_with(S.LOAD_RETRY_SECONDS)
+
+    def test_a_model_that_fails_to_load_is_written_for_the_pairing_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+
+            def broken(*args, **kwargs):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+            with mock.patch.object(S, "Transcriber", broken), mock.patch.object(S.time, "sleep"), \
+                    mock.patch.object(sys, "argv", ["ozen_server.py", "--cert-dir", folder]), \
+                    mock.patch.dict("os.environ", {"OZEN_TOKEN": "x"}), self.assertLogs(S.log, "CRITICAL"):
+                with self.assertRaises(SystemExit):
+                    asyncio.run(S.main())
+            sentence = self.read(os.path.join(folder, "last-problem.txt"))
+            self.assertIn("speech models could not be loaded", sentence)
+            self.assertIn("speech models could not be loaded", self.read(page))
+
+    def test_a_refused_phone_is_the_newest_problem_and_a_good_phone_clears_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+            S.link_status.record_problem(folder, "The speech models could not be loaded.", "models")
+            S.link_status.record_problem(folder, "A phone was turned away: wrong pairing code.", "phone")
+            shown = self.read(page)
+            self.assertIn("wrong pairing code", shown)
+            self.assertNotIn("speech models", shown)
+            S.link_status.clear_problem(folder, "models")
+            self.assertIn("wrong pairing code", self.read(page))
+            S.link_status.clear_problem(folder, "phone")
+            self.assertNotIn("wrong pairing code", self.read(page))
+            self.assertFalse(os.path.exists(os.path.join(folder, "last-problem.txt")))
+
+
 class Backlog(unittest.TestCase):
     def session(self, gpu=None):
         return S.Session(Socket(), gpu or SlowGPU(0.05), "he", [], live_interval=0.3)
@@ -3926,7 +4052,7 @@ class GuessingTheCode(unittest.TestCase):
     def test_a_flood_of_wrong_codes_fills_the_log_with_a_bounded_number_of_lines(self):
         with mock.patch.object(S, "WRONG_CODE_DELAY", 0.05):
             sockets, lines, _ = self.flood(S.MAX_QUEUED_WRONG_CODES * 4)
-        refused = [line for line in lines if "refused" in line]
+        refused = [line for line in lines if "wrong pairing code" in line]
         self.assertLessEqual(len(refused), S.MAX_QUEUED_WRONG_CODES + 1)
         answered = [ws.sent for ws in sockets if ws.sent]
         self.assertEqual(len(answered), len(refused))

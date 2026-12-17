@@ -177,6 +177,8 @@ SPEECH_OPTIONS = VadOptions(min_silence_duration_ms=100, speech_pad_ms=0)
 
 MIN_VOICE_SECONDS = 0.2
 LOAD_RETRY_SECONDS = 60
+PORT_TAKEN_EXIT = 5
+problem_dir = None
 # What the models load in when the card is short of memory for the
 # --compute-type asked: int8 weights, float16 sums, about a third less of
 # the card than float16.
@@ -1084,6 +1086,56 @@ class OwnerOnlyRotatingFileHandler(logging.handlers.RotatingFileHandler):
         return stream
 
 
+def note_problem(text, kind):
+    if problem_dir:
+        link_status.record_problem(problem_dir, text, kind)
+
+
+def problem_gone(*kinds):
+    if problem_dir:
+        link_status.clear_problem(problem_dir, *kinds)
+
+
+class ProblemNote(logging.Handler):
+    def emit(self, record):
+        try:
+            note_problem(f"Ozen hit a serious problem and restarted itself: {record.getMessage()[:200]}", "critical")
+        except Exception:
+            pass
+
+
+def watch_problems(folder):
+    global problem_dir
+    problem_dir = folder
+    for old in [h for h in log.handlers if isinstance(h, ProblemNote)]:
+        log.removeHandler(old)
+    handler = ProblemNote(logging.CRITICAL)
+    log.addHandler(handler)
+
+
+def port_is_taken(error):
+    return link_status.port_taken(error)
+
+
+def port_taken_exit(port, folder):
+    sentence = link_status.port_sentence(port)
+    log.error("%s Trying again in %d seconds.", sentence, LOAD_RETRY_SECONDS)
+    link_status.record_problem(folder, sentence, "port")
+    stop = SystemExit(sentence)
+    stop.code = PORT_TAKEN_EXIT
+    return stop
+
+
+async def serve_and_wait_if_port_taken(args, *rest):
+    try:
+        await serve(args, *rest)
+    except SystemExit as stop:
+        if stop.code == PORT_TAKEN_EXIT:
+            logging.shutdown()
+            time.sleep(LOAD_RETRY_SECONDS)
+        raise
+
+
 def setup_logging(log_file="", max_bytes=LOG_MAX_BYTES, backups=LOG_BACKUPS):
     if log_file:
         handler = OwnerOnlyRotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,
@@ -1317,7 +1369,9 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         if wrong_code_queue_full():
             return
         await wait_for_wrong_code_turn()
-        log.warning("refused %s", peer)
+        log.warning("wrong pairing code from %s", peer)
+        note_problem("A phone was turned away because it sent the wrong pairing code. "
+                     "Pair it again with the code on this page.", "phone")
         await refuse(ws, "unauthorized", "")
         return
     beam = requested_beam(hello.get("beam"))
@@ -1326,8 +1380,10 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         # One unknown code would fail every pass of the session, and passes
         # that fail in a row restart the whole server for every phone.
         log.warning("refused %s: language %.20r", peer, hello.get("language"))
+        note_problem("A phone was turned away because it asked for a language this computer doesn't know.", "phone")
         await refuse(ws, "unsupported_language", "")
         return
+    problem_gone("phone")
     if open_sessions >= MAX_SESSIONS:
         note_busy(peer)
         await refuse(ws, "busy", "")
@@ -1460,13 +1516,14 @@ async def main():
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")
     setup_logging(args.log_file) if args.log_file else setup_logging()
+    watch_problems(args.cert_dir)
     raise_open_file_limit()
     general = OnDemandTranscriber(lambda: load_general(args), args.general_model, args.beam,
                                   (args.unload_after or GENERAL_IDLE_MINUTES) * 60, args.context) if args.general_model else None
     if args.unload_after > 0:
         models = OnDemandTranscriber(lambda: load_models(args), args.model if not args.final_model else
                                      f"{args.model} + {args.final_model}", args.beam, args.unload_after * 60, args.context)
-        await serve(args, models, token, audio_cleaner(args), general)
+        await serve_and_wait_if_port_taken(args, models, token, audio_cleaner(args), general)
         return
 
     async def load(compute_type):
@@ -1491,11 +1548,14 @@ async def main():
         # and the log would never say why the phone finds nothing.
         log.critical("could not load or run the speech models on the graphics card (%s). Another program may be using its "
                      "memory, or the card or its driver may be too old. Trying again in %d seconds.", error, LOAD_RETRY_SECONDS)
+        note_problem("The speech models could not be loaded, so phones get no captions. The graphics card may be out of "
+                     f"memory or its driver too old. Ozen tries again in {LOAD_RETRY_SECONDS} seconds.", "models")
         logging.shutdown()
         time.sleep(LOAD_RETRY_SECONDS)
         raise SystemExit(4)
     log.info("models loaded and warmed in %.1f s", time.monotonic() - started)
-    await serve(args, transcriber, token, audio_cleaner(args), general)
+    problem_gone("models", "critical")
+    await serve_and_wait_if_port_taken(args, transcriber, token, audio_cleaner(args), general)
 
 
 def audio_cleaner(args):
@@ -1549,8 +1609,14 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
         return track(ws, connections, handle(ws, transcriber, token, args.live_interval, make_enhancer, general))
 
     async with contextlib.AsyncExitStack() as servers:
-        await servers.enter_async_context(
-            websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20))
+        try:
+            await servers.enter_async_context(
+                websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20))
+        except OSError as error:
+            if port_is_taken(error):
+                raise port_taken_exit(args.port, args.cert_dir) from None
+            raise
+        problem_gone("port")
         if isinstance(transcriber, OnDemandTranscriber):
             log.info("listening on %s:%d with %s, loaded when a phone connects and freed after %.0f idle minutes",
                      args.host, args.port, transcriber.name, transcriber.unload_after / 60)
