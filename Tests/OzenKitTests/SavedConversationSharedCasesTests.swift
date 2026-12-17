@@ -69,6 +69,6 @@ struct SavedConversationSharedCasesTests {
             }
             #expect(Self.text(actual["starredLines"]) == Self.text(loaded ? expected["starred"] : [String]()), "\(note): starred list")
         }
-        #expect(cases.count >= 20 && gaps >= 4)
+        #expect(cases.count >= 25 && gaps >= 2)
     }
 }
