@@ -1008,7 +1008,7 @@ class TranscriptHistoryStore(
         } catch (_: NoSuchFileException) {
             return null
         }
-        return lenientHistory { TranscriptSessionRecord.fromJson(strictUtf8(data)) }
+        return decodeRecord(data)
     }
 
     /** The conversation files in the directory, without reading them. */
@@ -1028,8 +1028,17 @@ class TranscriptHistoryStore(
      */
     private fun decodeRecord(file: File): TranscriptSessionRecord? {
         val data = readBytes(file) ?: return null
-        return lenientHistory { TranscriptSessionRecord.fromJson(strictUtf8(data)) }
+        return decodeRecord(data)
     }
+
+    /**
+     * A file cut off mid-write still gives every whole line before the cut
+     * (see [TornConversationFile]); a complete file that does not decode is
+     * damaged for good and comes back null.
+     */
+    private fun decodeRecord(data: ByteArray): TranscriptSessionRecord? =
+        lenientHistory { TranscriptSessionRecord.fromJson(strictUtf8(data)) }
+            ?: TornConversationFile.recovered(data)?.let { repaired -> lenientHistory { TranscriptSessionRecord.fromJson(strictUtf8(repaired)) } }
 
     /**
      * A cache file is trusted only if it was written after its conversation.
@@ -1289,7 +1298,9 @@ class TranscriptHistoryStore(
     ): Boolean = synchronized(lock) {
         if (!file.exists()) return false
         val data = (if (throwIfUnreadable) file.readBytes() else readBytes(file)) ?: return false
-        val patched = lenientHistory { patch(parseHistoryJson(strictUtf8(data)).asHistoryObject()) } ?: return false
+        val whole = lenientHistory { parseHistoryJson(strictUtf8(data)).asHistoryObject() }
+            ?: TornConversationFile.recovered(data)?.let { repaired -> lenientHistory { parseHistoryJson(strictUtf8(repaired)).asHistoryObject() } }
+        val patched = lenientHistory { whole?.let(patch) } ?: return false
         val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }
         betweenPatchReadAndWrite?.invoke()
         if (id != null) forget(id)
