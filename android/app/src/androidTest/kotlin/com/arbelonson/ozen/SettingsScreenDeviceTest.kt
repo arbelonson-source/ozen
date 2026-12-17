@@ -2895,6 +2895,15 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun supportQrCodesAreAnnouncedAsACodeForTheirCoinAddress() {
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Support Ozen (only if you want to)").performScrollTo().performClick()
+        for (donation in SupportOzen.addresses) {
+            compose.onNodeWithTag("qr:${donation.id}").performScrollTo().assert(hasContentDescription("QR code for the ${donation.coin} address"))
+        }
+    }
+
+    @Test
     fun aboutCreditsTheWhisperEngineAndSaysOzenIsFreeSoftwareThatKeepsEverythingOnThePhone() {
         compose.onNodeWithText("Settings").performClick()
         compose.onNode(hasText("whisper.cpp (MIT) — Whisper engine") and hasClickAction()).performScrollTo().assertIsDisplayed()
