@@ -70,6 +70,12 @@ interface PhoneModels {
     /** The connection or the cellular switch changed: a model waiting for Wi-Fi or a connection starts now if it can. */
     fun resumeWaiting()
 
+    /** Stops the download or the wait in progress; an unfinished file stays for the next try to carry on from. */
+    fun cancelDownload() {}
+
+    /** Starts again a download that gave up, on the same terms as choosing the model: the Wi-Fi and mobile data setting still decides. */
+    fun retryDownload() {}
+
     suspend fun delete(file: String): PhoneModelDeletion.Result
 
     fun runCheck(thenChooseBest: Boolean)
@@ -269,6 +275,20 @@ class PhoneModelChooser(
         synchronized(lock) {
             val file = switchState.value.waitingFile ?: switchState.value.retryableFile(brokeOff) ?: return
             if (ModelDownloadGate.decide(network(), settings.current.value.allowCellularModelDownload) == ModelDownloadGate.Decision.Proceed) start(file)
+        }
+    }
+
+    override fun cancelDownload() {
+        synchronized(lock) {
+            if (switchState.value.runningFile != null) stopQueued()
+        }
+    }
+
+    override fun retryDownload() {
+        synchronized(lock) {
+            val file = (switchState.value as? PhoneModelSwitch.Failed)?.file ?: return
+            failures = 0
+            start(file)
         }
     }
 

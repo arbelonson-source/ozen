@@ -783,6 +783,68 @@ class PhoneModelChooserTest {
         assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
     }
 
+    @Test
+    fun `cancelling during the wait between tries stops the download for good and keeps the part already there`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        breaksLeft = 1
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying("ggml-base-q5_1.bin", 15), chooser.switching.value)
+        chooser.cancelDownload()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        scope.advanceTimeBy(10_000_000)
+        scope.runCurrent()
+        assertEquals(listOf(0L), starts)
+        assertEquals(1_000_000L, File(models, "ggml-base-q5_1.bin.part").length())
+        assertNull(saved().phoneModelFile)
+    }
+
+    @Test
+    fun `cancelling with nothing downloading changes nothing`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.cancelDownload()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after a failed download fetches the model again and uses it`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        corrupt = false
+        chooser.retryDownload()
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin", "ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after a failure still waits for Wi-Fi when mobile data is not allowed`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        settings.change { it.allowCellularModelDownload = false }
+        network = NetworkConditions.cellular
+        chooser.retryDownload()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), chooser.switching.value)
+        assertEquals(1, fetched.size)
+    }
+
+    @Test
+    fun `trying again when nothing failed does nothing`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.retryDownload()
+        scope.runCurrent()
+        assertEquals(emptyList<String>(), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
     private fun runOutTheWaits() {
         for (seconds in listOf(15L, 30L, 60L, 120L, 300L, 600L)) {
             scope.advanceTimeBy(seconds * 1_000)

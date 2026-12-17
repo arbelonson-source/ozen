@@ -37,6 +37,12 @@ class ModelDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            models.cancelDownload()
+            finish()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RETRY) models.retryDownload()
         running = true
         getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
         if (wake == null) wake = DownloadWakeLock.of(this)
@@ -117,6 +123,10 @@ class ModelDownloadService : Service() {
         const val CHANNEL_ID = "model-download"
         const val NOTIFICATION_ID = 2
         const val ENDED_NOTIFICATION_ID = 3
+        const val ACTION_CANCEL = "com.arbelonson.ozen.action.CANCEL_MODEL_DOWNLOAD"
+        const val ACTION_RETRY = "com.arbelonson.ozen.action.RETRY_MODEL_DOWNLOAD"
+        private const val CANCEL_REQUEST = 3
+        private const val RETRY_REQUEST = 4
         private const val UPDATE_MILLISECONDS = 1_000L
         private const val QUIET_MILLISECONDS = 1_000L
 
@@ -145,6 +155,16 @@ class ModelDownloadService : Service() {
         private fun open(context: Context): PendingIntent =
             PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
+        internal fun cancelIntent(context: Context): PendingIntent = PendingIntent.getService(
+            context, CANCEL_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        internal fun retryIntent(context: Context): PendingIntent = PendingIntent.getForegroundService(
+            context, RETRY_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_RETRY), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null, title, intent).build()
+
         internal fun notification(context: Context, state: PhoneModelSwitch): Notification {
             channel(context)
             val builder = Notification.Builder(context, CHANNEL_ID)
@@ -154,6 +174,7 @@ class ModelDownloadService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
+                .addAction(action(tr("ביטול", "Cancel"), cancelIntent(context)))
             when (state) {
                 is PhoneModelSwitch.Downloading -> {
                     val percent = (state.fraction * 100).toInt()
@@ -184,14 +205,15 @@ class ModelDownloadService : Service() {
                 else -> return null
             }
             channel(context)
-            return Notification.Builder(context, CHANNEL_ID)
+            val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle(state.modelName() ?: "Ozen")
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open(context))
                 .setAutoCancel(true)
-                .build()
+            if (state is PhoneModelSwitch.Failed) builder.addAction(action(tr("נסו שוב", "Try again"), retryIntent(context)))
+            return builder.build()
         }
 
         private fun PhoneModelSwitch.modelName(): String? = when (this) {
