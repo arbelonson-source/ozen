@@ -121,10 +121,24 @@ private final class DropRig {
     func step() async {
         let now = pausesEveryTwoSeconds && pieces % 25 >= 20 ? 0 : level
         pieces += 1
+        let heardBefore = captions.stats.audioChunksReceived
+        let wasListening = captions.phase == .listening
         audio.push((0..<1_600).map { $0 % 2 == 0 ? now : -now })
+        if wasListening { await waitUntilHeard(after: heardBefore) }
         let woke = clock.advance(0.1)
         try? await Task.sleep(for: .milliseconds(2))
         if woke { await settle() }
+    }
+
+    /// The pipeline reads audio on its own time, and a check that finds a
+    /// chunk still unread puts the switch off to its next turn. Time on the
+    /// test's clock must not run ahead of the reading, or a busy machine
+    /// makes that happen at nearly every check.
+    private func waitUntilHeard(after before: Int) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while captions.stats.audioChunksReceived <= before, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
     }
 
     /// Lets a check that is under way finish, so that it costs no time on
