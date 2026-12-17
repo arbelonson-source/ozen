@@ -244,9 +244,10 @@ jobs:
         # the same name on different iOS versions.
         #
         # Tried and dropped (2026-09-14): caching DerivedData, whose restore
-        # took a minute and saved no measurable build time, and booting the
-        # simulator here, which only moved its two minutes from before the
-        # tests into the build it competed with for the runner's cores.
+        # took a minute and saved no measurable build time. Booting the
+        # simulator was dropped then too, and came back on 2026-12-17 as its
+        # own step ("Boot the simulator before the build"), to fail fast
+        # when it never starts.
         run: |
           # An ordinary iPhone on the newest runtime the SDK being built with
           # supports: the image also carries iPhone Duo simulators, and a
@@ -270,6 +271,43 @@ jobs:
           UDID=${DEVICE%% *}
           echo "Using simulator: ${DEVICE#* } ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Boot the simulator before the build
+        # On 2026-12-17 several runs stalled in "Build and test" because the
+        # simulator never came up: xcodebuild logged "unable to connect to
+        # com.apple.instruments.deviceservice.lockdown ... timed out after
+        # 120 seconds" and sat there until the step limit. Booting it here
+        # and waiting for it to be fully up makes that fail in minutes, with
+        # a message, and gives it one erase and second try first.
+        timeout-minutes: 12
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          boot_and_wait() {
+            xcrun simctl boot "$UDID" 2>&1 || true
+            xcrun simctl bootstatus "$UDID" -b &
+            local pid=$! waited=0
+            while kill -0 "$pid" 2>/dev/null; do
+              if [ "$waited" -ge 240 ]; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+                return 1
+              fi
+              sleep 5
+              waited=$((waited + 5))
+            done
+            wait "$pid"
+          }
+          start=$SECONDS
+          if ! boot_and_wait; then
+            echo "Simulator did not finish booting in 4 minutes; erasing it and trying once more."
+            xcrun simctl shutdown "$UDID" 2>&1 || true
+            xcrun simctl erase "$UDID"
+            if ! boot_and_wait; then
+              echo "::error::The iOS Simulator ($UDID) did not boot after an erase and a second try (8 minutes in all). This is the runner, not the code: re-run the job."
+              xcrun simctl list devices >&2 || true
+              exit 1
+            fi
+          fi
+          echo "Simulator booted in $((SECONDS - start)) seconds."
       - name: Build and test
         # Ends the run as a failure, where the job's own limit would end it
         # as "cancelled" before the raw log and result bundle are kept: a
