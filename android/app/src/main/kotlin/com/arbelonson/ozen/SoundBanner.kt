@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -281,6 +282,7 @@ internal fun soundIcon(systemImage: String): ImageVector = when {
     else -> when (systemImage.substringBefore('.')) {
         "light" -> Icons.Rounded.Emergency
         "flame" -> Icons.Rounded.LocalFireDepartment
+        "carbon" -> Icons.Rounded.Cloud
         "cross" -> Icons.Rounded.MedicalServices
         "shield" -> Icons.Rounded.LocalPolice
         "exclamationmark" -> Icons.Rounded.Warning

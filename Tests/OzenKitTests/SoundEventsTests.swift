@@ -216,6 +216,25 @@ struct SoundEventsTests {
         #expect(alert?.event.identifier == "civil_defense_siren")
     }
 
+    @Test("a carbon monoxide alarm is a critical sound with its own name and cooldown, alerting on its first reading")
+    func carbonMonoxideAlarm() throws {
+        let event = try #require(SoundEventCatalog.event(for: "carbon_monoxide_alarm"))
+        #expect(event.importance == .critical)
+        #expect(event.cooldownKey == "carbon_monoxide_alarm")
+        #expect(SoundEventCatalog.listed.contains(event))
+        var policy = SoundEventPolicy(preferences: SoundAlertPreferences(minimumImportance: .critical))
+        #expect(policy.evaluate(reading("carbon_monoxide_alarm", confidence: 0.9, at: 100))?.event.identifier == "carbon_monoxide_alarm")
+        #expect(policy.evaluate(reading("smoke_detector", confidence: 0.9, at: 101))?.event.identifier == "smoke_detector")
+    }
+
+    @Test("a sound only a beat listener hears is supported on a device whose classifier lacks it")
+    func beatOnlySoundsAreSupported() {
+        #expect(SoundEventCatalog.isSupported("carbon_monoxide_alarm", byClassifierLabels: ["door_bell"]))
+        #expect(SoundEventCatalog.isSupported("door_bell", byClassifierLabels: ["door_bell"]))
+        #expect(!SoundEventCatalog.isSupported("knock", byClassifierLabels: ["door_bell"]))
+        #expect(SoundEventCatalog.isSupported("knock", byClassifierLabels: nil))
+    }
+
     @Test("a smoke or fire alarm's own beep, with silent gaps too long for a persistence window, is never held back")
     func smokeDetectorNeverWaitsForPersistence() {
         var policy = SoundEventPolicy()
