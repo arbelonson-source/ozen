@@ -27,6 +27,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Ozen"
+        android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Ozen">
         <activity
@@ -64,6 +65,7 @@
             android:exported="true"
             android:icon="@drawable/ic_listening"
             android:label="Ozen"
+        android:localeConfig="@xml/locales_config"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

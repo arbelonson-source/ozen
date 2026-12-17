@@ -229,6 +229,8 @@ class MainActivity : ComponentActivity() {
         microphoneAnswer.value = savedInstanceState?.takeIf { it.containsKey(MICROPHONE_REFUSED) }?.let { false }
         notificationsAnswer.value = savedInstanceState?.takeIf { it.containsKey(NOTIFICATIONS_REFUSED) }?.let { false }
         val app = application as OzenApplication
+        val reconciled = PerAppLanguage.reconciled(app.settings.current.value.appLanguage, PerAppLanguage.phoneTags(this))
+        if (reconciled != app.settings.current.value.appLanguage) app.settings.change { it.appLanguage = reconciled }
         StartCaptionsRequest.applyAppLanguage(app.settings)
         lifecycleScope.launch { app.settings.takenUp.collect { before -> if (before.appLanguage != app.settings.current.value.appLanguage) showAppLanguage() } }
         StartCaptionsRequest.publishShortcut(this)
@@ -375,6 +377,7 @@ class MainActivity : ComponentActivity() {
 
     private fun chooseAppLanguage(language: AppLanguage) {
         (application as OzenApplication).settings.change { it.appLanguage = language }
+        PerAppLanguage.publish(this, language)
         showAppLanguage()
     }
 
