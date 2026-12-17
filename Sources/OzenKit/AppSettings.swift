@@ -276,6 +276,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// A short buzz when speech resumes after a quiet stretch — the reader
     /// may have looked away from the screen.
     public var hapticOnSpeechResume: Bool
+    public var flashCameraLight: Bool
     /// Cosine-similarity threshold for the speaker clusterer; lower merges
     /// more aggressively (fewer phantom "Speaker 3"s), higher splits more.
     /// 0.45 is tuned for the CAM++ neural embedder, whose similarity scores
@@ -418,6 +419,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         homeServerBeam: Int = 5,
         display: DisplayPreferences = .default,
         hapticOnSpeechResume: Bool = true,
+        flashCameraLight: Bool = false,
         speakerSimilarityThreshold: Float = 0.45,
         keywordAlerts: [KeywordAlert] = [],
         soundAlerts: SoundAlertPreferences = .default,
@@ -454,6 +456,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.homeServerBeam = min(max(homeServerBeam, Self.homeServerBeamRange.lowerBound), Self.homeServerBeamRange.upperBound)
         self.display = display
         self.hapticOnSpeechResume = hapticOnSpeechResume
+        self.flashCameraLight = flashCameraLight
         self.speakerSimilarityThreshold = speakerSimilarityThreshold
         self.keywordAlerts = keywordAlerts
         self.soundAlerts = soundAlerts
@@ -570,6 +573,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case engine, languageCode, preferredInputUID, speakerProfiles, creditLine
         case whisperModelVariant, handPickedWhisperVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
+        case flashCameraLight
         case hapticOnSpeechResume, speakerSimilarityThreshold, speakerThresholdScale
         case keywordAlerts, soundAlerts, saveHistory
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
@@ -601,6 +605,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             .map { min(max($0, Self.homeServerBeamRange.lowerBound), Self.homeServerBeamRange.upperBound) } ?? defaults.homeServerBeam
         display = container.lenient(DisplayPreferences.self, forKey: .display) ?? defaults.display
         hapticOnSpeechResume = container.lenient(Bool.self, forKey: .hapticOnSpeechResume) ?? defaults.hapticOnSpeechResume
+        flashCameraLight = container.lenient(Bool.self, forKey: .flashCameraLight) ?? defaults.flashCameraLight
         speakerSimilarityThreshold = container.lenient(Float.self, forKey: .speakerSimilarityThreshold) ?? defaults.speakerSimilarityThreshold
         // The Settings slider's range; a file saying otherwise gets the nearest edge.
         speakerSimilarityThreshold = speakerSimilarityThreshold.isFinite
