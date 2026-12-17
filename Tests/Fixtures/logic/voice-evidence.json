@@ -1,0 +1,654 @@
+{
+ "about": "Cases for how both phones cut caption lines, read by OzenKitTests (VoiceEvidenceSharedCasesTests, Swift, through SpeechIntake) and core VoiceEvidenceSharedCasesTest (Kotlin, through AudioIntake). voice: steps are [amplitude, chunks of 4096 samples] fed in order, each step as one append; scores are what the fake voice model answers for each scored chunk in order (null = the score failed; 0.1 once the list runs out). expect: forgets is how many times the model was told to forget, scoreCalls how many chunks were scored, voicedPrefix and hasVoicePrefix are voicedChunks and hasVoice over the first k chunks for k = 1.. (null = unknown). pauses: signal steps are [amplitude, blocks of 688 samples] fed one block per append to an intake whose pause is pauseBlocks blocks; expect is the end of the sound before each pause, in blocks; android replaces it for Android where the phones differ on purpose, with androidWhy as the reason.",
+ "chunkSamples": 4096,
+ "blockSamples": 688,
+ "pauseBlocks": 16,
+ "voice": [
+  {
+   "note": "one loud chunk scored above 0.5 is voiced",
+   "steps": [
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.9
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     1
+    ],
+    "hasVoicePrefix": [
+     true
+    ]
+   }
+  },
+  {
+   "note": "a score of exactly 0.5 is voiced",
+   "steps": [
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.5
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     1
+    ],
+    "hasVoicePrefix": [
+     true
+    ]
+   }
+  },
+  {
+   "note": "a score just under 0.5 is not voiced",
+   "steps": [
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.49
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     0
+    ],
+    "hasVoicePrefix": [
+     false
+    ]
+   }
+  },
+  {
+   "note": "a failed score is unknown, not unvoiced",
+   "steps": [
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    null
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     null
+    ],
+    "hasVoicePrefix": [
+     null
+    ]
+   }
+  },
+  {
+   "note": "an unknown chunk next to a voiced one: the voice is still found, the count is unknown",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.9,
+    null
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     1,
+     null
+    ],
+    "hasVoicePrefix": [
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "an unknown chunk next to an unvoiced one stays unknown",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.1,
+    null
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     0,
+     null
+    ],
+    "hasVoicePrefix": [
+     false,
+     null
+    ]
+   }
+  },
+  {
+   "note": "digital silence is never scored and counts as unvoiced",
+   "steps": [
+    [
+     0,
+     2
+    ]
+   ],
+   "scores": [],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 0,
+    "voicedPrefix": [
+     0,
+     0
+    ],
+    "hasVoicePrefix": [
+     false,
+     false
+    ]
+   }
+  },
+  {
+   "note": "a chunk of mixed sound and silence is scored",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "scores": [
+    0.8,
+    0.1
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     0,
+     1,
+     1
+    ],
+    "hasVoicePrefix": [
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "two silent chunks do not reset the voice model",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.9,
+    0.9
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     1,
+     1,
+     1,
+     2
+    ],
+    "hasVoicePrefix": [
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "three silent chunks reset the voice model once",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.9,
+    0.9
+   ],
+   "expect": {
+    "forgets": 1,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     1,
+     1,
+     1,
+     1,
+     2
+    ],
+    "hasVoicePrefix": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "the reset comes on the third silent chunk, before the fourth is read",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "scores": [
+    0.9
+   ],
+   "expect": {
+    "forgets": 1,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "hasVoicePrefix": [
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "a long silence resets only once",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     10
+    ]
+   ],
+   "scores": [
+    0.9
+   ],
+   "expect": {
+    "forgets": 1,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "hasVoicePrefix": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "a sound chunk between silences starts the count again",
+   "steps": [
+    [
+     0,
+     2
+    ],
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0.2,
+     1
+    ]
+   ],
+   "scores": [
+    0.9,
+    0.9
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     0,
+     0,
+     1,
+     1,
+     1,
+     2
+    ],
+    "hasVoicePrefix": [
+     false,
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "two stretches of three silent chunks reset twice",
+   "steps": [
+    [
+     0,
+     3
+    ],
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "scores": [
+    0.9
+   ],
+   "expect": {
+    "forgets": 2,
+    "scoreCalls": 1,
+    "voicedPrefix": [
+     0,
+     0,
+     0,
+     1,
+     1,
+     1,
+     1
+    ],
+    "hasVoicePrefix": [
+     false,
+     false,
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "note": "a failed score does not count as silence for the reset",
+   "steps": [
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0.2,
+     1
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "scores": [
+    0.9,
+    null
+   ],
+   "expect": {
+    "forgets": 0,
+    "scoreCalls": 2,
+    "voicedPrefix": [
+     1,
+     1,
+     1,
+     null,
+     null,
+     null
+    ],
+    "hasVoicePrefix": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  }
+ ],
+ "pauses": [
+  {
+   "note": "a gap of 20 blocks between two sounds ends the line where the first sound stopped",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": [
+    4
+   ]
+  },
+  {
+   "note": "a gap of exactly 16 blocks (the pause) ends the line",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": [
+    4
+   ]
+  },
+  {
+   "note": "a gap of 8 blocks never ends the line",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": []
+  },
+  {
+   "note": "silence before any sound is not a pause",
+   "signal": [
+    [
+     0,
+     20
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": []
+  },
+  {
+   "note": "silence after the last sound is not a pause until more sound comes",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "expect": []
+  },
+  {
+   "note": "two long gaps give two pauses, each at the end of the sound before it",
+   "signal": [
+    [
+     0.2,
+     3
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0.2,
+     2
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0.2,
+     2
+    ]
+   ],
+   "expect": [
+    3,
+    23
+   ]
+  },
+  {
+   "note": "a gap of 15 blocks, one block short of the pause",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": [],
+   "android": [
+    4
+   ],
+   "androidWhy": "Android rounds to its 688-sample blocks and ends a line up to two blocks (1376 samples) early (#1022); the iPhone needs the full pause"
+  },
+  {
+   "note": "a gap of 14 blocks, two blocks short, is not a pause on either phone",
+   "signal": [
+    [
+     0.2,
+     4
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0.2,
+     4
+    ]
+   ],
+   "expect": []
+  }
+ ]
+}
