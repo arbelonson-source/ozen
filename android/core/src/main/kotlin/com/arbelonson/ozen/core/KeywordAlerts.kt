@@ -237,7 +237,7 @@ object HebrewText {
 
     /**
      * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza or madda as a plain alef,
-     * a hamza on waw or ya as the plain letter, the Turkish dotless i as i,
+     * a hamza on waw or ya as the plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
      * [mergingEndings] also the alef maksura as ya and ta marbuta as ha. Shared by alert words and word fixes, as on the iPhone.
      */
     internal fun foldLetter(c: Char, mergingEndings: Boolean): Char = when {
@@ -245,6 +245,7 @@ object HebrewText {
         c == 'ؤ' -> 'و'
         c == 'ئ' -> 'ي'
         c == 'ı' -> 'i'
+        c == 'ς' -> 'σ'
         c == 'ى' && mergingEndings -> 'ي'
         c == 'ة' && mergingEndings -> 'ه'
         else -> c

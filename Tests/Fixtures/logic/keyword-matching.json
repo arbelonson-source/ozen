@@ -3515,8 +3515,7 @@
      "matchedText": "ΣΩΚΡΑΤΗΣ",
      "wordIndex": 0
     }
-   ],
-   "knownDifference": "Kotlin lowercases a capital Sigma at the end of a word to the final sigma, Swift to the plain sigma, so only Android finds it"
+   ]
   },
   {
    "alerts": [
@@ -3532,8 +3531,113 @@
      "matchedText": "ΝΙΚΟΣ",
      "wordIndex": 0
     }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Νίκος"
+    }
    ],
-   "knownDifference": "Kotlin lowercases a capital Sigma at the end of a word to the final sigma, Swift to the plain sigma, so only Android finds it"
+   "text": "ΝΙΚΟΣ ήρθε",
+   "note": "Greek final sigma: capitals against a lower-case saved name",
+   "matches": [
+    {
+     "phrase": "Νίκος",
+     "matchedText": "ΝΙΚΟΣ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ΝΙΚΟΣ"
+    }
+   ],
+   "text": "ο Νίκος ήρθε",
+   "note": "Greek final sigma: lower-case caption against a saved name in capitals",
+   "matches": [
+    {
+     "phrase": "ΝΙΚΟΣ",
+     "matchedText": "Νίκος",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Νίκοσ"
+    }
+   ],
+   "text": "ο Νίκος ήρθε",
+   "note": "Greek final sigma: plain sigma typed at the end of a saved name",
+   "matches": [
+    {
+     "phrase": "Νίκοσ",
+     "matchedText": "Νίκος",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Νίκος"
+    }
+   ],
+   "text": "ο Νίκοσ ήρθε",
+   "note": "Greek final sigma: plain sigma at the end of a caption word",
+   "matches": [
+    {
+     "phrase": "Νίκος",
+     "matchedText": "Νίκοσ",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Σωκράτης"
+    }
+   ],
+   "text": "ΣΩΚΡΑΤΗΣ μίλησε",
+   "note": "Greek final sigma: capitals against a lower-case saved name",
+   "matches": [
+    {
+     "phrase": "Σωκράτης",
+     "matchedText": "ΣΩΚΡΑΤΗΣ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Σοφία"
+    }
+   ],
+   "text": "Η ΣΟΦΙΑ ήρθε",
+   "note": "Greek sigma inside and at the start of a word is unchanged",
+   "matches": [
+    {
+     "phrase": "Σοφία",
+     "matchedText": "ΣΟΦΙΑ",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Νίκος"
+    }
+   ],
+   "text": "ο Νίκοσα ήρθε",
+   "note": "Greek final sigma: a longer word is not the name",
+   "matches": []
   }
  ]
 }
