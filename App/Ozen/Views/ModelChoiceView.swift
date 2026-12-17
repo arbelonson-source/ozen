@@ -103,7 +103,7 @@ struct RecommendedBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.18), in: Capsule())
+            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -115,12 +115,16 @@ struct RecommendedBadge: View {
 
 struct FitLabel: View {
     let fit: ModelFit
+    /// Said before the verdict where nothing else says which model it is.
+    var model: String?
 
     var body: some View {
         Label {
             Text(text)
+                .accessibilityLabel(model.map { "\($0), \(text)" } ?? text)
         } icon: {
             Image(systemName: symbol)
+                .accessibilityHidden(true)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.readable(color))

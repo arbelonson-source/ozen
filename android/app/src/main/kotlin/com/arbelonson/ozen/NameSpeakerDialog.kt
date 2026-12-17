@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -85,7 +86,7 @@ internal fun NameSpeakerDialog(
     asking?.let { saved ->
         AlertDialog(
             onDismissRequest = { asking = null },
-            title = { Text(tr("לשנות את ״%1״ ל־״%2״ בכל מקום, גם בשיחות השמורות?", "Change “%1” to “%2” everywhere, also in saved conversations?", listOf(saved, name.trim()))) },
+            title = { Text(tr("לשנות את ״%1״ ל־״%2״ בכל מקום, גם בשיחות השמורות?", "Change “%1” to “%2” everywhere, also in saved conversations?", listOf(saved, name.trim())), modifier = Modifier.semantics { heading() }) },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = changeEverywhere) { Text(tr("לשנות בכל מקום", "Change everywhere")) }
@@ -98,7 +99,7 @@ internal fun NameSpeakerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
-        title = { Text(tr("שם לדובר", "Name the speaker")) },
+        title = { Text(tr("שם לדובר", "Name the speaker"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(tr("מי אמר את זה?", "Who said this?"), style = MaterialTheme.typography.labelLarge)

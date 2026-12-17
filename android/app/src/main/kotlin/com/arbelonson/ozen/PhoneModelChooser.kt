@@ -45,6 +45,9 @@ interface PhoneModels {
 
     fun refreshInstalled()
 
+    /** [refreshInstalled] with the files read off the main thread. */
+    suspend fun lookAgain() = refreshInstalled()
+
     /** Megabytes the phone lacks to hold [file], counting an unfinished download; null when it fits or is already there. */
     fun shortfallMegabytes(file: String): Int?
 
@@ -120,8 +123,6 @@ class PhoneModelChooser(
 
     private var pickedByHand = false
 
-    private var handPickedFile: String? = null
-
     private var stopDownload: AtomicBoolean? = null
 
     private var replaced: String? = null
@@ -140,10 +141,27 @@ class PhoneModelChooser(
 
     private fun leftovers(): Map<String, Long> = PhoneModelShelf.partials(PhoneModelStorage(modelFolder, "").list())
 
+    // A look read off the main thread is published only while nothing newer
+    // was asked for: a model deleted meanwhile would come back on the list.
+    private val looks = Latest()
+
     override fun refreshInstalled() {
+        looks.supersede()
         PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
         installedState.value = onDisk()
         partialState.value = leftovers()
+    }
+
+    // Published from the screens' own thread, so nothing watching is carried onto the one that read.
+    override suspend fun lookAgain() = withContext(scope.coroutineContext.minusKey(Job)) {
+        val newest = looks.ask()
+        val (there, left) = withContext(io) {
+            PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
+            onDisk() to leftovers()
+        }
+        if (!newest()) return@withContext
+        installedState.value = there
+        partialState.value = left
     }
 
     override fun shortfallMegabytes(file: String): Int? {
@@ -152,7 +170,7 @@ class PhoneModelChooser(
     }
 
     override fun choose(file: String, byHand: Boolean) {
-        if (byHand) rememberChoiceAgainstWarning(file)
+        if (byHand) rememberChoiceAgainstWarning(file) else forgetHandPick()
         queuedForLanguage = null
         pickedByHand = byHand
         picks += 1
@@ -176,7 +194,7 @@ class PhoneModelChooser(
             if (another && !stale) return
             if (queued != null || stale) stopQueued()
             else if (previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
-            if (!stale && (current.phoneModel.file == handPickedFile || PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage))) return
+            if (!stale && (current.phoneModel.file == current.handPickedModelFile || PhoneModelLanguage.writes(current.phoneModel.variant, current.spokenLanguage))) return
             val fitted = PhoneModelEstimate.recommend(current.spokenLanguage, speed, totalMemory())
             if (fitted == current.phoneModel) return
             choose(fitted.file)
@@ -208,6 +226,10 @@ class PhoneModelChooser(
     }
 
     override fun inUseBytes(): Long? = File(modelFolder, settings.current.value.phoneModel.file).takeIf { it.isFile }?.length()
+
+    private fun forgetHandPick() {
+        if (settings.current.value.handPickedModelFile != null) settings.change { it.handPickedModelFile = null }
+    }
 
     private fun rememberChoiceAgainstWarning(file: String) {
         val current = settings.current.value
@@ -274,11 +296,11 @@ class PhoneModelChooser(
     private fun use(model: PhoneModel) {
         val before = settings.current.value.phoneModel
         if (queuedForLanguage == model.file) queuedForLanguage = null
-        handPickedFile = model.file.takeIf { pickedByHand }
         synchronized(lock) {
             settings.change {
                 it.phoneModelFile = PhoneModelChoice.storedFile(it.spokenLanguage, model)
                 it.whisperModelVariant = model.variant
+                it.handPickedModelFile = model.file.takeIf { pickedByHand }
             }
         }
         if (before.file != model.file) applied()
@@ -459,6 +481,8 @@ class PhoneModelChooser(
     override fun followTheTest(): Boolean {
         if (checkState.value !is PhoneCheckState.Running) return false
         following = true
+        pickedByHand = false
+        forgetHandPick()
         return true
     }
 }

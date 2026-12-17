@@ -328,6 +328,7 @@ struct HistoryDetailView: View {
                 }
             } else if !hasLoaded {
                 ProgressView()
+                    .accessibilityLabel(tr("פותחים את השיחה", "Opening the conversation"))
             } else if let record {
                 transcriptList(record)
             } else {
@@ -542,6 +543,11 @@ struct HistoryDetailView: View {
         let id = sessionID
         let query = searchQuery
         let language = viewModel.settings.languageCode
+        #if DEBUG
+        if VoiceOverWalkFixtures.steps.contains("slowHistory") {
+            try? await Task.sleep(for: .seconds(12))
+        }
+        #endif
         let first: HistoryOpening.FirstScreen?
         do {
             first = try await HistoryReadRetry.untilRead(unreadable: { cantRead = true }) {

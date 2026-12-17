@@ -68,7 +68,7 @@ class CaptionPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy(),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
     private val network: NetworkMonitoring? = null,
-    private val availableStorageBytes: (() -> Long?)? = null,
+    private val availableStorageBytes: (suspend () -> Long?)? = null,
     private val now: () -> Double = { System.currentTimeMillis() / 1000.0 },
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val embedderContext: CoroutineContext = Dispatchers.Default,
@@ -1132,6 +1132,7 @@ class CaptionPipeline(
             val neededMegabytes = engine.pendingInstallMegabytes() ?: megabytes
             if (runID != run) return
             val missing = storageShortfall(neededMegabytes)
+            if (runID != run) return
             if (missing != null) {
                 storageNeededMegabytes = neededMegabytes
                 fail(
@@ -4290,10 +4291,12 @@ class CaptionPipeline(
         if (megabytes != null && storageShortfall(megabytes) != null) {
             return
         }
+        // Asking for the free space suspends: captions may have moved on meanwhile.
+        if (phase.failure?.engineUnavailability !== why) return
         retry()
     }
 
-    private fun storageShortfall(megabytes: Int): Int? =
+    private suspend fun storageShortfall(megabytes: Int): Int? =
         StorageSpaceGate.shortfallMegabytes(megabytes, availableStorageBytes?.invoke())
 
     private val isWaitingForWiFi: Boolean

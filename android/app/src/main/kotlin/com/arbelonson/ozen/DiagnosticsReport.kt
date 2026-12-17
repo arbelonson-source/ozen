@@ -50,8 +50,8 @@ data class DiagnosticsFacts(
     val notificationsAllowed: Boolean,
     val canVibrate: Boolean,
     val network: NetworkConditions?,
-    /** Whether the model file is there; nothing checks it on Android yet, so never "verified". */
-    val modelInstalled: Boolean,
+    /** Whether the model file is there, null until it was first read; nothing checks it on Android yet, so never "verified". */
+    val modelInstalled: Boolean?,
     /** Android's thermal status, 0 (none) to 6 (shutdown); null before Android 10. */
     val thermalStatus: Int?,
     val batterySaver: Boolean,
@@ -91,11 +91,19 @@ data class DiagnosticsFacts(
 
 /**
  * What the report reads away from the main thread: the journal as it shows
- * it, oldest first, whether any of it is marked caption lines, and the room
+ * it, oldest first, whether any of it is marked caption lines, the room
  * a download has, which Android works out in a call to the system that can
- * take a while (null when it wasn't read).
+ * take a while, whether the model file is there, and the sound kept with
+ * marked problems (null or empty when not read).
  */
-data class DiagnosticsJournal(val lines: List<String>, val hasMarkedCaptionLines: Boolean, val freeBytes: Long?, val exits: List<String> = emptyList())
+data class DiagnosticsJournal(
+    val lines: List<String>,
+    val hasMarkedCaptionLines: Boolean,
+    val freeBytes: Long?,
+    val exits: List<String> = emptyList(),
+    val modelInstalled: Boolean? = null,
+    val problemClips: List<File> = emptyList(),
+)
 
 /** Where the diagnostics screen reads from, and what its buttons do. */
 interface DiagnosticsSource {
@@ -108,6 +116,9 @@ interface DiagnosticsSource {
     /** Reads the journal from its file and the room for downloads, away from the main thread too. */
     fun readJournal(): DiagnosticsJournal
 
+    /** What the last [readJournal] found, empty before the first one: no disk is touched. */
+    fun lastJournal(): DiagnosticsJournal = DiagnosticsJournal(emptyList(), false, null)
+
     /** The journal as the report for whoever helps her takes it: caption rows only from the newest marked problem. */
     fun readHelperJournal(): DiagnosticsJournal = readJournal()
 
@@ -117,9 +128,10 @@ interface DiagnosticsSource {
     /**
      * "Captions not good?": what was running and what the captions last
      * said, kept in the journal, with the last stretch of sound while
-     * conversations are saved. True when the sound was kept.
+     * conversations are saved. True when the sound was kept. The state is
+     * taken on the caller's thread; the sound is written away from it.
      */
-    fun markProblem(): Boolean
+    suspend fun markProblem(): Boolean
 
     /** Asks Android again about its own offline speech recognition; the answer lands in the next facts. */
     fun checkBuiltInRecognition() {}
@@ -170,7 +182,7 @@ object DiagnosticsReport {
             "settings save error: ${if (facts.settingsSaveFailed) "failed" else "-"} history save error: ${facts.historySaveFailure ?: "-"} " +
                 "notifications allowed: ${if (facts.notificationsAllowed) "yes" else "no"} haptics: ${if (facts.canVibrate) "ok" else "unsupported"} network: ${network(facts.network, "No connection", "Cellular", "Data saving") ?: "-"} " +
                 "cellular downloads: ${settings.allowCellularModelDownload}",
-            "model state: ${if (facts.modelInstalled) "unverified" else "missing"} vocabulary: ${settings.vocabulary.size}",
+            "model state: ${facts.modelInstalled?.let { if (it) "unverified" else "missing" } ?: "-"} vocabulary: ${settings.vocabulary.size}",
             "thermal: ${facts.thermalStatus ?: "-"} low power: ${facts.batterySaver} battery: ${facts.batteryPercent?.let { "$it%" + if (facts.charging) " charging" else "" } ?: "-"} free space: ${facts.freeBytes?.let { ByteSize.text(it) } ?: "-"}",
             "memory: used ${ByteSize.text(facts.memoryInUseBytes)} left ${facts.memoryAvailableBytes?.let(ByteSize::text) ?: "-"} phone ${facts.memoryTotalBytes?.let(ByteSize::text) ?: "-"}",
             "built-in recognition: ${facts.builtInRecognition}",
