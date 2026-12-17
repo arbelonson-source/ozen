@@ -480,12 +480,16 @@ while true; do
     status=0
     started=\$(date +%s)
     venv/bin/python ozen_server.py $defaults "\$@" || status=\$?
-    [[ \$status == 3 || \$status == 4 ]] || exit \$status
+    [[ \$status == 3 || \$status == 4 || \$status == 5 ]] || exit \$status
     if (( \$(date +%s) - started >= 600 )); then delay=5; fi
     if [[ -f server.err ]] && (( \$(wc -c < server.err) > 5000000 )); then
         if cp server.err server.err.1; then : > server.err; fi
     fi
-    echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2
+    if [[ \$status == 5 ]]; then
+        echo "Ozen server stopped: another program is using its port; starting it again" >&2
+    else
+        echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2
+    fi
     sleep \$delay
     delay=\$(( delay < 150 ? delay * 2 : 300 ))
 done
