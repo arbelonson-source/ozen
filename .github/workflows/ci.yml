@@ -329,6 +329,11 @@ jobs:
               SKIP+=("-skip-testing:OzenTests/${suite}Tests")
             done
           fi
+          # No diagnostics collected from the simulator after the tests: on
+          # 2026-12-17 a run whose 3,325 tests had all passed then waited 10
+          # minutes for that collection ("Failure collecting diagnostics from
+          # simulator: Timed out after 600.0 seconds") and hit the step limit.
+          # A failed run still keeps the raw log and the result bundle.
           xcodebuild test \
             -project Ozen.xcodeproj \
             -scheme Ozen \
@@ -337,6 +342,7 @@ jobs:
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
+            -collect-test-diagnostics never \
             ${SKIP[@]+"${SKIP[@]}"} \
             2>&1 | tee xcodebuild-raw.log | xcpretty
       - name: The app carries its privacy manifest
