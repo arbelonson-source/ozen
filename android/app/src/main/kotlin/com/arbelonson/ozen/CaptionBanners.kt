@@ -403,7 +403,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
         }
         ReplacedModelLine(inUseBytes)
         switching?.let { LoadCrashSwitchStatus(it) }
-        if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onSwitch)
+        if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)), onSwitch)
         Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.End), modifier = Modifier.fillMaxWidth()) {
             Text(
                 tr("נסו שוב", "Try again"),
@@ -424,9 +424,9 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
 }
 
 @Composable
-internal fun ModelSwitchRetry(onRetry: () -> Unit) {
+internal fun ModelSwitchRetry(label: String = tr("נסו שוב", "Try again"), onRetry: () -> Unit) {
     Text(
-        tr("נסו שוב", "Try again"),
+        label,
         color = MaterialTheme.colorScheme.primary,
         style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.padding(horizontal = OzenSpacing.Page).clickable(role = Role.Button, onClick = onRetry).testTag("model-switch-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),

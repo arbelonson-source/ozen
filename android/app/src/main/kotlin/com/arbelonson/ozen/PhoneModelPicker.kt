@@ -42,6 +42,7 @@ import com.arbelonson.ozen.core.CaptionProblemText
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelChoice
 import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelFit
@@ -112,7 +113,7 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         // A download that cannot go on says why under its own row; this note
         // keeps only the one about a running download, or a reason whose
         // model has no row in this list.
-        if (switching is PhoneModelSwitch.Downloading || listed.none { it.file == switching.fileOrNull }) SwitchNote(switching) { models.choose(it, byHand = true) }
+        if (switching is PhoneModelSwitch.Downloading || listed.none { it.file == switching.fileOrNull }) SwitchNote(switching, PhoneModelChoice.canRetry(switching, language)) { models.choose(it, byHand = true) }
     }
 }
 
@@ -240,7 +241,7 @@ private fun ModelRow(
                     .testTag("phone-model-trouble-" + model.file)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onSelect)
+            if (choosable && switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onRetry = onSelect)
         }
     }
     if (asking) {
@@ -288,12 +289,12 @@ private fun FitLabel(fit: PhoneModelFit) {
 }
 
 @Composable
-private fun SwitchNote(switching: PhoneModelSwitch, onRetry: (String) -> Unit) {
+private fun SwitchNote(switching: PhoneModelSwitch, canRetry: Boolean, onRetry: (String) -> Unit) {
     switchNoteText(switching)?.let {
         val cautious = switching !is PhoneModelSwitch.Downloading
         if (cautious) Column {
             Caution(it)
-            if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry { onRetry(switching.file) }
+            if (canRetry && switching is PhoneModelSwitch.Failed) ModelSwitchRetry { onRetry(switching.file) }
         } else Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
