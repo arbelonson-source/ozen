@@ -282,7 +282,7 @@ jobs:
           # not. Only suites whose code has no Apple-only part belong here.
           SKIP=()
           if [ "${{ github.event_name }}" = push ]; then
-            for suite in SmokeAlarmPattern CloudSpeechEngine HomeServerCover \
+            for suite in SmokeAlarmPattern CarbonMonoxideAlarmPattern CloudSpeechEngine HomeServerCover \
               CaptionPipelineAudioStall WhisperPassText CloudCover HomeServerEngine \
               LongLineReading ReplayHalfLine LockScreenCaptionsCoordinator CloudWait \
               SoundsOnly AlertBuzzGuard; do

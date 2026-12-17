@@ -86,37 +86,46 @@ struct SmokeAlarmSharedCasesTests {
         }
     }
 
-    private static func heardAt(_ sound: [Float], chunk: Int) -> [Double] {
-        let pattern = SmokeAlarmPattern()
+    private static func heardAt(_ sound: [Float], chunk: Int, add: ([Float]) -> Bool) -> [Double] {
         var heard: [Double] = []
-        for (index, start) in stride(from: 0, to: sound.count, by: chunk).enumerated() where pattern.add(Array(sound[start..<min(start + chunk, sound.count)])) {
+        for (index, start) in stride(from: 0, to: sound.count, by: chunk).enumerated() where add(Array(sound[start..<min(start + chunk, sound.count)])) {
             heard.append(Double(index + 1) * Double(chunk) / Double(rate))
         }
         return heard
     }
 
-    @Test("every signal raises the same smoke alarm alerts at the same moments as on the other phone")
-    func cases() throws {
-        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
-        let cases = table["cases"] as! [[String: Any]]
-        #expect(Self.rate == table["rate"] as! Int)
+    private static func mismatches(_ key: String, absent: [Double]?, listen: () -> ([Float]) -> Bool) throws -> (failures: [String], yes: Int, no: Int) {
+        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        #expect(rate == table["rate"] as! Int)
         var failures: [String] = []
         var yes = 0, no = 0
-        for item in cases {
-            var sound = Self.build(item["signal"] as! [[String: Any]])
-            if let level = item["noise"] { sound = Self.withNoise(sound, Self.number(level), seed: UInt64(table["noiseSeed"] as! Int)) }
-            let heard = Self.heardAt(sound, chunk: table["chunk"] as! Int)
-            let expected = item["alertAt"] as? [Any]
+        for item in table["cases"] as! [[String: Any]] {
+            var sound = build(item["signal"] as! [[String: Any]])
+            if let level = item["noise"] { sound = withNoise(sound, number(level), seed: UInt64(table["noiseSeed"] as! Int)) }
+            let heard = heardAt(sound, chunk: table["chunk"] as! Int, add: listen())
             let id = item["id"] as! String
-            if let expected {
-                let wanted = expected.map(Self.number)
+            let wanted = (item[key] as? [Any]).map { $0.map(number) } ?? absent
+            if let wanted {
                 if wanted.count != heard.count || zip(wanted, heard).contains(where: { abs($0 - $1) > 0.001 }) { failures.append("\(id): table \(wanted), Swift \(heard)") }
             } else {
                 failures.append("\(id): table has no answer, Swift \(heard)")
             }
             if heard.isEmpty { no += 1 } else { yes += 1 }
         }
-        #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
-        #expect(yes >= 15 && no >= 20, "\(yes) alerting, \(no) silent")
+        return (failures, yes, no)
+    }
+
+    @Test("every signal raises the same smoke alarm alerts at the same moments as on the other phone")
+    func cases() throws {
+        let result = try Self.mismatches("alertAt", absent: nil) { let pattern = SmokeAlarmPattern(); return { pattern.add($0) } }
+        #expect(result.failures.isEmpty, "\(result.failures.joined(separator: "\n"))")
+        #expect(result.yes >= 15 && result.no >= 20, "\(result.yes) alerting, \(result.no) silent")
+    }
+
+    @Test("every signal raises the same carbon monoxide alarm alerts at the same moments as on the other phone")
+    func monoxideCases() throws {
+        let result = try Self.mismatches("monoxideAt", absent: []) { let pattern = CarbonMonoxideAlarmPattern(); return { pattern.add($0) } }
+        #expect(result.failures.isEmpty, "\(result.failures.joined(separator: "\n"))")
+        #expect(result.yes >= 8 && result.no >= 40, "\(result.yes) alerting, \(result.no) silent")
     }
 }

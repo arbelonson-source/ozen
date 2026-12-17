@@ -1,0 +1,182 @@
+package com.arbelonson.ozen.core
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CarbonMonoxideAlarmPatternTest {
+    private val rate = 16_000
+    private val noise = Random(3)
+
+    private fun tone(hertz: Double, seconds: Double, level: Double = 0.1) =
+        FloatArray((rate * seconds).toInt()) { (level * sin(2 * PI * hertz * it / rate)).toFloat() }
+
+    private fun square(hertz: Double, seconds: Double): FloatArray {
+        val harmonics = generateSequence(1.0) { it + 2.0 }.takeWhile { it < 7_800 / hertz }.toList()
+        return FloatArray((rate * seconds).toInt()) { i ->
+            var sum = 0.0
+            for (k in harmonics) sum += sin(2 * PI * k * hertz * i / rate) / k
+            (0.1 * sum).toFloat()
+        }
+    }
+
+    private fun quiet(seconds: Double) = FloatArray((rate * seconds).toInt())
+
+    private fun beeps(count: Int, hertz: Double = 3_100.0, on: Double = 0.1, off: Double = 0.1, pause: Double = 5.0, wave: String = "tone"): FloatArray {
+        val beep = if (wave == "square") square(hertz, on) else tone(hertz, on)
+        var sound = FloatArray(0)
+        repeat(count) { sound += beep + quiet(off) }
+        return sound + quiet(pause - off)
+    }
+
+    private fun repeated(times: Int, cycle: FloatArray): FloatArray {
+        var sound = FloatArray(0)
+        repeat(times) { sound += cycle }
+        return sound
+    }
+
+    private fun withNoise(sound: FloatArray, level: Double) =
+        FloatArray(sound.size) { sound[it] + (level * (noise.nextDouble() * 2 - 1)).toFloat() }
+
+    private fun heardAt(sound: FloatArray, chunk: Int = 1_600): List<Double> {
+        val pattern = CarbonMonoxideAlarmPattern()
+        val heard = mutableListOf<Double>()
+        sound.toList().chunked(chunk).forEachIndexed { index, part ->
+            if (pattern.add(part.toFloatArray())) heard += (index + 1) * chunk.toDouble() / rate
+        }
+        return heard
+    }
+
+    @Test
+    fun `a carbon monoxide alarm's four short beeps and pause are heard by their second round`() {
+        val heard = heardAt(repeated(3, beeps(4)))
+        assertTrue(heard.isNotEmpty(), "never heard")
+        assertTrue(heard.first() in 7.0..10.5, "heard at ${heard.first()} s")
+    }
+
+    @Test
+    fun `the beeps are heard at the pitches carbon monoxide alarms use`() {
+        for (hertz in listOf(2_900.0, 3_100.0, 3_400.0, 3_700.0)) {
+            assertTrue(heardAt(repeated(3, beeps(4, hertz = hertz))).isNotEmpty(), "$hertz Hz")
+        }
+    }
+
+    @Test
+    fun `the beeps are still heard under noise as loud as the alarm`() {
+        assertTrue(heardAt(withNoise(repeated(3, beeps(4)), 0.12)).isNotEmpty())
+    }
+
+    @Test
+    fun `chunks of any size hear the same thing at the same moment`() {
+        val alarm = repeated(6, beeps(4))
+        val tenths = heardAt(alarm, 1_600)
+        assertTrue(tenths.isNotEmpty())
+        for (chunk in listOf(1, 160, 777, 4_096)) {
+            val other = heardAt(alarm, chunk)
+            assertEquals(tenths.size, other.size, "chunk $chunk")
+            tenths.zip(other).forEach { (a, b) -> assertTrue(abs(a - b) <= 4_096.0 / rate, "chunk $chunk heard at $b s, not $a s") }
+        }
+    }
+
+    @Test
+    fun `an alarm that keeps sounding is heard again after two more rounds`() {
+        val heard = heardAt(repeated(8, beeps(4)))
+        assertTrue(heard.size >= 3, "heard at $heard")
+        heard.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 9.0, "heard at $a s and again at $b s") }
+    }
+
+    @Test
+    fun `a break in the sound starts the count again`() {
+        val pattern = CarbonMonoxideAlarmPattern()
+        val first = beeps(4)
+        assertFalse(first.toList().chunked(1_600).any { pattern.add(it.toFloatArray()) })
+        pattern.add(FloatArray(0))
+        val rest = beeps(4) + quiet(3.0)
+        assertFalse(rest.toList().chunked(1_600).any { pattern.add(it.toFloatArray()) })
+    }
+
+    @Test
+    fun `one round of four beeps, like a button pressed on a detector, is not a carbon monoxide alarm`() {
+        assertEquals(emptyList(), heardAt(beeps(4) + quiet(10.0)))
+    }
+
+    @Test
+    fun `three or five short beeps a round are not the four-beep signal`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(5))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(6))))
+    }
+
+    @Test
+    fun `the three half-second beeps of a smoke alarm are not a carbon monoxide alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(3, on = 0.5, off = 0.5, pause = 1.5))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, on = 0.5, off = 0.5, pause = 1.5))))
+    }
+
+    @Test
+    fun `even short beeps that never pause, like a button toy or a countdown, are not a carbon monoxide alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(60, tone(3_100.0, 0.1) + quiet(0.1))))
+        assertEquals(emptyList(), heardAt(repeated(8, beeps(4, pause = 1.5))))
+    }
+
+    @Test
+    fun `rounds much further apart or much closer than the signal are not a carbon monoxide alarm`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, pause = 9.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, pause = 3.0))))
+    }
+
+    @Test
+    fun `long beeps and wide gaps are not the signal's short beeps`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, on = 0.35, off = 0.1))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, on = 0.1, off = 0.35))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, on = 0.03, off = 0.1))))
+    }
+
+    @Test
+    fun `beeps of two pitches in one round are not one alarm`() {
+        val round = tone(3_000.0, 0.1) + quiet(0.1) + tone(3_000.0, 0.1) + quiet(0.1) +
+            tone(3_700.0, 0.1) + quiet(0.1) + tone(3_700.0, 0.1) + quiet(4.9)
+        assertEquals(emptyList(), heardAt(repeated(4, round)))
+    }
+
+    @Test
+    fun `the pattern under or over the beeper's pitch is not taken for one`() {
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, hertz = 440.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, hertz = 1_500.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, hertz = 4_800.0))))
+        assertEquals(emptyList(), heardAt(repeated(4, beeps(4, hertz = 520.0))))
+    }
+
+    @Test
+    fun `a low 520 Hz square-wave alarm in the four-beep rhythm is heard through its harmonics in the beeper band`() {
+        assertTrue(heardAt(repeated(3, beeps(4, hertz = 520.0, wave = "square"))).isNotEmpty())
+    }
+
+    @Test
+    fun `a chime in the pause between rounds is not a carbon monoxide alarm`() {
+        val round = beeps(4, pause = 1.5) + tone(3_100.0, 0.1) + quiet(1.4)
+        assertEquals(emptyList(), heardAt(repeated(5, round)))
+    }
+
+    @Test
+    fun `a steady tone, silence and plain noise are not a carbon monoxide alarm`() {
+        assertEquals(emptyList(), heardAt(tone(3_100.0, 12.0)))
+        assertEquals(emptyList(), heardAt(quiet(12.0)))
+        assertEquals(emptyList(), heardAt(withNoise(quiet(12.0), 0.3)))
+    }
+
+    @Test
+    fun `smoke alarm timing is still heard by the smoke alarm and not by this one`() {
+        val alarm = repeated(3, beeps(3, on = 0.5, off = 0.5, pause = 1.5))
+        val smoke = SmokeAlarmPattern()
+        var smokeHeard = false
+        alarm.toList().chunked(1_600).forEach { if (smoke.add(it.toFloatArray())) smokeHeard = true }
+        assertTrue(smokeHeard)
+        assertEquals(emptyList(), heardAt(alarm))
+    }
+}

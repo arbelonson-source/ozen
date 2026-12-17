@@ -2360,7 +2360,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func isSoundEventSupported(_ identifier: String) -> Bool {
-        knownSoundIdentifiers?.contains(identifier) ?? true
+        SoundEventCatalog.isSupported(identifier, byClassifierLabels: knownSoundIdentifiers)
     }
 
     public func dismissSoundAlert(id: UUID) {
