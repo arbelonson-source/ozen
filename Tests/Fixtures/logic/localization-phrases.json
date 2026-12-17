@@ -1311,11 +1311,7 @@
    "preferred": [
     "-en"
    ],
-   "expected": "hebrew",
-   "ios": {
-    "expected": "english"
-   },
-   "differs": "iPhone reads a tag starting with a hyphen as its next part (Localization.swift:176 split drops the empty part); Android reads the empty first part and skips it (Localization.kt:108)"
+   "expected": "hebrew"
   },
   {
    "note": "a tag ending with a hyphen",

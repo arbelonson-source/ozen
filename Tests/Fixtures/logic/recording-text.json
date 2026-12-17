@@ -630,20 +630,7 @@
     ]
    ],
    "expectedTitle": "a",
-   "expectedAutomatic": true,
-   "android": {
-    "expectedSegments": [
-     [
-      0,
-      "\u0085"
-     ],
-     [
-      1,
-      "ok"
-     ]
-    ]
-   },
-   "differs": "Android keeps a line of only a next-line mark as a caption line; iPhone drops it as blank (FileTranscriptRecord.kt:27 isNotBlank, FileTranscriptRecord.swift:19 trimmingCharacters)"
+   "expectedAutomatic": true
   },
   {
    "note": "a line of only a zero-width space is blank",
@@ -670,20 +657,7 @@
     ]
    ],
    "expectedTitle": "a",
-   "expectedAutomatic": true,
-   "android": {
-    "expectedSegments": [
-     [
-      0,
-      "\u200b"
-     ],
-     [
-      1,
-      "ok"
-     ]
-    ]
-   },
-   "differs": "Android keeps a line of only a zero-width space as a caption line; iPhone drops it as blank (FileTranscriptRecord.kt:27 isNotBlank, FileTranscriptRecord.swift:19 trimmingCharacters)"
+   "expectedAutomatic": true
   },
   {
    "note": "a Hebrew line is kept whole",
@@ -949,11 +923,7 @@
   },
   {
    "name": "a\u0085b",
-   "expected": "a_b",
-   "android": {
-    "expected": "a\u0085b"
-   },
-   "differs": "Android keeps a control character above U+007F in a file name (SharedFileName.kt:10 only replaces ASCII control characters); iPhone makes it an underscore (SharedFileName.swift:14)"
+   "expected": "a_b"
   },
   {
    "name": "ab",
