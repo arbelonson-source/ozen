@@ -247,12 +247,19 @@ struct HistoryDetailView: View {
 
     /// Waits for the scroll to bring the line on screen: a row the list
     /// hasn't drawn yet can't take VoiceOver.
-    private func focusLine(_ id: UUID) {
+    /// With `keepingMovedFocus`, a person who moved VoiceOver focus during
+    /// the wait is not pulled back to this line.
+    private func focusLine(_ id: UUID, keepingMovedFocus: Bool = false) {
         focusTask?.cancel()
+        let focusWhenScheduled = focusedLineID
         focusTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
+            if keepingMovedFocus, !HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: focusWhenScheduled, focusNow: focusedLineID) { return }
             focusedLineID = id
+            #if DEBUG
+            VoiceOverWalkFixtures.logFocus(record?.segments.first { $0.id == id }?.text ?? "")
+            #endif
         }
     }
 
@@ -597,10 +604,7 @@ struct HistoryDetailView: View {
         guard let shown = first?.record else { return }
         let opensAtALine = HistoryOpening.opensAtALine(query: query, firstMatch: first?.firstMatch, initialLineID: initialLineID)
         if let line = HistoryOpening.lineToFocusOnArrival(in: shown, focusWasOnTheWait: focusWasOnTheWait, opensAtALine: opensAtALine) {
-            focusLine(line)
-            #if DEBUG
-            VoiceOverWalkFixtures.logFocus(shown.segments.first { $0.id == line }?.text ?? "")
-            #endif
+            focusLine(line, keepingMovedFocus: true)
         }
         extrasTask = Task { await loadExtras(of: shown, query: query, languageCode: language) }
     }

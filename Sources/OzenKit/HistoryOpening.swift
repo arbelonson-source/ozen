@@ -54,6 +54,10 @@ public enum HistoryOpening {
         focusWasOnTheWait && !opensAtALine ? record.segments.first?.id : nil
     }
 
+    public static func arrivalFocusStillApplies(focusWhenScheduled: UUID?, focusNow: UUID?) -> Bool {
+        focusWhenScheduled == focusNow
+    }
+
     public static func opensAtALine(query: String, firstMatch: UUID?, initialLineID: UUID?) -> Bool {
         isSearch(query) ? firstMatch != nil : initialLineID != nil
     }
