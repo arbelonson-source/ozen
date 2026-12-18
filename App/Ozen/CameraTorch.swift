@@ -12,7 +12,7 @@ final class CameraTorch: TorchLight {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-uiTestCameraLight") { return true }
         #endif
-        AVCaptureDevice.default(for: .video)?.hasTorch == true
+        return AVCaptureDevice.default(for: .video)?.hasTorch == true
     }
 
     func set(_ on: Bool) -> Bool {
