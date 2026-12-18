@@ -64,4 +64,30 @@ struct HistoryArrivalFocusTests {
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil))
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: record.segments[0].id, focusNow: record.segments[0].id))
     }
+
+    @Test("the wait being replaced by the lines, with VoiceOver moving focus by itself, is not the person moving it")
+    func systemMoveInTheDelayIsNotCounted() {
+        let counted = HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: false, wasOnTheWait: true, isOnTheWait: false)
+        #expect(!counted)
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: counted ? 1 : 0))
+    }
+
+    @Test("focus that moved from the wait to the search field or a toolbar button while loading is not pulled back")
+    func focusOnAControlIsKept() {
+        let counted = HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: true, isOnTheWait: false)
+        #expect(counted)
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: counted ? 1 : 0))
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: 3))
+    }
+
+    @Test("focus arriving on the wait while loading is not a move away")
+    func focusArrivingOnTheWaitIsNotCounted() {
+        #expect(!HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: false, isOnTheWait: true))
+        #expect(!HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: false, isOnTheWait: false))
+    }
+
+    @Test("no counted movement still lets the arrival focus land")
+    func noMovementIsApplied() {
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: 0))
+    }
 }
