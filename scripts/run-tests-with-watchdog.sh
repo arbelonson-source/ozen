@@ -18,6 +18,9 @@ TOTAL=${WATCHDOG_TOTAL_SECONDS:-0}
 MIN_ATTEMPT=${WATCHDOG_MIN_ATTEMPT_SECONDS:-600}
 FORMATTER_WAIT=${WATCHDOG_FORMATTER_SECONDS:-30}
 GRACE=${WATCHDOG_GRACE_SECONDS:-60}
+CAPTURE=${WATCHDOG_CAPTURE_SECONDS:-60}
+CAPTURE_TOOL=${WATCHDOG_CAPTURE_TOOL_SECONDS:-}
+CAPTURE_SIMCTL=${WATCHDOG_CAPTURE_SIMCTL:-xcrun simctl}
 [ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ and @UDID@ in an argument become the attempt number and the simulator id)" >&2; exit 2; }
 set -m
 work=$(mktemp -d)
@@ -118,6 +121,62 @@ command_done() {
   [ -e "$work/rc" ] || ! kill -0 "$1" 2>/dev/null
 }
 
+capture_tool() {
+  local what=$1 limit=$2 lines=$3 left rc out="$work/capture.out"
+  shift 3
+  [ -n "$CAPTURE_TOOL" ] && limit=$CAPTURE_TOOL
+  left=$((CAPTURE_END - SECONDS))
+  if [ "$left" -le 0 ]; then echo "--- $what: skipped, the capture time is used up"; return; fi
+  [ "$limit" -gt "$left" ] && limit=$left
+  command -v "$1" > /dev/null 2>&1 || { echo "--- $what: not available on this machine"; return; }
+  echo "--- $what (limit ${limit}s)"
+  bounded "$limit" "$out" "$@"
+  rc=$?
+  tail -n "$lines" "$out"
+  if [ "$rc" -eq 124 ]; then echo "--- $what: no answer after ${limit}s, stopped"; else echo "--- $what: exit $rc"; fi
+}
+
+host_app_pid() {
+  local out="$work/pid.out" p=""
+  if [ -n "$UDID" ]; then
+    bounded 5 "$out" pgrep -f "Devices/$UDID/.*Ozen\\.app/Ozen( |\$)"
+    p=$(head -n 1 "$out" | tr -d '[:space:]')
+  fi
+  if [ -z "$p" ]; then
+    bounded 5 "$out" pgrep -f "Ozen\\.app/Ozen( |\$)"
+    p=$(head -n 1 "$out" | tr -d '[:space:]')
+  fi
+  if [ -z "$p" ] && [ -n "$UDID" ]; then
+    bounded 5 "$out" $CAPTURE_SIMCTL spawn "$UDID" launchctl list
+    p=$(awk '/[Oo]zen/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$out")
+  fi
+  echo "$p"
+}
+
+capture_stall() {
+  local budget=$CAPTURE pid
+  if [ "$TOTAL" -gt 0 ] && [ "$(time_left)" -lt "$budget" ]; then budget=$(time_left); fi
+  if [ "$budget" -le 0 ]; then
+    note "===== stall capture skipped: the time budget is used up ====="
+    return
+  fi
+  CAPTURE_END=$((SECONDS + budget))
+  note "===== stall capture begin (at most ${budget}s) ====="
+  {
+    pid=$(host_app_pid)
+    if [ -n "$pid" ]; then
+      capture_tool "sample of the Ozen test app, pid $pid" 15 400 sample "$pid" 5
+    else
+      echo "--- sample: no Ozen process found in the simulator"
+    fi
+    capture_tool "top by cpu" 8 60 top -l 1 -o cpu -n 15
+    capture_tool "vm_stat" 4 60 vm_stat
+    capture_tool "memory_pressure" 4 60 memory_pressure -Q
+    capture_tool "log of the Ozen process, last 3 minutes" 20 200 log show --last 3m --style compact --predicate 'process == "Ozen"'
+  } >> "$LOG" 2>&1
+  note "===== stall capture end ====="
+}
+
 finished_verdict() {
   tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk '
     /^Test Suite .* started at/ { open++ }
@@ -144,6 +203,7 @@ run_attempt() {
   last=$(wc -c < "$LOG" | tr -d ' ')
   quiet=$SECONDS
   STALLED=0
+  SILENT=0
   FINISHED=""
   while ! command_done "$producer"; do
     tick=$SECONDS
@@ -176,9 +236,11 @@ run_attempt() {
       fi
       continue
     fi
-    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1
+    SILENT=0
+    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1 && SILENT=1
     [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
     if [ "$STALLED" -ne 0 ]; then
+      [ "$SILENT" -eq 1 ] && capture_stall
       [ -n "$pgid" ] && stop_group "$pgid"
       break
     fi
@@ -220,7 +282,7 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
   else
     note "===== attempt $attempt stalled: no output for ${SILENCE}s, test run killed ====="
   fi
-  tail -n +"$((start + 1))" "$LOG" > "$work/attempt.log"
+  tail -n +"$((start + 1))" "$LOG" | sed '/^===== stall capture begin/,/^===== stall capture end/d' > "$work/attempt.log"
   bash "$here/unfinished-tests.sh" "$work/attempt.log" > "$work/unfinished.txt"
   head -n 12 "$work/unfinished.txt"
   current=$(first_unfinished "$work/unfinished.txt")
