@@ -452,6 +452,7 @@ struct CaptionPipelineNamingLineTests {
 
         #expect(print == [1, 0, 0])
         #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a short interjection that never opened a line does not name the next speaker's line", .timeLimit(.minutes(1)))
@@ -479,6 +480,7 @@ struct CaptionPipelineNamingLineTests {
         let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dana")
 
         #expect(print == [0, 1, 0])
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a voice an open line claimed is not passed on to the next line")
@@ -501,6 +503,7 @@ struct CaptionPipelineNamingLineTests {
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(first != nil)
         #expect(pipeline.segments[1].speakerClusterID == nil)
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a voice given to a line that opened while it was being read is not also kept for the next line", .timeLimit(.minutes(1)))
@@ -527,6 +530,7 @@ struct CaptionPipelineNamingLineTests {
         engine.emit(token(UUID(), "מה נשמע"))
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.segments[1].speakerClusterID == nil)
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a line from before a quiet break can still be named")

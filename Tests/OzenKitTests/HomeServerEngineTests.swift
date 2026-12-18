@@ -2056,6 +2056,7 @@ struct HomeServerCoverTests {
         #expect(await eventually { captions.stats.audioChunksReceived >= 50 })
         clock.advance(2)
         #expect(await eventually { captions.activeEngineKind == .homeServer })
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("talk queued behind a voice analysis counts as unheard until it has been read")
@@ -2106,6 +2107,7 @@ struct HomeServerCoverTests {
         #expect(!allowed.contains(true))
         clock.time += 2
         #expect(captions.canSwitchBack(answeredChecks: 0))
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("talk delivered before a voice analysis began counts as unheard until it has been read")
@@ -2157,6 +2159,7 @@ struct HomeServerCoverTests {
         #expect(!allowed.contains(true))
         clock.time += 2
         #expect(captions.canSwitchBack(answeredChecks: 0))
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a name added while the computer is asked whether it is back goes with the switch back")
