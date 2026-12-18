@@ -64,4 +64,62 @@ struct HistoryArrivalFocusTests {
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil))
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: record.segments[0].id, focusNow: record.segments[0].id))
     }
+
+    @Test("the wait being replaced by the lines, with VoiceOver moving focus by itself, is not the person moving it")
+    func systemMoveInTheDelayIsNotCounted() {
+        let counted = HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: false, wasOnTheWait: true, isOnTheWait: false)
+        #expect(!counted)
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: counted ? 1 : 0))
+    }
+
+    @Test("focus that moved from the wait to the search field or a toolbar button while loading is not pulled back")
+    func focusOnAControlIsKept() {
+        let counted = HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: true, isOnTheWait: false)
+        #expect(counted)
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: counted ? 1 : 0))
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: 3))
+    }
+
+    @Test("focus arriving on the wait while loading is not a move away")
+    func focusArrivingOnTheWaitIsNotCounted() {
+        #expect(!HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: false, isOnTheWait: true))
+        #expect(!HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: true, wasOnTheWait: false, isOnTheWait: false))
+    }
+
+    @Test("no counted movement still lets the arrival focus land")
+    func noMovementIsApplied() {
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: 0))
+    }
+    private static func moves(_ steps: [(was: Bool, now: Bool)], stillLoading: Bool = true) -> Int {
+        steps.reduce(0) { count, step in
+            HistoryOpening.personMovesWhileLoading(after: count, stillLoading: stillLoading, wasOnTheWait: step.was, isOnTheWait: step.now)
+        }
+    }
+
+    @Test("focus moved away during loading and back onto the wait before the swap lets the arrival focus land")
+    func movedAwayAndBackIsApplied() {
+        let count = Self.moves([(true, false), (false, true)])
+        #expect(count == 0)
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: count))
+    }
+
+    @Test("focus moved away during loading and left there is kept")
+    func movedAwayAndStayedIsKept() {
+        let count = Self.moves([(true, false)])
+        #expect(count == 1)
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: count))
+    }
+
+    @Test("focus moved away, back, and away again is kept")
+    func movedAwayBackAndAwayIsKept() {
+        let count = Self.moves([(true, false), (false, true), (true, false)])
+        #expect(count == 1)
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, personMovesWhileLoading: count))
+    }
+
+    @Test("the wait being replaced after loading does not change the count")
+    func changesAfterLoadingAreIgnored() {
+        #expect(Self.moves([(true, false), (false, true)], stillLoading: false) == 0)
+        #expect(HistoryOpening.personMovesWhileLoading(after: 1, stillLoading: false, wasOnTheWait: false, isOnTheWait: true) == 1)
+    }
 }

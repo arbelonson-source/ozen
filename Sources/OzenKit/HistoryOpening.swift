@@ -54,8 +54,18 @@ public enum HistoryOpening {
         focusWasOnTheWait && !opensAtALine ? record.segments.first?.id : nil
     }
 
-    public static func arrivalFocusStillApplies(focusWhenScheduled: UUID?, focusNow: UUID?) -> Bool {
-        focusWhenScheduled == focusNow
+    public static func focusLeftTheWaitByThePerson(stillLoading: Bool, wasOnTheWait: Bool, isOnTheWait: Bool) -> Bool {
+        stillLoading && wasOnTheWait && !isOnTheWait
+    }
+
+    public static func personMovesWhileLoading(after count: Int, stillLoading: Bool, wasOnTheWait: Bool, isOnTheWait: Bool) -> Int {
+        guard stillLoading else { return count }
+        if isOnTheWait { return 0 }
+        return focusLeftTheWaitByThePerson(stillLoading: stillLoading, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait) ? count + 1 : count
+    }
+
+    public static func arrivalFocusStillApplies(focusWhenScheduled: UUID?, focusNow: UUID?, personMovesWhileLoading: Int = 0) -> Bool {
+        personMovesWhileLoading == 0 && focusWhenScheduled == focusNow
     }
 
     public static func opensAtALine(query: String, firstMatch: UUID?, initialLineID: UUID?) -> Bool {

@@ -36,7 +36,7 @@ python3 -I scripts/sound-alerts/report-alarm-set.py <mixed>/index.tsv android=an
 
 ## Nightly guard
 
-The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job "Smoke alarm alert, recorded clips") runs every night, and by hand from the Actions tab. It mixes the set above and runs all 2272 tests through the Android smoke alert as the app decides it (YAMNet scores through `SoundEventPolicy` at its default floor, plus `SmokeAlarmPattern`) and through the iPhone's beat detector. It compares each test with `scripts/sound-alerts/alarm-baseline.tsv` and fails when:
+The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job "Smoke alarm alert, recorded clips") runs every night, and by hand from the Actions tab. It mixes the set above and runs all 2301 tests through the Android smoke alert as the app decides it (YAMNet scores through `SoundEventPolicy` at its default floor, plus `SmokeAlarmPattern`) and through the iPhone's beat detector. It compares each test with `scripts/sound-alerts/alarm-baseline.tsv` and fails when:
 
 - a non-alarm test that did not alert in the baseline now does,
 - a real alarm test that alerted in the baseline no longer does,

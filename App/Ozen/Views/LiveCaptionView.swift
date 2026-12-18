@@ -1551,7 +1551,7 @@ struct LiveCaptionView: View {
         if buzz {
             vibrate(.pattern(for: alert.event.importance), importance: alert.event.importance)
         }
-        let critical = alert.event.importance == .critical
+        let critical = SoundAlertSpeech.isUrgent(alert.event)
         announceAlert(
             SoundAlertBanner.spoken(alert),
             critical: critical,
