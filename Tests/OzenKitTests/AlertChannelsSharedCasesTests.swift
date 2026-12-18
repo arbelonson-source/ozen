@@ -107,7 +107,24 @@ struct AlertChannelsSharedCasesTests {
             }
             let inFront = TorchFlash.mayFlash(isOn: true, appIsActive: true) && TorchFlash.shouldFlash(isOn: true, importance: row.alert.importance)
             #expect(inFront == expected["iphoneInFront"] as! Bool, "\(row.label)")
-            #expect(!(TorchFlash.mayFlash(isOn: true, appIsActive: false)), "\(row.label)")
+            let away = TorchFlash.mayFlash(isOn: true, appIsActive: false) && TorchFlash.shouldFlash(isOn: true, importance: row.alert.importance)
+            #expect(away == expected["iphoneAway"] as? Bool, "\(row.label) away")
+            #expect(TorchFlash.shouldFlash(isOn: true, importance: row.alert.importance) == expected["iphoneSound"] as? Bool, "\(row.label) sound")
+        }
+    }
+
+    @Test("every camera light difference between the phones is marked with a kind and a reason, and no other is")
+    func cameraLightDifferencesAreMarked() throws {
+        let situations = [("inFront", "iphoneInFront", "androidInFront"), ("away", "iphoneAway", "androidAway"), ("awayInQuietHours", "iphoneAway", "androidAwayQuietHours"), ("sound", "iphoneSound", "androidAway")]
+        for row in try Self.rows("cameraLight") {
+            let expected = row.expected as! [String: Any]
+            let marks = expected["differences"] as? [String: [String: String]] ?? [:]
+            let differing = Set(situations.filter { expected[$0.1] as? Bool != expected[$0.2] as? Bool }.map(\.0))
+            #expect(Set(marks.keys) == differing, "\(row.label) marked \(marks.keys.sorted()), differing \(differing.sorted())")
+            for (situation, mark) in marks {
+                #expect(["platform", "owner"].contains(mark["kind"] ?? ""), "\(row.label) \(situation) kind")
+                #expect(!(mark["reason"] ?? "").isEmpty, "\(row.label) \(situation) reason")
+            }
         }
     }
 

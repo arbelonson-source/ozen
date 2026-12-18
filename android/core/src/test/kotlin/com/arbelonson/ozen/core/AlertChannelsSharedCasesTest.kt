@@ -117,6 +117,26 @@ class AlertChannelsSharedCasesTest {
     }
 
     @Test
+    fun `every camera light difference between the phones is marked with a kind and a reason, and no other is`() = failures {
+        val situations = listOf(
+            Triple("inFront", "iphoneInFront", "androidInFront"),
+            Triple("away", "iphoneAway", "androidAway"),
+            Triple("awayInQuietHours", "iphoneAway", "androidAwayQuietHours"),
+            Triple("sound", "iphoneSound", "androidAway"),
+        )
+        for (row in rows("cameraLight")) {
+            val want = row.expected.jsonObject
+            val marks = want["differences"]?.jsonObject ?: JsonObject(emptyMap())
+            val differing = situations.filter { (_, iphone, android) -> want[iphone]?.jsonPrimitive?.content != want[android]?.jsonPrimitive?.content }.map { it.first }.toSet()
+            expect("${row.label} marked", marks.keys, differing)
+            for ((situation, mark) in marks) {
+                expect("${row.label} $situation kind", mark.jsonObject["kind"]?.jsonPrimitive?.content in setOf("platform", "owner"), true)
+                expect("${row.label} $situation reason", mark.jsonObject["reason"]?.jsonPrimitive?.content.isNullOrBlank(), false)
+            }
+        }
+    }
+
+    @Test
     fun `the notification with the phone locked or Ozen away, and in quiet hours, is the same`() = failures {
         val window = table.getValue("quietHours").jsonObject
         val hours = QuietHours(true, window.getValue("start").jsonPrimitive.int, window.getValue("end").jsonPrimitive.int)
