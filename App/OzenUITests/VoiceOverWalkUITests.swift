@@ -62,6 +62,18 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertTrue(logged(heard), "\(name): no '\(prefix)\(text)' in the log: \(heard)")
     }
 
+    private func expectFocus(_ text: String, _ name: String) {
+        func moved(_ log: String) -> Bool {
+            log.split(separator: "\n").contains { $0.hasPrefix("focused: ") && $0.contains(text) }
+        }
+        var heard = announced()
+        for _ in 0..<20 where !moved(heard) {
+            Thread.sleep(forTimeInterval: 0.25)
+            heard = announced()
+        }
+        XCTAssertTrue(moved(heard), "\(name): focus did not move to the first line ('\(text)') when the conversation arrived: \(heard)")
+    }
+
     private func spoken(_ node: XCUIElementSnapshot) -> Spoken {
         var traits: UInt64?
         if let object = node as? NSObject, object.responds(to: NSSelectorFromString("traits")) {
@@ -621,12 +633,14 @@ final class VoiceOverWalkUITests: XCTestCase {
         }
     }
 
+    func testWalkAmharicNotesHebrew() { languageNotes(Self.hebrew, step: "spokenAmharic", note: "המודלים שבטלפון עדיין לא כותבים אמהרית", inRows: false, name: "notes-am-he") }
+    func testWalkHindiNotesHebrew() { languageNotes(Self.hebrew, step: "spokenHindi", note: "המודל הזה עדיין לא כותב הינדית", inRows: true, name: "notes-hi-he") }
     func testWalkAmharicNotes() { languageNotes(Self.english, step: "spokenAmharic", note: "Phone models can’t write Amharic", inRows: false, name: "notes-am") }
     func testWalkHindiNotes() { languageNotes(Self.english, step: "spokenHindi", note: "This model can’t write Hindi", inRows: true, name: "notes-hi") }
     func testWalkArabicNotes() { languageNotes(Self.english, step: "spokenArabic", note: "", inRows: false, name: "notes-ar") }
 
     private func loadingConversation(_ words: Words, name: String) {
-        let app = launch(words.variant, walk: "longHistory,slowHistory", name: name)
+        let app = launch(words.variant, walk: "longHistory,slowHistory,focusOnWait", name: name)
         openSettings(app)
         open(app, row: words.settingsRowHistory, screen: "historyScreen")
         let row = app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS %@", words.noam)).firstMatch
@@ -640,6 +654,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         let summary = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", words.summary)).firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 30), "\(name): the conversation never arrived")
         walk(app, "\(name)-loaded")
+        expectFocus(words.rightToLeft ? "די טוב, תודה" : "Pretty good, thanks", name)
     }
 
     func testWalkLoadingConversationEnglish() { loadingConversation(Self.english, name: "loading-en") }

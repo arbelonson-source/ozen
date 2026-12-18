@@ -12,9 +12,16 @@ enum VoiceOverWalkFixtures {
     }
 
     static func logAnnouncement(_ text: String, posted: Bool) {
+        log((posted ? "posted: " : "skipped, VoiceOver off: ") + text)
+    }
+
+    static func logFocus(_ text: String) {
+        log("focused: " + text)
+    }
+
+    private static func log(_ entry: String) {
         guard let path = ProcessInfo.processInfo.environment["OZEN_ANNOUNCEMENT_LOG"] else { return }
         let url = URL(fileURLWithPath: path)
-        let entry = (posted ? "posted: " : "skipped, VoiceOver off: ") + text
         let line = Data((entry.replacingOccurrences(of: "\n", with: " ") + "\n").utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             _ = try? handle.seekToEnd()
