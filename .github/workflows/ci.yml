@@ -286,7 +286,7 @@ jobs:
             for suite in SmokeAlarmPattern CarbonMonoxideAlarmPattern CloudSpeechEngine HomeServerCover \
               CaptionPipelineAudioStall WhisperPassText CloudCover HomeServerEngine \
               LongLineReading ReplayHalfLine LockScreenCaptionsCoordinator CloudWait \
-              SoundsOnly AlertBuzzGuard; do
+              SoundsOnly AlertBuzzGuard SmokeAlarmSharedCases; do
               grep -rqwE "(struct|class) ${suite}Tests" Tests/OzenKitTests \
                 || { echo "No suite ${suite}Tests in Tests/OzenKitTests: fix this list." >&2; exit 1; }
               SKIP+=("-skip-testing:OzenTests/${suite}Tests")
