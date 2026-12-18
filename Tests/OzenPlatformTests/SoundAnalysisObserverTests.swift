@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import AVFoundation
 import SoundAnalysis
 import OzenKit
 @testable import OzenPlatform
@@ -69,6 +70,41 @@ struct SoundAnalysisObserverTests {
         observer.request(StandInRequest(), didFailWithError: NSError(domain: "test", code: 1))
         #expect(observer.hasFailed)
     }
+
+    private func endOfAudio(failing: Bool) -> [Bool] {
+        let (_, continuation) = AsyncStream<SoundObservation>.makeStream()
+        let observer = ClassificationObserver(continuation: continuation, minimumConfidence: 0.3)
+        if failing { observer.request(StandInRequest(), didFailWithError: NSError(domain: "test", code: 1)) }
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let session = SoundAnalysisDetector.Session(analyzer: SNAudioStreamAnalyzer(format: format), observer: observer)
+        let reported = Reports()
+        SoundAnalysisDetector.finish(session, availability: { reported.add($0) })
+        return reported.values
+    }
+
+    @Test("a classifier that failed on the last chunk is reported as unavailable when the audio ends")
+    func failureAtEndOfAudio() {
+        #expect(endOfAudio(failing: true) == [false])
+    }
+
+    @Test("a classifier that kept working reports nothing when the audio ends")
+    func quietEndOfAudio() {
+        #expect(endOfAudio(failing: false).isEmpty)
+    }
+
+    @Test("ending the audio with no classifier at all reports nothing")
+    func noClassifierAtEnd() {
+        let reported = Reports()
+        SoundAnalysisDetector.finish(nil, availability: { reported.add($0) })
+        #expect(reported.values.isEmpty)
+    }
+}
+
+private final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [Bool] = []
+    func add(_ value: Bool) { lock.withLock { seen.append(value) } }
+    var values: [Bool] { lock.withLock { seen } }
 }
 
 private final class StandInRequest: NSObject, SNRequest {}
