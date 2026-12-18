@@ -215,6 +215,43 @@ The mixed folder is the smoke alarm set above (2301 tests, 590 of them not alarm
 
 False alerts: none in the 2301 tests of the smoke alarm set (the 590 non-alarm tests, the 59 real alarms and their 1652 mixes) and none in the 993 speech recordings, on either phone.
 
+## What the iPhone alerts on, and what it misses (2026-12-18)
+
+The iPhone numbers are the "iPhone classifier" job of nightly run 50312301443 (Xcode 27.1 simulator; the branch of the pull request that added the job). The Android numbers are the same nightly's job of master d51456555, on the same 2301 clip names (the name lists are identical). "Alerted" is the Critical smoke alert as the app raises it: Android is YAMNet through `SoundEventPolicy` plus the beat; iPhone is Apple's classifier plus the beat, through `SoundEventPolicy`. Three-beep means the 15 clips marked three-beep in the mixed set's `index.tsv` (the fire drill, which `mix-alarm-set.py` does not mark, is its own row); "other alarms" are the 43 continuous tones, sirens, bells, chirps and panel beeps. Nothing in the real set is a 520 Hz alarm or a carbon monoxide alarm; those are synthetic and are in the next table.
+
+| real alarm tests alerted | tests | iPhone app | Android | iPhone beat alone |
+|---|---|---|---|---|
+| three-beep, alone | 15 | 15 | 15 | 13 |
+| three-beep, equal loudness | 210 | 203 (97%) | 197 (94%) | 176 |
+| three-beep, 6 dB below | 210 | 185 (88%) | 168 (80%) | 130 |
+| fire drill, alone / equal / 6 dB below | 1 / 14 / 14 | 1 / 13 / 9 | 1 / 14 / 10 | 1 / 13 / 9 |
+| other alarms, alone | 43 | 15 (35%) | 15 | 0 |
+| other alarms, equal loudness | 602 | 197 (33%) | 111 (18%) | 0 |
+| other alarms, 6 dB below | 602 | 169 (28%) | 88 (15%) | 0 |
+| all real alarm tests | 1711 | 807 (47%) | 619 (36%) | 342 |
+
+| non-alarm tests falsely alerted | tests | iPhone app | Android |
+|---|---|---|---|
+| alone | 295 | 43 (15%) | 9 |
+| equal loudness with a background | 295 | 21 (7%) | 1 |
+| all | 590 | 64 (11%) | 10 |
+
+The iPhone's false alerts are 44 clips: 34 of 202 microwave tests, 17 of 124 kitchen timer tests, 13 of 84 other beeper tests, none from appliances, phones and doorbells, sirens and horns, vehicles, speech or music. Six of the 44 clips are among the nine Android also alerts on; the other 38 are new to the iPhone's classifier.
+
+- The iPhone app hears more real alarm tests than Android (807 against 619): 237 that Android misses, against 49 that only Android's YAMNet hears.
+- What the iPhone misses is the alarms that are not three-beep patterns: 866 of the 904 misses (the other 38: 32 three-beep tests of 435 and 6 fire drill tests of 29, which the beat detector loses in noise). 24 of the 59 recordings are never heard in any of their 29 tests, and none of the 24 is a three-beep clip. Android never hears 25.
+- The pattern detectors already run on the iPhone path in the real app. `SoundAnalysisDetector` (`App/Ozen/ViewModels/LiveCaptionViewModel.swift:366` builds it) feeds every chunk of audio to `SmokeAlarmPattern`, which includes the 520 Hz listener, and to `CarbonMonoxideAlarmPattern`, before it hands the chunk to Apple's classifier. So there is nothing to wire in. The replay test counts only `smoke_detector` Critical alerts, so a carbon monoxide alert would not show in the nightly file; the same clips through `CarbonMonoxideAlarmPattern` offline (the iPhone replay with `monoxide`) raise it on none of the 2301 tests, 0 false alerts on the 590 non-alarm tests, and catch none of the iPhone's misses. The beat detector replayed offline alerts on 342 tests, every one of which the app also alerts on, so no miss is a beat the app lost.
+- The two synthetic kinds, from the sections above, rest on the beat listener alone, and Apple's classifier was not run over them: the 520 Hz square wave is heard in 1 of 1 alone, 14 of 14 at equal loudness and 13 of 14 at 6 dB below; the carbon monoxide alarm in 30 of 30 alone, 363 of 420 and 207 of 420.
+
+### Proposal, not done
+
+Any change that raises recall or cuts false alerts on the classifier's side is a choice about how a missed alarm weighs against a false one, and the nightly file does not hold the numbers to make it: it records only alerted or not, not the classifier's confidence.
+
+1. Record the classifier's highest confidence per clip in the replay (a test-only change in `SoundAlertReplayTests.swift`, one more column in the artifact), so a different floor can be tried offline in seconds and not by a new nightly. This is the step before any threshold change; the floor, `SoundEventPolicy.minimumConfidence` 0.6 and `sensitiveConfidence` 0.4, is a product choice the owner makes.
+2. The 15% false-alert rate on non-alarm sounds played alone is almost all microwaves, timers and beepers, the same sounds Android's classifier confuses (see "No safe veto" above). The earlier search found no rule from the sound itself that drops them and keeps every real alarm, and Apple's classifier cannot be run on Linux to look again, so a veto is not proposed.
+3. The 866 missed tests of continuous alarms need a detector for a steady tone or siren in the alarm band, which is exactly what an oven timer and a microwave end beep also are (clips `134952`, `149506`, `489598`, `488697` above). It would raise recall on the sounds the iPhone misses most and risks false alerts on the 590 non-alarm tests, so it is not made here.
+4. Android's YAMNet hears 49 tests the iPhone does not. Bundling it on the iPhone, beside Apple's classifier, would add model size and battery cost and is a product choice.
+
 ## Limits
 
 - This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 16 clips pass the three-beep check, so the three-beep rows rest on 16 recordings.
