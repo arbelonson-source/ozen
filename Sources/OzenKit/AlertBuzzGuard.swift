@@ -11,6 +11,10 @@ public struct AlertBuzzGuard: Sendable, Equatable {
         !(from..<until).contains(at) || importance > self.importance
     }
 
+    public func mayLight(_ importance: SoundEvent.Importance, at: TimeInterval) -> Bool {
+        !(from..<until).contains(at) || importance >= self.importance
+    }
+
     public mutating func started(_ importance: SoundEvent.Importance, vibration: AlertVibration, at: TimeInterval) {
         self.importance = importance
         from = at

@@ -41,6 +41,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
     static let restartWindowSeconds: TimeInterval = 600
     static let restartSpacingSeconds: TimeInterval = 15
     static let smokeDetector = "smoke_detector"
+    static let carbonMonoxideAlarm = "carbon_monoxide_alarm"
     static let smokeAlarmBeatConfidence = 0.9
 
     public func observations(audio: AsyncStream<[Float]>) -> AsyncStream<SoundObservation> {
@@ -63,6 +64,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                 var supervisor = SoundClassifierSupervisor(budget: RestartBudget(limit: Self.maximumRestarts, windowSeconds: Self.restartWindowSeconds, minimumSpacingSeconds: Self.restartSpacingSeconds), firstLoadIsFree: false)
                 var framePosition: AVAudioFramePosition = 0
                 let smokeAlarmBeat = SmokeAlarmPattern()
+                let carbonMonoxideBeat = CarbonMonoxideAlarmPattern()
                 for await chunk in audio {
                     if Task.isCancelled { break }
                     // The beat of a smoke alarm's three-beep signal, heard
@@ -72,6 +74,12 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                     // alert when both hear it. An empty chunk resets it.
                     if smokeAlarmBeat.add(chunk) {
                         continuation.yield(SoundObservation(identifier: Self.smokeDetector, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970))
+                    }
+                    // The four short beeps of a carbon monoxide alarm, heard
+                    // the same way, as its own critical sound. An empty chunk
+                    // resets it too.
+                    if carbonMonoxideBeat.add(chunk) {
+                        continuation.yield(SoundObservation(identifier: Self.carbonMonoxideAlarm, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970))
                     }
                     // A gap: sound alerts were off. A new analyzer forgets
                     // the audio the old one held, so none of it is

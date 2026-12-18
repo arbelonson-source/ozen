@@ -1493,6 +1493,10 @@ public final class CaptionPipeline {
         buzzGuard.mayBuzz(importance, at: buzzClock())
     }
 
+    public func mayLight(_ importance: SoundEvent.Importance) -> Bool {
+        buzzGuard.mayLight(importance, at: buzzClock())
+    }
+
     private var buzzGuard = AlertBuzzGuard()
 
     /// The one gate every phone vibration passes: true when the pattern

@@ -9,7 +9,7 @@ The three-beep detector (`SmokeAlarmPattern`, Kotlin in `android/core` and Swift
 - Each alarm is tested alone, mixed with every background at equal loudness (same RMS over the whole clip), and mixed with the alarm 6 dB below the background.
 - Non-alarm sounds (295 clips, 3 s or longer): kitchen timers (62: egg timers, oven and toaster timers, air fryer and watch alarms), microwaves (101: beeps at the end, button beeps and running sounds), other beepers (42: alarm clocks, buzzers, phone beeps), appliances, phones and doorbells, sirens and horns, vehicle sounds, speech and music. Each is tested alone and mixed at equal loudness with one background.
 - A clip counts as alerted when `SmokeAlarmPattern.add` answers true at any point while the clip is streamed in 1600-sample chunks (0.1 s) of 16 kHz mono audio. A new detector is made for each clip.
-- The set has no recording of a carbon monoxide alarm (four beeps). FSD50K has none and a Freesound search for carbon monoxide, CO alarm and CO detector finds none either. BigSoundBank has a CC0 one (https://bigsoundbank.com/carbon-monoxide-detector-s0925.html, 4 s) and three CC0 house smoke detectors, but its robots rules forbid scripts to download the audio, so they are not in the list.
+- The set has no recording of a carbon monoxide alarm (four beeps). FSD50K has none and a Freesound search for carbon monoxide, CO alarm and CO detector finds none either. BigSoundBank has a CC0 one (https://bigsoundbank.com/carbon-monoxide-detector-s0925.html, 4 s) and three CC0 house smoke detectors, but its robots rules forbid scripts to download the audio, so they are not in the list. The carbon monoxide detector is therefore measured on synthetic alarms, see "Carbon monoxide alarm detector" below.
 
 ## Sources and licences
 
@@ -177,6 +177,30 @@ The first set found a fault: notes 15% apart raised an alert, because the pitch 
 No alarm that master hears is silent now. Against the detector before the beating-tone rule, which raised the false alerts above, a few are: 4 in the first set and 2 in the second (a square wave in loud background or beside a steady tone at its overtone, and one slow 5% waver, which sits at the 11% limit).
 
 No real recording of a 520 Hz alarm is in the set, so the low alarm rests on synthetic signals alone.
+
+## Carbon monoxide alarm detector (2026-12-17)
+
+`CarbonMonoxideAlarmPattern` (Kotlin in `android/core`, Swift in `Sources/OzenKit`) listens for the four-short-beep signal: four beeps of 0.06 to 0.22 s, 0.15 to 0.30 s apart, a pause of at least 2.5 s, and two rounds 4.4 to 7 s apart, all eight beeps at one pitch in the 2 to 4.5 kHz band. It is the same machinery as the three-beep listener, without the 520 Hz path. It raises its own critical sound, `carbon_monoxide_alarm`, wherever the smoke alarm beat raises `smoke_detector`.
+
+No recording of a real carbon monoxide alarm has been tested. The alarms below are synthesised by `make-monoxide-set.py` (five pitches from 2.9 to 3.7 kHz, a pure tone and a piezo-like tone with a second and third harmonic, three timings: 0.10 s beeps 0.10 s apart with a 5 s pause, 0.11/0.09/4 s, 0.09/0.09/4.5 s), alone and mixed with the same 14 backgrounds as the smoke alarm set at equal loudness and at 6 dB below. Three look-alike controls (four half-second beeps, the three-beep smoke signal, even short beeps) must stay silent.
+
+```
+python3 -I scripts/sound-alerts/make-monoxide-set.py <folder>/clips scripts/sound-alerts/alarm-set.tsv <monoxide>
+scripts/sound-alerts/replay-alarm-set.sh android <folder> android.tsv monoxide
+scripts/sound-alerts/replay-alarm-set.sh iphone <folder> iphone.tsv monoxide
+python3 -I scripts/sound-alerts/report-monoxide-set.py <monoxide>/index.tsv <mixed>/index.tsv phone=<monoxide result>,<mixed result>,<speech result>
+```
+
+The mixed folder is the smoke alarm set above (2301 tests, 590 of them not alarms), and the speech folder holds 993 speech recordings converted to 16 kHz mono 16-bit PCM. Result with the code of this change, identical on both phones (no file where they disagree):
+
+| carbon monoxide alarm alerted | Android | iPhone |
+|---|---|---|
+| 30 synthetic alarms, alone | 30 of 30 | 30 of 30 |
+| with a background, equal loudness (420 mixes) | 363 (86.4%) | 363 (86.4%) |
+| 6 dB below the background (420 mixes) | 207 (49.3%) | 207 (49.3%) |
+| look-alike controls | 0 of 3 | 0 of 3 |
+
+False alerts: none in the 2301 tests of the smoke alarm set (the 590 non-alarm tests, the 59 real alarms and their 1652 mixes) and none in the 993 speech recordings, on either phone.
 
 ## Limits
 

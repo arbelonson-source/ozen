@@ -753,15 +753,21 @@ public struct TranscriptHistoryStore: Sendable {
         return try keepingSavedDetails(of: record, at: fileURL(for: record.id))
     }
 
-    private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool) -> Bool {
+    private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool, cleared: Bool) -> Bool {
+        if cleared { return false }
         if record.title == nil { return true }
         return record.titleIsAutomatic && !(savedTitle != nil && savedIsAutomatic)
     }
 
     private func keepingSavedDetails(of record: TranscriptSessionRecord, at url: URL) throws -> TranscriptSessionRecord {
         var record = record
+        let cleared = record.title == ""
+        if cleared {
+            record.title = nil
+            record.titleIsAutomatic = false
+        }
         if let remembered = memory.remembered(url) {
-            if Self.takesSavedTitle(record, savedTitle: remembered.title, savedIsAutomatic: remembered.titleIsAutomatic) {
+            if Self.takesSavedTitle(record, savedTitle: remembered.title, savedIsAutomatic: remembered.titleIsAutomatic, cleared: cleared) {
                 record.title = remembered.title
                 record.titleIsAutomatic = remembered.titleIsAutomatic
             }
@@ -772,17 +778,17 @@ public struct TranscriptHistoryStore: Sendable {
             record.utcOffsetSeconds = remembered.utcOffsetSeconds
             record.timeZoneIdentifier = remembered.timeZoneIdentifier
         } else if let data = try readConversation(at: url) {
-            if record.title == nil || record.titleIsAutomatic {
+            if (record.title == nil || record.titleIsAutomatic) && !cleared {
                 // A save that skipped the caches leaves the summary older than
                 // the conversation, so the next save can't trust it: the name
                 // is then read from the conversation file itself.
                 if let summary = cachedSummary(forRecordFile: url) {
-                    if Self.takesSavedTitle(record, savedTitle: summary.title, savedIsAutomatic: summary.titleIsAutomatic) {
+                    if Self.takesSavedTitle(record, savedTitle: summary.title, savedIsAutomatic: summary.titleIsAutomatic, cleared: cleared) {
                         record.title = summary.title
                         record.titleIsAutomatic = summary.titleIsAutomatic
                     }
                 } else if let saved = try? JSONDecoder().decode(SavedTitle.self, from: data) {
-                    if Self.takesSavedTitle(record, savedTitle: saved.title, savedIsAutomatic: saved.titleIsAutomatic ?? false) {
+                    if Self.takesSavedTitle(record, savedTitle: saved.title, savedIsAutomatic: saved.titleIsAutomatic ?? false, cleared: cleared) {
                         record.title = saved.title
                         record.titleIsAutomatic = saved.titleIsAutomatic ?? false
                     }

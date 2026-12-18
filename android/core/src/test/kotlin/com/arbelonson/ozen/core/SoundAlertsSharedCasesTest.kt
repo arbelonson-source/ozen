@@ -39,6 +39,7 @@ class SoundAlertsSharedCasesTest {
         assertEquals(strings("listed"), SoundEventCatalog.listed.map { it.identifier })
         assertEquals(strings("vibrationLookalikes").toSet(), SoundEventCatalog.vibrationLookalikes)
         assertEquals(strings("sustained").toSet(), SoundEventPolicy.sustainedIdentifiers)
+        assertEquals(strings("beatOnly").toSet(), SoundEventCatalog.beatOnlyIdentifiers)
     }
 
     @Test

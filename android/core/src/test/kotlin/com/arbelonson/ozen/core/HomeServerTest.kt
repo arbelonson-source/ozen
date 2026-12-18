@@ -444,7 +444,7 @@ class HomeServerTest {
 
     @Test
     fun `a computer that answered wrongly has one plain message, never check that it is on`() {
-        val wrong = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said busy")
+        val wrong = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said bad_request hello expected")
         val down = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "no answer")
         assertTrue(HomeServer.answeredWrongly(wrong))
         assertFalse(HomeServer.answeredWrongly(down) || HomeServer.answeredWrongly(null))

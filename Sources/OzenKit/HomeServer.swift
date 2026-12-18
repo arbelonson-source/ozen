@@ -32,6 +32,7 @@ public enum HomeServer {
     /// and the rest says what came back.
     static let unsupportedLanguage = "the computer's model cannot caption this language"
     static let answeredWronglyPrefix = "the computer answered, but not as expected: "
+    static let busyPrefix = answeredWronglyPrefix + "server said busy"
     /// A kind of answered-wrongly: the secure connection did not match, or something else answers on that port.
     static let secureMismatchPrefix = answeredWronglyPrefix + "secure connection: "
 
@@ -180,6 +181,15 @@ public enum HomeServer {
         why?.kind == .homeServerUnreachable && why?.detail.hasPrefix(answeredWronglyPrefix) == true
     }
 
+    /// Every session on the computer is taken (it keeps sixteen open): the computer is on and fine, and a try a little later gets a place, so it is retried on the usual schedule like any answer the phone did not expect.
+    public static func busy(_ why: EngineUnavailability?) -> Bool {
+        why?.kind == .homeServerUnreachable && why?.detail.hasPrefix(busyPrefix) == true
+    }
+
+    public static func busyText() -> String {
+        tr("המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע.", "The home computer is busy with other phones. Ozen tries again in a moment.")
+    }
+
     /// The computer's model cannot caption the chosen language: restarting it or scanning its code again changes nothing, and a retry asks the same question, so only another language, another engine or a new model on the computer helps.
     public static func languageNotCovered(_ why: EngineUnavailability?) -> Bool {
         why?.kind == .homeServerUnreachable && why?.detail == unsupportedLanguage
@@ -205,6 +215,7 @@ public enum HomeServer {
     /// What the caption screen, the cover line and the notice say about a computer that answered wrongly.
     public static func answeredWronglyText(detail: String? = nil) -> String {
         if detail?.hasPrefix(secureMismatchPrefix) == true { return secureMismatchText() }
+        if detail?.hasPrefix(busyPrefix) == true { return busyText() }
         return tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
     }
 
@@ -491,6 +502,7 @@ public enum HomeServerCheck: Sendable, Equatable {
     case notSetUp
     case needsEncryptedAddress
     case answeredWrongly
+    case busy
     case secureMismatch
     case languageNotCovered
 
@@ -512,6 +524,7 @@ public enum HomeServerCheck: Sendable, Equatable {
                 case HomeServer.needsEncryption: self = .needsEncryptedAddress
                 case HomeServer.unsupportedLanguage: self = .languageNotCovered
                 case let detail where detail.hasPrefix(HomeServer.secureMismatchPrefix): self = .secureMismatch
+                case let detail where detail.hasPrefix(HomeServer.busyPrefix): self = .busy
                 case let detail where detail.hasPrefix(HomeServer.answeredWronglyPrefix): self = .answeredWrongly
                 default: self = .unreachable
                 }

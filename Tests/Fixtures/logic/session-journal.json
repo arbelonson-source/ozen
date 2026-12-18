@@ -1,0 +1,810 @@
+{
+ "about": "Cases for SessionJournal, the small file of what happened to the captions, read by both OzenKitTests (SessionJournalSharedCasesTests, Swift) and core SessionJournalSharedCasesTest (Kotlin). Each case starts on a new file and runs its ops in order: append (text, at, repeat makes the text that many times over), restart (flush, then open the same file again, as after the app was killed), raw (write these bytes into the file as they are), removeContaining, removeConversation (a saved conversation's id, startedAt, endedAt, running, next start), bulk (count lines of length letters, at 1, 2, 3...). entries is what the journal gives back (at to the hundredth, text with repeat and suffix); a bulk case gives count, firstAt and lastAt instead. report is the day-and-clock lines at a fixed offset in seconds.",
+ "cases": [
+  {
+   "note": "lines come back oldest first, to the hundredth",
+   "ops": [
+    {
+     "append": "started",
+     "at": 1.5
+    },
+    {
+     "append": "listening",
+     "at": 2.256
+    }
+   ],
+   "entries": [
+    {
+     "at": 1.5,
+     "text": "started"
+    },
+    {
+     "at": 2.26,
+     "text": "listening"
+    }
+   ]
+  },
+  {
+   "note": "a line break, return or tab in a line becomes a space",
+   "ops": [
+    {
+     "append": "a\nb\tc\rd",
+     "at": 1
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "a b c d"
+    }
+   ]
+  },
+  {
+   "note": "a line of 400 letters is kept whole",
+   "ops": [
+    {
+     "append": "x",
+     "repeat": 400,
+     "at": 1
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "x",
+     "repeat": 400
+    }
+   ]
+  },
+  {
+   "note": "a longer line is cut at 400 letters and says so",
+   "ops": [
+    {
+     "append": "x",
+     "repeat": 401,
+     "at": 1
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "x",
+     "repeat": 400,
+     "suffix": "…"
+    }
+   ]
+  },
+  {
+   "note": "a family emoji is one letter, so 400 of them are kept whole",
+   "ops": [
+    {
+     "append": "👨‍👩‍👧‍👦",
+     "repeat": 400,
+     "at": 1
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "👨‍👩‍👧‍👦",
+     "repeat": 400
+    }
+   ]
+  },
+  {
+   "note": "the 401st emoji letter is cut, whole",
+   "ops": [
+    {
+     "append": "👨‍👩‍👧‍👦",
+     "repeat": 401,
+     "at": 1
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "👨‍👩‍👧‍👦",
+     "repeat": 400,
+     "suffix": "…"
+    }
+   ]
+  },
+  {
+   "note": "a restart brings back what was written, and new lines follow",
+   "ops": [
+    {
+     "append": "one",
+     "at": 1
+    },
+    {
+     "append": "two",
+     "at": 2
+    },
+    {
+     "restart": true,
+     "onDisk": ["one", "two"]
+    },
+    {
+     "append": "three",
+     "at": 3
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "one"
+    },
+    {
+     "at": 2,
+     "text": "two"
+    },
+    {
+     "at": 3,
+     "text": "three"
+    }
+   ]
+  },
+  {
+   "note": "a line with no words is not kept",
+   "ops": [
+    {
+     "append": "",
+     "at": 1
+    },
+    {
+     "append": "after",
+     "at": 2
+    }
+   ],
+   "entries": [
+    {
+     "at": 2,
+     "text": "after"
+    }
+   ]
+  },
+  {
+   "note": "a last line cut off by the app being killed is kept, and the next line starts on its own row",
+   "ops": [
+    {
+     "raw": "1.00\tok\n2.00\tcut off"
+    },
+    {
+     "append": "next",
+     "at": 3
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "ok"
+    },
+    {
+     "at": 2,
+     "text": "cut off"
+    },
+    {
+     "at": 3,
+     "text": "next"
+    }
+   ]
+  },
+  {
+   "note": "rows with no time, a bad time or no words are skipped, a tab inside the words stays",
+   "ops": [
+    {
+     "raw": "garbage\n\n5.00\tfine\nabc\tno time\n1d\tbad\n\t\n7.00\t\n6.00\ttext with\tmore tabs\n"
+    }
+   ],
+   "entries": [
+    {
+     "at": 5,
+     "text": "fine"
+    },
+    {
+     "at": 6,
+     "text": "text with\tmore tabs"
+    }
+   ]
+  },
+  {
+   "note": "removing lines takes them out of the file and the buffer, in order",
+   "ops": [
+    {
+     "append": "keep 1",
+     "at": 1
+    },
+    {
+     "append": "drop me",
+     "at": 2
+    },
+    {
+     "restart": true,
+     "onDisk": ["keep 1", "drop me"]
+    },
+    {
+     "append": "keep 2",
+     "at": 3
+    },
+    {
+     "append": "drop too",
+     "at": 4
+    },
+    {
+     "removeContaining": "drop"
+    },
+    {
+     "restart": true,
+     "onDisk": ["keep 1", "keep 2"],
+     "absentFromDisk": ["drop me", "drop too"]
+    }
+   ],
+   "entries": [
+    {
+     "at": 1,
+     "text": "keep 1"
+    },
+    {
+     "at": 3,
+     "text": "keep 2"
+    }
+   ]
+  },
+  {
+   "note": "a file past 96000 bytes is cut to its newest lines that fit in half of that",
+   "ops": [
+    {
+     "bulk": {
+      "count": 236,
+      "length": 400
+     }
+    }
+   ],
+   "count": 117,
+   "firstAt": 120,
+   "lastAt": 236
+  },
+  {
+   "note": "a few hundred short lines stay whole, the size is what cuts",
+   "ops": [
+    {
+     "bulk": {
+      "count": 600,
+      "length": 10
+     }
+    }
+   ],
+   "count": 600,
+   "firstAt": 1,
+   "lastAt": 600
+  },
+  {
+   "note": "deleting a conversation takes the lines marked inside its time, and not headers or events",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1100
+    },
+    {
+     "append": "  line (1): first A",
+     "at": 1101
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1900
+    },
+    {
+     "append": "  line (1): first B",
+     "at": 1901
+    },
+    {
+     "append": "stopped",
+     "at": 2000
+    },
+    {
+     "append": "listening",
+     "at": 3000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 3100
+    },
+    {
+     "append": "  line (1): second A",
+     "at": 3101
+    },
+    {
+     "append": "stopped",
+     "at": 4000
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 1000,
+      "endedAt": 2000,
+      "running": false,
+      "next": 3000
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1000,
+     "text": "listening"
+    },
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1900,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 2000,
+     "text": "stopped"
+    },
+    {
+     "at": 3000,
+     "text": "listening"
+    },
+    {
+     "at": 3100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 3101,
+     "text": "  line (1): second A"
+    },
+    {
+     "at": 4000,
+     "text": "stopped"
+    }
+   ]
+  },
+  {
+   "note": "a conversation nothing was marked in changes nothing",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1100
+    },
+    {
+     "append": "  line (1): first A",
+     "at": 1101
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1900
+    },
+    {
+     "append": "  line (1): first B",
+     "at": 1901
+    },
+    {
+     "append": "stopped",
+     "at": 2000
+    },
+    {
+     "append": "listening",
+     "at": 3000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 3100
+    },
+    {
+     "append": "  line (1): second A",
+     "at": 3101
+    },
+    {
+     "append": "stopped",
+     "at": 4000
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 5000,
+      "endedAt": 6000,
+      "running": false
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1000,
+     "text": "listening"
+    },
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1101,
+     "text": "  line (1): first A"
+    },
+    {
+     "at": 1900,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1901,
+     "text": "  line (1): first B"
+    },
+    {
+     "at": 2000,
+     "text": "stopped"
+    },
+    {
+     "at": 3000,
+     "text": "listening"
+    },
+    {
+     "at": 3100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 3101,
+     "text": "  line (1): second A"
+    },
+    {
+     "at": 4000,
+     "text": "stopped"
+    }
+   ]
+  },
+  {
+   "note": "with no end time it runs up to the next conversation",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1100
+    },
+    {
+     "append": "  line (1): first A",
+     "at": 1101
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1900
+    },
+    {
+     "append": "  line (1): first B",
+     "at": 1901
+    },
+    {
+     "append": "stopped",
+     "at": 2000
+    },
+    {
+     "append": "listening",
+     "at": 3000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 3100
+    },
+    {
+     "append": "  line (1): second A",
+     "at": 3101
+    },
+    {
+     "append": "stopped",
+     "at": 4000
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 1000,
+      "endedAt": null,
+      "running": false,
+      "next": 3000
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1000,
+     "text": "listening"
+    },
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1900,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 2000,
+     "text": "stopped"
+    },
+    {
+     "at": 3000,
+     "text": "listening"
+    },
+    {
+     "at": 3100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 3101,
+     "text": "  line (1): second A"
+    },
+    {
+     "at": 4000,
+     "text": "stopped"
+    }
+   ]
+  },
+  {
+   "note": "a running conversation has no end, so it takes every line from its start on",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1100
+    },
+    {
+     "append": "  line (1): first A",
+     "at": 1101
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1900
+    },
+    {
+     "append": "  line (1): first B",
+     "at": 1901
+    },
+    {
+     "append": "stopped",
+     "at": 2000
+    },
+    {
+     "append": "listening",
+     "at": 3000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 3100
+    },
+    {
+     "append": "  line (1): second A",
+     "at": 3101
+    },
+    {
+     "append": "stopped",
+     "at": 4000
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 3000,
+      "endedAt": null,
+      "running": true
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1000,
+     "text": "listening"
+    },
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1101,
+     "text": "  line (1): first A"
+    },
+    {
+     "at": 1900,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 1901,
+     "text": "  line (1): first B"
+    },
+    {
+     "at": 2000,
+     "text": "stopped"
+    },
+    {
+     "at": 3000,
+     "text": "listening"
+    },
+    {
+     "at": 3100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 4000,
+     "text": "stopped"
+    }
+   ]
+  },
+  {
+   "note": "the next conversation starting in the same hundredth leaves that mark alone",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1000
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+     "at": 1100
+    },
+    {
+     "append": "  line (1): edge",
+     "at": 1101
+    },
+    {
+     "append": "  line (1): edge 3000",
+     "at": 3000.004
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 1000,
+      "endedAt": 2000,
+      "running": false,
+      "next": 3000.004
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1000,
+     "text": "listening"
+    },
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+    },
+    {
+     "at": 3000,
+     "text": "  line (1): edge 3000"
+    }
+   ]
+  },
+  {
+   "note": "a block whose header names the conversation goes with it, whatever the clock says",
+   "ops": [
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000001",
+     "at": 10
+    },
+    {
+     "append": "  line (1): named block",
+     "at": 11
+    },
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000002",
+     "at": 12
+    },
+    {
+     "append": "  line (1): other block",
+     "at": 13
+    },
+    {
+     "append": "stopped",
+     "at": 14
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 5000,
+      "endedAt": 6000,
+      "running": false
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 10,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000001"
+    },
+    {
+     "at": 12,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000002"
+    },
+    {
+     "at": 13,
+     "text": "  line (1): other block"
+    },
+    {
+     "at": 14,
+     "text": "stopped"
+    }
+   ]
+  },
+  {
+   "note": "a caption line that names its own conversation is tied by that, not by its block or time",
+   "ops": [
+    {
+     "append": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000002",
+     "at": 1100
+    },
+    {
+     "append": "  line (1 conversation 00000000-0000-0000-0000-000000000001): mine",
+     "at": 1101
+    },
+    {
+     "append": "  line (2 conversation 00000000-0000-0000-0000-000000000002): not mine",
+     "at": 1102
+    },
+    {
+     "removeConversation": {
+      "id": 1,
+      "startedAt": 9000,
+      "endedAt": 9500,
+      "running": false
+     }
+    }
+   ],
+   "entries": [
+    {
+     "at": 1100,
+     "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation 00000000-0000-0000-0000-000000000002"
+    },
+    {
+     "at": 1102,
+     "text": "  line (2 conversation 00000000-0000-0000-0000-000000000002): not mine"
+    }
+   ]
+  },
+  {
+   "note": "a time line shows with the offset its own moment had, in the report",
+   "ops": [
+    {
+     "append": "listening",
+     "at": 1700000000
+    },
+    {
+     "append": "stopped",
+     "at": 1700003600.5
+    }
+   ],
+   "entries": [
+    {
+     "at": 1700000000,
+     "text": "listening"
+    },
+    {
+     "at": 1700003600.5,
+     "text": "stopped"
+    }
+   ],
+   "report": {
+    "offset": 7200,
+    "changes": [
+     {
+      "from": 1700001800,
+      "offset": 10800
+     }
+    ],
+    "lines": [
+     "2023-11-15 00:13:20 listening",
+     "2023-11-15 02:13:20 stopped"
+    ]
+   }
+  }
+ ]
+}
