@@ -9,7 +9,10 @@ cat > "$tmp/simctl" <<'S'
 #!/bin/bash
 d=$WATCHDOG_TEST_DIR
 echo "$*" >> "$d/simctl.calls"
-[ "${FAKE_HANG:-}" = "$1" ] && sleep 300
+[ "$1" = spawn ] && [ "${3:-}" = log ] && exec "$d/bin/log" "${@:4}"
+if [ "${FAKE_HANG:-}" = "$1" ]; then
+  for i in $(seq 1 300); do echo tick >> "$d/$1.ticks"; sleep 1; done
+fi
 case "$1" in
   create) echo "NEW-UDID" ;;
 esac
@@ -41,6 +44,19 @@ case "$1" in
     echo '✔ Test "frozen" passed after 0.1 seconds.'
     echo "Executed 1 test, with 0 failures"
     ;;
+  stall-busy)
+    echo '◇ Test "alpha" started.'
+    if [ "$n" -eq 1 ]; then
+      sleep 4
+      echo '✔ Test "alpha" passed after 4 seconds.'
+      echo '◇ Test "beta" started.'
+      sleep 300 &
+      echo "$!" > "$d/child.pid"
+      wait
+    fi
+    echo '✔ Test "alpha" passed after 0.1 seconds.'
+    echo "Executed 1 test, with 0 failures"
+    ;;
   stall-same)
     echo '◇ Test "always frozen" started.'
     sleep 300
@@ -56,8 +72,9 @@ case "$1" in
     wait
     ;;
   late-fail)
+    sleep 2
     echo '◇ Test "late failure" started.'
-    sleep 9
+    sleep 10
     exit 65
     ;;
   slow)
@@ -94,15 +111,47 @@ esac
 F
 chmod +x "$tmp/simctl" "$tmp/fake"
 
+mkdir "$tmp/bin"
+for tool in sample top vm_stat memory_pressure log pgrep; do
+  cat > "$tmp/bin/$tool" <<'T'
+#!/bin/bash
+d=$WATCHDOG_TEST_DIR
+t=$(basename "$0")
+if [ "$t" = pgrep ]; then
+  echo "pgrep $*" >> "$d/pgrep.calls"
+  [ -n "${FAKE_HANG_PGREP:-}" ] && sleep 300
+  [ -n "${FAKE_NOPID:-}" ] || head -n 1 "$d/runs"
+  exit 0
+fi
+alive=dead
+kill -0 "$(head -n 1 "$d/runs")" 2>/dev/null && alive=alive
+echo "$t${*:+ $*} test-run:$alive" >> "$d/capture.calls"
+[ "${FAKE_HANG_TOOL:-}" = "$t" ] && sleep 300
+[ "${FAKE_HANG_TOOL:-}" = all ] && sleep 300
+[ -n "${FAKE_SLOW:-}" ] && sleep "$FAKE_SLOW"
+if [ "$t" = log ]; then
+  for i in $(seq 1 300); do echo "log line $i"; done
+else
+  echo "output of $t"
+fi
+T
+  chmod +x "$tmp/bin/$tool"
+done
+export PATH="$tmp/bin:$PATH"
+export WATCHDOG_CAPTURE_SIMCTL="$tmp/simctl"
+for tool in sample top vm_stat memory_pressure log pgrep; do
+  [ "$(command -v "$tool")" = "$tmp/bin/$tool" ] || { echo "FAIL: the real $tool would run in these tests, not the stub" >&2; exit 1; }
+done
+
 run() {
   local mode=$1
   shift
-  : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/simctl.calls"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
+  : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/simctl.calls"; : > "$tmp/raw.log"; : > "$tmp/capture.calls"; : > "$tmp/pgrep.calls"; rm -f "$tmp/child.pid" "$tmp"/*.ticks
   began=$SECONDS
   env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_SILENCE_SECONDS=2 \
     WATCHDOG_POLL_SECONDS=1 WATCHDOG_UDID=FAKE-UDID WATCHDOG_SIMCTL="$tmp/simctl" \
     WATCHDOG_DEVICE_TYPE=FAKE-TYPE WATCHDOG_RUNTIME=FAKE-RUNTIME WATCHDOG_CREATE_SECONDS=3 \
-    WATCHDOG_BOOT_SECONDS=3 WATCHDOG_SHUTDOWN_SECONDS=3 WATCHDOG_PRETTY=cat "$@" \
+    WATCHDOG_BOOT_SECONDS=3 WATCHDOG_SHUTDOWN_SECONDS=3 WATCHDOG_CAPTURE_SECONDS=0 WATCHDOG_PRETTY=cat "$@" \
     bash "$here/run-tests-with-watchdog.sh" "$tmp/fake" "$mode" id=@UDID@ > "$tmp/out" 2>&1
   code=$?
   took=$((SECONDS - began))
@@ -178,11 +227,12 @@ run orphan WATCHDOG_PRETTY="head -n 1"
 [ "$code" -ne 0 ] || fail "a run whose formatter quit early passed"
 if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the test process was left running after the formatter quit early"; fi
 
-run late-fail WATCHDOG_POLL_SECONDS=6 WATCHDOG_SILENCE_SECONDS=6
+run late-fail WATCHDOG_POLL_SECONDS=8 WATCHDOG_SILENCE_SECONDS=8
 [ "$code" -eq 65 ] || fail "a failure that came just before the silence limit exited $code, not 65"
 [ "$runs" -eq 1 ] || fail "a failure that came just before the silence limit was retried ($runs runs)"
 [ ! -s "$tmp/simctl.calls" ] || fail "a failure that came just before the silence limit touched the simulator"
 if grep -q "stalled" "$tmp/raw.log"; then fail "a command that had already finished was called stalled"; fi
+if grep -q "the stopped test run's processes" "$tmp/raw.log"; then fail "a command that had already finished was stopped as if it had stalled"; fi
 
 run chatty WATCHDOG_TOTAL_SECONDS=5
 [ "$code" -ne 0 ] || fail "a run past its time budget passed"
@@ -224,6 +274,95 @@ run partial-hang WATCHDOG_GRACE_SECONDS=3
 [ "$code" -ne 0 ] || fail "a run whose last test bundle had not finished was accepted"
 if grep -q "all tests passed" "$tmp/raw.log"; then fail "a run with an unfinished bundle was called passed"; fi
 grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the unfinished bundle's hang was not treated as a stall"
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=120
+[ "$code" -eq 0 ] || fail "a stall with the capture tools present exited $code"
+grep -q "^===== stall capture begin" "$tmp/raw.log" || fail "stall capture start not in the raw log"
+grep -q "^===== stall capture end" "$tmp/raw.log" || fail "stall capture end not in the raw log"
+begin=$(grep -n "^===== stall capture begin" "$tmp/raw.log" | head -n 1 | cut -d: -f1)
+end=$(grep -n "^===== stall capture end" "$tmp/raw.log" | head -n 1 | cut -d: -f1)
+killed=$(grep -n "attempt 1 stalled" "$tmp/raw.log" | head -n 1 | cut -d: -f1)
+[ "$begin" -lt "$end" ] && [ "$end" -lt "$killed" ] || fail "the capture was not written before the kill note ($begin $end $killed)"
+for line in "output of top" "output of vm_stat" "output of memory_pressure" "output of sample"; do
+  [ "$(sed -n "${begin},${end}p" "$tmp/raw.log" | grep -c "^$line$")" -eq 1 ] || fail "'$line' not between the capture marks"
+done
+pid=$(head -n 1 "$tmp/runs")
+grep -q "^sample $pid 5 test-run:alive$" "$tmp/capture.calls" || fail "sample was not run on the test host's pid while it was alive: $(cat "$tmp/capture.calls")"
+grep -q "^top -l 1 -o cpu -n 15 test-run:alive$" "$tmp/capture.calls" || fail "top not run as asked while the run was alive"
+grep -q "^vm_stat test-run:alive$" "$tmp/capture.calls" || fail "vm_stat not run while the run was alive"
+grep -q "^memory_pressure -Q test-run:alive$" "$tmp/capture.calls" || fail "memory_pressure not run while the run was alive"
+[ "$(sed 's/ .*//' "$tmp/capture.calls" | tr '\n' ' ')" = "sample top vm_stat memory_pressure log " ] || fail "the capture tools did not run once each in order: $(cat "$tmp/capture.calls")"
+if grep -q "test-run:dead" "$tmp/capture.calls"; then fail "a capture tool ran after the test run had ended: $(cat "$tmp/capture.calls")"; fi
+if grep -q "skipped, the capture time is used up" "$tmp/raw.log"; then fail "a capture tool was skipped although the cap had plenty of room"; fi
+grep -q "^log show --last 3m --style compact --predicate process == \"Ozen\" test-run:alive$" "$tmp/capture.calls" || fail "log show not run as asked while the run was alive: $(cat "$tmp/capture.calls")"
+grep -q '^spawn FAKE-UDID log show --last 3m --style compact --predicate process == "Ozen"$' "$tmp/simctl.calls" || fail "the Ozen log was not read from the simulator's own log store: $(cat "$tmp/simctl.calls")"
+[ "$(grep -c "^log show" "$tmp/capture.calls")" -eq 1 ] || fail "the Ozen log was read more than once: $(cat "$tmp/capture.calls")"
+[ "$(sed -n "${begin},${end}p" "$tmp/raw.log" | grep -c "^log line ")" -eq 200 ] || fail "the log excerpt was not cut to 200 lines"
+sed -n "${begin},${end}p" "$tmp/raw.log" | grep -q "^log line 300$" || fail "the log excerpt is not the last lines"
+[ "$(grep -c "stall capture begin" "$tmp/raw.log")" -eq 1 ] || fail "the capture ran more than once for one stall"
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=60 FAKE_NOPID=1
+[ "$code" -eq 0 ] || fail "a stall with no app process exited $code"
+grep -q "no Ozen process found" "$tmp/raw.log" || fail "a missing app process not noted"
+if grep -q "^sample " "$tmp/capture.calls"; then fail "sample was run with no process to sample"; fi
+grep -q "^top " "$tmp/capture.calls" || fail "the other tools were skipped when sample had no process"
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_UDID=
+[ "$code" -eq 0 ] || fail "a stall with no simulator id exited $code"
+grep -q "^log show --last 3m --style compact --predicate process == \"Ozen\" test-run:alive$" "$tmp/capture.calls" || fail "with no simulator id the Ozen log was not read on the host: $(cat "$tmp/capture.calls")"
+if grep -q "^spawn" "$tmp/simctl.calls"; then fail "with no simulator id the simulator was asked to run a command"; fi
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=2 FAKE_HANG_PGREP=1
+[ "$code" -eq 0 ] || fail "a stall whose process lookup hangs exited $code"
+[ "$(wc -l < "$tmp/pgrep.calls" | tr -d ' ')" -eq 1 ] || fail "the process lookups went on after the capture time was used up: $(cat "$tmp/pgrep.calls")"
+if grep -q "^spawn" "$tmp/simctl.calls"; then fail "the simulator was asked for its process list after the capture time was used up"; fi
+grep -q "^===== stall capture end" "$tmp/raw.log" || fail "capture end missing when the process lookup hung"
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=4 FAKE_NOPID=1 FAKE_HANG=spawn
+[ "$code" -eq 0 ] || fail "a stall whose launchctl lookup hangs exited $code"
+[ ! -e "$tmp/spawn.ticks" ] || [ "$(wc -l < "$tmp/spawn.ticks" | tr -d ' ')" -le 7 ] || fail "the launchctl lookup ran past the 4s capture time: $(wc -l < "$tmp/spawn.ticks") ticks"
+
+run stall-busy WATCHDOG_CAPTURE_SECONDS=60 FAKE_SLOW=1
+[ "$code" -eq 0 ] || fail "a stall whose test kept writing during the capture exited $code"
+[ "$runs" -eq 2 ] || fail "the retry did not run after a capture with test output in it ($runs runs)"
+grep -q '^✔ Test "alpha" passed after 4 seconds\.$' "$tmp/raw.log" || fail "the test output written during the capture was lost from the raw log"
+grep -q '^  "beta"$' "$tmp/out" || fail "the test that was running at the stall was not named: $(cat "$tmp/out")"
+if grep -q '^  "alpha"$' "$tmp/out"; then fail "a test that finished during the capture was named as unfinished"; fi
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=60 FAKE_HANG_TOOL=top WATCHDOG_CAPTURE_TOOL_SECONDS=2
+[ "$code" -eq 0 ] || fail "a hung capture tool stopped the retry (exit $code)"
+[ "$runs" -eq 2 ] || fail "the retry did not run after a hung capture tool ($runs runs)"
+grep -q "top.*no answer after 2s, stopped" "$tmp/raw.log" || fail "the hung tool's cut not in the raw log"
+grep -q "^output of vm_stat$" "$tmp/raw.log" || fail "the tools after the hung one did not run"
+grep -q "^===== stall capture end" "$tmp/raw.log" || fail "capture end missing after a hung tool"
+
+run stall-once FAKE_HANG_TOOL=all WATCHDOG_CAPTURE_TOOL_SECONDS=3 WATCHDOG_CAPTURE_SECONDS=4
+[ "$code" -eq 0 ] || fail "hung capture tools stopped the retry (exit $code)"
+[ "$took" -le 20 ] || fail "capture tools that all hang took $took s, total cap 4"
+grep -q "^===== stall capture end" "$tmp/raw.log" || fail "capture end missing when every tool hung"
+
+run stall-once WATCHDOG_CAPTURE_SECONDS=60 FAKE_SLOW=5
+[ "$code" -eq 0 ] || fail "a stall with slow capture tools exited $code"
+[ "$(grep -c "skipped, the capture time is used up" "$tmp/raw.log")" -eq 0 ] || fail "slow tools used up the default capture time"
+grep -q "log of the Ozen process, last 3 minutes: exit 0" "$tmp/raw.log" || fail "the last capture tool did not finish when each took 5s"
+
+run stall-once FAKE_SLOW=5 WATCHDOG_CAPTURE_SECONDS=8
+[ "$code" -eq 0 ] || fail "a stall with slow capture tools and a short cap exited $code"
+[ "$runs" -eq 2 ] || fail "the retry did not run after the capture hit its cap ($runs runs)"
+grep -q "^--- vm_stat: skipped, the capture time is used up$" "$tmp/raw.log" || fail "the capture went on past its cap"
+grep -q "^--- log of the Ozen process, last 3 minutes: skipped, the capture time is used up$" "$tmp/raw.log" || fail "the last tool ran past the capture cap"
+[ "$took" -le 45 ] || fail "a capture capped at 8s took $took s in all"
+
+run pass WATCHDOG_CAPTURE_SECONDS=60
+[ ! -s "$tmp/capture.calls" ] || fail "a passing run ran capture tools"
+if grep -q "stall capture" "$tmp/raw.log"; then fail "a passing run has a capture in its log"; fi
+
+run pass-hang WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_GRACE_SECONDS=3
+[ ! -s "$tmp/capture.calls" ] || fail "a finished run that hung ran capture tools"
+if grep -q "stall capture" "$tmp/raw.log"; then fail "a finished run that hung has a capture in its log"; fi
+
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=5
+[ ! -s "$tmp/capture.calls" ] || fail "a run cut off by the time budget ran capture tools"
 
 : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
 env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=60 \
