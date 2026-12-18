@@ -229,6 +229,7 @@ class SessionJournalTest {
         assertTrue(SessionJournal.flushDelayMillis >= 1_000, "the real delay must leave a fresh append buffered for a good while")
         val journal = SessionJournal(file, flushAfterMillis = 3_600_000)
         journal.append("not on disk yet", 1.0)
+        Thread.sleep(50)
         val onDiskAlready = if (file.exists()) file.readText() else ""
         assertFalse(onDiskAlready.contains("not on disk yet"), "a single fresh append should be buffered, not hit disk immediately")
         assertEquals(listOf("not on disk yet"), journal.entries().map { it.text }, "entries() must flush and see it right away regardless of the buffering delay")
