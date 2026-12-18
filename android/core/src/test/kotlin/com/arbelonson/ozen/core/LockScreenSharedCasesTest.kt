@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -59,5 +60,37 @@ class LockScreenSharedCasesTest {
         }
         assertTrue(sets.size > 5)
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
+    }
+
+    @Test
+    fun `the lock screen treats an old newest line the same on this platform, as it is, with its age, or gone`() {
+        val cases = table.getValue("quiet").jsonArray.map { it.jsonObject }
+        val failures = cases.mapNotNull { item ->
+            val newest = item.getValue("newest").jsonPrimitive.doubleOrNull
+            val now = item.getValue("now").jsonPrimitive.double
+            val actual = when (val quiet = LockScreenCaptions.quiet(newest, now)) {
+                LockScreenCaptions.Quiet.Recent -> "recent"
+                LockScreenCaptions.Quiet.Over -> "over"
+                is LockScreenCaptions.Quiet.MinutesAgo -> "${quiet.minutes}"
+            }
+            val wanted = item.getValue("expected").jsonPrimitive.content
+            if (actual == wanted) null else "${item.getValue("note").jsonPrimitive.content}: table $wanted, Kotlin $actual"
+        }
+        assertTrue(cases.size > 8)
+        assertEquals(emptyList(), failures, failures.joinToString("\n"))
+    }
+
+    @Test
+    fun `the lock screen sizes its lines the same on this platform`() {
+        val sizes = table.getValue("textSize").jsonObject
+        assertEquals(sizes.getValue("largeFromCaptionSize").jsonPrimitive.double, LockScreenTextSize.LARGE_FROM_CAPTION_SIZE)
+        for (item in sizes.getValue("bySize").jsonArray.map { it.jsonObject }) {
+            val size = item.getValue("captionSize").jsonPrimitive.double
+            assertEquals(item.getValue("expected").jsonPrimitive.content, LockScreenTextSize.of(size).name.lowercase(), "$size")
+        }
+        for (size in LockScreenTextSize.entries) {
+            val wanted = sizes.getValue(size.name.lowercase()).jsonObject.mapValues { it.value.jsonPrimitive.int }
+            assertEquals(listOf(wanted.getValue("newest"), wanted.getValue("capacity"), wanted.getValue("earlier")), listOf(size.newestLineMaximumCharacters, size.newestLineCapacity, size.earlierLineMaximumCharacters), size.name)
+        }
     }
 }
