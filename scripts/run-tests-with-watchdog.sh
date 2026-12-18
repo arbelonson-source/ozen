@@ -136,33 +136,43 @@ capture_tool() {
   if [ "$rc" -eq 124 ]; then echo "--- $what: no answer after ${limit}s, stopped"; else echo "--- $what: exit $rc"; fi
 }
 
+lookup() {
+  local out=$1 limit=5 left
+  shift
+  left=$((CAPTURE_END - SECONDS))
+  : > "$out"
+  [ "$left" -gt 0 ] || return 1
+  [ "$limit" -gt "$left" ] && limit=$left
+  bounded "$limit" "$out" "$@"
+}
+
 host_app_pid() {
   local out="$work/pid.out" p=""
   if [ -n "$UDID" ]; then
-    bounded 5 "$out" pgrep -f "Devices/$UDID/.*Ozen\\.app/Ozen( |\$)"
+    lookup "$out" pgrep -f "Devices/$UDID/.*Ozen\\.app/Ozen( |\$)"
     p=$(head -n 1 "$out" | tr -d '[:space:]')
   fi
   if [ -z "$p" ]; then
-    bounded 5 "$out" pgrep -f "Ozen\\.app/Ozen( |\$)"
+    lookup "$out" pgrep -f "Ozen\\.app/Ozen( |\$)"
     p=$(head -n 1 "$out" | tr -d '[:space:]')
   fi
   if [ -z "$p" ] && [ -n "$UDID" ]; then
-    bounded 5 "$out" $CAPTURE_SIMCTL spawn "$UDID" launchctl list
+    lookup "$out" $CAPTURE_SIMCTL spawn "$UDID" launchctl list
     p=$(awk '/[Oo]zen/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$out")
   fi
   echo "$p"
 }
 
 capture_stall() {
-  local budget=$CAPTURE pid
+  local budget=$CAPTURE pid held="$work/stall-capture.txt"
   if [ "$TOTAL" -gt 0 ] && [ "$(time_left)" -lt "$budget" ]; then budget=$(time_left); fi
   if [ "$budget" -le 0 ]; then
     note "===== stall capture skipped: the time budget is used up ====="
     return
   fi
   CAPTURE_END=$((SECONDS + budget))
-  note "===== stall capture begin (at most ${budget}s) ====="
   {
+    echo "===== stall capture begin (at most ${budget}s) ====="
     pid=$(host_app_pid)
     if [ -n "$pid" ]; then
       capture_tool "sample of the Ozen test app, pid $pid" 15 400 sample "$pid" 5
@@ -172,9 +182,17 @@ capture_stall() {
     capture_tool "top by cpu" 8 60 top -l 1 -o cpu -n 15
     capture_tool "vm_stat" 4 60 vm_stat
     capture_tool "memory_pressure" 4 60 memory_pressure -Q
-    capture_tool "log of the Ozen process, last 3 minutes" 20 200 log show --last 3m --style compact --predicate 'process == "Ozen"'
-  } >> "$LOG" 2>&1
-  note "===== stall capture end ====="
+    if [ -n "$UDID" ]; then
+      capture_tool "log of the Ozen process, last 3 minutes" 20 200 $CAPTURE_SIMCTL spawn "$UDID" log show --last 3m --style compact --predicate 'process == "Ozen"'
+    else
+      capture_tool "log of the Ozen process, last 3 minutes" 20 200 log show --last 3m --style compact --predicate 'process == "Ozen"'
+    fi
+    echo "===== stall capture end ====="
+  } > "$held" 2>&1
+  # The test run keeps writing to $LOG during the capture, so the capture goes in as one block afterwards; the cleanup after a stall then removes only that block.
+  cat "$held" >> "$LOG"
+  head -n 1 "$held"
+  tail -n 1 "$held"
 }
 
 finished_verdict() {
