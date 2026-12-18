@@ -98,40 +98,55 @@ class SmokeAlarmSharedCasesTest {
         }
     }
 
-    private fun heardAt(sound: FloatArray, chunk: Int): List<Double> {
-        val pattern = SmokeAlarmPattern()
+    private fun heardAt(sound: FloatArray, chunk: Int, add: (FloatArray) -> Boolean): List<Double> {
         val heard = mutableListOf<Double>()
         var index = 0
         var start = 0
         while (start < sound.size) {
-            if (pattern.add(sound.copyOfRange(start, minOf(start + chunk, sound.size)))) heard += (index + 1) * chunk.toDouble() / rate
+            if (add(sound.copyOfRange(start, minOf(start + chunk, sound.size)))) heard += (index + 1) * chunk.toDouble() / rate
             index += 1
             start += chunk
         }
         return heard
     }
 
-    @Test
-    fun `every signal raises the same smoke alarm alerts at the same moments as on the other phone`() {
-        assertEquals(rate, table.getValue("rate").jsonPrimitive.int)
+    private fun soundOf(item: JsonObject): FloatArray {
+        val sound = build(item.getValue("signal").jsonArray)
+        val level = item["noise"]?.jsonPrimitive?.double ?: return sound
+        return withNoise(sound, level, table.getValue("noiseSeed").jsonPrimitive.int.toLong())
+    }
+
+    private fun mismatches(key: String, absent: List<Double>?, listen: () -> (FloatArray) -> Boolean): Pair<List<String>, Pair<Int, Int>> {
         val failures = mutableListOf<String>()
         var yes = 0
         var no = 0
         for (item in table.getValue("cases").jsonArray.map { it.jsonObject }) {
-            var sound = build(item.getValue("signal").jsonArray)
-            item["noise"]?.let { sound = withNoise(sound, it.jsonPrimitive.double, table.getValue("noiseSeed").jsonPrimitive.int.toLong()) }
-            val heard = heardAt(sound, table.getValue("chunk").jsonPrimitive.int)
-            val expected = item["alertAt"] as? JsonArray
+            val heard = heardAt(soundOf(item), table.getValue("chunk").jsonPrimitive.int, listen())
+            val expected = item[key] as? JsonArray
             val id = item.getValue("id").jsonPrimitive.content
-            if (expected != null) {
-                val wanted = expected.map { it.jsonPrimitive.doubleOrNull ?: Double.NaN }
-                if (wanted.size != heard.size || wanted.zip(heard).any { (a, b) -> abs(a - b) > 0.001 }) failures += "$id: table $wanted, Kotlin $heard"
-            } else {
+            val wanted = if (expected != null) expected.map { it.jsonPrimitive.doubleOrNull ?: Double.NaN } else absent
+            if (wanted == null) {
                 failures += "$id: table has no answer, Kotlin $heard"
+            } else if (wanted.size != heard.size || wanted.zip(heard).any { (a, b) -> abs(a - b) > 0.001 }) {
+                failures += "$id: table $wanted, Kotlin $heard"
             }
             if (heard.isEmpty()) no += 1 else yes += 1
         }
+        return failures to (yes to no)
+    }
+
+    @Test
+    fun `every signal raises the same smoke alarm alerts at the same moments as on the other phone`() {
+        assertEquals(rate, table.getValue("rate").jsonPrimitive.int)
+        val (failures, counts) = mismatches("alertAt", null) { SmokeAlarmPattern().let { pattern -> pattern::add } }
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
-        assertTrue(yes >= 15 && no >= 20, "$yes alerting, $no silent")
+        assertTrue(counts.first >= 15 && counts.second >= 20, "${counts.first} alerting, ${counts.second} silent")
+    }
+
+    @Test
+    fun `every signal raises the same carbon monoxide alarm alerts at the same moments as on the other phone`() {
+        val (failures, counts) = mismatches("monoxideAt", emptyList()) { CarbonMonoxideAlarmPattern().let { pattern -> pattern::add } }
+        assertEquals(emptyList(), failures, failures.joinToString("\n"))
+        assertTrue(counts.first >= 8 && counts.second >= 40, "${counts.first} alerting, ${counts.second} silent")
     }
 }

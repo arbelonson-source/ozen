@@ -53,6 +53,17 @@ class YamnetSoundDetectorDeviceTest {
         assertTrue("surest smoke alarm reading $surest", surest >= SoundEventPolicy().minimumConfidence)
     }
 
+    private fun carbonMonoxideAlarm(): FloatArray {
+        val beeps = List(4) { tone(3_100.0, 0.1) + quiet(0.1) }.reduce { all, next -> all + next } + quiet(4.9)
+        return List(3) { beeps }.reduce { all, next -> all + next }
+    }
+
+    @Test
+    fun aCarbonMonoxideAlarmsFourShortBeepsAreHeardAsACarbonMonoxideAlarmSureEnoughToAlert() {
+        val surest = heard(carbonMonoxideAlarm()).filter { it.identifier == "carbon_monoxide_alarm" }.maxOfOrNull { it.confidence } ?: 0.0
+        assertTrue("surest carbon monoxide alarm reading $surest", surest >= SoundEventPolicy().minimumConfidence)
+    }
+
     @Test
     fun aSteadyToneAndSilenceAreNoSoundToAlertFor() {
         assertEquals(emptyList<SoundObservation>(), heard(tone(440.0, 8.0)))

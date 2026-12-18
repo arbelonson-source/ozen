@@ -51,6 +51,7 @@ public enum SoundEventCatalog {
             // Israel, which is why it sits at the top.
             SoundEvent(identifier: "civil_defense_siren", name: tr("אזעקה", "Air raid siren"), importance: .critical, systemImage: "light.beacon.max.fill"),
             SoundEvent(identifier: "smoke_detector", name: tr("גלאי עשן", "Smoke detector"), importance: .critical, systemImage: "flame.fill"),
+            SoundEvent(identifier: "carbon_monoxide_alarm", name: tr("גלאי פחמן חד-חמצני", "Carbon monoxide alarm"), importance: .critical, systemImage: "carbon.monoxide.cloud.fill"),
             SoundEvent(identifier: "fire", name: tr("אש", "Fire"), importance: .critical, systemImage: "flame"),
             SoundEvent(identifier: "siren", name: tr("סירנה", "Siren"), importance: .critical, systemImage: "light.beacon.max"),
             SoundEvent(identifier: "ambulance_siren", name: tr("סירנת אמבולנס", "Ambulance siren"), importance: .critical, systemImage: "cross.case.fill"),
@@ -115,6 +116,16 @@ public enum SoundEventCatalog {
         "telephone_bell_ringing", "ringtone", "telephone", "alarm_clock",
         "beep", "knock", "microwave_oven", "vacuum_cleaner",
     ]
+
+    /// Sounds only a beat listener hears, never the classifier: the
+    /// classifier has no label for them, so they are not checked against
+    /// the labels a device's classifier reports.
+    public static let beatOnlyIdentifiers: Set<String> = ["carbon_monoxide_alarm"]
+
+    public static func isSupported(_ identifier: String, byClassifierLabels known: Set<String>?) -> Bool {
+        guard let known else { return true }
+        return known.contains(identifier) || beatOnlyIdentifiers.contains(identifier)
+    }
 
     /// Labels one physical sound is often scored under at once, beyond the
     /// ones that already share a cooldown: a smoke alarm also reads as an
@@ -372,14 +383,15 @@ public struct SoundEventPolicy: Sendable, Equatable {
     /// alarm that keeps sounding — as opposed to a one-shot sound like a
     /// knock or a gunshot, or one whose "continuous" sounding is really a
     /// train of separate beeps with silent gaps between them.
-    /// `smoke_detector` is deliberately not here: its beep pattern (three
-    /// short beeps, then several seconds of silence, repeating) can leave
+    /// `smoke_detector` and `carbon_monoxide_alarm` are deliberately not
+    /// here: their beep patterns (three or four short beeps, then several
+    /// seconds of silence, repeating) can leave
     /// no two beeps inside the same short persistence window, so requiring
     /// a second confirming window could delay or even miss a real fire
     /// rather than just filter a TV spike. A single classifier window
     /// catching TV audio or kitchen clatter can briefly spike on one of the
     /// sounds below, which really do keep sounding continuously; every
-    /// other identifier, including `smoke_detector`, alerts on its first
+    /// other identifier, including those two, alerts on its first
     /// window as before.
     static let sustainedIdentifiers: Set<String> = [
         "civil_defense_siren", "siren", "ambulance_siren", "police_siren", "fire_engine_siren",

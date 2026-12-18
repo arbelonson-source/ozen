@@ -4,6 +4,7 @@ import OzenKit
 let arguments = CommandLine.arguments
 let folder = URL(fileURLWithPath: arguments[1])
 let outPath = arguments[2]
+let monoxide = arguments.count > 3 && arguments[3] == "monoxide"
 let chunk = 1600
 let rate = 16000.0
 
@@ -18,12 +19,15 @@ for name in names {
     let samples: [Float] = data.withUnsafeBytes { raw in
         (0..<count).map { Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))) / 32768 }
     }
-    let pattern = SmokeAlarmPattern()
+    let smoke = monoxide ? nil : SmokeAlarmPattern()
+    let carbonMonoxide = monoxide ? CarbonMonoxideAlarmPattern() : nil
     var first = -1.0
     var start = 0
     while start < count {
         let end = min(start + chunk, count)
-        if pattern.add(Array(samples[start..<end])) && first < 0 { first = Double(end) / rate }
+        let part = Array(samples[start..<end])
+        let heard = smoke?.add(part) ?? carbonMonoxide?.add(part) ?? false
+        if heard && first < 0 { first = Double(end) / rate }
         start = end
     }
     let stem = String(name.dropLast(4))
