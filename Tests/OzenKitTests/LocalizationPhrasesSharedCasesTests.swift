@@ -22,6 +22,12 @@ struct LocalizationPhrasesSharedCasesTests {
         return (row[key] as! [String: String])[language.rawValue]!
     }
 
+    @Test("the fixture lists every app language exactly once")
+    func everyLanguageListed() throws {
+        let listed = try Self.table()["languages"] as! [String]
+        #expect(listed.sorted() == UILanguage.allCases.map(\.rawValue).sorted())
+    }
+
     @Test("every count falls in the same plural category in every language on this platform")
     func plurals() throws {
         let rows = try Self.table()["plurals"] as! [[String: Any]]
