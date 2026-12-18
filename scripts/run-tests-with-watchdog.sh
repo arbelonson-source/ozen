@@ -16,10 +16,17 @@ BOOT_SECONDS=${WATCHDOG_BOOT_SECONDS:-120}
 SHUTDOWN_SECONDS=${WATCHDOG_SHUTDOWN_SECONDS:-60}
 TOTAL=${WATCHDOG_TOTAL_SECONDS:-0}
 MIN_ATTEMPT=${WATCHDOG_MIN_ATTEMPT_SECONDS:-600}
+FORMATTER_WAIT=${WATCHDOG_FORMATTER_SECONDS:-30}
 [ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ and @UDID@ in an argument become the attempt number and the simulator id)" >&2; exit 2; }
 set -m
 work=$(mktemp -d)
-trap 'rm -r -f "$work"' EXIT
+CURRENT_GROUP=""
+cleanup() {
+  [ -n "$CURRENT_GROUP" ] && kill -KILL -- "-$CURRENT_GROUP" 2>/dev/null
+  rm -r -f "$work"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
 
 note() { echo "$*" | tee -a "$LOG"; }
 
@@ -106,22 +113,29 @@ time_left() {
   echo $((TOTAL - SECONDS))
 }
 
+command_done() {
+  [ -e "$work/rc" ] || ! kill -0 "$1" 2>/dev/null
+}
+
 run_attempt() {
-  local n=$1 args=() a pid pgid last size quiet tick gap i
+  local n=$1 args=() a pid pgid producer last size quiet tick gap i
   for a in "$@"; do a=${a//@ATTEMPT@/$n}; args+=("${a//@UDID@/$UDID}"); done
   args=("${args[@]:1}")
   rm -f "$work/rc"
   { "${args[@]}" 2>&1; echo $? > "$work/rc"; } | tee -a "$LOG" | $PRETTY &
   pid=$!
   pgid=$(jobs -p | tail -n 1)
+  producer=${pgid:-$pid}
+  CURRENT_GROUP=$pgid
   last=$(wc -c < "$LOG" | tr -d ' ')
   quiet=$SECONDS
   STALLED=0
-  while kill -0 "$pid" 2>/dev/null; do
+  while ! command_done "$producer"; do
     tick=$SECONDS
     sleep "$POLL"
     gap=$((SECONDS - tick))
     [ "$gap" -gt $((POLL + PAUSE)) ] && note "===== the runner paused: a ${POLL}s wait took ${gap}s ====="
+    command_done "$producer" && break
     size=$(wc -c < "$LOG" | tr -d ' ')
     if [ "$size" != "$last" ]; then
       last=$size
@@ -135,13 +149,20 @@ run_attempt() {
       break
     fi
   done
-  if [ "$STALLED" -eq 0 ]; then
-    wait "$pid" 2>/dev/null
-  else
-    i=0
-    while [ "$i" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+  i=0
+  while [ "$i" -lt "$FORMATTER_WAIT" ] && kill -0 "$pid" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+  if [ -n "$pgid" ] && kill -0 -- "-$pgid" 2>/dev/null; then
+    note "[recovery] the test run or its output formatter was still running after the command ended; stopping it"
+    stop_group "$pgid"
   fi
-  STATUS=$(cat "$work/rc" 2>/dev/null || echo 1)
+  wait "$pid" 2>/dev/null
+  CURRENT_GROUP=""
+  if [ -s "$work/rc" ]; then
+    STATUS=$(cat "$work/rc")
+    STALLED=0
+  else
+    STATUS=1
+  fi
 }
 
 first_unfinished() {

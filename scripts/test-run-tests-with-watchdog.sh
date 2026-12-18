@@ -49,6 +49,17 @@ case "$1" in
     echo "◇ Test \"frozen number $n\" started."
     sleep 300
     ;;
+  orphan)
+    echo '◇ Test "orphaned" started.'
+    sleep 300 &
+    echo "$!" > "$d/child.pid"
+    wait
+    ;;
+  late-fail)
+    echo '◇ Test "late failure" started.'
+    sleep 9
+    exit 65
+    ;;
   slow)
     echo '◇ Test "slow" started.'
     sleep 8
@@ -142,12 +153,33 @@ run stall-once WATCHDOG_TOTAL_SECONDS=100 WATCHDOG_MIN_ATTEMPT_SECONDS=200
 grep -q "less than the 200s a run needs" "$tmp/out" || fail "no-time-left not reported"
 [ ! -s "$tmp/simctl.calls" ] || fail "simulator touched with no time left for the run"
 
+run orphan WATCHDOG_PRETTY="head -n 1"
+[ "$code" -ne 0 ] || fail "a run whose formatter quit early passed"
+if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the test process was left running after the formatter quit early"; fi
+
+run late-fail WATCHDOG_POLL_SECONDS=6 WATCHDOG_SILENCE_SECONDS=6
+[ "$code" -eq 65 ] || fail "a failure that came just before the silence limit exited $code, not 65"
+[ "$runs" -eq 1 ] || fail "a failure that came just before the silence limit was retried ($runs runs)"
+[ ! -s "$tmp/simctl.calls" ] || fail "a failure that came just before the silence limit touched the simulator"
+if grep -q "stalled" "$tmp/raw.log"; then fail "a command that had already finished was called stalled"; fi
+
 run chatty WATCHDOG_TOTAL_SECONDS=5
 [ "$code" -ne 0 ] || fail "a run past its time budget passed"
 [ "$runs" -eq 1 ] || fail "run past its budget was started again ($runs runs)"
 [ "$took" -le 20 ] || fail "run past its budget lived $took s"
 grep -q "time budget of 5s ran out in attempt 1" "$tmp/out" || fail "budget end not reported"
 grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "budget end not in the raw log"
+
+: > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
+env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=60 \
+  WATCHDOG_PRETTY=cat bash "$here/run-tests-with-watchdog.sh" "$tmp/fake" orphan > "$tmp/out" 2>&1 &
+watchdog=$!
+for _ in $(seq 1 50); do [ -s "$tmp/child.pid" ] && break; sleep 0.2; done
+[ -s "$tmp/child.pid" ] || fail "the orphan test run never started"
+kill -TERM "$watchdog"
+wait "$watchdog"
+sleep 1
+if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the test process was left running after the watchdog was told to stop"; fi
 
 : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"
 WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_PAUSE_SECONDS=2 \
