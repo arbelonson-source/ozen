@@ -246,6 +246,27 @@ Windows they keep the install folder's permissions.
 The systemd service does not use `--log-file`: its log stays in the journal
 (`journalctl --user -u ozen-server`), so no line is written twice.
 
+## When something goes wrong
+
+The pairing page (`pairing.html`, the one with the QR code) shows the newest
+problem in red under its title, in one plain sentence, because the installers
+run the server hidden and nobody sees `server.log`. The same sentence is kept in
+`last-problem.txt` next to it. It goes away by itself when the problem is gone:
+the speech models load, the port opens, or a phone with the right code connects.
+Run `python pairing.py` again if the page looks out of date.
+
+- **"wrong pairing code from ..." in the log:** a phone sent a code that is not
+  the one in `pairing-code` (an old QR code, or somebody else's phone). The log
+  gives the phone's address, never either code. Scan the code on the pairing page
+  again on that phone.
+- **"Another program is already using port 8765":** something else on this
+  computer holds the port (or the one you gave with `--port`, or a second copy
+  of Ozen). Close it and start Ozen again. Ozen stops with exit code 5 and waits
+  a minute before the launcher starts it again; `run.sh` waits longer each time,
+  up to 5 minutes, and the Windows launcher waits a minute plus its 5 seconds.
+- **"The speech models could not be loaded":** the graphics card is out of
+  memory or its driver is too old; see the log for the exact error.
+
 ## Pairing the phone
 
 Both setup scripts end by making `pairing.html` next to the server: a QR code
