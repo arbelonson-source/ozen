@@ -255,6 +255,7 @@ struct CaptionPipelineAudioStallTests {
         embedder.release()
         #expect(pipeline.phase.isListening)
         #expect(pipeline.stats.audioStalls == 0)
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("with the slow voice step and no audio arriving, the stall is still caught", .timeLimit(.minutes(1)))
@@ -273,6 +274,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(await eventually { pipeline.phase.failure?.kind == .audioSessionFailed })
         embedder.release()
         #expect(pipeline.stats.audioStalls == 1)
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a microphone that stops delivering audio becomes a visible audio failure")

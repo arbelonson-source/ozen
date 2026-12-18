@@ -90,6 +90,7 @@ struct CaptionPipelineTokenTests {
         #expect(Array(pipeline.recentAudioSamples.suffix(3)) == [0.25, -0.5, 0.75])
         embedder.release()
         pipeline.stop()
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("only the last 30 seconds of sound are kept, as the troubleshooting guide tells her")
@@ -272,6 +273,7 @@ struct CaptionPipelineTokenTests {
 
         #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
         #expect(pipeline.segments.last?.speakerClusterID == nil)
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("deleting one of two saved prints under a name stops only that print naming anyone")
