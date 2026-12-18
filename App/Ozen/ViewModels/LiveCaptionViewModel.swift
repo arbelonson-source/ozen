@@ -53,6 +53,13 @@ public final class LiveCaptionViewModel {
         settings.deviceModelCheck = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: supported, measurement: measurement)
         persist()
     }
+    @ObservationIgnored var homeServerCheckForScreenshots: HomeServerCheck?
+    func seedHomeComputerProblemForScreenshots(_ check: HomeServerCheck) {
+        settings.engine = .homeServer
+        settings.homeServerAddress = "192.168.1.20:8765"
+        HomeServerCodeStore.save("example-code-123")
+        homeServerCheckForScreenshots = check
+    }
     func seedRepeatNotHeardForScreenshots() {
         repeatNotHeard = SpeakingVolume.notice(outputVolume: 0)
     }
@@ -1717,6 +1724,9 @@ public final class LiveCaptionViewModel {
         check: (() async -> HomeServerCheck)? = nil
     ) async -> HomeServerCheck {
         await restartForHomeServerEntries(stored)
+        #if DEBUG
+        if let forced = homeServerCheckForScreenshots { return forced }
+        #endif
         if let check { return await check() }
         return await checkHomeServer()
     }

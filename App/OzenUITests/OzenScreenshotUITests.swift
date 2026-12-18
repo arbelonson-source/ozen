@@ -2551,3 +2551,147 @@ extension OzenScreenshotUITests {
         try checkOnboardingFirstPageAtLargestText(variant: "onboarding", prefix: "hebrew")
     }
 }
+
+/// The pieces added from 2026-12-16 on, at the largest text size, English
+/// and Hebrew: the carbon monoxide alert, the camera light setting, sharing
+/// a conversation as subtitles, and the home computer's busy and wrong-answer
+/// notices.
+extension OzenScreenshotUITests {
+    private static let newPieceLanguages = ["english", "hebrew"]
+
+    private func launchNewPiece(_ language: String, _ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestUILanguage", language] + Self.largestText + extra
+        app.launch()
+        return app
+    }
+
+    private func openSettings(_ app: XCUIApplication, _ prefix: String) {
+        let settingsButton = app.descendants(matching: .any)["settingsButton"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 15), "\(prefix): the settings button never appeared")
+        tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
+    }
+
+    private func openSoundAlerts(_ app: XCUIApplication, _ prefix: String) {
+        openSettings(app, prefix)
+        let row = scrollDownUntilVisible(app, identifier: "soundAlertsRow", maxSwipes: 30)
+        XCTAssertTrue(row.exists, "\(prefix): the sound alerts row never appeared")
+        bringOffBottomEdge(app, row)
+        row.tap()
+        let screen = app.descendants(matching: .any)["soundAlertsScreen"]
+        if !screen.waitForExistence(timeout: 3), row.exists { row.tap() }
+        XCTAssertTrue(screen.waitForExistence(timeout: 10), "\(prefix): the sound alerts screen never opened")
+    }
+
+    func testCarbonMonoxideAlertAtLargestText() throws {
+        for (language, name) in [("english", "Carbon monoxide alarm"), ("hebrew", "גלאי פחמן חד-חמצני")] {
+            let app = launchNewPiece(language, ["-uiTestHearSound", "carbon_monoxide_alarm"])
+            let banner = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(language): the carbon monoxide banner never appeared")
+            checkLargestTextLayout(app, "\(language) carbon monoxide banner", picture: "\(language)-largest-text-carbon-monoxide-banner")
+            XCTAssertTrue(banner.frame.width <= app.windows.firstMatch.frame.width + 1, "\(language): the carbon monoxide banner runs off the side (\(banner.frame))")
+            openSoundAlerts(app, language)
+            let row = scrollDownUntilVisible(app, identifier: "soundRow-carbon_monoxide_alarm", maxSwipes: 30)
+            XCTAssertTrue(row.exists, "\(language): the carbon monoxide row never appeared in the sound list")
+            checkLargestTextLayout(app, "\(language) carbon monoxide row", picture: "\(language)-largest-text-carbon-monoxide-row")
+            app.terminate()
+        }
+    }
+
+    func testCameraLightSettingAndSamplesAtLargestText() throws {
+        for language in Self.newPieceLanguages {
+            for (suffix, extra) in [("no-light", [String]()), ("toggle", ["-uiTestCameraLight"])] {
+                let app = launchNewPiece(language, ["-uiTestPaused"] + extra)
+                openSoundAlerts(app, language)
+                let toggle = app.descendants(matching: .any)["flashCameraLightToggle"]
+                let words = language == "english" ? ["This phone has no camera light", "Flash the camera light"] : ["בטלפון הזה אין פנס מצלמה", "הבהוב בפנס המצלמה"]
+                let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words[suffix == "toggle" ? 1 : 0])).firstMatch
+                var swipes = 0
+                while !(shown.exists && shown.isHittable), swipes < 12 {
+                    swipeUpAlongTheEdge(app)
+                    swipes += 1
+                }
+                XCTAssertTrue(shown.exists, "\(language) \(suffix): the camera light line never appeared")
+                if suffix == "toggle" { XCTAssertTrue(toggle.exists, "\(language): the camera light switch is missing") }
+                checkLargestTextLayout(app, "\(language) camera light \(suffix)", picture: "\(language)-largest-text-camera-light-\(suffix)")
+                if suffix == "toggle" {
+                    let sample = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", language == "english" ? "Emergency: alarm" : "חירום: אזעקה")).firstMatch
+                    var more = 0
+                    while !(sample.exists && sample.isHittable), more < 12 {
+                        swipeUpAlongTheEdge(app)
+                        more += 1
+                    }
+                    XCTAssertTrue(sample.exists, "\(language): the vibration sample buttons never appeared")
+                    checkLargestTextLayout(app, "\(language) vibration samples", picture: "\(language)-largest-text-vibration-samples")
+                    swipeUpAlongTheEdge(app)
+                    checkLargestTextLayout(app, "\(language) vibration samples, end", picture: "\(language)-largest-text-vibration-samples-end")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    func testShareAsSubtitlesEntryAtLargestText() throws {
+        for (language, historyTitle, subtitles) in [("english", "History", "subtitles"), ("hebrew", "היסטוריה", "כתוביות")] {
+            let app = launchNewPiece(language, [])
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 15), "\(language): the transcript never appeared")
+            openSettings(app, language)
+            let historyRow = scrollDownUntilVisible(app, identifier: "historyRow", maxSwipes: 30)
+            XCTAssertTrue(historyRow.exists, "\(language): the history row never appeared")
+            bringOffBottomEdge(app, historyRow)
+            historyRow.tap()
+            let historyScreen = app.descendants(matching: .any)["historyScreen"]
+            if !historyScreen.waitForExistence(timeout: 3), historyRow.exists { historyRow.tap() }
+            XCTAssertTrue(historyScreen.waitForExistence(timeout: 10), "\(language): history never appeared")
+            let conversationRow = scrollDownUntilVisible(app, identifier: "conversationRow")
+            XCTAssertTrue(conversationRow.exists, "\(language): the saved conversation has no row in history")
+            bringOffBottomEdge(app, conversationRow)
+            conversationRow.tap()
+            let back = barControl(app, named: historyTitle)
+            if !back.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
+            XCTAssertTrue(back.waitForExistence(timeout: 10), "\(language): the conversation never opened")
+            let more = app.navigationBars.buttons["More"].firstMatch
+            XCTAssertTrue(more.waitForExistence(timeout: 10), "\(language): the conversation has no More menu: \(app.navigationBars.debugDescription)")
+            more.tap()
+            let entry = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", subtitles)).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 15), "\(language): the share as subtitles entry never appeared in the menu")
+            capture(app, name: "\(language)-largest-text-share-as-subtitles-menu")
+            XCTAssertTrue(app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(entry.frame), "\(language): the share as subtitles entry is not wholly on screen (\(entry.frame))")
+            XCTAssertFalse(entry.label.hasSuffix("…"), "\(language): the entry is cut off (\(entry.label))")
+            app.terminate()
+        }
+    }
+
+    func testHomeComputerBusyAndWrongAnswerAtLargestText() throws {
+        let notices = [
+            ("english", "busy", "The home computer is busy with other phones"),
+            ("english", "wrong", "The computer answered, but not as Ozen expected"),
+            ("hebrew", "busy", "המחשב בבית עסוק עם טלפונים אחרים"),
+            ("hebrew", "wrong", "המחשב ענה, אבל לא כפי שאוזן ציפתה"),
+        ]
+        for (language, problem, words) in notices {
+            let name = "\(language)-\(problem)"
+            let app = launchNewPiece(language, ["-uiTestHomeComputer", problem])
+            let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 25), "\(name): the notice never appeared on the caption screen")
+            Thread.sleep(forTimeInterval: 1)
+            checkLargestTextLayout(app, "\(name) notice on the caption screen", picture: "\(name)-largest-text-home-computer-notice")
+            XCTAssertTrue(app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(text.frame), "\(name): the notice is not wholly on screen (\(text.frame))")
+            openSettings(app, name)
+            let test = scrollDownUntilVisible(app, identifier: "homeServerTestButton", maxSwipes: 40)
+            XCTAssertTrue(test.exists, "\(name): the test connection button never appeared in Settings")
+            bringOffBottomEdge(app, test)
+            test.tap()
+            let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 15), "\(name): the test connection result never appeared")
+            var swipes = 0
+            while !result.isHittable, swipes < 6 {
+                app.swipeUp()
+                swipes += 1
+            }
+            checkLargestTextLayout(app, "\(name) result in Settings", picture: "\(name)-largest-text-home-computer-check")
+            app.terminate()
+        }
+    }
+}

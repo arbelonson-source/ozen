@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import OzenKit
 
 @MainActor
@@ -8,6 +9,9 @@ final class CameraTorch: TorchLight {
     private var weLit = false
 
     static var exists: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTestCameraLight") { return true }
+        #endif
         AVCaptureDevice.default(for: .video)?.hasTorch == true
     }
 

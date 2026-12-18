@@ -106,5 +106,7 @@ wait "$run"
 status=$?
 [ $status = 124 ] && echo "::error::the tests ran past $INSTRUMENT_MINUTES minutes and were stopped"
 [ $stalled = 1 ] && [ $status = 0 ] && status=1
+mkdir -p app/build/largest-text
+adb pull /sdcard/Android/data/$APP/files/largest-text/. app/build/largest-text > /dev/null 2>&1 || true
 adb logcat -d > app/build/logcat.txt
 exit $status

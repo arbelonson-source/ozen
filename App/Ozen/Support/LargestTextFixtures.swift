@@ -28,6 +28,24 @@ enum LargestTextFixtures {
             viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
         }
+        if let sound = value(after: "-uiTestHearSound", in: arguments) {
+            viewModel.pipeline.pauseForScreenshots()
+            _ = viewModel.takeFirstAppearance()
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                viewModel.pipeline.hearSoundForScreenshots(sound)
+            }
+        }
+        if let problem = value(after: "-uiTestHomeComputer", in: arguments) {
+            let busy = problem == "busy"
+            viewModel.pipeline.pauseForScreenshots()
+            _ = viewModel.takeFirstAppearance()
+            viewModel.seedHomeComputerProblemForScreenshots(busy ? .busy : .answeredWrongly)
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                viewModel.pipeline.failHomeComputerForScreenshots(busy: busy)
+            }
+        }
         if arguments.contains("-uiTestBackupQuestion") {
             viewModel.backupOfferedAfterPairing = true
         }

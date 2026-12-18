@@ -957,7 +957,9 @@ internal fun ConversationScreen(
                         // Held above the lines, unlike the name: opened at a line far
                         // down, the conversation can still be shared, named or deleted,
                         // and each jump goes on from where the last one left the list.
-                        FlowRow(modifier = Modifier.fillMaxWidth().heightIn(max = room / 3).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // At the largest text four buttons need half the room, or the
+                        // second one is cut through.
+                        FlowRow(modifier = Modifier.fillMaxWidth().heightIn(max = if (LocalDensity.current.fontScale >= 1.5f) room / 2 else room / 3).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
                             ActionChip(Icons.Rounded.Subtitles, tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), onClick = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } })
                             ActionChip(Icons.Rounded.Edit, tr("מתן שם לשיחה", "Name this conversation"), onClick = { naming = shown.record.title ?: "" })

@@ -1301,9 +1301,10 @@ private fun CaptionScreen(
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
-            // half the room they scroll.
-            val bannerRoom = maxHeight * 0.5f
-            val bannerRoomPixels = constraints.maxHeight * 0.5f
+            // two thirds of the room they scroll. Half cut the "Attention!"
+            // line of a carbon monoxide alarm at the largest text.
+            val bannerRoom = maxHeight * 0.65f
+            val bannerRoomPixels = constraints.maxHeight * 0.65f
             // Only while they overflow: an empty strip that could scroll was a
             // second list on the screen, for a screen reader and for tests.
             var bannersOverflow by remember { mutableStateOf(false) }
