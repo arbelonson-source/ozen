@@ -286,9 +286,7 @@ struct SoundAlertBanner: View {
 
     /// The banner and the announcement VoiceOver makes as it arrives.
     static func spoken(_ alert: SoundAlert) -> String {
-        alert.event.importance == .critical
-            ? tr("שימו לב! %1", "Attention! %1", args: ["\(alert.event.name)"])
-            : tr("התראה: %1", "Alert: %1", args: ["\(alert.event.name)"])
+        SoundAlertSpeech.spoken(alert.event)
     }
 
     var body: some View {

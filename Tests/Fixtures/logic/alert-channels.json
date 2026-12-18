@@ -1,0 +1,30 @@
+{
+ "about": "One row per (alert, channel): what each channel does for a sound alert, read by OzenKitTests (AlertChannelsSharedCasesTests, Swift) and core AlertChannelsSharedCasesTest (Kotlin). alert is a sound identifier of the catalog; smoke_detector and carbon_monoxide_alarm must always match each other, door_bell and cat are ordinary sounds for contrast. importance: the catalog level. announcement: what the screen reader is given (English wording) and whether it is spoken as urgent. vibration: pulse count, end of the last pulse in seconds and sharpness of the first pulse of the pattern for the sound. screenFlash and cameraLight: the pattern with and without reduce motion (null: none); cameraLight steps counts on/off steps, firstOn is the first step's lit seconds, seconds is the sum of all steps; iphoneInFront, androidAway, androidAwayQuietHours and androidInFront say whether the camera light runs with the setting on (the iPhone one runs only with the app in front, the Android one only with the app away). notification: the phone notification (title, body, urgent flag, thread) with the app in front, away at midday and away inside quiet hours 22 to 7 at 23:00 (null: none). Every notification is made by a new policy on a day 20000 at the given second, offset 0.",
+ "quietHours": {"start": 22, "end": 7, "awayMiddaySecond": 43200, "awayQuietSecond": 82800},
+ "rows": [
+  {"alert": "smoke_detector", "channel": "importance", "expected": "critical"},
+  {"alert": "smoke_detector", "channel": "announcement", "expected": {"text": "Attention! Smoke detector", "urgent": true}},
+  {"alert": "smoke_detector", "channel": "vibration", "expected": {"pulses": 5, "seconds": 3.6, "sharpness": 0.8}},
+  {"alert": "smoke_detector", "channel": "screenFlash", "expected": {"normal": {"lit": 0.4, "dark": 0.4, "count": 6}, "reduceMotion": {"lit": 4.0, "dark": 0.0, "count": 1}}},
+  {"alert": "smoke_detector", "channel": "cameraLight", "expected": {"normal": {"steps": 8, "firstOn": 0.7, "seconds": 9.6}, "reduceMotion": {"steps": 3, "firstOn": 2.0, "seconds": 10.5}, "iphoneInFront": true, "androidAway": true, "androidAwayQuietHours": true, "androidInFront": false}},
+  {"alert": "smoke_detector", "channel": "notification", "expected": {"inFront": null, "away": {"title": "Smoke detector", "body": "Attention! Heard just now near the phone.", "urgent": true, "thread": "sounds"}, "awayInQuietHours": {"title": "Smoke detector", "body": "Attention! Heard just now near the phone.", "urgent": true, "thread": "sounds"}}},
+  {"alert": "carbon_monoxide_alarm", "channel": "importance", "expected": "critical"},
+  {"alert": "carbon_monoxide_alarm", "channel": "announcement", "expected": {"text": "Attention! Carbon monoxide alarm", "urgent": true}},
+  {"alert": "carbon_monoxide_alarm", "channel": "vibration", "expected": {"pulses": 5, "seconds": 3.6, "sharpness": 0.8}},
+  {"alert": "carbon_monoxide_alarm", "channel": "screenFlash", "expected": {"normal": {"lit": 0.4, "dark": 0.4, "count": 6}, "reduceMotion": {"lit": 4.0, "dark": 0.0, "count": 1}}},
+  {"alert": "carbon_monoxide_alarm", "channel": "cameraLight", "expected": {"normal": {"steps": 8, "firstOn": 0.7, "seconds": 9.6}, "reduceMotion": {"steps": 3, "firstOn": 2.0, "seconds": 10.5}, "iphoneInFront": true, "androidAway": true, "androidAwayQuietHours": true, "androidInFront": false}},
+  {"alert": "carbon_monoxide_alarm", "channel": "notification", "expected": {"inFront": null, "away": {"title": "Carbon monoxide alarm", "body": "Attention! Heard just now near the phone.", "urgent": true, "thread": "sounds"}, "awayInQuietHours": {"title": "Carbon monoxide alarm", "body": "Attention! Heard just now near the phone.", "urgent": true, "thread": "sounds"}}},
+  {"alert": "door_bell", "channel": "importance", "expected": "high"},
+  {"alert": "door_bell", "channel": "announcement", "expected": {"text": "Alert: Doorbell", "urgent": false}},
+  {"alert": "door_bell", "channel": "vibration", "expected": {"pulses": 4, "seconds": 1.46, "sharpness": 1.0}},
+  {"alert": "door_bell", "channel": "screenFlash", "expected": {"normal": {"lit": 0.4, "dark": 0.4, "count": 2}, "reduceMotion": {"lit": 1.5, "dark": 0.0, "count": 1}}},
+  {"alert": "door_bell", "channel": "cameraLight", "expected": {"normal": {"steps": 8, "firstOn": 0.2, "seconds": 10.0}, "reduceMotion": {"steps": 2, "firstOn": 1.5, "seconds": 6.0}, "iphoneInFront": false, "androidAway": true, "androidAwayQuietHours": false, "androidInFront": false}},
+  {"alert": "door_bell", "channel": "notification", "expected": {"inFront": null, "away": {"title": "Doorbell", "body": "Heard just now near the phone.", "urgent": false, "thread": "sounds"}, "awayInQuietHours": null}},
+  {"alert": "cat", "channel": "importance", "expected": "low"},
+  {"alert": "cat", "channel": "announcement", "expected": {"text": "Alert: Cat", "urgent": false}},
+  {"alert": "cat", "channel": "vibration", "expected": {"pulses": 2, "seconds": 0.52, "sharpness": 0.8}},
+  {"alert": "cat", "channel": "screenFlash", "expected": null},
+  {"alert": "cat", "channel": "cameraLight", "expected": {"normal": null, "reduceMotion": null, "iphoneInFront": false, "androidAway": false, "androidAwayQuietHours": false, "androidInFront": false}},
+  {"alert": "cat", "channel": "notification", "expected": {"inFront": null, "away": {"title": "Cat", "body": "Heard just now near the phone.", "urgent": false, "thread": "sounds"}, "awayInQuietHours": null}}
+ ]
+}

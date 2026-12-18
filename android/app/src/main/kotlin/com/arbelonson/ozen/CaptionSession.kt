@@ -57,6 +57,7 @@ import com.arbelonson.ozen.core.errorGuardedScope
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.SoundAlertSpeech
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.KeywordHit
@@ -2041,7 +2042,7 @@ class CaptionSession(
     private fun showMissedSound(alert: SoundAlert) {
         val missed = MissedSound(alert, clockTime(alert.timestamp))
         CaptionState.missedSound(missed)
-        if (ScreenReader.isOn(context)) announce("${alert.event.name}. ${missedSoundNote(missed.at)}", alert.event.importance == SoundEvent.Importance.Critical)
+        if (ScreenReader.isOn(context)) announce("${alert.event.name}. ${missedSoundNote(missed.at)}", SoundAlertSpeech.isUrgent(alert.event))
     }
 
     fun dismissMissedSound() = CaptionState.missedSound(null)
@@ -2060,9 +2061,7 @@ class CaptionSession(
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
-            val critical = alert.event.importance == SoundEvent.Importance.Critical
-            val said = if (critical) tr("שימו לב! %1", "Attention! %1", listOf(alert.event.name)) else tr("התראה: %1", "Alert: %1", listOf(alert.event.name))
-            if (ScreenReader.isOn(context)) announce(said, critical)
+            if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))
         }
         val now = System.currentTimeMillis() / 1_000.0
         val utcOffsetSeconds = TimeZone.getDefault().getOffset((now * 1_000).toLong()) / 1_000
