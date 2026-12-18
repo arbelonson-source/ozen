@@ -112,16 +112,22 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                     current.analyzer.analyze(buffer, atAudioFramePosition: framePosition)
                     framePosition += AVAudioFramePosition(chunk.count)
                 }
-                session?.analyzer.completeAnalysis()
+                Self.finish(session, availability: availability)
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    private struct Session {
+    struct Session {
         let analyzer: SNAudioStreamAnalyzer
         let observer: ClassificationObserver
+    }
+
+    static func finish(_ session: Session?, availability: @Sendable (Bool) -> Void) {
+        guard let session else { return }
+        session.analyzer.completeAnalysis()
+        if session.observer.hasFailed { availability(false) }
     }
 
     private static func makeSession(
