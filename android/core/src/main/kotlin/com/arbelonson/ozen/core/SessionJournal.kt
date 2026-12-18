@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  * [flushDelay] bounds what a crash could lose; [entries] always flushes
  * first, so it never misses a line that was already asked to be appended.
  */
-class SessionJournal(private val file: File) {
+class SessionJournal(private val file: File, private val flushAfterMillis: Long = flushDelayMillis) {
     data class Entry(val at: Double, val text: String)
 
     fun append(text: String, at: Double) {
@@ -43,7 +43,7 @@ class SessionJournal(private val file: File) {
                 flushScheduled.remove(file)
                 flush(file)
             }
-        }, flushDelayMillis, TimeUnit.MILLISECONDS)
+        }, flushAfterMillis, TimeUnit.MILLISECONDS)
     }
 
     /**

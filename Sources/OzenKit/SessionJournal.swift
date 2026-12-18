@@ -45,8 +45,17 @@ public final class SessionJournal: @unchecked Sendable {
     nonisolated(unsafe) private static var pendingLines: [URL: [String]] = [:]
     nonisolated(unsafe) private static var flushScheduled: Set<URL> = []
 
-    public init(fileURL: URL) {
+    private let flushAfter: TimeInterval
+
+    public convenience init(fileURL: URL) {
+        self.init(fileURL: fileURL, flushAfter: Self.flushDelay)
+    }
+
+    /// `flushAfter` is how long a first buffered line waits before the timed
+    /// write; tests pass a very long one so that write never races them.
+    init(fileURL: URL, flushAfter: TimeInterval) {
         self.fileURL = fileURL
+        self.flushAfter = flushAfter
     }
 
     public func append(_ text: String, at time: TimeInterval) {
@@ -56,11 +65,11 @@ public final class SessionJournal: @unchecked Sendable {
             .replacingOccurrences(of: "\t", with: " ")
         let clipped = singleLine.count > Self.textLimit ? String(singleLine.prefix(Self.textLimit)) + "…" : singleLine
         let line = "\(String(format: "%.2f", time))\t\(clipped)\n"
-        Self.queue.async { [fileURL] in
+        Self.queue.async { [fileURL, flushAfter] in
             Self.pendingLines[fileURL, default: []].append(line)
             guard !Self.flushScheduled.contains(fileURL) else { return }
             Self.flushScheduled.insert(fileURL)
-            Self.queue.asyncAfter(deadline: .now() + Self.flushDelay) {
+            Self.queue.asyncAfter(deadline: .now() + flushAfter) {
                 Self.flushScheduled.remove(fileURL)
                 Self.flush(fileURL)
             }
