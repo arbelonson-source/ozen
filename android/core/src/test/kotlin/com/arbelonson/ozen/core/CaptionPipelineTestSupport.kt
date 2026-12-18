@@ -362,6 +362,7 @@ class FakeEngine(
     /** Whether this engine says how far its decoding has got, like the phone's model; see [reportDecoded]. */
     var reportsDecoding = false
     override val reportsDecodeProgress: Boolean get() = reportsDecoding
+    override var reportsSpeechPositions = false
     @Volatile private var decodeReport: ((Int, Int) -> Unit)? = null
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
@@ -575,7 +576,7 @@ fun TestScope.captionPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy(),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
     network: NetworkMonitoring? = null,
-    availableStorageBytes: (() -> Long?)? = null,
+    availableStorageBytes: (suspend () -> Long?)? = null,
     now: () -> Double = { virtualNow() },
     embedderContext: CoroutineContext = StandardTestDispatcher(testScheduler),
     scope: kotlinx.coroutines.CoroutineScope = backgroundScope,

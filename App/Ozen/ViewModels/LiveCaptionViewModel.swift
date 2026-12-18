@@ -53,6 +53,23 @@ public final class LiveCaptionViewModel {
         settings.deviceModelCheck = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: supported, measurement: measurement)
         persist()
     }
+    func seedRepeatNotHeardForScreenshots() {
+        repeatNotHeard = SpeakingVolume.notice(outputVolume: 0)
+    }
+    func seedOutOfDateHomeServerForScreenshots() {
+        settings.engine = .homeServer
+        settings.homeServerAddress = "192.168.1.20:8765"
+        homeServerAnswered(address: settings.homeServerAddress, release: "v0.1.0")
+    }
+    func seedSavedVoicesForScreenshots(_ names: [String]) {
+        settings.speakerProfiles = names.enumerated().map { SpeakerProfile(name: $0.element, embedding: [0, 0, Float($0.offset + 1)]) }
+        persist()
+    }
+    func seedSpokenLanguageForScreenshots(_ language: UILanguage, model: String? = nil) {
+        settings.spokenLanguage = language
+        if let model { settings.whisperModelVariant = model }
+        persist()
+    }
     /// A screenshot fixture's doorbell, heard while the app was away.
     func seedAwaySoundForScreenshots(_ alert: SoundAlert, heardAt: TimeInterval) {
         awaySound.heard(alert, at: heardAt, appIsActive: false)
@@ -683,6 +700,7 @@ public final class LiveCaptionViewModel {
             // was at launch until the app relaunches.
             synthesizer?.refreshVoice()
         } else {
+            cameraLight.stop()
             awayCatchUp.screenLeft(at: now)
             refreshNotificationsAllowed()
         }
@@ -1259,7 +1277,7 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelLoadCrashOffer() async {
         guard let lighter = modelLoadCrashOffer else { return }
-        await setWhisperModel(lighter)
+        await setWhisperModel(lighter, byHand: true)
         await start()
     }
 
@@ -1278,9 +1296,10 @@ public final class LiveCaptionViewModel {
     }
 
     public func chooseModel(_ variant: String) async {
-        if settings.whisperModelVariant != variant {
-            await setWhisperModel(variant)
-            downloadPickedModel(variant)
+        let changes = settings.whisperModelVariant != variant
+        await setWhisperModel(variant, byHand: true)
+        if changes {
+            if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
         } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
                   kind == .modelDownloadFailed || kind == .waitingForWiFi {
             await retry()
@@ -1511,18 +1530,66 @@ public final class LiveCaptionViewModel {
     /// them start again in the new one.
     public func setSpokenLanguage(_ language: UILanguage) async {
         guard settings.spokenLanguage != language else { return }
+        let dropped = deferredModel.supersede()
+        let request = deferredModel.request
+        languageModelDownload?.cancel()
+        let current = settings.whisperModelVariant
+        let follows = settings.followsRecommendation(into: language, kept: dropped.kept)
+        var fetch: String?
         // A phone on the old language's recommended model takes the new
-        // one's along; a model she chose herself stays.
-        if settings.whisperModelVariant == settings.recommendedWhisperVariant {
-            settings.whisperModelVariant = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
+        // one's along; a model chosen by hand stays.
+        if follows {
+            settings.handPickedWhisperVariant = nil
+            let fitted = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
+            let store = WhisperModelStore()
+            if PhoneModelLanguage.downloadsFirst(fitted, over: current, language: language, isInstalled: { store.isInstalled($0) }) {
+                fetch = fitted
+            } else {
+                settings.whisperModelVariant = fitted
+            }
         }
         settings.spokenLanguage = language
         persist()
+        if let fetch { deferredModel.wait(for: fetch, keeping: current) }
+        await stopDownload(of: dropped.wanted, besides: fetch)
         await restartIfRunning()
+        if let fetch, deferredModel.isCurrent(request) { downloadThenSwitch(to: fetch, request: request) }
     }
 
-    public func setWhisperModel(_ variant: String) async {
-        guard settings.whisperModelVariant != variant else { return }
+    private var deferredModel = DeferredModelSwitch()
+    private var languageModelDownload: Task<Void, Never>?
+
+    private func stopDownload(of abandoned: String?, besides fetch: String?) async {
+        let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
+        guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
+        await WhisperModelStore().cancelDownload(variant: variant)
+    }
+
+    /// The model in use keeps running, with its note, until the one that can
+    /// write the new language is on the phone: offline it stays, and the model
+    /// screen offers the other.
+    private func downloadThenSwitch(to variant: String, request: Int) {
+        let allowCellular = settings.allowCellularModelDownload
+        languageModelDownload = Task { [weak self] in
+            let fetched = try? await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { _ in }
+            guard fetched != nil, let self, !Task.isCancelled,
+                  self.deferredModel.take(request, current: self.settings.whisperModelVariant)
+            else { return }
+            await self.setWhisperModel(variant)
+        }
+    }
+
+    public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
+        let picked = deferredModel.pickByHand()
+        await stopDownload(of: picked.wanted, besides: variant)
+        guard deferredModel.isLatestPick(picked.pick) else { return }
+        let hand = byHand ? variant : nil
+        let remembered = settings.handPickedWhisperVariant != hand
+        settings.handPickedWhisperVariant = hand
+        guard settings.whisperModelVariant != variant else {
+            if remembered { persist() }
+            return
+        }
         modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
@@ -1790,6 +1857,7 @@ public final class LiveCaptionViewModel {
             memoryBytes: DeviceModelTable.memoryBytes
         ), fitting != settings.whisperModelVariant else { return }
         settings.whisperModelVariant = fitting
+        settings.handPickedWhisperVariant = nil
     }
 
     public var backupModelOption: WhisperModelOption? {
@@ -1929,6 +1997,31 @@ public final class LiveCaptionViewModel {
             settings.hapticOnSpeechResume = newValue
             persist()
         }
+    }
+
+    public var flashCameraLight: Bool {
+        get { settings.flashCameraLight }
+        set {
+            settings.flashCameraLight = newValue
+            if !newValue { cameraLight.stop() }
+            persist()
+        }
+    }
+
+    @ObservationIgnored private lazy var cameraLight = TorchRunner(light: CameraTorch.shared)
+
+    public func flashCameraLight(for vibration: AlertVibration, importance: SoundEvent.Importance) {
+        guard TorchFlash.mayFlash(isOn: settings.flashCameraLight, appIsActive: isAppActive) else { return }
+        let lit: SoundEvent.Importance
+        if vibration == .keyword {
+            lit = .high
+        } else if TorchFlash.shouldFlash(isOn: true, importance: importance) {
+            lit = importance
+        } else {
+            return
+        }
+        guard let steps = TorchFlash.pattern(for: lit, reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
+        cameraLight.run(steps, importance: lit)
     }
 
     public var speakerSimilarityThreshold: Float {
@@ -2206,7 +2299,7 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelFitOffer() async {
         guard let variant = modelFitOfferVariant else { return }
-        await setWhisperModel(variant)
+        await setWhisperModel(variant, byHand: true)
     }
 
     public func dismissModelFitOffer() {
@@ -2293,7 +2386,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func isSoundEventSupported(_ identifier: String) -> Bool {
-        knownSoundIdentifiers?.contains(identifier) ?? true
+        SoundEventCatalog.isSupported(identifier, byClassifierLabels: knownSoundIdentifiers)
     }
 
     public func dismissSoundAlert(id: UUID) {

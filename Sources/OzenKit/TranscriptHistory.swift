@@ -753,15 +753,21 @@ public struct TranscriptHistoryStore: Sendable {
         return try keepingSavedDetails(of: record, at: fileURL(for: record.id))
     }
 
-    private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool) -> Bool {
+    private static func takesSavedTitle(_ record: TranscriptSessionRecord, savedTitle: String?, savedIsAutomatic: Bool, cleared: Bool) -> Bool {
+        if cleared { return false }
         if record.title == nil { return true }
         return record.titleIsAutomatic && !(savedTitle != nil && savedIsAutomatic)
     }
 
     private func keepingSavedDetails(of record: TranscriptSessionRecord, at url: URL) throws -> TranscriptSessionRecord {
         var record = record
+        let cleared = record.title == ""
+        if cleared {
+            record.title = nil
+            record.titleIsAutomatic = false
+        }
         if let remembered = memory.remembered(url) {
-            if Self.takesSavedTitle(record, savedTitle: remembered.title, savedIsAutomatic: remembered.titleIsAutomatic) {
+            if Self.takesSavedTitle(record, savedTitle: remembered.title, savedIsAutomatic: remembered.titleIsAutomatic, cleared: cleared) {
                 record.title = remembered.title
                 record.titleIsAutomatic = remembered.titleIsAutomatic
             }
@@ -772,17 +778,17 @@ public struct TranscriptHistoryStore: Sendable {
             record.utcOffsetSeconds = remembered.utcOffsetSeconds
             record.timeZoneIdentifier = remembered.timeZoneIdentifier
         } else if let data = try readConversation(at: url) {
-            if record.title == nil || record.titleIsAutomatic {
+            if (record.title == nil || record.titleIsAutomatic) && !cleared {
                 // A save that skipped the caches leaves the summary older than
                 // the conversation, so the next save can't trust it: the name
                 // is then read from the conversation file itself.
                 if let summary = cachedSummary(forRecordFile: url) {
-                    if Self.takesSavedTitle(record, savedTitle: summary.title, savedIsAutomatic: summary.titleIsAutomatic) {
+                    if Self.takesSavedTitle(record, savedTitle: summary.title, savedIsAutomatic: summary.titleIsAutomatic, cleared: cleared) {
                         record.title = summary.title
                         record.titleIsAutomatic = summary.titleIsAutomatic
                     }
                 } else if let saved = try? JSONDecoder().decode(SavedTitle.self, from: data) {
-                    if Self.takesSavedTitle(record, savedTitle: saved.title, savedIsAutomatic: saved.titleIsAutomatic ?? false) {
+                    if Self.takesSavedTitle(record, savedTitle: saved.title, savedIsAutomatic: saved.titleIsAutomatic ?? false, cleared: cleared) {
                         record.title = saved.title
                         record.titleIsAutomatic = saved.titleIsAutomatic ?? false
                     }
@@ -856,7 +862,7 @@ public struct TranscriptHistoryStore: Sendable {
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// As `load(id:)`, but a file that is there and can't be read right now
@@ -871,7 +877,7 @@ public struct TranscriptHistoryStore: Sendable {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
         }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// The conversation files in the directory, without reading them.
@@ -890,7 +896,16 @@ public struct TranscriptHistoryStore: Sendable {
     /// the list and search — one bad session must never hide every other.
     private static func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return decodeRecord(from: data)
+    }
+
+    /// A file cut off mid-write still gives every whole line before the cut
+    /// (see `TornConversationFile`); a complete file that does not decode
+    /// is damaged for good and comes back nil.
+    private static func decodeRecord(from data: Data) -> TranscriptSessionRecord? {
+        if let record = try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data) { return record }
+        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: repaired)
     }
 
     private static func modificationDate(of url: URL) -> Date? {
@@ -1353,7 +1368,7 @@ public struct TranscriptHistoryStore: Sendable {
             read = try? Data(contentsOf: url)
         }
         guard let data = read,
-              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
         let patched = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

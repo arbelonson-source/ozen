@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -125,6 +126,7 @@ import com.arbelonson.ozen.core.HistoryDays
 import com.arbelonson.ozen.core.HistoryReadRetry
 import com.arbelonson.ozen.core.HistoryRereads
 import com.arbelonson.ozen.core.HistoryRetention
+import com.arbelonson.ozen.core.HistorySubtitles
 import com.arbelonson.ozen.core.OnThisDay
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SharedFileName
@@ -957,6 +959,7 @@ internal fun ConversationScreen(
                         // and each jump goes on from where the last one left the list.
                         FlowRow(modifier = Modifier.fillMaxWidth().heightIn(max = room / 3).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
+                            ActionChip(Icons.Rounded.Subtitles, tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), onClick = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } })
                             ActionChip(Icons.Rounded.Edit, tr("מתן שם לשיחה", "Name this conversation"), onClick = { naming = shown.record.title ?: "" })
                             ActionChip(Icons.Rounded.Delete, tr("מחיקה", "Delete"), onClick = { confirmingDelete = true }, colour = MaterialTheme.colorScheme.error)
                             if (shown.matches.size > 1) {
@@ -1245,7 +1248,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClickLabel = jump) { onJump(said) }
+                    .clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
                     .onHold { menu = true }
                     .semantics {
                         customActions = listOf(CustomAccessibilityAction(copy) { copyLine(); true })
@@ -1436,6 +1439,17 @@ internal suspend fun shareOrSayFull(context: Context, sheet: () -> Intent?): Boo
 
 private fun shareSheet(context: Context, record: TranscriptSessionRecord, marksUncertain: Boolean, languageCode: String): Intent =
     textShareSheet(context, tr("שיחה מתוך אוזן", "Conversation from Ozen"), TranscriptHistoryStore.exportText(record, ::localOffset, marksUncertain, usesDecimalComma(languageCode), languageCode), TranscriptHistoryStore.sharedFileName(SharedKind.Conversation, record.title, record.startedAt, localOffset(record.startedAt)))
+
+private fun subtitlesShareSheet(context: Context, record: TranscriptSessionRecord, languageCode: String): Intent {
+    val title = record.title ?: tr("שיחה מתוך אוזן", "Conversation from Ozen")
+    val file = SharedFile.create(context.cacheDir, TranscriptHistoryStore.sharedFileName(SharedKind.Conversation, record.title, record.startedAt, localOffset(record.startedAt)).removeSuffix(".txt") + ".srt")
+    file.writeText(HistorySubtitles.srt(record, languageCode))
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".share", file)
+    val send = Intent(Intent.ACTION_SEND).setType(SubtitleFormat.Srt.mime).putExtra(Intent.EXTRA_SUBJECT, title)
+        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(null, uri)
+    return Intent.createChooser(send, null)
+}
 
 /** Writes every saved conversation, oldest first, loading each one only when its turn comes. False when none could be written. */
 internal fun writeAllConversations(conversations: SavedConversations, marksUncertain: Boolean, languageCode: String, out: Appendable): Boolean {

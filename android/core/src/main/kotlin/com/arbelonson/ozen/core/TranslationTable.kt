@@ -21,7 +21,7 @@ object TranslationTable {
 }
 
 internal class LanguageTables(read: (UILanguage) -> Map<String, String>) {
-    private val tables = UILanguage.entries.associateWith { language -> lazy { read(language) } }
+    private val tables = UILanguage.entries.associateWith { language -> ReadOnce { read(language) } }
 
-    operator fun get(language: UILanguage): Map<String, String> = tables.getValue(language).value
+    operator fun get(language: UILanguage): Map<String, String> = tables.getValue(language).get()
 }

@@ -377,6 +377,8 @@ class AppSettings(
     var betterModelOfferSnoozedUntil: Double? = null,
     /** The file of the phone model she chose, or null for the recommended one; see `PhoneModelCatalog`. */
     var phoneModelFile: String? = null,
+    /** The model last picked by hand, once in use; cleared by an automatic pick. Null in settings saved before it existed. */
+    var handPickedModelFile: String? = null,
     /** What the phone test last measured, or null before it was run. */
     var phoneSpeed: PhoneSpeed? = null,
     /** How the running model's live passes went in use; see `ModelFitWatch`. */
@@ -568,6 +570,7 @@ class AppSettings(
             betterModelOfferDeclines = betterModelOfferDeclines,
             betterModelOfferSnoozedUntil = betterModelOfferSnoozedUntil,
             phoneModelFile = phoneModelFile,
+            handPickedModelFile = handPickedModelFile,
             phoneSpeed = phoneSpeed,
             phoneLiveMeasurement = phoneLiveMeasurement,
             modelFitDismissed = modelFitDismissed,
@@ -587,7 +590,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, flashCameraLight,
+        homeServerCertificatePin, flashCameraLight, handPickedModelFile,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -638,6 +641,7 @@ class AppSettings(
         put("betterModelOfferDeclines", betterModelOfferDeclines)
         betterModelOfferSnoozedUntil?.let { put("betterModelOfferSnoozedUntil", settingsDouble(it)) }
         phoneModelFile?.let { put("phoneModelFile", it) }
+        handPickedModelFile?.let { put("handPickedModelFile", it) }
         phoneSpeed?.let { put("phoneSpeed", it.toJsonObject()) }
         phoneLiveMeasurement?.let { put("phoneLiveMeasurement", it.toJsonObject()) }
         put("modelFitDismissed", JsonArray(modelFitDismissed.map { JsonPrimitive(it) }))
@@ -813,6 +817,7 @@ class AppSettings(
                 betterModelOfferDeclines = maxOf(0, container.lenientInt("betterModelOfferDeclines") ?: 0),
                 betterModelOfferSnoozedUntil = container.lenientDouble("betterModelOfferSnoozedUntil"),
                 phoneModelFile = container.lenientString("phoneModelFile"),
+                handPickedModelFile = container.lenientString("handPickedModelFile"),
                 phoneSpeed = container.lenientObject("phoneSpeed") { PhoneSpeed.fromJsonObject(it as JsonObject) ?: error("not a usable speed") },
                 phoneLiveMeasurement = container.lenientObject("phoneLiveMeasurement") { LiveMeasurement.fromJsonObject(it as JsonObject) ?: error("not a usable measurement") },
                 modelFitDismissed = container.lenientStrings("modelFitDismissed") ?: emptyList(),

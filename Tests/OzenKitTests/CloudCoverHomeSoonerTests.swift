@@ -93,8 +93,13 @@ struct CloudCoverHomeSoonerTests {
         return (captions, audio, http, home)
     }
 
-    private func talk(_ audio: FakeAudioCapturer, steps: Int, until done: () -> Bool) async {
-        for _ in 0..<steps where !done() {
+    /// Speaks in steps of just over two seconds until `done`. How long that
+    /// takes depends on how soon the pipeline reads and the engine acts, so
+    /// the time allowed is a ceiling only a stuck run reaches, not a count of
+    /// steps a busy machine can use up before the engine has had its turn.
+    private func talk(_ audio: FakeAudioCapturer, within limit: Duration = .seconds(60), until done: () -> Bool) async {
+        let deadline = ContinuousClock.now + limit
+        while !done(), ContinuousClock.now < deadline {
             for _ in 0..<21 { audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.2 : -0.2 }) }
             _ = await eventually(within: .milliseconds(300)) { done() }
         }
@@ -105,7 +110,7 @@ struct CloudCoverHomeSoonerTests {
         let (captions, audio, http, home) = hangingRig()
         await captions.start(settings: settings())
         http.blackHole = true
-        await talk(audio, steps: 6) { captions.isCoveringForCloud }
+        await talk(audio) { captions.isCoveringForCloud }
         #expect(await eventually { captions.isCoveringForCloud && captions.phase.isListening && captions.activeEngineKind == .homeServer })
         #expect(http.transcriptionRequests.count == 1)
         #expect(home.prepareCount >= 1)
@@ -120,7 +125,7 @@ struct CloudCoverHomeSoonerTests {
         // 2 s of new speech, or as long as the last request took if that was
         // longer, and on a busy machine three passes' worth could all be
         // read before the first request, leaving none for the second.
-        await talk(audio, steps: 15) { http.transcriptionRequests.count >= 2 }
+        await talk(audio) { http.transcriptionRequests.count >= 2 }
         #expect(await eventually { http.transcriptionRequests.count >= 2 })
         #expect(!captions.isCoveringForCloud)
         #expect(captions.activeEngineKind == .cloud)
@@ -205,7 +210,7 @@ struct CloudCoverHomeSoonerTests {
         let (captions, audio, http, home) = hangingRig(homeAnswers: false)
         await captions.start(settings: settings())
         http.blackHole = true
-        await talk(audio, steps: 15) { http.transcriptionRequests.count >= 2 }
+        await talk(audio) { http.transcriptionRequests.count >= 2 }
         #expect(http.transcriptionRequests.count >= 2)
         #expect(!captions.isCoveringForCloud)
         #expect(captions.phase == .listening)
@@ -237,7 +242,7 @@ struct CloudCoverHomeSoonerTests {
         let asked = countTimeoutChecks(of: home, in: captions)
         await captions.start(settings: settings())
         http.blackHole = true
-        await talk(audio, steps: 15) { http.transcriptionRequests.count >= 3 }
+        await talk(audio) { http.transcriptionRequests.count >= 3 }
         #expect(http.transcriptionRequests.count >= 3)
         #expect(asked.whileListening == 1)
     }
@@ -251,13 +256,13 @@ struct CloudCoverHomeSoonerTests {
         let asked = countTimeoutChecks(of: home, in: captions) { http.blackHole = false }
         await captions.start(settings: settings())
         http.blackHole = true
-        await talk(audio, steps: 15) { asked.whileListening >= 1 }
+        await talk(audio) { asked.whileListening >= 1 }
         #expect(asked.whileListening == 1)
         let answered = http.transcriptionRequests.count
-        await talk(audio, steps: 15) { http.transcriptionRequests.count > answered }
+        await talk(audio) { http.transcriptionRequests.count > answered }
         clock.advance(61)
         http.blackHole = true
-        await talk(audio, steps: 15) { asked.whileListening >= 2 }
+        await talk(audio) { asked.whileListening >= 2 }
         #expect(asked.whileListening == 2)
     }
 
@@ -269,14 +274,14 @@ struct CloudCoverHomeSoonerTests {
         let askedNew = countTimeoutChecks(of: newHome, in: captions)
         await captions.start(settings: settings())
         http.blackHole = true
-        await talk(audio, steps: 15) { asked.whileListening >= 1 }
+        await talk(audio) { asked.whileListening >= 1 }
         #expect(asked.whileListening == 1)
         var other = settings()
         other.homeServerAddress = "wss://192.168.1.30:8766"
         http.blackHole = false
         await captions.restart(settings: other)
         http.blackHole = true
-        await talk(audio, steps: 15) { askedNew.whileListening >= 1 }
+        await talk(audio) { askedNew.whileListening >= 1 }
         #expect(askedNew.whileListening == 1)
         #expect(asked.whileListening == 1)
     }
@@ -331,7 +336,7 @@ struct CloudCoverHomeSoonerTests {
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
         #expect(await eventually { phone.heldPrepares == 1 })
         for _ in 0..<20 { audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.3 : -0.3 }) }
-        #expect(await eventually(within: .seconds(5)) { captions.recentAudioSamples.filter { abs($0) == 0.3 }.count == 32_000 })
+        #expect(await eventually { captions.recentAudioSamples.filter { abs($0) == 0.3 }.count == 32_000 })
         await gate.open()
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         audio.push([Float](repeating: 0.5, count: 1_600))
@@ -354,11 +359,13 @@ struct CloudCoverHomeSoonerTests {
         let received = captions.stats.audioSecondsReceived
         for _ in 0..<400 { audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.2 : -0.2 }) }
         #expect(await eventually { captions.stats.audioSecondsReceived >= received + 39.99 })
+        // The cloud stays down, or a slow run takes captions back to it before the phone's words arrive.
+        cloud.availability = .unavailable(.noInternet, "still down")
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
         #expect(await eventually { phone.samplesSeen.count >= 320_000 })
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "hello there now", isFinal: true, timestamp: 2_000))
-        #expect(await eventually(within: .seconds(5)) { captions.segments.count == 2 })
+        #expect(await eventually { captions.segments.count == 2 })
         #expect(captions.segments.last?.text == "hello there now")
     }
 }

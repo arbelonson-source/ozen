@@ -16,6 +16,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.ui.OzenColors
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -162,6 +164,7 @@ internal fun NoticeBanner(
             .background(container)
             .then(if (phoneAsksForMoreContrast()) Modifier.border(2.dp, content, shape) else Modifier)
             .then(modifier)
+            .semantics { heading() }
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -279,6 +282,7 @@ internal fun soundIcon(systemImage: String): ImageVector = when {
     else -> when (systemImage.substringBefore('.')) {
         "light" -> Icons.Rounded.Emergency
         "flame" -> Icons.Rounded.LocalFireDepartment
+        "carbon" -> Icons.Rounded.Cloud
         "cross" -> Icons.Rounded.MedicalServices
         "shield" -> Icons.Rounded.LocalPolice
         "exclamationmark" -> Icons.Rounded.Warning

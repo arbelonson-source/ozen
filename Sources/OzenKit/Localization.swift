@@ -86,6 +86,11 @@ public enum UILanguage: String, Codable, Sendable, CaseIterable {
         Locale(identifier: self == .chineseSimplified ? "zh-Hans" : languageCode.identifier)
     }
 
+    /// A language's name in this one: "he" is "Hebrew" in English.
+    public func name(ofLanguageCode code: String) -> String {
+        formattingLocale.localizedString(forLanguageCode: code) ?? code
+    }
+
     /// The code the phone's voice list is searched with.
     public var speechVoiceCode: String {
         switch self {
@@ -168,7 +173,7 @@ public enum UILanguage: String, Codable, Sendable, CaseIterable {
     /// `"iw"`...) to a supported language by its leading subtag, ignoring
     /// script and region. `nil` when nothing supported matches.
     public static func match(languageTag: String) -> UILanguage? {
-        let code = languageTag.lowercased().split(separator: "-").first.map(String.init) ?? languageTag.lowercased()
+        let code = languageTag.lowercased().split(separator: "-", omittingEmptySubsequences: false).first.map(String.init) ?? languageTag.lowercased()
         switch code {
         case "he", "iw": return .hebrew
         case "en": return .english

@@ -28,7 +28,7 @@ public struct KeywordAlert: Codable, Sendable, Equatable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         phrase = try container.decode(String.self, forKey: .phrase)
-        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
     }
 }
 
@@ -164,7 +164,8 @@ public enum HebrewText {
 
     /// The letters a name is spelled two ways in, written as one: the Arabic
     /// alefs with hamza or madda as a plain alef, a hamza on waw or ya as the
-    /// plain letter, the Turkish dotless i as i, `mergingEndings` also the
+    /// plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
+    /// `mergingEndings` also the
     /// alef maqsura as ya and ta marbuta as ha. Shared by alert words and
     /// word fixes, as on Android.
     static func foldedLetter(_ scalar: Unicode.Scalar, mergingEndings: Bool) -> Unicode.Scalar {
@@ -173,6 +174,7 @@ public enum HebrewText {
         case "ؤ": return "و"
         case "ئ": return "ي"
         case "ı": return "i"
+        case "ς": return "σ"
         case "ى" where mergingEndings: return "ي"
         case "ة" where mergingEndings: return "ه"
         default: return scalar

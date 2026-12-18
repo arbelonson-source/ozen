@@ -241,6 +241,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// WhisperKit model variant, e.g. "small" or "large-v3_turbo". See
     /// `WhisperModelCatalog` for the options actually offered.
     public var whisperModelVariant: String
+    /// The model last picked by hand, cleared by an automatic pick; nil in
+    /// settings saved before it existed.
+    public var handPickedWhisperVariant: String?
     /// Off by default and only relevant to the Apple engine: iOS may not
     /// ship an on-device Hebrew model on every version, and the only way
     /// to use Apple's recognizer then is to let it send audio to Apple's
@@ -273,6 +276,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// A short buzz when speech resumes after a quiet stretch — the reader
     /// may have looked away from the screen.
     public var hapticOnSpeechResume: Bool
+    public var flashCameraLight: Bool
     /// Cosine-similarity threshold for the speaker clusterer; lower merges
     /// more aggressively (fewer phantom "Speaker 3"s), higher splits more.
     /// 0.45 is tuned for the CAM++ neural embedder, whose similarity scores
@@ -355,6 +359,23 @@ public struct AppSettings: Codable, Sendable, Equatable {
         set { languageCode = newValue.languageCode.identifier }
     }
 
+    /// Whether the model in use was picked by hand and can still be used
+    /// for `language`; one trained for Hebrew alone cannot.
+    public func keepsHandPick(in language: UILanguage) -> Bool {
+        handPickedWhisperVariant == whisperModelVariant
+            && (language == .hebrew || WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly != true)
+    }
+
+    /// Whether a change to `language` takes that language's recommended
+    /// model: the model in use is the old one's recommendation, or the one
+    /// kept while that downloads, and was not picked by hand; or it was
+    /// trained for Hebrew alone and Hebrew is no longer spoken.
+    public func followsRecommendation(into language: UILanguage, kept: String?) -> Bool {
+        if language != .hebrew, WhisperModelCatalog.option(for: whisperModelVariant)?.isHebrewOnly == true { return true }
+        return !keepsHandPick(in: language)
+            && (whisperModelVariant == recommendedWhisperVariant || whisperModelVariant == kept)
+    }
+
     /// The Whisper model recommended for the spoken language.
     public var recommendedWhisperVariant: String {
         DeviceModelAdvisor.recommendedVariant(for: spokenLanguage, on: deviceModelCheck)
@@ -398,6 +419,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         homeServerBeam: Int = 5,
         display: DisplayPreferences = .default,
         hapticOnSpeechResume: Bool = true,
+        flashCameraLight: Bool = false,
         speakerSimilarityThreshold: Float = 0.45,
         keywordAlerts: [KeywordAlert] = [],
         soundAlerts: SoundAlertPreferences = .default,
@@ -434,6 +456,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.homeServerBeam = min(max(homeServerBeam, Self.homeServerBeamRange.lowerBound), Self.homeServerBeamRange.upperBound)
         self.display = display
         self.hapticOnSpeechResume = hapticOnSpeechResume
+        self.flashCameraLight = flashCameraLight
         self.speakerSimilarityThreshold = speakerSimilarityThreshold
         self.keywordAlerts = keywordAlerts
         self.soundAlerts = soundAlerts
@@ -549,7 +572,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case engine, languageCode, preferredInputUID, speakerProfiles, creditLine
-        case whisperModelVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
+        case whisperModelVariant, handPickedWhisperVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
+        case flashCameraLight
         case hapticOnSpeechResume, speakerSimilarityThreshold, speakerThresholdScale
         case keywordAlerts, soundAlerts, saveHistory
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
@@ -571,6 +595,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         // the current build's text wins.
         creditLine = defaults.creditLine
         whisperModelVariant = container.lenient(String.self, forKey: .whisperModelVariant) ?? defaults.whisperModelVariant
+        handPickedWhisperVariant = container.lenient(String.self, forKey: .handPickedWhisperVariant)
         allowServerFallbackForAppleSpeech = container.lenient(Bool.self, forKey: .allowServerFallbackForAppleSpeech) ?? defaults.allowServerFallbackForAppleSpeech
         cloudModel = container.lenient(String.self, forKey: .cloudModel).flatMap { $0.isEmpty ? nil : $0 } ?? defaults.cloudModel
         cloudProvider = container.lenient(CloudProvider.self, forKey: .cloudProvider) ?? .openRouter
@@ -580,6 +605,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             .map { min(max($0, Self.homeServerBeamRange.lowerBound), Self.homeServerBeamRange.upperBound) } ?? defaults.homeServerBeam
         display = container.lenient(DisplayPreferences.self, forKey: .display) ?? defaults.display
         hapticOnSpeechResume = container.lenient(Bool.self, forKey: .hapticOnSpeechResume) ?? defaults.hapticOnSpeechResume
+        flashCameraLight = container.lenient(Bool.self, forKey: .flashCameraLight) ?? defaults.flashCameraLight
         speakerSimilarityThreshold = container.lenient(Float.self, forKey: .speakerSimilarityThreshold) ?? defaults.speakerSimilarityThreshold
         // The Settings slider's range; a file saying otherwise gets the nearest edge.
         speakerSimilarityThreshold = speakerSimilarityThreshold.isFinite

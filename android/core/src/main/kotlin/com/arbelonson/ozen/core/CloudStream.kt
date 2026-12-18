@@ -141,6 +141,7 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
             utteranceID = id,
             text = CaptionStabilizer.markingCutOff(shown),
             isFinal = true,
+            isCutOff = true,
             timestamp = at,
             startsNewSpeakerTurn = newTurn,
         )

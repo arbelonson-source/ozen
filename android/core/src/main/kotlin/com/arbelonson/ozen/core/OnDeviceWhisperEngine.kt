@@ -57,6 +57,8 @@ class OnDeviceWhisperEngine(
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
     private val pauseSeconds: Double = 0.7,
+    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
+    private val trailingPadSeconds: Double = 0.3,
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
     finishedLineMinimumWindowSeconds: Double? = null,
@@ -123,8 +125,14 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
-    private val trailingPadSeconds = 0.3
+    /**
+     * How far past the loudness detector's last speech the voice model may
+     * keep a line going. Soft words at the end of a sentence fall under that
+     * detector, and audio after the line's end was never transcribed
+     * (FLEURS he-34 lost its last two words). The limit is for a voice it
+     * never hears again, a quiet TV, which must not hold the line.
+     */
+    private val quietVoiceMostSeconds = 3.0
 
     /** Audio kept while waiting in silence, so the first syllable of the next sentence is already in the buffer when speech is detected. */
     private val leadingKeepSeconds = 0.5
@@ -181,6 +189,7 @@ class OnDeviceWhisperEngine(
     }
 
     override val reportsDecodeProgress: Boolean get() = true
+    override val reportsSpeechPositions: Boolean get() = true
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
         synchronized(lock) { decodeProgress = report }
@@ -376,8 +385,9 @@ class OnDeviceWhisperEngine(
         val finalPass = WhisperPassOptions.final(languageCode)
         val speechFilter = filter.forSpeech(languageCode)
         val pauseSamples = (pauseSeconds * sampleRate).toInt()
-        val padSamples = (trailingPadSeconds * sampleRate).toInt()
+        val padSamples = (minOf(trailingPadSeconds, pauseSeconds) * sampleRate).toInt()
         val keepSamples = (leadingKeepSeconds * sampleRate).toInt()
+        val quietVoiceMostSamples = (quietVoiceMostSeconds * sampleRate).toInt()
         val firstPassSpeechSamples = (firstPassSpeechSeconds * sampleRate).toInt()
         val longCutLookBack = (longCutLookBackSeconds * sampleRate).toInt()
         val longCutFrame = (longCutFrameSeconds * sampleRate).toInt()
@@ -465,6 +475,10 @@ class OnDeviceWhisperEngine(
             val pauseReached = lineEndAtPause != null
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
+            val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
+            if (isFinal && !stillTalkingAtCap &&
+                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
+            ) continue
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
@@ -488,7 +502,7 @@ class OnDeviceWhisperEngine(
                 speechEnd = lineEndAtPause ?: speechEnd,
                 pad = padSamples,
                 maxSamples = maxSamples,
-                stillTalkingAtCap = tooLong && !pauseReached && !status.finished,
+                stillTalkingAtCap = stillTalkingAtCap,
             )
             // Copied where the model runs, as the audio is taken in (see
             // `runStreaming`): up to 28 s of it, every pass.

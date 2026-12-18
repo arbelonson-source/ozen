@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -138,7 +139,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(onClickLabel = tr("שינוי שם", "Rename")) { renaming = speaker.name }
+                            .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button) { renaming = speaker.name }
                             .heightIn(min = 48.dp)
                             .padding(vertical = 8.dp),
                         verticalArrangement = Arrangement.Center,
@@ -154,9 +155,10 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                             )
                         }
                     }
-                    // Whose: a screen reader otherwise hears "Delete" once per person.
+                    // Whose: a screen reader otherwise hears "Delete" once per person. The word
+                    // on the button has no semantics of its own, or it was said again after the name.
                     val deleteWho = tr("מחיקת %1", "Delete %1", listOf(speaker.name))
-                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete")) }
+                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
                 }
             }
         }

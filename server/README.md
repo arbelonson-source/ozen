@@ -228,6 +228,45 @@ install folder is kept too (only the rest of the folder is removed) unless you a
 setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
 added yourself are also left alone.
 
+## The log file
+
+When the server is started by `run.cmd` (Windows) or by `setup.sh` without
+`--service` (Linux), it writes `server.log` itself, with `--log-file`. At 5 MB
+the file rolls over: `server.log` becomes `server.log.1`, that becomes
+`server.log.2`, and the oldest is deleted, so at most about 15 MB are used,
+on every platform and whenever the server runs. Lines hold times, addresses,
+counts and errors, never caption text or audio. A second file, `server.err`,
+catches only what the program prints outside the log (a crash message). At
+5 MB it is kept as `server.err.1` and started again: on Windows each time the
+server starts, on Linux each time `run.sh` restarts it. When the graphics card
+keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
+minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
+left as it is. On Linux the log files are readable by your account only; on
+Windows they keep the install folder's permissions.
+The systemd service does not use `--log-file`: its log stays in the journal
+(`journalctl --user -u ozen-server`), so no line is written twice.
+
+## When something goes wrong
+
+The pairing page (`pairing.html`, the one with the QR code) shows the newest
+problem in red under its title, in one plain sentence, because the installers
+run the server hidden and nobody sees `server.log`. The same sentence is kept in
+`last-problem.txt` next to it. It goes away by itself when the problem is gone:
+the speech models load, the port opens, or a phone with the right code connects.
+Run `python pairing.py` again if the page looks out of date.
+
+- **"wrong pairing code from ..." in the log:** a phone sent a code that is not
+  the one in `pairing-code` (an old QR code, or somebody else's phone). The log
+  gives the phone's address, never either code. Scan the code on the pairing page
+  again on that phone.
+- **"Another program is already using port 8765":** something else on this
+  computer holds the port (or the one you gave with `--port`, or a second copy
+  of Ozen). Close it and start Ozen again. Ozen stops with exit code 5 and waits
+  a minute before the launcher starts it again; `run.sh` waits longer each time,
+  up to 5 minutes, and the Windows launcher waits a minute plus its 5 seconds.
+- **"The speech models could not be loaded":** the graphics card is out of
+  memory or its driver is too old; see the log for the exact error.
+
 ## Pairing the phone
 
 Both setup scripts end by making `pairing.html` next to the server: a QR code
@@ -332,3 +371,7 @@ it, and prints each finished line and how long after it was said it
 arrived. Give it a text file with what is said in the recording as a
 fourth argument and it also prints the share of words it got wrong
 (punctuation doesn't count).
+
+Whether the server stays steady over hours (memory, threads, open files,
+delay) is checked by `scripts/server-soak.py`; see
+[docs/home-computer-soak.md](../docs/home-computer-soak.md).

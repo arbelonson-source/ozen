@@ -1,0 +1,900 @@
+{
+ "about": "Cases for the recent audio a captions session keeps for a marked problem, read by both OzenKitTests (RecentAudioSharedCasesTests, Swift) and core RecentAudioSharedCasesTest (Kotlin). rings: RecentAudio(seconds, sampleRate) keeps capacity samples (seconds times rate, cut to a whole number, at least 1); ops run in order: append (a number, or \"nan\", \"inf\", \"-inf\" for a broken sample, kept as 0), clear, tail [since, maxSamples] with the samples expected; then the samples kept, their count and the total ever appended (a clear does not reset it). clips: ProblemAudioStore(keep) saves each save (at: epoch seconds, samples: how many; none is not saved) in order; a clip is named by its second on the local clock; expectedKept is the seconds of the clips left, newest first, and the one just saved is never the one dropped. olderThan is a cutoff in epoch seconds for deleteClips: expectedDeleted clips go, expectedAfter stay. Each phone keeps the newest 30 seconds at 16 kHz (CaptionPipeline). The expected answers come from a model of the rule written apart from both phones.",
+ "rings": [
+  {
+   "note": "a short stretch is kept whole",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2
+     ]
+    }
+   ],
+   "expectedSamples": [
+    1,
+    2
+   ],
+   "expectedCount": 2,
+   "expectedTotal": 2
+  },
+  {
+   "note": "wrapping drops the oldest",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2
+     ]
+    },
+    {
+     "append": [
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "append": [
+      6,
+      7
+     ]
+    }
+   ],
+   "expectedSamples": [
+    4,
+    5,
+    6,
+    7
+   ],
+   "expectedCount": 4,
+   "expectedTotal": 7
+  },
+  {
+   "note": "a broken sample is silence",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      "nan",
+      3
+     ]
+    },
+    {
+     "append": [
+      "inf",
+      "-inf"
+     ]
+    }
+   ],
+   "expectedSamples": [
+    0,
+    3,
+    0,
+    0
+   ],
+   "expectedCount": 4,
+   "expectedTotal": 5
+  },
+  {
+   "note": "a chunk bigger than the whole is cut to its newest",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2
+     ]
+    },
+    {
+     "append": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+     ]
+    }
+   ],
+   "expectedSamples": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "expectedCount": 4,
+   "expectedTotal": 9
+  },
+  {
+   "note": "exactly one capacity replaces everything",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "append": [
+      10,
+      20,
+      30,
+      40
+     ]
+    }
+   ],
+   "expectedSamples": [
+    10,
+    20,
+    30,
+    40
+   ],
+   "expectedCount": 4,
+   "expectedTotal": 7
+  },
+  {
+   "note": "an empty chunk changes nothing",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2
+     ]
+    },
+    {
+     "append": []
+    },
+    {
+     "append": [
+      3
+     ]
+    }
+   ],
+   "expectedSamples": [
+    1,
+    2,
+    3
+   ],
+   "expectedCount": 3,
+   "expectedTotal": 3
+  },
+  {
+   "note": "zero seconds still keeps one sample",
+   "seconds": 0,
+   "sampleRate": 16000,
+   "capacity": 1,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3
+     ]
+    }
+   ],
+   "expectedSamples": [
+    3
+   ],
+   "expectedCount": 1,
+   "expectedTotal": 3
+  },
+  {
+   "note": "negative seconds still keeps one sample",
+   "seconds": -5,
+   "sampleRate": 16000,
+   "capacity": 1,
+   "ops": [
+    {
+     "append": [
+      1,
+      2
+     ]
+    }
+   ],
+   "expectedSamples": [
+    2
+   ],
+   "expectedCount": 1,
+   "expectedTotal": 2
+  },
+  {
+   "note": "a fraction of a sample is dropped",
+   "seconds": 0.3,
+   "sampleRate": 10,
+   "capacity": 3,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    }
+   ],
+   "expectedSamples": [
+    3,
+    4,
+    5
+   ],
+   "expectedCount": 3,
+   "expectedTotal": 5
+  },
+  {
+   "note": "the real session size scaled down: 30 s at 2 Hz keeps 60",
+   "seconds": 30,
+   "sampleRate": 2,
+   "capacity": 60,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49
+     ]
+    },
+    {
+     "append": [
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99
+     ]
+    }
+   ],
+   "expectedSamples": [
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99
+   ],
+   "expectedCount": 60,
+   "expectedTotal": 99
+  },
+  {
+   "note": "after a clear nothing is kept but the total keeps counting",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "clear": true
+    },
+    {
+     "append": [
+      9
+     ]
+    }
+   ],
+   "expectedSamples": [
+    9
+   ],
+   "expectedCount": 1,
+   "expectedTotal": 4
+  },
+  {
+   "note": "tail since a position, cut to what is kept",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "append": [
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "tail": [
+      0,
+      10
+     ],
+     "expected": [
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "tail": [
+      3,
+      10
+     ],
+     "expected": [
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "tail": [
+      5,
+      10
+     ],
+     "expected": [
+      6
+     ]
+    },
+    {
+     "tail": [
+      6,
+      10
+     ],
+     "expected": []
+    },
+    {
+     "tail": [
+      7,
+      10
+     ],
+     "expected": []
+    },
+    {
+     "tail": [
+      2,
+      2
+     ],
+     "expected": [
+      5,
+      6
+     ]
+    },
+    {
+     "tail": [
+      2,
+      0
+     ],
+     "expected": []
+    },
+    {
+     "tail": [
+      -4,
+      10
+     ],
+     "expected": [
+      3,
+      4,
+      5,
+      6
+     ]
+    }
+   ],
+   "expectedSamples": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "expectedCount": 4,
+   "expectedTotal": 6
+  },
+  {
+   "note": "tail after a clear counts the sound heard before it",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "append": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "clear": true
+    },
+    {
+     "append": [
+      7,
+      8
+     ]
+    },
+    {
+     "tail": [
+      0,
+      10
+     ],
+     "expected": [
+      7,
+      8
+     ]
+    },
+    {
+     "tail": [
+      3,
+      10
+     ],
+     "expected": [
+      7,
+      8
+     ]
+    },
+    {
+     "tail": [
+      4,
+      1
+     ],
+     "expected": [
+      8
+     ]
+    }
+   ],
+   "expectedSamples": [
+    7,
+    8
+   ],
+   "expectedCount": 2,
+   "expectedTotal": 5
+  },
+  {
+   "note": "tail with nothing yet",
+   "seconds": 1,
+   "sampleRate": 4,
+   "capacity": 4,
+   "ops": [
+    {
+     "tail": [
+      0,
+      5
+     ],
+     "expected": []
+    }
+   ],
+   "expectedSamples": [],
+   "expectedCount": 0,
+   "expectedTotal": 0
+  }
+ ],
+ "clips": [
+  {
+   "note": "the newest few are kept, oldest first to go",
+   "keep": 2,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 2
+    },
+    {
+     "at": 1798000001,
+     "samples": 2
+    },
+    {
+     "at": 1798000002,
+     "samples": 2
+    }
+   ],
+   "expectedKept": [
+    1798000002,
+    1798000001
+   ]
+  },
+  {
+   "note": "five by default, a sixth drops the oldest",
+   "keep": 5,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000001,
+     "samples": 1
+    },
+    {
+     "at": 1798000002,
+     "samples": 1
+    },
+    {
+     "at": 1798000003,
+     "samples": 1
+    },
+    {
+     "at": 1798000004,
+     "samples": 1
+    },
+    {
+     "at": 1798000005,
+     "samples": 1
+    },
+    {
+     "at": 1798000006,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000006,
+    1798000005,
+    1798000004,
+    1798000003,
+    1798000002
+   ]
+  },
+  {
+   "note": "silence never heard is not saved",
+   "keep": 2,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 0
+    },
+    {
+     "at": 1798000001,
+     "samples": 3
+    },
+    {
+     "at": 1798000002,
+     "samples": 0
+    }
+   ],
+   "expectedKept": [
+    1798000001
+   ]
+  },
+  {
+   "note": "two saves in one second are one clip",
+   "keep": 3,
+   "saves": [
+    {
+     "at": 1798000000.2,
+     "samples": 1
+    },
+    {
+     "at": 1798000000.9,
+     "samples": 2
+    },
+    {
+     "at": 1798000001.1,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000001,
+    1798000000
+   ]
+  },
+  {
+   "note": "the clip just saved stays when the clock went back",
+   "keep": 2,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000300,
+     "samples": 1
+    },
+    {
+     "at": 1797997600,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000300,
+    1797997600
+   ]
+  },
+  {
+   "note": "keep of one holds only the newest",
+   "keep": 1,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000010,
+     "samples": 1
+    },
+    {
+     "at": 1798000005,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000005
+   ]
+  },
+  {
+   "note": "keep of zero still holds the one just saved",
+   "keep": 0,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000010,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000010
+   ]
+  },
+  {
+   "note": "older than the cutoff go, newer stay",
+   "keep": 5,
+   "saves": [
+    {
+     "at": 1797136000,
+     "samples": 1
+    },
+    {
+     "at": 1797827200,
+     "samples": 1
+    },
+    {
+     "at": 1798000000,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000000,
+    1797827200,
+    1797136000
+   ],
+   "olderThan": 1797395200,
+   "expectedDeleted": 1,
+   "expectedAfter": [
+    1798000000,
+    1797827200
+   ]
+  },
+  {
+   "note": "a clip exactly at the cutoff stays",
+   "keep": 5,
+   "saves": [
+    {
+     "at": 1797999900,
+     "samples": 1
+    },
+    {
+     "at": 1798000000,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000000,
+    1797999900
+   ],
+   "olderThan": 1797999900,
+   "expectedDeleted": 0,
+   "expectedAfter": [
+    1798000000,
+    1797999900
+   ]
+  },
+  {
+   "note": "nothing older than the cutoff",
+   "keep": 5,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000060,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000060,
+    1798000000
+   ],
+   "olderThan": 1797999995,
+   "expectedDeleted": 0,
+   "expectedAfter": [
+    1798000060,
+    1798000000
+   ]
+  },
+  {
+   "note": "everything older than the cutoff",
+   "keep": 5,
+   "saves": [
+    {
+     "at": 1798000000,
+     "samples": 1
+    },
+    {
+     "at": 1798000060,
+     "samples": 1
+    }
+   ],
+   "expectedKept": [
+    1798000060,
+    1798000000
+   ],
+   "olderThan": 1798001000,
+   "expectedDeleted": 2,
+   "expectedAfter": []
+  }
+ ]
+}

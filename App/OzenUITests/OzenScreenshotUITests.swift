@@ -653,6 +653,63 @@ final class OzenScreenshotUITests: XCTestCase {
     /// after the other can land as it slides away. Waiting for it to hide,
     /// then bringing it back with the reveal button, starts its five idle
     /// seconds at a known moment, as a person's tap does.
+    func testRevealedSettingsButtonStaysInsideWindowAtLargestText() {
+        assertRevealedSettingsButtonStaysInsideWindowAtLargestText()
+    }
+
+    func testRevealedSettingsButtonStaysInsideIPadWindowAfterRotationAtLargestText() {
+        assertRevealedSettingsButtonStaysInsideWindowAtLargestText(rotateBeforeReveal: true)
+    }
+
+    private func assertRevealedSettingsButtonStaysInsideWindowAtLargestText(rotateBeforeReveal: Bool = false) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english"] + Self.largestText
+        let settings = app.descendants(matching: .any)["settingsButton"].firstMatch
+        let reveal = app.buttons["showControlsButton"].firstMatch
+        let sheet = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        let window = app.windows.firstMatch
+
+        defer {
+            if rotateBeforeReveal { XCUIDevice.shared.orientation = .portrait }
+        }
+        for launch in ["cold launch", "relaunch"] {
+            if rotateBeforeReveal { XCUIDevice.shared.orientation = .portrait }
+            app.launch()
+            guard reveal.waitForExistence(timeout: 25) else {
+                XCTFail("Show the buttons did not appear after \(launch). \(app.debugDescription)")
+                return
+            }
+            if rotateBeforeReveal {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let landscape = NSPredicate { _, _ in
+                    let frame = window.frame
+                    return !frame.isEmpty && frame.width > frame.height
+                }
+                let rotated = XCTNSPredicateExpectation(predicate: landscape, object: nil)
+                guard XCTWaiter.wait(for: [rotated], timeout: 10) == .completed, reveal.isHittable else {
+                    XCTFail("The hidden toolbar could not be revealed in landscape after \(launch). \(app.debugDescription)")
+                    return
+                }
+            }
+            let hiddenFrame = settings.exists ? String(describing: settings.frame) : "absent"
+            print("Settings toolbar \(launch) before reveal: window \(window.frame), button \(hiddenFrame)")
+            let revealed = showControlBarFreshly(app)
+            let revealedFrame = settings.exists ? settings.frame : .null
+            print("Settings toolbar \(launch) after reveal: window \(window.frame), button \(revealedFrame)")
+            guard revealed, !revealedFrame.isEmpty, window.frame.contains(revealedFrame), settings.isHittable else {
+                XCTFail("The revealed Settings button was not reachable after \(launch). \(app.debugDescription)")
+                return
+            }
+            settings.tap()
+            guard sheet.waitForExistence(timeout: 5) else {
+                XCTFail("The revealed Settings button did not open Settings after \(launch). \(app.debugDescription)")
+                return
+            }
+            app.buttons["Close"].firstMatch.tap()
+            app.terminate()
+        }
+    }
+
     private func showControlBarFreshly(_ app: XCUIApplication) -> Bool {
         let settings = app.descendants(matching: .any)["settingsButton"]
         let reveal = app.descendants(matching: .any)["showControlsButton"]
@@ -2299,6 +2356,26 @@ final class OzenScreenshotUITests: XCTestCase {
 extension OzenScreenshotUITests {
     private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
+    func testCloudFallbackPauseOffersContinueAtLargestText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "cloudLanguageFallbackEnglish"] + Self.largestText
+        app.launch()
+
+        let pause = app.buttons["Pause captions"].firstMatch
+        let resume = app.buttons["Continue captions"].firstMatch
+        let window = app.windows.firstMatch
+        guard showControlBarFreshly(app), pause.isHittable, window.frame.contains(pause.frame) else {
+            XCTFail("Pause was outside the visible toolbar before the tap. Window: \(window.frame); Pause: \(pause.frame)")
+            return
+        }
+        print("Pause frame before the tap: \(pause.frame)")
+        capture(app, name: "cloud-fallback-before-pause")
+        pause.tap()
+        if !resume.isHittable { _ = showControlBarFreshly(app) }
+        capture(app, name: "cloud-fallback-after-pause")
+        XCTAssertTrue(resume.isHittable, "Continue was unavailable after one standard Pause tap. \(app.debugDescription)")
+    }
+
     private func largestTextProblems(_ app: XCUIApplication) -> [String] {
         let textual: Set<String> = ["text", "button", "field", "switch", "link", "segments", "picker", "slider", "stepper"]
         var found: [String] = []
@@ -2429,6 +2506,41 @@ extension OzenScreenshotUITests {
         let lastText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'What' OR label BEGINSWITH 'מה שאומרים'")).firstMatch
         XCTAssertTrue(lastText.exists, "\(prefix): the first page's explanation is missing")
         XCTAssertLessThanOrEqual(lastText.frame.maxY, next.frame.minY + 1, "\(prefix): the first page's explanation still runs under Next after scrolling to its end (text \(lastText.frame), Next \(next.frame))")
+    }
+
+    func testHomeServerUpdateNoticesAtLargestText() throws {
+        for (variant, prefix) in [("homeServerOutOfDate", "english"), ("homeServerOutOfDateGerman", "german")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", variant] + Self.largestText
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10), "\(prefix): the transcript never appeared")
+            let banner = app.descendants(matching: .any)["homeServerUpdateBanner"]
+            XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(prefix): the home computer update banner never appeared")
+            Thread.sleep(forTimeInterval: 0.5)
+            capture(app, name: "\(prefix)-largest-text-home-update-banner")
+            let close = app.descendants(matching: .any)["homeServerUpdateBannerClose"]
+            XCTAssertTrue(close.exists && close.isHittable && close.frame.width >= 44 && close.frame.height >= 44, "\(prefix): the banner's close button cannot be tapped (\(close.frame))")
+            let window = app.windows.firstMatch
+            var swipes = 0
+            while banner.frame.maxY > window.frame.maxY * 0.55, swipes < 8 {
+                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                swipes += 1
+            }
+            XCTAssertLessThanOrEqual(banner.frame.maxY, window.frame.maxY * 0.55, "\(prefix): the end of the update banner cannot be scrolled into view (\(banner.frame))")
+            capture(app, name: "\(prefix)-largest-text-home-update-banner-end")
+
+            let settingsButton = app.descendants(matching: .any)["settingsButton"]
+            XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the settings button never appeared")
+            tapBarButtonWhenReachable(app, settingsButton, prefix, opens: "settingsScreen")
+            XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
+            let note = scrollDownUntilVisible(app, identifier: "homeServerUpdateNote", maxSwipes: 40)
+            XCTAssertTrue(note.exists && note.isHittable, "\(prefix): the home computer update note cannot be reached by scrolling")
+            checkLargestTextLayout(app, "\(prefix) settings with the home computer update note", picture: "\(prefix)-largest-text-home-update-note")
+            XCTAssertTrue(note.label.hasSuffix("…") == false && note.frame.maxX <= app.windows.firstMatch.frame.maxX + 1, "\(prefix): the update note is cut off (\(note.frame))")
+            app.terminate()
+        }
     }
 
     func testEnglishOnboardingFirstPageAtLargestText() throws {

@@ -15,18 +15,26 @@ on:
   push:
     branches: ['**', '!release/verified-**']
     paths-ignore: ['docs/**', '**/*.md', 'LICENSE']
+  # The iPhone job alone, with every test: a push leaves the slow suites of
+  # the portable code to this run (see "Build and test"). A failure opens an
+  # issue (the last job below).
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
 
 # A newer push to the same branch tests everything an older run would
 # have, so the older one is cancelled: a morning of small commits
 # otherwise queues one macOS runner after another and the result for the
 # latest commit arrives an hour late.
 concurrency:
-  group: ci-${{ github.ref }}
+  # A push and the nightly run of master don't cancel each other.
+  group: ci-${{ github.ref }}${{ github.event_name != 'push' && '-nightly' || '' }}
   cancel-in-progress: true
 
 jobs:
   ozenkit-linux:
     name: OzenKit (Linux, portable core)
+    if: github.event_name == 'push'
     # Not ubuntu-latest: that label moves to Ubuntu 26 from 19 October 2026,
     # and Swift 6.1 comes from swift.org builds that stop at Ubuntu 24.04,
     # so the move would turn this job red on its own.
@@ -48,6 +56,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/sound-alerts -p "test_*.py"
       - name: Cloud trial script
         run: python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
+      - name: The device-test runner stops only what it started
+        run: bash scripts/test-run-on-emulator.sh
       # Swift from swift.org, checked against swift.org's own signing keys.
       # Not setup-swift: it also refreshes those keys from
       # keyserver.ubuntu.com and gives up when that server is down, which
@@ -87,7 +97,7 @@ jobs:
           python-version: "3.12"
       - name: Home server tests
         working-directory: server
-        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_pairing test_try_server test_lan_tls -v && python -m unittest test_wait_ready -v
+        run: pip install -r <(grep -v '^faster-whisper' requirements.txt) && python -m unittest test_ozen_server test_protocol_shared_cases test_pairing test_try_server test_lan_tls -v && python -m unittest test_wait_ready -v
 
   # The Android app. Its shared core is plain Kotlin, so its tests run on
   # the JVM in seconds, reading the same translations and test cases as
@@ -97,6 +107,7 @@ jobs:
   # otherwise stay hidden until the next emulator run.
   android:
     name: Android (core tests, debug APK)
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -156,11 +167,52 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+  # The iPhone job is what waits longest for a runner, and most changes touch
+  # nothing it builds. A job-level "if", not a "paths" filter: a skipped job
+  # counts as passed, where a workflow that never ran leaves its checks waiting.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.diff.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # A branch is compared whole against master, not push by push: a later
+      # Android commit must not hide an earlier Swift one. Master and every
+      # run that isn't a push always test. A script the iPhone job starts
+      # calling goes in this list. The shared tests also read files outside
+      # it (docs, server/, android/); the OzenKit job runs them whenever this
+      # workflow runs (a docs-only push never starts it).
+      - name: Does this touch what the iPhone job builds or tests?
+        id: diff
+        run: |
+          set -euo pipefail
+          ios=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/master ]; then
+            git diff -z --no-renames --name-only origin/master...HEAD | tr '\0' '\n' > "$RUNNER_TEMP/changed"
+            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog)\.sh$)' \
+              "$RUNNER_TEMP/changed" || ios=false
+          fi
+          echo "iPhone job needed: $ios"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   app:
     name: Ozen app (iOS Simulator)
+    needs: changes
+    # "!= false", not "== true": if the job above breaks, test anyway.
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
-    # Normally about seven minutes; a hung test fails the run instead.
-    timeout-minutes: 30
+    # A push takes about 20 to 25 minutes, most of it the build and the
+    # simulator's first start, but a busy runner has needed 31.5 (12-17).
+    # The nightly run has every test and more room. Room for one stalled
+    # test run on top of that: 10 minutes of set-up, the build step's limit,
+    # the test step's limit and 7 minutes for the log and result-bundle
+    # uploads (push 10 + 20 + 28 + 7 = 65; nightly 10 + 25 + 45 + 7 = 87).
+    timeout-minutes: ${{ github.event_name == 'push' && 65 || 90 }}
     steps:
       - uses: actions/checkout@v7
       - name: Use Xcode 27.1, as the release build does
@@ -180,6 +232,8 @@ jobs:
           xcodebuild -version
       - name: The failed-run test finder works with this runner's awk
         run: bash scripts/test-unfinished-tests.sh
+      - name: The test-run watchdog works with this runner's shell
+        run: bash scripts/test-run-tests-with-watchdog.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -212,28 +266,107 @@ jobs:
                 | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
                     | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
                 | map(select(.v <= $max)) | sort_by(.v) | reverse
-                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
+                | .[] | .key as $runtime | .value[] | select(.name | test($family))
+                | "\(.udid)\t\($runtime)\t\(.deviceTypeIdentifier)\t\(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available iPhone simulator found" >&2
             xcrun simctl list devices available
             exit 1
           fi
-          UDID=${DEVICE%% *}
-          echo "Using simulator: ${DEVICE#* } ($UDID)"
+          IFS=$'\t' read -r UDID RUNTIME DEVICE_TYPE NAME <<< "$DEVICE"
+          echo "Using simulator: $NAME ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - name: Build and test
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+          echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
+      - name: Build for testing
+        # Built once, apart from the run: a test run that stalls is started
+        # again without building again.
+        timeout-minutes: ${{ github.event_name == 'push' && 20 || 25 }}
         run: |
           set -o pipefail
-          xcodebuild test \
+          # The slowest suites of OzenKit, which a push already runs on Linux
+          # (the OzenKit job). A push skips them here; the nightly run does
+          # not. Only suites whose code has no Apple-only part belong here.
+          : > "$RUNNER_TEMP/skip-args"
+          if [ "${{ github.event_name }}" = push ]; then
+            for suite in SmokeAlarmPattern CarbonMonoxideAlarmPattern CloudSpeechEngine HomeServerCover \
+              CaptionPipelineAudioStall WhisperPassText CloudCover HomeServerEngine \
+              LongLineReading ReplayHalfLine LockScreenCaptionsCoordinator CloudWait \
+              SoundsOnly AlertBuzzGuard SmokeAlarmSharedCases; do
+              grep -rqwE "(struct|class) ${suite}Tests" Tests/OzenKitTests \
+                || { echo "No suite ${suite}Tests in Tests/OzenKitTests: fix this list." >&2; exit 1; }
+              echo "-skip-testing:OzenTests/${suite}Tests" >> "$RUNNER_TEMP/skip-args"
+            done
+          fi
+          SKIP=()
+          while IFS= read -r arg; do SKIP+=("$arg"); done < "$RUNNER_TEMP/skip-args"
+          xcodebuild build-for-testing \
             -project Ozen.xcodeproj \
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -resultBundlePath Ozen-tests.xcresult \
+            ${SKIP[@]+"${SKIP[@]}"} \
+            2>&1 | tee xcodebuild-raw.log | xcpretty
+      - name: Run the tests
+        # Ends the run as a failure, where the job's own limit would end it
+        # as "cancelled" before the raw log and result bundle are kept: a
+        # test that hangs then leaves nothing to say which one it was.
+        #
+        # Three runs on 2026-12-18 froze at a random test and ran into that
+        # limit; a whole run takes about 4 minutes, and the longest quiet
+        # spell in a passing one (the simulator starting, 68 s) is far
+        # shorter than the 6 minutes allowed here. The watchdog stops a run
+        # that has been silent that long, makes a fresh simulator of the same
+        # kind (the old one is shut down in the background, never waited
+        # for) and runs the tests once more on it. A test that fails is not
+        # run again, and neither is a test that froze both times. Both runs
+        # are in xcodebuild-raw.log, each marked with a line starting
+        # "===== xcodebuild test attempt", and every recovery step is logged
+        # before and after, each with its own time limit.
+        #
+        # xcodebuild sometimes never exits after the last test (run
+        # 50269907031: all 3385 tests passed, then 3 minutes of nothing until
+        # the budget ended the job). Once the log has the swift-testing
+        # summary and no XCTest suite is still open, it gets 60 seconds to
+        # exit, then it is stopped and the step ends with the tests' own
+        # verdict: 0 if they passed, 65 if any failed.
+        #
+        # The first run with the watchdog (12-18, run 50240815873) went
+        # silent at 06:48 and was stopped at 07:03: the runner itself had
+        # paused for about 9 minutes, so the watchdog was late and the step
+        # limit left the second run 36 seconds. Hence the budget below: the
+        # watchdog counts it from its own start and gives up by name, with
+        # the log kept, rather than start a second run that cannot finish.
+        #
+        # Times (push): first run up to 5 minutes of tests + 6 of silence,
+        # recovery at most 2.5 (create 30 s, start 120 s), second run up to
+        # 10 (simulator start 2, tests 8) = 23.5 minutes, inside the
+        # 27-minute budget, inside the 28-minute step limit. Nightly: tests
+        # up to 15 minutes: 15 + 6 + 2.5 + 17 = 40.5, inside 44 and 45. The
+        # job limit is 10 minutes of set-up, the build step, this step, and
+        # 7 for the log and result-bundle uploads: 10 + 20 + 28 + 7 = 65
+        # (nightly 10 + 25 + 45 + 7 = 87, so 90).
+        timeout-minutes: ${{ github.event_name == 'push' && 28 || 45 }}
+        env:
+          WATCHDOG_UDID: ${{ steps.sim.outputs.udid }}
+          WATCHDOG_DEVICE_TYPE: ${{ steps.sim.outputs.device_type }}
+          WATCHDOG_RUNTIME: ${{ steps.sim.outputs.runtime }}
+          WATCHDOG_SILENCE_SECONDS: 360
+          WATCHDOG_ATTEMPTS: 2
+          WATCHDOG_TOTAL_SECONDS: ${{ github.event_name == 'push' && 1620 || 2640 }}
+          WATCHDOG_MIN_ATTEMPT_SECONDS: ${{ github.event_name == 'push' && 600 || 900 }}
+        run: |
+          SKIP=()
+          while IFS= read -r arg; do SKIP+=("$arg"); done < "$RUNNER_TEMP/skip-args"
+          bash scripts/run-tests-with-watchdog.sh xcodebuild test-without-building \
+            -project Ozen.xcodeproj \
+            -scheme Ozen \
+            -destination "platform=iOS Simulator,id=@UDID@" \
+            -resultBundlePath Ozen-tests-@ATTEMPT@.xcresult \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
-            2>&1 | tee xcodebuild-raw.log | xcpretty
+            ${SKIP[@]+"${SKIP[@]}"}
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
         # file dates, uptime or UserDefaults isn't declared, and XcodeGen
@@ -270,16 +403,37 @@ jobs:
             exit 1
           fi
           grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
+      - name: Keep the raw test log
+        # Every run, the cut-off ones included: it is a couple of MB, and a
+        # passing run's log is where the slow tests are found. Kept before
+        # "Show why it failed": on 2026-12-18 that step hung on a stalled
+        # runner until the job limit, and the log of the hang was lost.
+        if: always()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-raw-log
+          path: xcodebuild-raw.log
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 14
       - name: Show why it failed
         # xcpretty prints nothing useful when a test fails in a way it
         # doesn't recognise, or the test host crashes: the run just ends
         # after "All tests" with exit code 65. The raw log has the answer.
-        if: failure()
+        # Also on a cancel: a job cut off by timeout-minutes is "cancelled",
+        # not "failed", and that is when the running test needs naming.
+        if: failure() || cancelled()
+        timeout-minutes: 2
         run: |
           if [ -f xcodebuild-raw.log ]; then
             # Which test it was, or that none had started (a runner that
             # hung before connecting, 2026-12-08, left only "exit code 65").
-            bash scripts/unfinished-tests.sh xcodebuild-raw.log
+            # The last run only: an earlier one that stalled and was run
+            # again left its frozen test unfinished in the same file.
+            START=$(grep -n '^===== xcodebuild test attempt' xcodebuild-raw.log | tail -n 1 | cut -d: -f1 || true)
+            tail -n +"${START:-1}" xcodebuild-raw.log > "$RUNNER_TEMP/last-attempt.log"
+            bash scripts/unfinished-tests.sh "$RUNNER_TEMP/last-attempt.log"
             echo "----- failing tests -----"
             # The failing test first: iOS's own voice-asset lookups also
             # say "failed" and once filled all 80 lines before it.
@@ -289,12 +443,41 @@ jobs:
             echo "----- last 80 lines -----"
             tail -n 80 xcodebuild-raw.log
           fi
-      - name: Keep the raw test log
-        if: failure()
+      - name: Keep the result bundle of a failed or cut-off run
+        # Close to 100 MB, so not on a passing run.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: xcodebuild-raw-log
-          path: |
-            xcodebuild-raw.log
-            Ozen-tests.xcresult
+          name: xcodebuild-result-bundle
+          path: Ozen-tests-*.xcresult
           if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7
+
+  # GitHub's failure email for a scheduled run goes to whoever last changed
+  # the cron line, which may be nobody who reads it. Its own job, so it also
+  # runs when the iPhone job never got a runner.
+  nightly-failed:
+    name: Report a failed nightly iPhone run
+    needs: app
+    if: always() && github.event_name != 'push' && needs.app.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or add to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="The nightly iPhone tests failed"
+          OPEN=$(gh issue list --state open --limit 100 --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" --body "Failed again: $RUN"
+          else
+            gh issue create --title "$TITLE" --body "The run with every iPhone test did not pass: $RUN"
+          fi

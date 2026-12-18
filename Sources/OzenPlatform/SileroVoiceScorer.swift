@@ -16,6 +16,11 @@ public final class SileroVoiceScorer: @unchecked Sendable {
         self.model = model
     }
 
+    public func reset() {
+        hidden = [Float](repeating: 0, count: Self.stateSize)
+        cell = [Float](repeating: 0, count: Self.stateSize)
+    }
+
     public func score(_ input: [Float]) -> Float? {
         guard input.count == VoiceEvidence.contextSamples + VoiceEvidence.chunkSamples,
               let audio = Self.array(input),

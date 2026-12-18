@@ -46,6 +46,7 @@ struct HistoryDetailView: View {
     @State private var focusTask: Task<Void, Never>?
     /// The share text, built once per loaded record and export setting.
     @State private var exportedText: String?
+    @State private var subtitlesURL: URL?
     @State private var confirmingDelete = false
     @State private var deleteFailed = false
     @State private var starRefused = false
@@ -299,6 +300,13 @@ struct HistoryDetailView: View {
                 .disabled(exportedText == nil)
             }
             ToolbarItem(placement: .secondaryAction) {
+                if let subtitlesURL {
+                    ShareLink(item: subtitlesURL) {
+                        Label(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), systemImage: "captions.bubble")
+                    }
+                }
+            }
+            ToolbarItem(placement: .secondaryAction) {
                 Button {
                     newTitle = record.title ?? ""
                     renaming = true
@@ -328,6 +336,7 @@ struct HistoryDetailView: View {
                 }
             } else if !hasLoaded {
                 ProgressView()
+                    .accessibilityLabel(tr("פותחים את השיחה", "Opening the conversation"))
             } else if let record {
                 transcriptList(record)
             } else {
@@ -345,6 +354,7 @@ struct HistoryDetailView: View {
         .toolbar { toolbarContent }
         .task(id: exportKey) {
             exportedText = nil
+            subtitlesURL = nil
             guard let key = exportKey else { return }
             let text = await Task.detached(priority: .userInitiated) {
                 TranscriptHistoryStore.exportText(
@@ -356,6 +366,12 @@ struct HistoryDetailView: View {
             }.value
             guard !Task.isCancelled else { return }
             exportedText = text
+            let name = key.record.title ?? tr("שיחה מתוך אוזן", "Conversation from Ozen")
+            let url = await Task.detached(priority: .userInitiated) {
+                RecordingFiles.writeShare(HistorySubtitles.srt(key.record, languageCode: key.languageCode), name: name, fileExtension: "srt")
+            }.value
+            guard !Task.isCancelled else { return }
+            subtitlesURL = url
         }
         .sheet(item: $fixingLine) { line in
             FixWordSheet(text: line.text, languageCode: record?.languageCode(of: line, orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
@@ -542,6 +558,11 @@ struct HistoryDetailView: View {
         let id = sessionID
         let query = searchQuery
         let language = viewModel.settings.languageCode
+        #if DEBUG
+        if VoiceOverWalkFixtures.steps.contains("slowHistory") {
+            try? await Task.sleep(for: .seconds(12))
+        }
+        #endif
         let first: HistoryOpening.FirstScreen?
         do {
             first = try await HistoryReadRetry.untilRead(unreadable: { cantRead = true }) {

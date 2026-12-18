@@ -9,6 +9,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.log10
 import kotlin.time.DurationUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -68,7 +69,7 @@ class CaptionPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy(),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
     private val network: NetworkMonitoring? = null,
-    private val availableStorageBytes: (() -> Long?)? = null,
+    private val availableStorageBytes: (suspend () -> Long?)? = null,
     private val now: () -> Double = { System.currentTimeMillis() / 1000.0 },
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val embedderContext: CoroutineContext = Dispatchers.Default,
@@ -266,6 +267,18 @@ class CaptionPipeline(
     var homeServerRecheckSeconds: Double = 60.0
 
     /**
+     * A computer that restarted is back within seconds, and talk that never
+     * goes quiet needs answers in a row, a minute apart: after the phone's
+     * model takes over, checks start this far apart for
+     * [homeServerReturnSeconds], however long each one takes to give up.
+     * Once it answers, the answers still missing for a switch at a breath
+     * are asked for this far apart too. Not for a computer that keeps dropping, which keeps its
+     * longer wait.
+     */
+    var homeServerReturnCheckSeconds: Double = 5.0
+    var homeServerReturnSeconds: Double = 60.0
+
+    /**
      * With no backup on the phone, captions stop when the home computer
      * can't be reached, and once the quick retries run out it is asked
      * this often at first. Shorter than the switch-back minute: here
@@ -389,6 +402,18 @@ class CaptionPipeline(
     var cloudFlapWindowSeconds: Double = 300.0
     private var cloudSwitchedBackAt: TimeMark? = null
     private var cloudFlaps = 0
+
+    /**
+     * A phone back online asks the cloud at once instead of at the next
+     * [cloudRecheckSeconds], and for a few checks after, this far apart:
+     * the first may come before the connection carries anything, and talk
+     * that never goes quiet needs answers in a row. Not for a connection
+     * that keeps dropping, which keeps its longer wait.
+     */
+    var cloudReturnCheckSeconds: Double = 5.0
+    private var connectionReports = 0
+    private var cloudNetworkLost = false
+    private var cloudNetworkReturned = false
     private var homeComputerTriedAfterPhoneModel = false
     val currentCloudRecheckSeconds: Double
         get() = cloudRecheckSeconds * (1 shl cloudFlaps).toDouble()
@@ -410,6 +435,7 @@ class CaptionPipeline(
      */
     private var sessionAudioStart = 0L
     private var lastFinalHeard: HeardLine? = null
+    private var cutOffHeard: HeardLine? = null
     private val utteranceFirstHeard = HashMap<UUID, Long>()
     private var pendingReplay = FloatArray(0)
     private var pendingReplayDedupe: List<String> = emptyList()
@@ -429,7 +455,14 @@ class CaptionPipeline(
      * the next cover replays from there, not from the failed start's
      * beginning, which left out what was said before the cloud was lost.
      */
-    private class ReplayFrom(val begin: Long, val dedupe: List<String>, val dedupeEndedAt: Long?, val firstHeard: Map<UUID, Long>)
+    private class ReplayFrom(
+        val begin: Long,
+        val dedupe: List<String>,
+        val dedupeEndedAt: Long?,
+        val firstHeard: Map<UUID, Long>,
+        val heardAt: Long?,
+        val cutOff: HeardLine?,
+    )
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
@@ -726,7 +759,7 @@ class CaptionPipeline(
      * words) are cut off each time and the rest goes to the line [target].
      * Keyed by the engine's id; a second split extends the same route.
      */
-    private class LineSplit(val target: UUID, val spoken: List<String>)
+    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>)
 
     private val lineSplits = HashMap<UUID, LineSplit>()
     private val lineSplitOwners = HashMap<UUID, UUID>()
@@ -840,6 +873,13 @@ class CaptionPipeline(
 
     /** Samples of replay the engine hears before the live audio, which the voice reader never gets. */
     private var replayedSamples = 0L
+
+    /**
+     * Where the speech ends in the audio replayed to the engine, until a
+     * finished line of its own reaches there (within half a second).
+     */
+    private var replayOwedUntil: Int? = null
+    private var pendingReplayOwed: Int? = null
 
     private fun noteSpan(token: TranscriptToken): AudioSpan? {
         val start = token.speechStartSample ?: return null
@@ -1013,7 +1053,12 @@ class CaptionPipeline(
         val run = UUID.randomUUID()
         runID = run
         sessionAudioStart = recentAudio.totalAppended
+        if (settings.engine == TranscriptionEngineKind.Cloud) {
+            cloudNetworkLost = false
+            cloudNetworkReturned = false
+        }
         lastFinalHeard = null
+        cutOffHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
         unheardReplayFrom = pendingReplayFrom
@@ -1132,6 +1177,7 @@ class CaptionPipeline(
             val neededMegabytes = engine.pendingInstallMegabytes() ?: megabytes
             if (runID != run) return
             val missing = storageShortfall(neededMegabytes)
+            if (runID != run) return
             if (missing != null) {
                 storageNeededMegabytes = neededMegabytes
                 fail(
@@ -1267,6 +1313,7 @@ class CaptionPipeline(
         // The engine call above can suspend; a stop meanwhile must not start a stale stream.
         if (runID != run) return abandon(fan)
         replayedSamples = replay.size.toLong()
+        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
         heardVoices.clear()
         lineSpans.clear()
         awaitedVoices = null
@@ -2733,9 +2780,23 @@ class CaptionPipeline(
         replayDedupe = emptyList()
     }
 
+    /**
+     * With the replay still owed a finished line the overlap does not end at
+     * [REPLAY_WORDS_GRACE_SECONDS], since the engine may write it later than
+     * that: words that begin after the replayed audio are the live speech's.
+     */
+    private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
+        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        val start = token.speechStartSample ?: return false
+        return start >= replayedSamples
+    }
+
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
+        val owed = replayOwedUntil
+        val end = arrived.speechEndSample
+        if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
@@ -2757,8 +2818,11 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) {
             if (utteranceFirstHeard.size > 64) utteranceFirstHeard.clear()
             val heardAt = utteranceFirstHeard[incoming.utteranceID] ?: recentAudio.totalAppended
-            if (incoming.isFinal) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (incoming.isFinal && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
+            // A line cut off by a lost connection was never finished: the replay hears it again.
+            val finished = incoming.isFinal && !incoming.isCutOff
+            if (finished) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
+            if (finished && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
+            if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended) else if (finished) cutOffHeard = null
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A line a second speaker split keeps arriving from the engine as
@@ -2769,7 +2833,8 @@ class CaptionPipeline(
             if (incoming.isFinal) {
                 lineSplits.remove(incoming.utteranceID)
                 lineSplitOwners.remove(route.target)
-                utteranceFirstHeard.remove(route.target)
+                // A cut-off sentence is replayed, and every line it was split into goes with it.
+                if (!incoming.isCutOff) route.parts.forEach(utteranceFirstHeard::remove)
             }
             val aligned = wordsAfterOrNull(cleaned, route.spoken)
             val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
@@ -2851,6 +2916,10 @@ class CaptionPipeline(
         if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
+        }
+        if (endsReplayOverlapAtLiveSpeech(token)) {
+            replayedLines = emptySet()
+            replayDedupe = emptyList()
         }
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
@@ -3299,7 +3368,7 @@ class CaptionPipeline(
         }
         lineSplitOwners.remove(line)
         if (!alreadyFinished) {
-            lineSplits[engineID] = LineSplit(tailID, spoken)
+            lineSplits[engineID] = LineSplit(tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID)
             lineSplitOwners[tailID] = engineID
             utteranceFirstHeard[engineID]?.let { utteranceFirstHeard[tailID] = it }
             if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
@@ -3685,12 +3754,13 @@ class CaptionPipeline(
         val onPhone = settingsInUse?.let { CloudCover.phoneSettings(it, failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
+        val reportsAtFailure = connectionReports
         pendingCover = if (onPhone == null) null else failure
         val retryIn = if (onPhone == null) lineUpRetry(failure) else null
         phase = PipelinePhase.Failed(failure)
         logEvent(PipelineEvent.Kind.Failed(failure))
         if (onPhone != null) {
-            scope.launch { coverForCloud(onPhone, failure) }
+            scope.launch { coverForCloud(onPhone, failure, reportsAtFailure) }
             return
         }
         startRetry(failure, retryIn)
@@ -3712,7 +3782,12 @@ class CaptionPipeline(
      * takes over: a surprise download of hundreds of megabytes is not a
      * fair way to find out the cloud stopped.
      */
-    private suspend fun coverForCloud(phoneSettings: AppSettings, failure: PipelineFailure, retryIfNotCovered: Boolean = true) {
+    private suspend fun coverForCloud(
+        phoneSettings: AppSettings,
+        failure: PipelineFailure,
+        reportsAtFailure: Int,
+        retryIfNotCovered: Boolean = true,
+    ) {
         var settings = phoneSettings
         try {
             // Someone may have stopped, retried or restarted captions since
@@ -3793,7 +3868,7 @@ class CaptionPipeline(
                     cloudFlaps = 0
                 }
                 cloudSwitchedBackAt = null
-                recheckCloud()
+                recheckCloud(connectionBack = cloudFlaps == 0 && (connectionReports != reportsAtFailure || cloudNetworkReturned) && lastNetwork?.isConnected == true)
             }
         } finally {
             coverSettled(failure)
@@ -3846,19 +3921,30 @@ class CaptionPipeline(
 
     /**
      * See [homeServerRecheckSeconds]. Goes back to the chosen settings
-     * once the computer answers and nobody is mid-sentence.
+     * once the computer answers and nobody is mid-sentence. The quick checks
+     * count from here, with the phone's model ready. None of them switches
+     * back while [replayOwedUntil] is set, since a restart would lose the
+     * sentence; after 12 answers a model that still hasn't written it is not
+     * going to.
      */
     private fun recheckHomeServer() {
+        val ready = timeSource.markNow()
         homeServerRecheck?.cancel()
         homeServerRecheck = scope.launch {
             var answered = 0
+            var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(currentHomeServerRecheckSeconds.seconds)
+                delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.HomeServer) return@launch
                 if (!coverCanBeReplaced) continue
+                val early = isHurryingHome(ready)
                 val server = probeEngine(chosen)
+                // Answers this close together would come from the engine's
+                // memory of the last one, not from the computer.
+                (server as? HomeServerEngine)?.forgetVerified()
                 if (server.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
@@ -3866,6 +3952,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
+                if (early && replayOwedUntil != null && answered < 12) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -3884,24 +3971,46 @@ class CaptionPipeline(
         }
     }
 
+    private fun isHurryingHome(fellBack: TimeMark): Boolean =
+        homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
+
+    /**
+     * The quick checks are timed from the start of the one before, so a
+     * computer that is off and takes seconds to give up on doesn't stretch them.
+     */
+    private fun nextHomeServerCheckWait(fellBack: TimeMark, answered: Int, started: TimeMark?): Duration {
+        val confirming = homeServerFlaps == 0 && answered > 0 && answered < switchBackAfterAnsweredChecks
+        if (!isHurryingHome(fellBack) && !confirming) return currentHomeServerRecheckSeconds.seconds
+        val apart = minOf(homeServerReturnCheckSeconds, currentHomeServerRecheckSeconds).seconds
+        return (apart - (started?.elapsedNow() ?: Duration.ZERO)).coerceAtLeast(Duration.ZERO)
+    }
+
     /**
      * See [cloudRecheckSeconds]. Only for a dropped connection: a key or
      * credit problem needs a person to fix it, not a periodic retry, and
      * `PhasePresentation` already gives them a way to Settings for those.
      * Goes back to the cloud once it can be reached again and nobody is
-     * mid-sentence.
+     * mid-sentence. The quick checks after a network return wait while
+     * [replayOwedUntil] is set, as for the home computer; they last a few
+     * checks, after which a model that hasn't written it is not waited for.
      */
-    private fun recheckCloud() {
+    private fun recheckCloud(connectionBack: Boolean = false) {
         cloudRecheck?.cancel()
         cloudRecheck = scope.launch {
             var answered = 0
+            var soonChecks = if (connectionBack) switchBackAfterAnsweredChecks + 2 else 0
+            var atOnce = connectionBack
             while (isActive) {
-                delay(currentCloudRecheckSeconds.seconds)
+                if (!atOnce) delay((if (soonChecks > 0) cloudReturnCheckSeconds else currentCloudRecheckSeconds).seconds)
+                atOnce = false
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
                 if (chosen == null || chosen.engine != TranscriptionEngineKind.Cloud) return@launch
                 if (!coverCanBeReplaced) continue
+                val early = soonChecks > 0
+                if (early) soonChecks -= 1
                 val cloud = probeEngine(chosen)
+                cloud.forgetAvailability()
                 if (cloud.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
@@ -3909,6 +4018,7 @@ class CaptionPipeline(
                     continue
                 }
                 answered += 1
+                if (early && replayOwedUntil != null) continue
                 if (!switchBackMomentCame(answered)) continue
                 // Read again after the check and the wait: a name or a
                 // microphone chosen meanwhile reached `coveredSettings`, not
@@ -4290,10 +4400,12 @@ class CaptionPipeline(
         if (megabytes != null && storageShortfall(megabytes) != null) {
             return
         }
+        // Asking for the free space suspends: captions may have moved on meanwhile.
+        if (phase.failure?.engineUnavailability !== why) return
         retry()
     }
 
-    private fun storageShortfall(megabytes: Int): Int? =
+    private suspend fun storageShortfall(megabytes: Int): Int? =
         StorageSpaceGate.shortfallMegabytes(megabytes, availableStorageBytes?.invoke())
 
     private val isWaitingForWiFi: Boolean
@@ -4317,6 +4429,18 @@ class CaptionPipeline(
         lastNetwork = conditions
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
+        if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {
+            if (!conditions.isConnected) {
+                cloudNetworkLost = true
+                cloudNetworkReturned = false
+            } else if (cloudNetworkLost) {
+                cloudNetworkReturned = true
+            }
+        }
+        if (conditions.isConnected) {
+            connectionReports += 1
+            if (cloudRecheck?.isActive == true && cloudFlaps == 0) recheckCloud(connectionBack = true)
+        }
         if (networkRetryTask != null || systemInterrupted) return
         val kind = phase.failure?.engineUnavailability?.kind ?: return
         val returned = when (kind) {
@@ -4903,8 +5027,9 @@ class CaptionPipeline(
         if (!PhoneModelLanguage.anyModelWrites(chosen.spokenLanguage)) return
         val onPhone = chosen.copy()
         onPhone.engine = TranscriptionEngineKind.WhisperKit
+        val reportsAtFailure = connectionReports
         pendingCover = failure
-        scope.launch { coverForCloud(onPhone, failure, retryIfNotCovered = false) }
+        scope.launch { coverForCloud(onPhone, failure, reportsAtFailure, retryIfNotCovered = false) }
     }
 
     /**
@@ -5102,7 +5227,7 @@ class CaptionPipeline(
         logEvent(PipelineEvent.Kind.Note("the phone's backup is ready, starting captions on it"))
         homeServerRecheck = null
         recovery.reset()
-        coverForCloud(onPhone, failure, retryIfNotCovered = false)
+        coverForCloud(onPhone, failure, connectionReports, retryIfNotCovered = false)
         return true
     }
 
@@ -5178,6 +5303,11 @@ class CaptionPipeline(
         fun toFloatArray(): FloatArray = data.copyOf(size)
     }
 
+    /** Where the first quiet as long as the one that ends a line starts, in steps of [speech]. */
+    private fun firstPause(speech: List<Boolean>): Int? = (0..speech.size - REPLAY_PAUSE_STEPS).firstOrNull { first ->
+        (first until first + REPLAY_PAUSE_STEPS).none { speech[it] }
+    }
+
     private fun replayFromNow(): ReplayFrom {
         var begin = sessionAudioStart
         var dedupe = emptyList<String>()
@@ -5185,7 +5315,7 @@ class CaptionPipeline(
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
             dedupe = comparableWords(heard.text)
         }
-        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard))
+        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard), lastFinalHeard?.position, cutOffHeard)
     }
 
     /**
@@ -5202,22 +5332,42 @@ class CaptionPipeline(
         val begin = from.begin
         pendingReplayDedupe = from.dedupe
         val tailEnd = recentAudio.totalAppended
-        val tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        var tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        val slack = if (tailEnd - tail.size > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
         val detector = EnergyVoiceDetector()
         val step = (SAMPLE_RATE / 10).toInt()
-        val heardSpeech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }.any { it }
-        if (!heardSpeech) {
+        val speech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }
+        // The margin can reach back into the line before the last finished one,
+        // which would then show again: start at the first pause in it instead.
+        var skipped = 0
+        val heardAt = from.heardAt
+        if (heardAt != null && slack == 0L) {
+            val pause = firstPause(speech)
+            if (pause != null && tailEnd - tail.size + pause * step < heardAt) skipped = pause
+        }
+        if (speech.drop(skipped).none { it }) {
             pendingReplayDedupe = emptyList()
             return
         }
+        tail = tail.copyOfRange(skipped * step, tail.size)
         pendingReplay = tail
+        pendingReplayOwed = (speech.lastIndexOf(true) - skipped + 1) * step
         val windowStart = tailEnd - tail.size
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.
         if (windowStart > begin && from.dedupeEndedAt != null && windowStart >= from.dedupeEndedAt) pendingReplayDedupe = emptyList()
-        val slack = if (windowStart > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
-        val inside = from.firstHeard.filterValues { it >= windowStart + slack }.keys
-        pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside }.map { it.id }.toSet()
+        var inside = from.firstHeard.filterValues { it >= windowStart + slack }
+        // An unfinished line that began before the replayed audio stays on screen: trim against its words.
+        // Its first preview can come long after it began, so in a window the cap cut
+        // short only a pause before that preview shows that the line starts inside.
+        from.cutOff?.let { cut ->
+            val before = ((cut.position - windowStart) / step).toInt()
+            if (cut.position < windowStart + slack || slack > 0L && firstPause(speech.take(maxOf(before, 0))) == null) {
+                pendingReplayDedupe = comparableWords(cut.text)
+                inside = inside.filterValues { it != cut.position }
+            }
+        }
+        pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside.keys }.map { it.id }.toSet()
     }
 
     /**
@@ -5265,6 +5415,8 @@ class CaptionPipeline(
      */
     private fun endReplayOverlap(run: UUID) {
         if (runID != run) return
+        // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
+        if (replayOwedUntil != null) return
         if (replayUtterance != null) {
             replayGraceCrossedMidUtterance = true
             return
@@ -5325,6 +5477,7 @@ class CaptionPipeline(
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
         private const val SAMPLE_RATE = 16_000.0
         internal const val REPLAY_MARGIN_SECONDS = 2.0
+        private const val REPLAY_PAUSE_STEPS = 7
         internal const val REPLAY_MAX_SECONDS = 20.0
         private const val REPLAY_WORDS_GRACE_SECONDS = 8.0
         private const val MAX_KEYWORD_HITS = 50

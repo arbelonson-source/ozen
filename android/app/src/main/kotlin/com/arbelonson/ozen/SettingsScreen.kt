@@ -203,6 +203,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -579,7 +581,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
 @Composable
 private fun PhoneModelSection(current: AppSettings, models: PhoneModels) {
     SectionHeader(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
-    LaunchedEffect(Unit) { models.refreshInstalled() }
+    LaunchedEffect(Unit) { models.lookAgain() }
     Column(modifier = Modifier.padding(horizontal = 16.dp)) { PhoneModelPicker(current, models, chooseBestAfterTest = false) }
     GroupFootnote(
         tr(
@@ -1149,6 +1151,7 @@ private fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lang
         HomeServerCheck.NotSetUp -> tr("הכתובת או הקוד חסרים", "The address or code is missing") to MaterialTheme.colorScheme.onSurfaceVariant
         HomeServerCheck.NeedsEncryptedAddress -> tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://") to cautionOrange()
         HomeServerCheck.AnsweredWrongly -> HomeServer.answeredWronglyText() to cautionOrange()
+        HomeServerCheck.Busy -> HomeServer.busyText() to cautionOrange()
         HomeServerCheck.SecureMismatch -> HomeServer.secureMismatchText() to cautionOrange()
         HomeServerCheck.LanguageNotCovered -> HomeServer.languageNotCoveredTitle(language) to cautionOrange()
     }
@@ -1838,7 +1841,7 @@ internal fun Warning(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HomeComputerOutOfDateNote() {
+internal fun HomeComputerOutOfDateNote() {
     val uris = LocalUriHandler.current
     SettingsGroup {
         item {

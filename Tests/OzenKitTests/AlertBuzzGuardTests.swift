@@ -65,6 +65,25 @@ struct AlertBuzzGuardTests {
         #expect(SoundEvent.Importance.allCases == [.low, .medium, .high, .critical])
         #expect(SoundEvent.Importance.allCases.map(\.rawValue) == [0, 1, 2, 3])
     }
+
+    @Test("the camera light follows the buzz, and also continues for an alert of the same rank")
+    func lightFollowsBuzz() {
+        var guardian = AlertBuzzGuard()
+        #expect(guardian.mayLight(low, at: 100))
+        guardian.started(high, vibration: .pattern(for: high), at: 100)
+        #expect(guardian.mayLight(high, at: 100.5))
+        #expect(guardian.mayLight(critical, at: 100.5))
+        #expect(!guardian.mayLight(low, at: 100.5))
+        #expect(!guardian.mayBuzz(high, at: 100.5))
+    }
+
+    @Test("the camera light stays off for a lower alert during a running buzz, and after it ends")
+    func lightNotForLowerOrAfter() {
+        var guardian = AlertBuzzGuard()
+        guardian.started(critical, vibration: .pattern(for: critical), at: 100)
+        #expect(!guardian.mayLight(high, at: 101))
+        #expect(guardian.mayLight(high, at: 100 + AlertVibration.pattern(for: critical).totalSeconds + 1))
+    }
 }
 
 @Suite("OwnCueBuzz take-over")

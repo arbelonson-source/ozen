@@ -94,7 +94,7 @@ struct ModelManagerView: View {
                         .foregroundStyle(.secondary)
                 }
                 if let chosen = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant) {
-                    FitLabel(fit: DeviceModelAdvisor.fit(of: chosen, on: check))
+                    FitLabel(fit: DeviceModelAdvisor.fit(of: chosen, on: check), model: chosen.displayName)
                 }
                 let recommended = viewModel.settings.recommendedWhisperVariant
                 if recommended != viewModel.settings.whisperModelVariant,
@@ -355,9 +355,18 @@ struct ModelManagerView: View {
 private struct RatingDots: View {
     let label: String
     let value: Int
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Beside its dots, "Geschwindigkeit" broke in the middle of the word at
+    // the largest text size.
+    private var layout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
+        layout {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)

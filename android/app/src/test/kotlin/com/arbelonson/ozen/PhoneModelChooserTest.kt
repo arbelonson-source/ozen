@@ -783,6 +783,122 @@ class PhoneModelChooserTest {
         assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
     }
 
+    @Test
+    fun `cancelling during the wait between tries stops the download for good and keeps the part already there`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        breaksLeft = 1
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying("ggml-base-q5_1.bin", 15), chooser.switching.value)
+        chooser.cancelDownload()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        scope.advanceTimeBy(10_000_000)
+        scope.runCurrent()
+        assertEquals(listOf(0L), starts)
+        assertEquals(1_000_000L, File(models, "ggml-base-q5_1.bin.part").length())
+        assertNull(saved().phoneModelFile)
+    }
+
+    @Test
+    fun `cancelling with nothing downloading changes nothing`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.cancelDownload()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after a failed download fetches the model again and uses it`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        corrupt = false
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin", "ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after a failure still waits for Wi-Fi when mobile data is not allowed`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        settings.change { it.allowCellularModelDownload = false }
+        network = NetworkConditions.cellular
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), chooser.switching.value)
+        assertEquals(1, fetched.size)
+    }
+
+    @Test
+    fun `trying again when nothing failed does nothing`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-small-q5_1.bin")
+        chooser.choose("ggml-small-q5_1.bin")
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(emptyList<String>(), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again for a model the person has since moved on from does not download it`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), chooser.switching.value)
+        chooser.choose("ggml-small-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed("ggml-small-q5_1.bin"), chooser.switching.value)
+        corrupt = false
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin", "ggml-small-q5_1.bin"), fetched)
+        assertEquals(PhoneModelSwitch.Failed("ggml-small-q5_1.bin"), chooser.switching.value)
+    }
+
+    @Test
+    fun `trying again after another model was switched to does not download the failed one`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        have("ggml-small-q5_1.bin")
+        corrupt = true
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        chooser.choose("ggml-small-q5_1.bin")
+        corrupt = false
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `trying again in a fresh process, with no choice made in it yet, downloads the model the notice named`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        chooser.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(listOf("ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+    }
+
+    @Test
+    fun `cancelling a download that has begun writing shows the part it left and lets it be deleted`() {
+        have("ggml-ozen-a3-q5_0.bin")
+        whenReceived = { chooser.cancelDownload() }
+        chooser.choose("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue("ggml-base-q5_1.bin" in chooser.partial.value)
+        assertNull(saved().phoneModelFile)
+    }
+
     private fun runOutTheWaits() {
         for (seconds in listOf(15L, 30L, 60L, 120L, 300L, 600L)) {
             scope.advanceTimeBy(seconds * 1_000)
@@ -1117,5 +1233,215 @@ class PhoneModelChooserTest {
         assertFalse(onPhone("ggml-large-v3-turbo-q5_0.bin.part"))
         assertTrue(onPhone("ggml-small-q5_1.bin.part"))
         assertEquals(setOf("ggml-small-q5_1.bin"), chooser.partial.value.keys)
+    }
+
+    private fun speak(language: UILanguage) {
+        val previous = settings.current.value
+        settings.change { it.spokenLanguage = language }
+        chooser.followLanguage(previous)
+    }
+
+    private fun slowEnglishPhoneOnBase() {
+        have("ggml-base-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+            it.phoneModelFile = "ggml-base-q5_1.bin"
+            it.whisperModelVariant = "base"
+        }
+    }
+
+    @Test
+    fun `a model queued for the new language takes over once a connection comes back and it is checked`() {
+        slowEnglishPhoneOnBase()
+        network = NetworkConditions.offline
+        speak(UILanguage.Arabic)
+        assertEquals("base", saved().phoneModel.variant)
+        assertEquals(PhoneModelSwitch.Offline("ggml-small-q5_1.bin"), chooser.switching.value)
+        assertEquals(0, applied)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals("small", saved().whisperModelVariant)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `a model queued for a language is dropped when the language changes back`() {
+        slowEnglishPhoneOnBase()
+        network = NetworkConditions.offline
+        speak(UILanguage.Arabic)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a model already on the phone takes over at once`() {
+        slowEnglishPhoneOnBase()
+        have("ggml-small-q5_1.bin")
+        speak(UILanguage.Arabic)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(1, applied)
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+    }
+
+    private fun slowEnglishPhoneMovingToBase(byHand: Boolean) {
+        have("ggml-large-v3-turbo-q5_0.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+        }
+        network = NetworkConditions.offline
+        chooser.choose("ggml-base-q5_1.bin", byHand)
+    }
+
+    @Test
+    fun `a switch still running for the old language gives way to a model that can write the new one`() {
+        slowEnglishPhoneMovingToBase(byHand = false)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Offline("ggml-small-q5_1.bin"), chooser.switching.value)
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a model picked by hand and still on its way stays picked when the language changes`() {
+        slowEnglishPhoneMovingToBase(byHand = true)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Offline("ggml-base-q5_1.bin"), chooser.switching.value)
+    }
+
+    @Test
+    fun `an installed model picked by hand is not replaced when the language changes`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        speak(UILanguage.Arabic)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a refused pick leaves the model picked by hand still counted as picked by hand`() {
+        memory = 1_000_000_000
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-large-v3-turbo-q5_0.bin", byHand = true)
+        assertEquals(PhoneModelSwitch.TooLittleMemory("ggml-large-v3-turbo-q5_0.bin"), chooser.switching.value)
+        speak(UILanguage.Arabic)
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals("base", saved().phoneModel.variant)
+    }
+
+    private fun afterRestart(): Pair<SettingsHolder, PhoneModelChooser> {
+        settings.waitForWrites()
+        val reopened = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
+        return reopened to PhoneModelChooser(
+            settings = reopened,
+            modelFolder = models,
+            fetcher = { fetcher },
+            network = { network },
+            freeSpace = { free },
+            scope = scope,
+            measure = { measured },
+            applied = { applied += 1 },
+            totalMemory = { memory },
+            io = StandardTestDispatcher(scope.testScheduler),
+            device = "Pixel 7",
+        )
+    }
+
+    private fun modelAfterRestartInArabic(): String {
+        val (reopened, restarted) = afterRestart()
+        val previous = reopened.current.value
+        reopened.change { it.spokenLanguage = UILanguage.Arabic }
+        restarted.followLanguage(previous)
+        scope.runCurrent()
+        reopened.waitForWrites()
+        return reopened.current.value.phoneModel.variant
+    }
+
+    @Test
+    fun `a model picked by hand is still not replaced when the language changes after a restart`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        assertEquals("base", modelAfterRestartInArabic())
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a model picked by hand and downloaded is still not replaced after a restart`() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.English
+            it.phoneSpeed = PhoneSpeed(5.0, 4, 1.0, "Pixel 7")
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals("base", modelAfterRestartInArabic())
+    }
+
+    @Test
+    fun `a refused pick keeps the earlier pick made by hand, also after a restart`() {
+        memory = 1_000_000_000
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-large-v3-turbo-q5_0.bin", byHand = true)
+        assertEquals(PhoneModelSwitch.TooLittleMemory("ggml-large-v3-turbo-q5_0.bin"), chooser.switching.value)
+        assertEquals("base", modelAfterRestartInArabic())
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a later automatic pick forgets the pick made by hand, also after a restart`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        chooser.choose("ggml-base-q5_1.bin", byHand = false)
+        modelAfterRestartInArabic()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+    }
+
+    @Test
+    fun `keeping the recommended model during the phone test forgets the pick made by hand`() {
+        slowEnglishPhoneOnBase()
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = false)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        modelAfterRestartInArabic()
+        assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
+    }
+
+    @Test
+    fun `keeping the recommended model also unmarks a download picked by hand that is still on its way`() {
+        slowEnglishPhoneMovingToBase(byHand = true)
+        testTakes = 10_000
+        chooser.runCheck(thenChooseBest = false)
+        scope.runCurrent()
+        assertTrue(chooser.followTheTest())
+        busy.value = true
+        scope.runCurrent()
+        network = NetworkConditions.wifi
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        settings.waitForWrites()
+        assertEquals("base", saved().phoneModel.variant)
+        assertNull(saved().handPickedModelFile)
     }
 }
