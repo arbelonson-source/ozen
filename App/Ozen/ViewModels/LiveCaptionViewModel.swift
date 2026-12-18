@@ -700,6 +700,7 @@ public final class LiveCaptionViewModel {
             // was at launch until the app relaunches.
             synthesizer?.refreshVoice()
         } else {
+            cameraLight.stop()
             awayCatchUp.screenLeft(at: now)
             refreshNotificationsAllowed()
         }
@@ -1998,6 +1999,31 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    public var flashCameraLight: Bool {
+        get { settings.flashCameraLight }
+        set {
+            settings.flashCameraLight = newValue
+            if !newValue { cameraLight.stop() }
+            persist()
+        }
+    }
+
+    @ObservationIgnored private lazy var cameraLight = TorchRunner(light: CameraTorch.shared)
+
+    public func flashCameraLight(for vibration: AlertVibration, importance: SoundEvent.Importance) {
+        guard TorchFlash.mayFlash(isOn: settings.flashCameraLight, appIsActive: isAppActive) else { return }
+        let lit: SoundEvent.Importance
+        if vibration == .keyword {
+            lit = .high
+        } else if TorchFlash.shouldFlash(isOn: true, importance: importance) {
+            lit = importance
+        } else {
+            return
+        }
+        guard let steps = TorchFlash.pattern(for: lit, reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
+        cameraLight.run(steps, importance: lit)
+    }
+
     public var speakerSimilarityThreshold: Float {
         get { settings.speakerSimilarityThreshold }
         set {
@@ -2360,7 +2386,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func isSoundEventSupported(_ identifier: String) -> Bool {
-        knownSoundIdentifiers?.contains(identifier) ?? true
+        SoundEventCatalog.isSupported(identifier, byClassifierLabels: knownSoundIdentifiers)
     }
 
     public func dismissSoundAlert(id: UUID) {

@@ -1776,7 +1776,7 @@ class TranscriptSourceLineTest {
     @Test
     fun `names the model as the model screen does, not by its download id`() {
         assertEquals(
-            "‏Whisper (במכשיר) · Turbo Hebrew (ivrit.ai) · iPhone Microphone",
+            "‏Whisper (במכשיר) · Turbo Hebrew by ivrit.ai · iPhone Microphone",
             record(TranscriptionEngineKind.WhisperKit, model = "ivrit-large-v3-turbo-8bit").sourceLine(UILanguage.Hebrew),
         )
         assertEquals(

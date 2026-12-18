@@ -58,6 +58,7 @@ object HomeServer {
      */
     const val UNSUPPORTED_LANGUAGE = "the computer's model cannot caption this language"
     const val ANSWERED_WRONGLY_PREFIX = "the computer answered, but not as expected: "
+    const val BUSY_PREFIX = ANSWERED_WRONGLY_PREFIX + "server said busy"
     const val SECURE_MISMATCH_PREFIX = ANSWERED_WRONGLY_PREFIX + "secure connection: "
     const val END = """{"type":"end"}"""
 
@@ -196,6 +197,12 @@ object HomeServer {
     fun answeredWrongly(why: EngineUnavailability?): Boolean =
         why?.kind == EngineUnavailability.Kind.HomeServerUnreachable && why.detail.startsWith(ANSWERED_WRONGLY_PREFIX)
 
+    /** Every session on the computer is taken (it keeps sixteen open): it is on and fine, and a try a little later gets a place, so it is retried on the usual schedule like any answer the phone did not expect. */
+    fun busy(why: EngineUnavailability?): Boolean =
+        why?.kind == EngineUnavailability.Kind.HomeServerUnreachable && why.detail.startsWith(BUSY_PREFIX)
+
+    fun busyText(): String = tr("המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע.", "The home computer is busy with other phones. Ozen tries again in a moment.")
+
     /**
      * The computer's model cannot caption the chosen language: restarting it or scanning its code
      * again changes nothing, and a retry asks the same question, so only another language, another
@@ -241,7 +248,7 @@ object HomeServer {
 
     /** What the caption screen, the cover line and the notice say about a computer that answered wrongly. */
     fun answeredWronglyText(detail: String? = null): String =
-        if (detail != null && detail.startsWith(SECURE_MISMATCH_PREFIX)) secureMismatchText() else tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
+        if (detail != null && detail.startsWith(SECURE_MISMATCH_PREFIX)) secureMismatchText() else if (detail != null && detail.startsWith(BUSY_PREFIX)) busyText() else tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
 
     /** The computer answered, but the secure connection did not match or something else answers on its port: it is on, so checking the power would send her the wrong way. */
     fun secureMismatchText(): String =
@@ -602,6 +609,8 @@ sealed class HomeServerCheck {
 
     data object AnsweredWrongly : HomeServerCheck()
 
+    data object Busy : HomeServerCheck()
+
     data object SecureMismatch : HomeServerCheck()
 
     data object LanguageNotCovered : HomeServerCheck()
@@ -622,6 +631,7 @@ sealed class HomeServerCheck {
                     HomeServer.UNSUPPORTED_LANGUAGE -> LanguageNotCovered
                     else -> when {
                         availability.why.detail.startsWith(HomeServer.SECURE_MISMATCH_PREFIX) -> SecureMismatch
+                        availability.why.detail.startsWith(HomeServer.BUSY_PREFIX) -> Busy
                         availability.why.detail.startsWith(HomeServer.ANSWERED_WRONGLY_PREFIX) -> AnsweredWrongly
                         else -> Unreachable
                     }

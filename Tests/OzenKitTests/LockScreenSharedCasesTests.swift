@@ -51,4 +51,37 @@ struct LockScreenSharedCasesTests {
         }
         #expect(sets.count > 5)
     }
+
+    @Test("the lock screen treats an old newest line the same on this platform: as it is, with its age, or gone")
+    func quiet() throws {
+        let cases = try Self.table()["quiet"] as! [[String: Any]]
+        for item in cases {
+            let newest = (item["newest"] as? NSNumber)?.doubleValue
+            let now = (item["now"] as! NSNumber).doubleValue
+            let actual: String
+            switch LockScreenCaptions.quiet(newestLineAt: newest, now: now) {
+            case .recent: actual = "recent"
+            case .over: actual = "over"
+            case .minutesAgo(let minutes): actual = "\(minutes)"
+            }
+            #expect(actual == item["expected"] as! String, "\(item["note"] as! String)")
+        }
+        #expect(cases.count > 8)
+    }
+
+    @Test("the lock screen sizes its lines the same on this platform")
+    func textSizes() throws {
+        let table = try Self.table()["textSize"] as! [String: Any]
+        #expect(LockScreenTextSize.largeFromCaptionSize == (table["largeFromCaptionSize"] as! NSNumber).doubleValue)
+        for item in table["bySize"] as! [[String: Any]] {
+            let size = (item["captionSize"] as! NSNumber).doubleValue
+            #expect(LockScreenTextSize(captionSize: size).rawValue == item["expected"] as! String, "\(size)")
+        }
+        for size in [LockScreenTextSize.regular, .large] {
+            let wanted = table[size.rawValue] as! [String: Int]
+            let actual: [Int] = [size.newestLineMaximumCharacters, size.newestLineCapacity, size.earlierLineMaximumCharacters]
+            let expected: [Int] = [wanted["newest"]!, wanted["capacity"]!, wanted["earlier"]!]
+            #expect(actual == expected, "\(size.rawValue)")
+        }
+    }
 }
