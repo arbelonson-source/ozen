@@ -58,6 +58,12 @@ public enum HistoryOpening {
         stillLoading && wasOnTheWait && !isOnTheWait
     }
 
+    public static func personMovesWhileLoading(after count: Int, stillLoading: Bool, wasOnTheWait: Bool, isOnTheWait: Bool) -> Int {
+        guard stillLoading else { return count }
+        if isOnTheWait { return 0 }
+        return focusLeftTheWaitByThePerson(stillLoading: stillLoading, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait) ? count + 1 : count
+    }
+
     public static func arrivalFocusStillApplies(focusWhenScheduled: UUID?, focusNow: UUID?, personMovesWhileLoading: Int = 0) -> Bool {
         personMovesWhileLoading == 0 && focusWhenScheduled == focusNow
     }
