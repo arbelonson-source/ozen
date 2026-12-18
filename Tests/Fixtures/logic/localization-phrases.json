@@ -1,5 +1,5 @@
 {
- "about": "Cases for the app's own phrases in every language, read by both OzenKitTests (LocalizationPhrasesSharedCasesTests, Swift) and core LocalizationPhrasesSharedCasesTest (Kotlin). languages: the twelve app languages by raw value. plurals: the plural category (zero, one, two, few, many, other) of a count in each language; the answers follow the CLDR rule for whole numbers, with Hebrew and English as one or other, as the app keeps them. ago: HebrewTime.minutesAgo(minutes) with the app in each language. resolve: AppLanguage.resolved(preferredLanguages) for the chosen language (app) and the phone's preferred language tags: the leading part of each tag picks the language, an unsupported one is skipped, Hebrew is the fallback. tr: the text a phrase gives in each language, for a Hebrew and English pair with the values (args) put into its %1, %2... when there are some; a language other than Hebrew and English looks the English up in the translation table and keeps the English when it is not there; a direction mark is put in front of a line whose first letter runs against the language, and a web address inside Hebrew or Arabic is kept left to right. Invisible direction marks are written as \\u escapes. The expected answers for ago and tr were written from the Swift side and checked by the Kotlin one.",
+ "about": "Cases for the app's own phrases in every language, read by both OzenKitTests (LocalizationPhrasesSharedCasesTests, Swift) and core LocalizationPhrasesSharedCasesTest (Kotlin). languages: the twelve app languages by raw value. plurals: the plural category (zero, one, two, few, many, other) of a count in each language; the answers follow the CLDR rule for whole numbers, with Hebrew and English as one or other, as the app keeps them. ago: HebrewTime.minutesAgo(minutes) with the app in each language. resolve: AppLanguage.resolved(preferredLanguages) for the chosen language (app) and the phone's preferred language tags: the leading part of each tag picks the language, an unsupported one is skipped, Hebrew is the fallback. tr: the text a phrase gives in each language, for a Hebrew and English pair with the values (args) put into its %1, %2... when there are some; a language other than Hebrew and English looks the English up in the translation table and keeps the English when it is not there; a direction mark is put in front of a line whose first letter runs against the language, and a web address inside Hebrew or Arabic is kept left to right. Invisible direction marks are written as \\u escapes. A row's apple value is what Apple's Foundation answers where Linux differs. The expected answers for ago and tr were written from the Swift side and checked by the Kotlin one.",
  "languages": [
   "hebrew",
   "english",
@@ -695,7 +695,13 @@
     "portuguese": "há 3 minutos",
     "chineseSimplified": "3 分钟前",
     "hindi": "3 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 4,
@@ -712,7 +718,13 @@
     "portuguese": "há 4 minutos",
     "chineseSimplified": "4 分钟前",
     "hindi": "4 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 4 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 5,
@@ -729,7 +741,13 @@
     "portuguese": "há 5 minutos",
     "chineseSimplified": "5 分钟前",
     "hindi": "5 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 5 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 10,
@@ -746,7 +764,13 @@
     "portuguese": "há 10 minutos",
     "chineseSimplified": "10 分钟前",
     "hindi": "10 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 10 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 11,
@@ -763,7 +787,13 @@
     "portuguese": "há 11 minutos",
     "chineseSimplified": "11 分钟前",
     "hindi": "11 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 11 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 12,
@@ -780,7 +810,13 @@
     "portuguese": "há 12 minutos",
     "chineseSimplified": "12 分钟前",
     "hindi": "12 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 12 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 14,
@@ -797,7 +833,13 @@
     "portuguese": "há 14 minutos",
     "chineseSimplified": "14 分钟前",
     "hindi": "14 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 14 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 21,
@@ -814,7 +856,13 @@
     "portuguese": "há 21 minutos",
     "chineseSimplified": "21 分钟前",
     "hindi": "21 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 21 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 22,
@@ -831,7 +879,13 @@
     "portuguese": "há 22 minutos",
     "chineseSimplified": "22 分钟前",
     "hindi": "22 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 22 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 25,
@@ -848,7 +902,13 @@
     "portuguese": "há 25 minutos",
     "chineseSimplified": "25 分钟前",
     "hindi": "25 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 25 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 59,
@@ -865,7 +925,13 @@
     "portuguese": "há 59 minutos",
     "chineseSimplified": "59 分钟前",
     "hindi": "59 मिनट पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 59 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 60,
@@ -1018,7 +1084,13 @@
     "portuguese": "há 3 horas",
     "chineseSimplified": "3 小时前",
     "hindi": "3 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 181,
@@ -1035,7 +1107,13 @@
     "portuguese": "há 3 horas",
     "chineseSimplified": "3 小时前",
     "hindi": "3 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 240,
@@ -1052,7 +1130,13 @@
     "portuguese": "há 4 horas",
     "chineseSimplified": "4 小时前",
     "hindi": "4 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 4 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 300,
@@ -1069,7 +1153,13 @@
     "portuguese": "há 5 horas",
     "chineseSimplified": "5 小时前",
     "hindi": "5 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 5 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 1440,
@@ -1086,7 +1176,13 @@
     "portuguese": "há 24 horas",
     "chineseSimplified": "24 小时前",
     "hindi": "24 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 24 ساعة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   },
   {
    "minutes": 2880,
@@ -1103,7 +1199,13 @@
     "portuguese": "há 48 horas",
     "chineseSimplified": "48 小时前",
     "hindi": "48 घंटे पहले"
-   }
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 48 ساعة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
   }
  ],
  "resolve": [

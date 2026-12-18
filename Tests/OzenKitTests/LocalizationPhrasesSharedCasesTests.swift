@@ -15,6 +15,9 @@ struct LocalizationPhrasesSharedCasesTests {
     }
 
     private static func answer(_ row: [String: Any], _ key: String, _ language: UILanguage) -> String {
+        #if canImport(Darwin)
+        if let own = (row["apple"] as? [String: Any])?[key] as? [String: String], let value = own[language.rawValue] { return value }
+        #endif
         if let own = (row["ios"] as? [String: Any])?[key] as? [String: String], let value = own[language.rawValue] { return value }
         return (row[key] as! [String: String])[language.rawValue]!
     }

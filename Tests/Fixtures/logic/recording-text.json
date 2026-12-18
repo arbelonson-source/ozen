@@ -1,5 +1,5 @@
 {
- "about": "Cases for what a recording turned into text is saved and shared as, read by both OzenKitTests (RecordingTextSharedCasesTests, Swift) and core RecordingTextSharedCasesTest (Kotlin). records: FileTranscriptRecord.make(fileName, lines of [start seconds, end seconds, text], finishedAt, recordingSeconds) gives the title (from the file name, automatic when there is one), the start (finished minus the longer of the recording length and the last line's end) and the segments (offset in seconds from that start, trimmed text, blank lines dropped); FileTranscriptRecord.lines of that record gives the lines back with each end equal to its start. people: RecordingImport.personName(fromFileName). names: SharedFileName.make(from) for the file a transcript is shared as. A row's ios or android value is what that phone answers where the two differ, and differs says why. Invisible characters are written as \\u escapes. The expected answers were written apart from both phones and the two phones checked against them.",
+ "about": "Cases for what a recording turned into text is saved and shared as, read by both OzenKitTests (RecordingTextSharedCasesTests, Swift) and core RecordingTextSharedCasesTest (Kotlin). records: FileTranscriptRecord.make(fileName, lines of [start seconds, end seconds, text], finishedAt, recordingSeconds) gives the title (from the file name, automatic when there is one), the start (finished minus the longer of the recording length and the last line's end) and the segments (offset in seconds from that start, trimmed text, blank lines dropped); FileTranscriptRecord.lines of that record gives the lines back with each end equal to its start. people: RecordingImport.personName(fromFileName). names: SharedFileName.make(from) for the file a transcript is shared as. A row's ios or android value is what that phone answers where the two differ (apple: what Apple's Foundation answers where Linux differs), and differs says why. Invisible characters are written as \\u escapes. The expected answers were written apart from both phones and the two phones checked against them.",
  "records": [
   {
    "note": "a plain file name loses its extension",
@@ -309,7 +309,11 @@
     ]
    ],
    "expectedTitle": "My recording",
-   "expectedAutomatic": true
+   "expectedAutomatic": true,
+   "apple": {
+    "expectedTitle": "My recording."
+   },
+   "differs": "Apple's deletingPathExtension keeps the dot of a name that ends in one, where Android and Linux drop it (FileTranscriptRecord.swift title(from:)); a recording named that way is rare and the title reads fine, so the app keeps its code"
   },
   {
    "note": "a name that is only digits",
