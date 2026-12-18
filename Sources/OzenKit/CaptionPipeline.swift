@@ -426,6 +426,7 @@ public final class CaptionPipeline {
     /// any cleared words were cut from it.
     private var incomingText: [UUID: String] = [:]
     private var fanOut: AudioFanOut?
+    var audioChunksHandedOut: Int { fanOut?.delivered ?? 0 }
     private var streamTask: Task<Void, Never>?
     private var embeddingTask: Task<Void, Never>?
     private var soundTask: Task<Void, Never>?
@@ -963,7 +964,7 @@ public final class CaptionPipeline {
         }
         await engine.setVocabulary(primedVocabulary(userVocabulary: settings.vocabulary))
         guard runID == run else { return abandon(earlyFan) }
-        await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover() ?? false }
+        await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover(run: run) ?? false }
         currentEngine = engine
         currentEngineKey = engineCacheKey(settings)
 
@@ -3334,17 +3335,18 @@ public final class CaptionPipeline {
 
     /// Whether the phone's own model is already installed to take over from
     /// the cloud (see `CloudCover`); never while it is the one covering.
-    private func phoneModelCanCover() async -> Bool {
-        guard let settings = activeSettings, settings.engine == .cloud, !isCoveringForCloud else { return false }
+    private func phoneModelCanCover(run: UUID) async -> Bool {
+        guard runID == run, let settings = activeSettings, settings.engine == .cloud, !isCoveringForCloud else { return false }
         var onPhone = settings
         onPhone.engine = .whisperKit
-        if await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil { return true }
-        guard !settings.homeServerAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil { return runID == run }
+        guard runID == run, !settings.homeServerAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         var home = settings
         home.engine = .homeServer
         let key = engineCacheKey(home)
         if let until = homeSilentUntil[key], now() < until { return false }
         let answers = await probeEngine(for: home).checkAvailability(languageCode: home.languageCode) == .available
+        guard runID == run else { return false }
         homeSilentUntil[key] = answers ? nil : now() + Self.homeSilentSeconds
         return answers
     }
