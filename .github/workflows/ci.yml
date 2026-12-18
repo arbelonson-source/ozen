@@ -402,6 +402,7 @@ jobs:
         # "Show why it failed": on 2026-12-18 that step hung on a stalled
         # runner until the job limit, and the log of the hang was lost.
         if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-raw-log
