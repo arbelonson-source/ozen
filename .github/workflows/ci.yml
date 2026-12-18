@@ -341,8 +341,11 @@ jobs:
         # Times (push): first run up to 5 minutes of tests + 6 of silence,
         # recovery at most 2.5 (create 30 s, start 120 s), second run up to
         # 10 (simulator start 2, tests 8) = 23.5 minutes, inside the
-        # 27-minute budget, inside the 28-minute step limit. Nightly: tests
-        # up to 15 minutes: 15 + 6 + 2.5 + 17 = 40.5, inside 44 and 45. The
+        # 27-minute budget, inside the 28-minute step limit. A stall also
+        # gets a diagnostic capture of at most 60 seconds before the kill
+        # (never past the budget), so a stalled first run costs 1 more
+        # minute: 24.5 minutes. Nightly: tests up to 15 minutes:
+        # 15 + 6 + 1 + 2.5 + 17 = 41.5, inside 44 and 45. The
         # job limit is 10 minutes of set-up, the build step, this step, and
         # 7 for the log and result-bundle uploads: 10 + 20 + 28 + 7 = 65
         # (nightly 10 + 25 + 45 + 7 = 87, so 90).
