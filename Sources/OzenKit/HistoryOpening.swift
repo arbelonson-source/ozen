@@ -50,6 +50,10 @@ public enum HistoryOpening {
         return HistoryExtras(stats: stats, matches: matches, numberLineIDs: numbers)
     }
 
+    public static func lineToFocusOnArrival(in record: TranscriptSessionRecord, focusWasOnTheWait: Bool, opensAtALine: Bool) -> UUID? {
+        focusWasOnTheWait && !opensAtALine ? record.segments.first?.id : nil
+    }
+
     private static func isSearch(_ query: String) -> Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
