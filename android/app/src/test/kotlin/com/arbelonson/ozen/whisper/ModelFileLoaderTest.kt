@@ -177,7 +177,7 @@ class ModelFileLoaderTest {
         val steps = mutableListOf<EnginePreparationProgress>()
         assertFailsWith<EngineUnavailability> { loader.load("he", cellularDownloadAllowed = true) { steps.add(it) } }
         assertEquals(setOf(EnginePreparationProgress.Stage.DownloadingModel, EnginePreparationProgress.Stage.CheckingModel, EnginePreparationProgress.Stage.LoadingModel), steps.map { it.stage }.toSet())
-        assertEquals(setOf("Turbo Hebrew, noise-trained (Ozen)"), steps.map { WhisperModelCatalog.option(it.detail ?: "")?.displayName }.toSet())
+        assertEquals(setOf("Ozen Turbo Hebrew"), steps.map { WhisperModelCatalog.option(it.detail ?: "")?.displayName }.toSet())
     }
 
     private fun failureOfLoadingWhat(on: ByteArray?): EngineUnavailability = runBlocking {
