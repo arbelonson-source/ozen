@@ -595,7 +595,7 @@ struct HistoryDetailView: View {
         #endif
         hasLoaded = true
         guard let shown = first?.record else { return }
-        let opensAtALine = isSearch || initialLineID != nil
+        let opensAtALine = HistoryOpening.opensAtALine(query: query, firstMatch: first?.firstMatch, initialLineID: initialLineID)
         if let line = HistoryOpening.lineToFocusOnArrival(in: shown, focusWasOnTheWait: focusWasOnTheWait, opensAtALine: opensAtALine) {
             focusLine(line)
             #if DEBUG

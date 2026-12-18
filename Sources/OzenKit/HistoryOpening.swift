@@ -54,6 +54,10 @@ public enum HistoryOpening {
         focusWasOnTheWait && !opensAtALine ? record.segments.first?.id : nil
     }
 
+    public static func opensAtALine(query: String, firstMatch: UUID?, initialLineID: UUID?) -> Bool {
+        isSearch(query) ? firstMatch != nil : initialLineID != nil
+    }
+
     private static func isSearch(_ query: String) -> Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
