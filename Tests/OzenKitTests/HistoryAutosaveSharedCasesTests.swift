@@ -46,7 +46,7 @@ struct HistoryAutosaveSharedCasesTests {
                     try writer.deleteNow(id: Self.uuid(0, number))
                 }
             }
-            let loaded = (item["iphoneLoaded"] ?? item["loaded"]) as! [String: Any]
+            let loaded = item["loaded"] as! [String: Any]
             for (key, wanted) in loaded {
                 let number = Int(key)!
                 let record = try writer.loadNow(id: Self.uuid(0, number))

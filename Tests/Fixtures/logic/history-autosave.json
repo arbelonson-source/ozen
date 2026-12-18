@@ -1,5 +1,5 @@
 {
- "about": "Cases for TranscriptHistoryWriter, the autosave of a conversation, read by both OzenKitTests (HistoryAutosaveSharedCasesTests, Swift) and core HistoryAutosaveSharedCasesTest (Kotlin). Each case starts on an empty folder and runs its ops in order: save (in the background), saveNow, rename, delete. A conversation is its id n (the UUID 00000000-0000-0000-0000-n padded to 12 digits), its lines (line k of conversation n is the UUID 00000000-0000-0000-n-k padded to 12 digits), title, automatic (the title was made by the app), starred (line numbers). loaded is what History reads back through the writer (loadNow) for each id: title, automatic when given, lines, starred when given; null means no such conversation. Reading saved files is in saved conversations; this table is about what a save writes and keeps. A case with a disagreement and iphoneLoaded is a place where the phones differ and the iPhone looks wrong: the Swift test expects iphoneLoaded until it is fixed, the Kotlin test expects loaded.",
+ "about": "Cases for TranscriptHistoryWriter, the autosave of a conversation, read by both OzenKitTests (HistoryAutosaveSharedCasesTests, Swift) and core HistoryAutosaveSharedCasesTest (Kotlin). Each case starts on an empty folder and runs its ops in order: save (in the background), saveNow, rename, delete. A conversation is its id n (the UUID 00000000-0000-0000-0000-n padded to 12 digits), its lines (line k of conversation n is the UUID 00000000-0000-0000-n-k padded to 12 digits), title, automatic (the title was made by the app), starred (line numbers). loaded is what History reads back through the writer (loadNow) for each id: title, automatic when given, lines, starred when given; null means no such conversation. Reading saved files is in saved conversations; this table is about what a save writes and keeps.",
  "cases": [
   {
    "note": "a first save comes back as it was saved",
@@ -485,16 +485,7 @@
       "a"
      ]
     }
-   },
-   "iphoneLoaded": {
-    "1": {
-     "title": "",
-     "lines": [
-      "a"
-     ]
-    }
-   },
-   "disagreement": "Android reads a title of empty text as no title (TranscriptHistory.kt keepingSavedDetails, cleared); the iPhone keeps the empty text as the title (TranscriptHistory.swift keepingSavedDetails). The shared answer is loaded; iphoneLoaded is what the iPhone gives today."
+   }
   },
   {
    "note": "an empty title on a later save takes the name away",
@@ -527,17 +518,7 @@
       "b"
      ]
     }
-   },
-   "iphoneLoaded": {
-    "1": {
-     "title": "",
-     "lines": [
-      "a",
-      "b"
-     ]
-    }
-   },
-   "disagreement": "Android reads a title of empty text as no title (TranscriptHistory.kt keepingSavedDetails, cleared); the iPhone keeps the empty text as the title (TranscriptHistory.swift keepingSavedDetails). The shared answer is loaded; iphoneLoaded is what the iPhone gives today."
+   }
   }
  ]
 }
