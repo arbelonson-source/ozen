@@ -1248,7 +1248,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "ሌላ ሰው ካዘጋጀው ያንን ሰው ይጠይቁ። በ Linux መጀመሪያ አዲሶቹን ፋይሎች ያውርዱ።",
   "How to update the computer": "ኮምፒዩተሩን እንዴት ማዘመን እንደሚቻል",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen በስልኩ ላይ በተቀመጠ የንግግር ሞዴል አማካኝነት ንግግርን ወደ ካፕሽን ይቀይራል።",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።"
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2499,7 +2500,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "إذا كان شخص آخر قد أعدّه، فاطلبوا المساعدة منه. في Linux يجب أولًا تنزيل الملفات الأحدث.",
   "How to update the computer": "كيفية تحديث الكمبيوتر",
   "Ozen turns speech into captions with a speech model kept on the phone.": "يحوّل Ozen الكلام إلى ترجمة نصية باستخدام نموذج كلام محفوظ على الهاتف.",
-  "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف."
+  "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3750,7 +3752,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "如果是别人安装的，请找那个人帮忙。在 Linux 上，请先获取新文件。",
   "How to update the computer": "如何更新电脑",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen 借助保存在手机上的语音模型，把说话内容变成字幕。",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。"
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -5001,7 +5004,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si quelqu’un d’autre l’a installé, demandez à cette personne. Sous Linux, récupérez d’abord les nouveaux fichiers.",
   "How to update the computer": "Comment mettre à jour l’ordinateur",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen transforme la parole en sous-titres grâce à un modèle vocal conservé sur le téléphone.",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone."
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6252,7 +6256,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Hat jemand anderes es eingerichtet, bitten Sie diese Person darum. Unter Linux zuerst die neueren Dateien holen.",
   "How to update the computer": "So aktualisieren Sie den Computer",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen wandelt Sprache mit einem Sprachmodell, das auf dem Telefon gespeichert ist, in Untertitel um.",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft."
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7503,7 +7508,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "अगर किसी और ने इसे सेट किया था, तो उनसे कहें। Linux पर पहले नई फ़ाइलें लें।",
   "How to update the computer": "कंप्यूटर को कैसे अपडेट करें",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen फ़ोन में रखे एक स्पीच मॉडल की मदद से बोले गए शब्दों को कैप्शन में बदलता है।",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।"
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8754,7 +8760,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Se foi outra pessoa a instalar, peça-lhe ajuda. No Linux, obtenha primeiro os ficheiros mais recentes.",
   "How to update the computer": "Como atualizar o computador",
   "Ozen turns speech into captions with a speech model kept on the phone.": "O Ozen transforma a fala em legendas com um modelo de fala guardado no telemóvel.",
-  "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel."
+  "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -10005,7 +10012,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Если установку делал кто-то другой, попросите этого человека. В Linux сначала получите новые файлы.",
   "How to update the computer": "Как обновить компьютер",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen превращает речь в субтитры с помощью речевой модели, которая хранится на телефоне.",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне."
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11256,7 +11264,8 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Si lo instaló otra persona, pídale ayuda. En Linux, descargue primero los archivos nuevos.",
   "How to update the computer": "Cómo actualizar el ordenador",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen convierte el habla en subtítulos con un modelo de voz guardado en el teléfono.",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono."
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12507,6 +12516,7 @@
   "If someone else set it up, ask them. On Linux, get the newer files first.": "Якщо встановлював хтось інший, попросіть цю людину. У Linux спочатку отримайте новіші файли.",
   "How to update the computer": "Як оновити комп’ютер",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen перетворює мовлення на субтитри за допомогою мовної моделі, що зберігається на телефоні.",
-  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні."
+  "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить."
  }
 }
