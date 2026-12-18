@@ -5,32 +5,84 @@ LOG=${WATCHDOG_LOG:-xcodebuild-raw.log}
 SILENCE=${WATCHDOG_SILENCE_SECONDS:-360}
 ATTEMPTS=${WATCHDOG_ATTEMPTS:-2}
 POLL=${WATCHDOG_POLL_SECONDS:-5}
+PAUSE=${WATCHDOG_PAUSE_SECONDS:-30}
 UDID=${WATCHDOG_UDID:-}
+DEVICE_TYPE=${WATCHDOG_DEVICE_TYPE:-}
+RUNTIME=${WATCHDOG_RUNTIME:-}
 SIMCTL=${WATCHDOG_SIMCTL:-xcrun simctl}
 PRETTY=${WATCHDOG_PRETTY:-xcpretty}
-[ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ in an argument becomes the attempt number)" >&2; exit 2; }
+CREATE_SECONDS=${WATCHDOG_CREATE_SECONDS:-30}
+BOOT_SECONDS=${WATCHDOG_BOOT_SECONDS:-120}
+SHUTDOWN_SECONDS=${WATCHDOG_SHUTDOWN_SECONDS:-60}
+TOTAL=${WATCHDOG_TOTAL_SECONDS:-0}
+MIN_ATTEMPT=${WATCHDOG_MIN_ATTEMPT_SECONDS:-600}
+[ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ and @UDID@ in an argument become the attempt number and the simulator id)" >&2; exit 2; }
 set -m
 work=$(mktemp -d)
 trap 'rm -r -f "$work"' EXIT
 
+note() { echo "$*" | tee -a "$LOG"; }
+
+giveup() {
+  note "===== giving up: $* ====="
+  echo "$*" >&2
+  exit 1
+}
+
+kill_tree() {
+  kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
+  return 0
+}
+
 bounded() {
-  local limit=$1 waited=0 p
-  shift
-  "$@" &
+  local limit=$1 out=$2 waited=0 p rc timedout=0
+  shift 2
+  "$@" > "$out" 2>&1 < /dev/null &
   p=$!
   while kill -0 "$p" 2>/dev/null; do
-    [ "$waited" -ge "$limit" ] && { kill -KILL "$p" 2>/dev/null; break; }
+    if [ "$waited" -ge "$limit" ]; then
+      timedout=1
+      kill_tree "$p"
+      break
+    fi
     sleep 1
     waited=$((waited + 1))
   done
   wait "$p" 2>/dev/null
+  rc=$?
+  [ "$timedout" -eq 1 ] && return 124
+  return "$rc"
 }
 
-reset_simulator() {
-  [ -n "$UDID" ] || return 0
-  echo "Restarting simulator $UDID"
-  bounded 90 $SIMCTL shutdown "$UDID"
-  bounded 90 $SIMCTL boot "$UDID"
+step() {
+  local what=$1 limit=$2 out=$3 began=$SECONDS rc
+  shift 3
+  note "[recovery] $what (limit ${limit}s)"
+  bounded "$limit" "$out" "$@"
+  rc=$?
+  head -n 5 "$out" | tee -a "$LOG" > /dev/null
+  if [ "$rc" -eq 124 ]; then
+    note "[recovery] $what: no answer after ${limit}s, stopped"
+  else
+    note "[recovery] $what: exit $rc after $((SECONDS - began))s"
+  fi
+  return "$rc"
+}
+
+fresh_simulator() {
+  local old=$UDID new
+  [ -n "$old" ] || return 0
+  ( bounded "$SHUTDOWN_SECONDS" "$work/shutdown.out" $SIMCTL shutdown "$old" ) > /dev/null 2>&1 < /dev/null &
+  note "[recovery] old simulator $old: shutdown started in the background (limit ${SHUTDOWN_SECONDS}s), not waited for"
+  [ -n "$DEVICE_TYPE" ] && [ -n "$RUNTIME" ] || giveup "no device type or runtime to make a fresh simulator from (WATCHDOG_DEVICE_TYPE, WATCHDOG_RUNTIME)"
+  step "creating a fresh simulator" "$CREATE_SECONDS" "$work/create.out" \
+    $SIMCTL create "Ozen retry $attempt" "$DEVICE_TYPE" "$RUNTIME" \
+    || giveup "could not create a fresh simulator within ${CREATE_SECONDS}s, so the run was not started again"
+  new=$(tail -n 1 "$work/create.out" | tr -d '[:space:]')
+  [ -n "$new" ] || giveup "creating a fresh simulator printed no id"
+  step "starting simulator $new" "$BOOT_SECONDS" "$work/boot.out" $SIMCTL bootstatus "$new" -b \
+    || giveup "the fresh simulator $new did not start within ${BOOT_SECONDS}s, so the run was not started again"
+  UDID=$new
 }
 
 stop_group() {
@@ -40,13 +92,23 @@ stop_group() {
     sleep 1
     i=$((i + 1))
   done
-  kill -KILL -- "-$pgid" 2>/dev/null
-  return 0
+  kill_tree "$pgid"
+  sleep 1
+  if kill -0 -- "-$pgid" 2>/dev/null; then
+    note "[recovery] the stopped test run's processes did not end after KILL; leaving them"
+  else
+    note "[recovery] the stopped test run's processes are gone"
+  fi
+}
+
+time_left() {
+  [ "$TOTAL" -gt 0 ] || { echo 999999; return; }
+  echo $((TOTAL - SECONDS))
 }
 
 run_attempt() {
-  local n=$1 args=() a pid pgid last size quiet
-  for a in "$@"; do args+=("${a//@ATTEMPT@/$n}"); done
+  local n=$1 args=() a pid pgid last size quiet tick gap i
+  for a in "$@"; do a=${a//@ATTEMPT@/$n}; args+=("${a//@UDID@/$UDID}"); done
   args=("${args[@]:1}")
   rm -f "$work/rc"
   { "${args[@]}" 2>&1; echo $? > "$work/rc"; } | tee -a "$LOG" | $PRETTY &
@@ -56,18 +118,29 @@ run_attempt() {
   quiet=$SECONDS
   STALLED=0
   while kill -0 "$pid" 2>/dev/null; do
+    tick=$SECONDS
     sleep "$POLL"
+    gap=$((SECONDS - tick))
+    [ "$gap" -gt $((POLL + PAUSE)) ] && note "===== the runner paused: a ${POLL}s wait took ${gap}s ====="
     size=$(wc -c < "$LOG" | tr -d ' ')
     if [ "$size" != "$last" ]; then
       last=$size
       quiet=$SECONDS
     elif [ $((SECONDS - quiet)) -ge "$SILENCE" ]; then
       STALLED=1
+    fi
+    [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
+    if [ "$STALLED" -ne 0 ]; then
       [ -n "$pgid" ] && stop_group "$pgid"
       break
     fi
   done
-  wait "$pid" 2>/dev/null
+  if [ "$STALLED" -eq 0 ]; then
+    wait "$pid" 2>/dev/null
+  else
+    i=0
+    while [ "$i" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+  fi
   STATUS=$(cat "$work/rc" 2>/dev/null || echo 1)
 }
 
@@ -78,16 +151,20 @@ first_unfinished() {
 previous=""
 attempt=1
 while [ "$attempt" -le "$ATTEMPTS" ]; do
-  mark="===== xcodebuild test attempt $attempt of $ATTEMPTS (stall watchdog: ${SILENCE}s without output) ====="
-  echo "$mark" | tee -a "$LOG"
+  note "===== xcodebuild test attempt $attempt of $ATTEMPTS on ${UDID:-the default destination} (stall watchdog: ${SILENCE}s without output) ====="
   start=$(wc -l < "$LOG" | tr -d ' ')
   run_attempt "$attempt" "$@"
   [ "$STALLED" -eq 0 ] && exit "$STATUS"
-  echo "===== attempt $attempt stalled: no output for ${SILENCE}s, test run killed =====" | tee -a "$LOG"
+  if [ "$STALLED" -eq 2 ]; then
+    note "===== attempt $attempt cut off: the time budget of ${TOTAL}s is used up, test run killed ====="
+  else
+    note "===== attempt $attempt stalled: no output for ${SILENCE}s, test run killed ====="
+  fi
   tail -n +"$((start + 1))" "$LOG" > "$work/attempt.log"
   bash "$here/unfinished-tests.sh" "$work/attempt.log" > "$work/unfinished.txt"
   head -n 12 "$work/unfinished.txt"
   current=$(first_unfinished "$work/unfinished.txt")
+  [ "$STALLED" -eq 2 ] && giveup "the time budget of ${TOTAL}s ran out in attempt $attempt (last unfinished: ${current:-none started}); stopped here so the log is kept and named"
   if [ -n "$current" ] && [ "$current" = "$previous" ]; then
     echo "Unfinished in both attempts: $current" >&2
     echo "The same test stalled twice, so this is a real hang in that test, not the runner." >&2
@@ -98,6 +175,8 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
     echo "The test run stalled in all $ATTEMPTS attempts (last unfinished: ${current:-none started}); giving up." >&2
     exit 1
   fi
-  reset_simulator
+  [ "$(time_left)" -ge "$MIN_ATTEMPT" ] || giveup "attempt $attempt stalled and only $(time_left)s of the ${TOTAL}s budget are left, less than the ${MIN_ATTEMPT}s a run needs (last unfinished: ${current:-none started})"
+  fresh_simulator
+  [ "$(time_left)" -ge "$MIN_ATTEMPT" ] || giveup "the fresh simulator took until only $(time_left)s of the ${TOTAL}s budget were left, less than the ${MIN_ATTEMPT}s a run needs"
   attempt=$((attempt + 1))
 done

@@ -209,10 +209,10 @@ jobs:
     # A push takes about 20 to 25 minutes, most of it the build and the
     # simulator's first start, but a busy runner has needed 31.5 (12-17).
     # The nightly run has every test and more room. Room for one stalled
-    # test run (6 minutes of silence, a simulator restart, a second run) on
-    # top of that: the build step's limit plus the test step's limit plus
-    # about 10 minutes of set-up and clean-up.
-    timeout-minutes: ${{ github.event_name == 'push' && 55 || 75 }}
+    # test run on top of that: 10 minutes of set-up, the build step's limit,
+    # the test step's limit and 7 minutes for the log and result-bundle
+    # uploads (push 10 + 20 + 28 + 7 = 65; nightly 10 + 25 + 45 + 7 = 87).
+    timeout-minutes: ${{ github.event_name == 'push' && 65 || 90 }}
     steps:
       - uses: actions/checkout@v7
       - name: Use Xcode 27.1, as the release build does
@@ -266,16 +266,19 @@ jobs:
                 | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
                     | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
                 | map(select(.v <= $max)) | sort_by(.v) | reverse
-                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
+                | .[] | .key as $runtime | .value[] | select(.name | test($family))
+                | "\(.udid)\t\($runtime)\t\(.deviceTypeIdentifier)\t\(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available iPhone simulator found" >&2
             xcrun simctl list devices available
             exit 1
           fi
-          UDID=${DEVICE%% *}
-          echo "Using simulator: ${DEVICE#* } ($UDID)"
+          IFS=$'\t' read -r UDID RUNTIME DEVICE_TYPE NAME <<< "$DEVICE"
+          echo "Using simulator: $NAME ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+          echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
       - name: Build for testing
         # Built once, apart from the run: a test run that stalls is started
         # again without building again.
@@ -313,22 +316,45 @@ jobs:
         # limit; a whole run takes about 4 minutes, and the longest quiet
         # spell in a passing one (the simulator starting, 68 s) is far
         # shorter than the 6 minutes allowed here. The watchdog stops a run
-        # that has been silent that long, restarts the simulator and runs the
-        # tests once more. A test that fails is not run again, and neither is
-        # a test that froze both times. Both runs are in xcodebuild-raw.log,
-        # each marked with a line starting "===== xcodebuild test attempt".
-        timeout-minutes: ${{ github.event_name == 'push' && 25 || 40 }}
+        # that has been silent that long, makes a fresh simulator of the same
+        # kind (the old one is shut down in the background, never waited
+        # for) and runs the tests once more on it. A test that fails is not
+        # run again, and neither is a test that froze both times. Both runs
+        # are in xcodebuild-raw.log, each marked with a line starting
+        # "===== xcodebuild test attempt", and every recovery step is logged
+        # before and after, each with its own time limit.
+        #
+        # The first run with the watchdog (12-18, run 50240815873) went
+        # silent at 06:48 and was stopped at 07:03: the runner itself had
+        # paused for about 9 minutes, so the watchdog was late and the step
+        # limit left the second run 36 seconds. Hence the budget below: the
+        # watchdog counts it from its own start and gives up by name, with
+        # the log kept, rather than start a second run that cannot finish.
+        #
+        # Times (push): first run up to 5 minutes of tests + 6 of silence,
+        # recovery at most 2.5 (create 30 s, start 120 s), second run up to
+        # 10 (simulator start 2, tests 8) = 23.5 minutes, inside the
+        # 27-minute budget, inside the 28-minute step limit. Nightly: tests
+        # up to 15 minutes: 15 + 6 + 2.5 + 17 = 40.5, inside 44 and 45. The
+        # job limit is 10 minutes of set-up, the build step, this step, and
+        # 7 for the log and result-bundle uploads: 10 + 20 + 28 + 7 = 65
+        # (nightly 10 + 25 + 45 + 7 = 87, so 90).
+        timeout-minutes: ${{ github.event_name == 'push' && 28 || 45 }}
         env:
           WATCHDOG_UDID: ${{ steps.sim.outputs.udid }}
+          WATCHDOG_DEVICE_TYPE: ${{ steps.sim.outputs.device_type }}
+          WATCHDOG_RUNTIME: ${{ steps.sim.outputs.runtime }}
           WATCHDOG_SILENCE_SECONDS: 360
           WATCHDOG_ATTEMPTS: 2
+          WATCHDOG_TOTAL_SECONDS: ${{ github.event_name == 'push' && 1620 || 2640 }}
+          WATCHDOG_MIN_ATTEMPT_SECONDS: ${{ github.event_name == 'push' && 600 || 900 }}
         run: |
           SKIP=()
           while IFS= read -r arg; do SKIP+=("$arg"); done < "$RUNNER_TEMP/skip-args"
           bash scripts/run-tests-with-watchdog.sh xcodebuild test-without-building \
             -project Ozen.xcodeproj \
             -scheme Ozen \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,id=@UDID@" \
             -resultBundlePath Ozen-tests-@ATTEMPT@.xcresult \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
