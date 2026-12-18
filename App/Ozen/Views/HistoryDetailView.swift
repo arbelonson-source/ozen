@@ -378,9 +378,7 @@ struct HistoryDetailView: View {
         }
         .toolbar { toolbarContent }
         .onChange(of: waitHasFocus) { wasOnTheWait, isOnTheWait in
-            if HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: !hasLoaded, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait) {
-                focusMoves.count += 1
-            }
+            focusMoves.count = HistoryOpening.personMovesWhileLoading(after: focusMoves.count, stillLoading: !hasLoaded, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait)
         }
         .task(id: exportKey) {
             exportedText = nil
