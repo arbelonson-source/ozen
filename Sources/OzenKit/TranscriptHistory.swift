@@ -856,7 +856,7 @@ public struct TranscriptHistoryStore: Sendable {
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// As `load(id:)`, but a file that is there and can't be read right now
@@ -871,7 +871,7 @@ public struct TranscriptHistoryStore: Sendable {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
         }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// The conversation files in the directory, without reading them.
@@ -890,7 +890,16 @@ public struct TranscriptHistoryStore: Sendable {
     /// the list and search — one bad session must never hide every other.
     private static func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data)
+        return decodeRecord(from: data)
+    }
+
+    /// A file cut off mid-write still gives every whole line before the cut
+    /// (see `TornConversationFile`); a complete file that does not decode
+    /// is damaged for good and comes back nil.
+    private static func decodeRecord(from data: Data) -> TranscriptSessionRecord? {
+        if let record = try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data) { return record }
+        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: repaired)
     }
 
     private static func modificationDate(of url: URL) -> Date? {
@@ -1353,7 +1362,7 @@ public struct TranscriptHistoryStore: Sendable {
             read = try? Data(contentsOf: url)
         }
         guard let data = read,
-              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
         let patched = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
