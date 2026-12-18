@@ -19,6 +19,8 @@ private actor Connection: HomeServerSocket {
         return try await withCheckedThrowingContinuation { waiters.append($0) }
     }
 
+    var isBeingRead: Bool { !isClosed && !waiters.isEmpty }
+
     func send(text: String) async throws { if isClosed { throw Gone() } }
     func send(data: Data) async throws { if isClosed { throw Gone() } }
     func ping() async throws { if isClosed { throw Gone() } }
@@ -57,13 +59,22 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
         await connection?.close()
     }
 
+    private func connectionBeingRead() async -> Connection? {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
+            if let connection = lock.withLock({ latest }), await connection.isBeingRead { return connection }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return lock.withLock { latest }
+    }
+
     func kill() async {
         lock.withLock { up = false }
         await dropConnection()
     }
 
     func says(_ utterance: Int, _ words: String, final: Bool) async {
-        let connection = lock.withLock { latest }
+        let connection = await connectionBeingRead()
         await connection?.deliver(#"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#)
     }
 }
