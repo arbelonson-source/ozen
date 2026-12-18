@@ -1,4 +1,5 @@
 # 2026-12-18: first baseline, from nightly run 48752383957 (Xcode 27.1 simulator, 59397 classifier readings of other sounds)
+# 2026-12-18: rebuilt from nightly run 50312301443 on this branch: 29 new tests from the school fire drill clips, and 7 real alarm tests the beat detector improvements on master now hear (516057-15473-0, 516057-217172-6, 516057-223273-6, 516057-382709-6, 577314-367142-6, 851902-15473-0, 851902-199445-0)
 name	kind	iphone-app
 101477-178206-0	other+bg0	0
 101477-alone	other-alone	0
@@ -1216,7 +1217,7 @@ name	kind	iphone-app
 509251-alone	alarm-alone	1
 515152-356331-0	other+bg0	0
 515152-alone	other-alone	0
-516057-15473-0	alarm+bg0	0
+516057-15473-0	alarm+bg0	1
 516057-15473-6	alarm+bg-6	0
 516057-156638-0	alarm+bg0	1
 516057-156638-6	alarm+bg-6	1
@@ -1227,9 +1228,9 @@ name	kind	iphone-app
 516057-199445-0	alarm+bg0	1
 516057-199445-6	alarm+bg-6	0
 516057-217172-0	alarm+bg0	1
-516057-217172-6	alarm+bg-6	0
+516057-217172-6	alarm+bg-6	1
 516057-223273-0	alarm+bg0	1
-516057-223273-6	alarm+bg-6	0
+516057-223273-6	alarm+bg-6	1
 516057-336787-0	alarm+bg0	1
 516057-336787-6	alarm+bg-6	1
 516057-356331-0	alarm+bg0	1
@@ -1239,7 +1240,7 @@ name	kind	iphone-app
 516057-371615-0	alarm+bg0	1
 516057-371615-6	alarm+bg-6	1
 516057-382709-0	alarm+bg0	1
-516057-382709-6	alarm+bg-6	0
+516057-382709-6	alarm+bg-6	1
 516057-46062-0	alarm+bg0	1
 516057-46062-6	alarm+bg-6	1
 516057-77923-0	alarm+bg0	1
@@ -1383,7 +1384,7 @@ name	kind	iphone-app
 577314-356331-0	alarm+bg0	1
 577314-356331-6	alarm+bg-6	1
 577314-367142-0	alarm+bg0	1
-577314-367142-6	alarm+bg-6	0
+577314-367142-6	alarm+bg-6	1
 577314-371615-0	alarm+bg0	1
 577314-371615-6	alarm+bg-6	1
 577314-382709-0	alarm+bg0	0
@@ -2126,7 +2127,7 @@ name	kind	iphone-app
 846672-alone	other-alone	0
 850457-367142-0	other+bg0	0
 850457-alone	other-alone	0
-851902-15473-0	alarm+bg0	0
+851902-15473-0	alarm+bg0	1
 851902-15473-6	alarm+bg-6	0
 851902-156638-0	alarm+bg0	1
 851902-156638-6	alarm+bg-6	1
@@ -2134,7 +2135,7 @@ name	kind	iphone-app
 851902-166416-6	alarm+bg-6	1
 851902-178206-0	alarm+bg0	1
 851902-178206-6	alarm+bg-6	1
-851902-199445-0	alarm+bg0	0
+851902-199445-0	alarm+bg0	1
 851902-199445-6	alarm+bg-6	0
 851902-217172-0	alarm+bg0	1
 851902-217172-6	alarm+bg-6	0
@@ -2272,3 +2273,32 @@ name	kind	iphone-app
 96890-alone	other-alone	1
 97786-166416-0	other+bg0	0
 97786-alone	other-alone	0
+soundbible-2022-15473-0	alarm+bg0	1
+soundbible-2022-15473-6	alarm+bg-6	0
+soundbible-2022-156638-0	alarm+bg0	1
+soundbible-2022-156638-6	alarm+bg-6	1
+soundbible-2022-166416-0	alarm+bg0	1
+soundbible-2022-166416-6	alarm+bg-6	1
+soundbible-2022-178206-0	alarm+bg0	1
+soundbible-2022-178206-6	alarm+bg-6	1
+soundbible-2022-199445-0	alarm+bg0	1
+soundbible-2022-199445-6	alarm+bg-6	0
+soundbible-2022-217172-0	alarm+bg0	1
+soundbible-2022-217172-6	alarm+bg-6	0
+soundbible-2022-223273-0	alarm+bg0	1
+soundbible-2022-223273-6	alarm+bg-6	1
+soundbible-2022-336787-0	alarm+bg0	1
+soundbible-2022-336787-6	alarm+bg-6	1
+soundbible-2022-356331-0	alarm+bg0	0
+soundbible-2022-356331-6	alarm+bg-6	0
+soundbible-2022-367142-0	alarm+bg0	1
+soundbible-2022-367142-6	alarm+bg-6	1
+soundbible-2022-371615-0	alarm+bg0	1
+soundbible-2022-371615-6	alarm+bg-6	1
+soundbible-2022-382709-0	alarm+bg0	1
+soundbible-2022-382709-6	alarm+bg-6	1
+soundbible-2022-46062-0	alarm+bg0	1
+soundbible-2022-46062-6	alarm+bg-6	1
+soundbible-2022-77923-0	alarm+bg0	1
+soundbible-2022-77923-6	alarm+bg-6	0
+soundbible-2022-alone	alarm-alone	1
