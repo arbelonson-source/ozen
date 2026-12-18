@@ -209,23 +209,29 @@ class EmbeddingClusterer(
     fun enroll(name: String, embedding: FloatArray, weight: Int = ENROLLMENT_WEIGHT): Int {
         val direction = direction(embedding)
         val added = max(1, weight)
-        var best = -1
-        var bestSimilarity = -2f
+        var topSimilarity = -2f
+        val matches = ArrayList<Pair<Int, Float>>()
         for (index in clusterList.indices) {
             val cluster = clusterList[index]
             if (cluster.name != null || cluster.centroid.size != direction.size) continue
             val similarity = cosineSimilarity(direction, cluster.centroid)
-            if (similarity >= similarityThreshold && similarity > bestSimilarity) {
-                best = index
-                bestSimilarity = similarity
+            if (similarity >= similarityThreshold) {
+                matches.add(index to similarity)
+                if (similarity > topSimilarity) topSimilarity = similarity
             }
         }
+        val best = matches
+            .filter { topSimilarity - it.second <= ENROLL_TIE_MARGIN }
+            .maxWithOrNull(
+                compareBy<Pair<Int, Float>> { lastHeard[clusterList[it.first].id] ?: 0 }.thenBy { it.second },
+            )?.first ?: -1
         if (best < 0) return openCluster(direction, name = name, sampleCount = added)
         val cluster = clusterList[best]
+        usedNumbers.remove(cluster.number)
         val heard = cluster.sampleCount.toFloat()
         val weightAdded = added.toFloat()
         val centroid = FloatArray(direction.size) { (cluster.centroid[it] * heard + direction[it] * weightAdded) / (heard + weightAdded) }
-        clusterList[best] = cluster.copy(centroid = centroid, sampleCount = cluster.sampleCount + added, name = name)
+        clusterList[best] = cluster.copy(centroid = centroid, sampleCount = cluster.sampleCount + added, name = name, number = 0)
         return cluster.id
     }
 
@@ -359,6 +365,7 @@ class EmbeddingClusterer(
 
     companion object {
         const val ENROLLMENT_WEIGHT = 6
+        const val ENROLL_TIE_MARGIN = 0.01f
         internal const val RETIRED_LIMIT = 200
 
         /**
