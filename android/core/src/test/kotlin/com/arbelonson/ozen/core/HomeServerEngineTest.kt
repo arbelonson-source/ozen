@@ -156,10 +156,26 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a computer with every session taken is said to be busy, not to have answered wrongly, and is retried`() = runTest {
+        val availability = engine(socket("""{"type":"error","code":"busy","detail":""}""")).checkAvailability("he")
+        assertEquals(HomeServerCheck.Busy, HomeServerCheck.of(availability, 0.1))
+        val why = assertIs<EngineAvailability.Unavailable>(availability).why
+        assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, why.kind)
+        assertTrue(HomeServer.busy(why))
+        assertFalse(HomeServer.busy(EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "no answer")))
+        assertEquals(AutoRecoveryPolicy.Schedule.Glitch, AutoRecoveryPolicy.schedule(PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", why)))
+        Localization.withLanguage(UILanguage.English) {
+            val text = "The home computer is busy with other phones. Ozen tries again in a moment."
+            assertEquals(text, HomeServer.answeredWronglyText(why.detail))
+            assertEquals(text, HomeServer.busyText())
+            assertEquals("$text · Tap to pause", HomeServer.addressCoverDetail(why.detail))
+        }
+    }
+
+    @Test
     fun `a computer that turns the phone away for any reason but the code, or answers something else, is not answering, only a refused code needs a person`() = runTest {
         for (reply in listOf(
             """{"type":"error","code":"bad_request","detail":"hello expected"}""",
-            """{"type":"error","code":"busy","detail":""}""",
             """{"type":"text","utterance":0,"text":"שלום","final":false}""",
             """{"type":"report_saved","name":"report.txt"}""",
             "not json",
@@ -175,7 +191,6 @@ class HomeServerEngineTest {
     fun `a computer that answered with an error code or something else is told apart from one that did not answer, and is still retried`() = runTest {
         for (reply in listOf(
             """{"type":"error","code":"bad_request","detail":"hello expected"}""",
-            """{"type":"error","code":"busy","detail":""}""",
             """{"type":"report_saved","name":"report.txt"}""",
             "not json",
         )) {

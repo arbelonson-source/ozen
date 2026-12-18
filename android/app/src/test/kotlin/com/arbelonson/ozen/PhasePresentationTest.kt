@@ -439,10 +439,14 @@ class PhasePresentationTest {
 
     @Test
     fun `a computer that answered wrongly is named on the screen and in the cover line, and still retried`() {
-        val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said busy")
+        val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said bad_request hello expected")
         val shown = present(failure(why), TranscriptionEngineKind.HomeServer)
         assertEquals(HomeServer.answeredWronglyText(), shown.title)
         assertEquals(Action.Retry, shown.action)
+        val busy = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.BUSY_PREFIX + " ")
+        val busyShown = present(failure(busy), TranscriptionEngineKind.HomeServer)
+        assertEquals(HomeServer.busyText(), busyShown.title)
+        assertEquals(Action.Retry, busyShown.action)
         val covering = present(
             PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit,
             coveringForCloud = true, coveredEngine = TranscriptionEngineKind.HomeServer,
