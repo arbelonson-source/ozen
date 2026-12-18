@@ -46,17 +46,18 @@ kill_tree() {
 }
 
 bounded() {
-  local limit=$1 out=$2 waited=0 p rc timedout=0
+  local limit=$1 out=$2 waited=0 p rc timedout=0 ticks began=$SECONDS
+  ticks=$((limit * 5))
   shift 2
   "$@" > "$out" 2>&1 < /dev/null &
   p=$!
   while kill -0 "$p" 2>/dev/null; do
-    if [ "$waited" -ge "$limit" ]; then
+    if [ "$waited" -ge "$ticks" ] || [ $((SECONDS - began)) -gt "$limit" ]; then
       timedout=1
       kill_tree "$p"
       break
     fi
-    sleep 1
+    sleep 0.2 2>/dev/null || sleep 1
     waited=$((waited + 1))
   done
   wait "$p" 2>/dev/null
