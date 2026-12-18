@@ -2007,6 +2007,7 @@ struct HomeServerCoverTests {
     }
 
     @Test("the switch back waits while a slow voice analysis leaves the talk unheard")
+    @MainActor
     func waitsWhileVoiceAnalysisRuns() async throws {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
@@ -2058,6 +2059,7 @@ struct HomeServerCoverTests {
     }
 
     @Test("talk queued behind a voice analysis counts as unheard until it has been read")
+    @MainActor
     func queuedTalkIsNotSilence() async {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)
@@ -2093,7 +2095,7 @@ struct HomeServerCoverTests {
             audio.push(quiet)
             audio.push(voice)
         }
-        try? await Task.sleep(for: .milliseconds(200))
+        #expect(await eventually { captions.audioChunksHandedOut >= 50 })
         clock.time += 5
         var allowed: [Bool] = []
         clock.probe = { allowed.append(captions.canSwitchBack(answeredChecks: 0)) }
@@ -2107,6 +2109,7 @@ struct HomeServerCoverTests {
     }
 
     @Test("talk delivered before a voice analysis began counts as unheard until it has been read")
+    @MainActor
     func talkDeliveredBeforeAnalysisIsNotSilence() async {
         let audio = FakeAudioCapturer()
         let server = FakeEngine(kind: .homeServer)

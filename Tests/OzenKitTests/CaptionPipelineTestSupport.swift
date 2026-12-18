@@ -382,8 +382,11 @@ struct FakeEmbedder: SpeakerEmbedding {
 struct TestError: Error {}
 
 /// Holds every embedding until the test lets it go, like the first one of
-/// a session while the model loads.
+/// a session while the model loads. A hold that nobody ends is let go with
+/// no embedding after `longestHold`: it pins one of the few threads Swift
+/// runs async work on, and a pile of them must not stall the whole run.
 final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
+    static let longestHold: DispatchTimeInterval = .seconds(30)
     private let gate = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var entered = 0
@@ -391,7 +394,7 @@ final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
 
     func embed(samples: [Float], sampleRate: Double) -> [Float]? {
         lock.withLock { entered += 1 }
-        gate.wait()
+        guard gate.wait(timeout: .now() + Self.longestHold) == .success else { return nil }
         return FakeEmbedder().embed(samples: samples, sampleRate: sampleRate)
     }
 
