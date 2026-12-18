@@ -338,6 +338,19 @@ jobs:
             exit 1
           fi
           grep -E "Executed [0-9]+ test|Test run with [0-9]+ test|Test Suite '(OzenKitTests|OzenPlatformTests|OzenTests|All tests)'" xcodebuild-raw.log
+      - name: Keep the raw test log
+        # Every run, the cut-off ones included: it is a couple of MB, and a
+        # passing run's log is where the slow tests are found. Kept before
+        # "Show why it failed": on 2026-12-18 that step hung on a stalled
+        # runner until the job limit, and the log of the hang was lost.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-raw-log
+          path: xcodebuild-raw.log
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 14
       - name: Show why it failed
         # xcpretty prints nothing useful when a test fails in a way it
         # doesn't recognise, or the test host crashes: the run just ends
@@ -345,6 +358,7 @@ jobs:
         # Also on a cancel: a job cut off by timeout-minutes is "cancelled",
         # not "failed", and that is when the running test needs naming.
         if: failure() || cancelled()
+        timeout-minutes: 2
         run: |
           if [ -f xcodebuild-raw.log ]; then
             # Which test it was, or that none had started (a runner that
@@ -359,17 +373,6 @@ jobs:
             echo "----- last 80 lines -----"
             tail -n 80 xcodebuild-raw.log
           fi
-      - name: Keep the raw test log
-        # Every run, the cut-off ones included: it is a couple of MB, and a
-        # passing run's log is where the slow tests are found.
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: xcodebuild-raw-log
-          path: xcodebuild-raw.log
-          if-no-files-found: ignore
-          compression-level: 9
-          retention-days: 14
       - name: Keep the result bundle of a failed or cut-off run
         # Close to 100 MB, so not on a passing run.
         if: failure() || cancelled()
