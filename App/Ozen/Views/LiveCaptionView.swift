@@ -2125,7 +2125,10 @@ struct LiveCaptionView: View {
     /// Vibrates for an alert while the sound classifier looks away, so the
     /// buzz on the table isn't taken for a phone ringing.
     private func vibrate(_ vibration: AlertVibration, importance: SoundEvent.Importance = .low) {
-        guard viewModel.pipeline.startBuzz(vibration, importance: importance) else { return }
+        let mayLight = viewModel.pipeline.mayLight(importance)
+        let buzzes = viewModel.pipeline.startBuzz(vibration, importance: importance)
+        if mayLight { viewModel.flashCameraLight(for: vibration, importance: importance) }
+        guard buzzes else { return }
         AlertHapticPlayer.shared.play(vibration)
         viewModel.buzzed(vibration, deviceVibrates: AlertHapticPlayer.shared.supportsHaptics)
     }
