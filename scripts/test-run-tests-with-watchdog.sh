@@ -56,8 +56,9 @@ case "$1" in
     wait
     ;;
   late-fail)
+    sleep 1
     echo '◇ Test "late failure" started.'
-    sleep 9
+    sleep 8
     exit 65
     ;;
   slow)
