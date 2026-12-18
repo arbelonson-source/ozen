@@ -52,8 +52,10 @@ struct HistoryDetailView: View {
     /// is replaced by the lines would otherwise be left on nothing.
     @AccessibilityFocusState private var waitHasFocus: Bool
     @State private var focusTask: Task<Void, Never>?
-    /// Every VoiceOver focus change on this screen, so a person who moved
-    /// onto a control (not only a line) while the lines loaded is left there.
+    /// Times VoiceOver focus left the wait while it was still shown: the
+    /// person moved onto a control, so the lines do not pull it back. Not
+    /// counted once the lines replace the wait, because VoiceOver moves
+    /// focus by itself then.
     @State private var focusMoves = FocusMoveCounter()
     /// The share text, built once per loaded record and export setting.
     @State private var exportedText: String?
@@ -260,14 +262,13 @@ struct HistoryDetailView: View {
     private func focusLine(_ id: UUID, keepingMovedFocus: Bool = false) {
         focusTask?.cancel()
         let focusWhenScheduled = focusedLineID
-        let movesWhenScheduled = focusMoves.count
         focusTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             if keepingMovedFocus, !HistoryOpening.arrivalFocusStillApplies(
                 focusWhenScheduled: focusWhenScheduled,
                 focusNow: focusedLineID,
-                focusMovesSinceScheduled: focusMoves.count - movesWhenScheduled
+                personMovesWhileLoading: focusMoves.count
             ) { return }
             focusedLineID = id
             #if DEBUG
@@ -376,7 +377,11 @@ struct HistoryDetailView: View {
             extrasTask?.cancel()
         }
         .toolbar { toolbarContent }
-        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.elementFocusedNotification)) { _ in focusMoves.count += 1 }
+        .onChange(of: waitHasFocus) { wasOnTheWait, isOnTheWait in
+            if HistoryOpening.focusLeftTheWaitByThePerson(stillLoading: !hasLoaded, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait) {
+                focusMoves.count += 1
+            }
+        }
         .task(id: exportKey) {
             exportedText = nil
             subtitlesURL = nil
