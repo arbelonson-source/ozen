@@ -236,7 +236,7 @@ The iPhone numbers are the "iPhone classifier" job of nightly run 50312301443 (X
 | equal loudness with a background | 295 | 21 (7%) | 1 |
 | all | 590 | 64 (11%) | 10 |
 
-The iPhone's false alerts are 44 clips: 34 of 202 microwave tests, 17 of 124 kitchen timer tests, 13 of 84 other beeper tests, none from appliances, phones and doorbells, sirens and horns, vehicles, speech or music. Six of the 44 clips are among the nine Android also alerts on; the other 38 are new to the iPhone's classifier.
+The iPhone's 64 false-alert tests come from 44 clips (each clip is tested twice, alone and at equal loudness with a background): 34 of the 202 microwave tests, 17 of the 124 kitchen timer tests and 13 of the 84 other beeper tests, none from appliances, phones and doorbells, sirens and horns, vehicles, speech or music. Six of the 44 clips are among the nine Android also alerts on; the other 38 are new to the iPhone's classifier.
 
 - The iPhone app hears more real alarm tests than Android (807 against 619): 237 that Android misses, against 49 that only Android's YAMNet hears.
 - What the iPhone misses is the alarms that are not three-beep patterns: 866 of the 904 misses (the other 38: 32 three-beep tests of 435 and 6 fire drill tests of 29, which the beat detector loses in noise). 24 of the 59 recordings are never heard in any of their 29 tests, and none of the 24 is a three-beep clip. Android never hears 25.
