@@ -43,6 +43,9 @@ struct HistoryDetailView: View {
     /// VoiceOver is moved onto a line jumped to; the flash alone left it
     /// reading from where the jump was made.
     @AccessibilityFocusState private var focusedLineID: UUID?
+    /// VoiceOver sitting on "Opening the conversation" when the spinner
+    /// is replaced by the lines would otherwise be left on nothing.
+    @AccessibilityFocusState private var waitHasFocus: Bool
     @State private var focusTask: Task<Void, Never>?
     /// The share text, built once per loaded record and export setting.
     @State private var exportedText: String?
@@ -337,6 +340,7 @@ struct HistoryDetailView: View {
             } else if !hasLoaded {
                 ProgressView()
                     .accessibilityLabel(tr("פותחים את השיחה", "Opening the conversation"))
+                    .accessibilityFocused($waitHasFocus)
             } else if let record {
                 transcriptList(record)
             } else {
@@ -584,8 +588,20 @@ struct HistoryDetailView: View {
             currentMatch = index
             hasJumped = true
         }
+        #if DEBUG
+        let focusWasOnTheWait = waitHasFocus || VoiceOverWalkFixtures.steps.contains("focusOnWait")
+        #else
+        let focusWasOnTheWait = waitHasFocus
+        #endif
         hasLoaded = true
         guard let shown = first?.record else { return }
+        let opensAtALine = HistoryOpening.opensAtALine(query: query, firstMatch: first?.firstMatch, initialLineID: initialLineID)
+        if let line = HistoryOpening.lineToFocusOnArrival(in: shown, focusWasOnTheWait: focusWasOnTheWait, opensAtALine: opensAtALine) {
+            focusLine(line)
+            #if DEBUG
+            VoiceOverWalkFixtures.logFocus(shown.segments.first { $0.id == line }?.text ?? "")
+            #endif
+        }
         extrasTask = Task { await loadExtras(of: shown, query: query, languageCode: language) }
     }
 
