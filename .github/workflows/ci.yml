@@ -194,7 +194,7 @@ jobs:
           ios=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/master ]; then
             git diff -z --no-renames --name-only origin/master...HEAD | tr '\0' '\n' > "$RUNNER_TEMP/changed"
-            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests)\.sh$)' \
+            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog)\.sh$)' \
               "$RUNNER_TEMP/changed" || ios=false
           fi
           echo "iPhone job needed: $ios"
@@ -208,8 +208,11 @@ jobs:
     runs-on: xcode-27
     # A push takes about 20 to 25 minutes, most of it the build and the
     # simulator's first start, but a busy runner has needed 31.5 (12-17).
-    # The nightly run has every test and more room.
-    timeout-minutes: ${{ github.event_name == 'push' && 45 || 60 }}
+    # The nightly run has every test and more room. Room for one stalled
+    # test run on top of that: 10 minutes of set-up, the build step's limit,
+    # the test step's limit and 7 minutes for the log and result-bundle
+    # uploads (push 10 + 20 + 28 + 7 = 65; nightly 10 + 25 + 45 + 7 = 87).
+    timeout-minutes: ${{ github.event_name == 'push' && 65 || 90 }}
     steps:
       - uses: actions/checkout@v7
       - name: Use Xcode 27.1, as the release build does
@@ -229,6 +232,8 @@ jobs:
           xcodebuild -version
       - name: The failed-run test finder works with this runner's awk
         run: bash scripts/test-unfinished-tests.sh
+      - name: The test-run watchdog works with this runner's shell
+        run: bash scripts/test-run-tests-with-watchdog.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -261,27 +266,29 @@ jobs:
                 | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
                     | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
                 | map(select(.v <= $max)) | sort_by(.v) | reverse
-                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
+                | .[] | .key as $runtime | .value[] | select(.name | test($family))
+                | "\(.udid)\t\($runtime)\t\(.deviceTypeIdentifier)\t\(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available iPhone simulator found" >&2
             xcrun simctl list devices available
             exit 1
           fi
-          UDID=${DEVICE%% *}
-          echo "Using simulator: ${DEVICE#* } ($UDID)"
+          IFS=$'\t' read -r UDID RUNTIME DEVICE_TYPE NAME <<< "$DEVICE"
+          echo "Using simulator: $NAME ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - name: Build and test
-        # Ends the run as a failure, where the job's own limit would end it
-        # as "cancelled" before the raw log and result bundle are kept: a
-        # test that hangs then leaves nothing to say which one it was.
-        timeout-minutes: ${{ github.event_name == 'push' && 40 || 50 }}
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+          echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
+      - name: Build for testing
+        # Built once, apart from the run: a test run that stalls is started
+        # again without building again.
+        timeout-minutes: ${{ github.event_name == 'push' && 20 || 25 }}
         run: |
           set -o pipefail
           # The slowest suites of OzenKit, which a push already runs on Linux
           # (the OzenKit job). A push skips them here; the nightly run does
           # not. Only suites whose code has no Apple-only part belong here.
-          SKIP=()
+          : > "$RUNNER_TEMP/skip-args"
           if [ "${{ github.event_name }}" = push ]; then
             for suite in SmokeAlarmPattern CarbonMonoxideAlarmPattern CloudSpeechEngine HomeServerCover \
               CaptionPipelineAudioStall WhisperPassText CloudCover HomeServerEngine \
@@ -289,19 +296,70 @@ jobs:
               SoundsOnly AlertBuzzGuard SmokeAlarmSharedCases; do
               grep -rqwE "(struct|class) ${suite}Tests" Tests/OzenKitTests \
                 || { echo "No suite ${suite}Tests in Tests/OzenKitTests: fix this list." >&2; exit 1; }
-              SKIP+=("-skip-testing:OzenTests/${suite}Tests")
+              echo "-skip-testing:OzenTests/${suite}Tests" >> "$RUNNER_TEMP/skip-args"
             done
           fi
-          xcodebuild test \
+          SKIP=()
+          while IFS= read -r arg; do SKIP+=("$arg"); done < "$RUNNER_TEMP/skip-args"
+          xcodebuild build-for-testing \
             -project Ozen.xcodeproj \
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -resultBundlePath Ozen-tests.xcresult \
+            ${SKIP[@]+"${SKIP[@]}"} \
+            2>&1 | tee xcodebuild-raw.log | xcpretty
+      - name: Run the tests
+        # Ends the run as a failure, where the job's own limit would end it
+        # as "cancelled" before the raw log and result bundle are kept: a
+        # test that hangs then leaves nothing to say which one it was.
+        #
+        # Three runs on 2026-12-18 froze at a random test and ran into that
+        # limit; a whole run takes about 4 minutes, and the longest quiet
+        # spell in a passing one (the simulator starting, 68 s) is far
+        # shorter than the 6 minutes allowed here. The watchdog stops a run
+        # that has been silent that long, makes a fresh simulator of the same
+        # kind (the old one is shut down in the background, never waited
+        # for) and runs the tests once more on it. A test that fails is not
+        # run again, and neither is a test that froze both times. Both runs
+        # are in xcodebuild-raw.log, each marked with a line starting
+        # "===== xcodebuild test attempt", and every recovery step is logged
+        # before and after, each with its own time limit.
+        #
+        # The first run with the watchdog (12-18, run 50240815873) went
+        # silent at 06:48 and was stopped at 07:03: the runner itself had
+        # paused for about 9 minutes, so the watchdog was late and the step
+        # limit left the second run 36 seconds. Hence the budget below: the
+        # watchdog counts it from its own start and gives up by name, with
+        # the log kept, rather than start a second run that cannot finish.
+        #
+        # Times (push): first run up to 5 minutes of tests + 6 of silence,
+        # recovery at most 2.5 (create 30 s, start 120 s), second run up to
+        # 10 (simulator start 2, tests 8) = 23.5 minutes, inside the
+        # 27-minute budget, inside the 28-minute step limit. Nightly: tests
+        # up to 15 minutes: 15 + 6 + 2.5 + 17 = 40.5, inside 44 and 45. The
+        # job limit is 10 minutes of set-up, the build step, this step, and
+        # 7 for the log and result-bundle uploads: 10 + 20 + 28 + 7 = 65
+        # (nightly 10 + 25 + 45 + 7 = 87, so 90).
+        timeout-minutes: ${{ github.event_name == 'push' && 28 || 45 }}
+        env:
+          WATCHDOG_UDID: ${{ steps.sim.outputs.udid }}
+          WATCHDOG_DEVICE_TYPE: ${{ steps.sim.outputs.device_type }}
+          WATCHDOG_RUNTIME: ${{ steps.sim.outputs.runtime }}
+          WATCHDOG_SILENCE_SECONDS: 360
+          WATCHDOG_ATTEMPTS: 2
+          WATCHDOG_TOTAL_SECONDS: ${{ github.event_name == 'push' && 1620 || 2640 }}
+          WATCHDOG_MIN_ATTEMPT_SECONDS: ${{ github.event_name == 'push' && 600 || 900 }}
+        run: |
+          SKIP=()
+          while IFS= read -r arg; do SKIP+=("$arg"); done < "$RUNNER_TEMP/skip-args"
+          bash scripts/run-tests-with-watchdog.sh xcodebuild test-without-building \
+            -project Ozen.xcodeproj \
+            -scheme Ozen \
+            -destination "platform=iOS Simulator,id=@UDID@" \
+            -resultBundlePath Ozen-tests-@ATTEMPT@.xcresult \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
-            ${SKIP[@]+"${SKIP[@]}"} \
-            2>&1 | tee xcodebuild-raw.log | xcpretty
+            ${SKIP[@]+"${SKIP[@]}"}
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,
         # file dates, uptime or UserDefaults isn't declared, and XcodeGen
@@ -344,6 +402,7 @@ jobs:
         # "Show why it failed": on 2026-12-18 that step hung on a stalled
         # runner until the job limit, and the log of the hang was lost.
         if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-raw-log
@@ -363,7 +422,11 @@ jobs:
           if [ -f xcodebuild-raw.log ]; then
             # Which test it was, or that none had started (a runner that
             # hung before connecting, 2026-12-08, left only "exit code 65").
-            bash scripts/unfinished-tests.sh xcodebuild-raw.log
+            # The last run only: an earlier one that stalled and was run
+            # again left its frozen test unfinished in the same file.
+            START=$(grep -n '^===== xcodebuild test attempt' xcodebuild-raw.log | tail -n 1 | cut -d: -f1 || true)
+            tail -n +"${START:-1}" xcodebuild-raw.log > "$RUNNER_TEMP/last-attempt.log"
+            bash scripts/unfinished-tests.sh "$RUNNER_TEMP/last-attempt.log"
             echo "----- failing tests -----"
             # The failing test first: iOS's own voice-asset lookups also
             # say "failed" and once filled all 80 lines before it.
@@ -379,7 +442,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-result-bundle
-          path: Ozen-tests.xcresult
+          path: Ozen-tests-*.xcresult
           if-no-files-found: ignore
           compression-level: 9
           retention-days: 7
