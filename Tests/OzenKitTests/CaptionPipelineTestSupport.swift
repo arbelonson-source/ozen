@@ -382,17 +382,32 @@ struct FakeEmbedder: SpeakerEmbedding {
 struct TestError: Error {}
 
 /// Holds every embedding until the test lets it go, like the first one of
-/// a session while the model loads.
+/// a session while the model loads. A hold that nobody ends is let go with
+/// no embedding after `longestHold`: it pins one of the few threads Swift
+/// runs async work on, and a pile of them must not stall the whole run.
+/// Each such give-up is counted, because the pipeline skips a window that
+/// gets no embedding and the test could then pass without ever processing
+/// it. A test that releases the gate ends with `expectNoHoldTimedOut()`.
 final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
+    static let longestHold: DispatchTimeInterval = .seconds(30)
     private let gate = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var entered = 0
+    private var gaveUp = 0
     var callsStarted: Int { lock.withLock { entered } }
+    var timedOut: Int { lock.withLock { gaveUp } }
 
     func embed(samples: [Float], sampleRate: Double) -> [Float]? {
         lock.withLock { entered += 1 }
-        gate.wait()
+        guard gate.wait(timeout: .now() + Self.longestHold) == .success else {
+            lock.withLock { gaveUp += 1 }
+            return nil
+        }
         return FakeEmbedder().embed(samples: samples, sampleRate: sampleRate)
+    }
+
+    func expectNoHoldTimedOut(sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(timedOut == 0, "a held embedding was given up after \(Self.longestHold) with no result, so its window was skipped and the test did not process it", sourceLocation: sourceLocation)
     }
 
     func release() { gate.signal() }

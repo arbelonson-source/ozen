@@ -457,6 +457,7 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(await voicesRead(pipeline, audio))
         #expect(pipeline.segments[safe: 0]?.speakerClusterID == a)
         pipeline.stop()
+        embedder.expectNoHoldTimedOut()
     }
 
     @Test("a rewritten final that drops one of the spoken words does not take the second person's first word")
