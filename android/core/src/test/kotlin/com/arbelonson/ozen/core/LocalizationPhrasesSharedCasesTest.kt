@@ -32,6 +32,12 @@ class LocalizationPhrasesSharedCasesTest {
         (this["android"]?.jsonObject?.get(key)?.jsonObject ?: getValue(key).jsonObject).getValue(language.rawValue).jsonPrimitive.content
 
     @Test
+    fun `the fixture lists every app language exactly once`() {
+        val listed = table.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(UILanguage.entries.map { it.rawValue }.sorted(), listed.sorted())
+    }
+
+    @Test
     fun `every count falls in the same plural category in every language on this platform`() {
         val rows = rows("plurals")
         assertTrue(rows.size > 30)

@@ -7,7 +7,7 @@ object SharedFileName {
     private const val FALLBACK = "recording"
     private const val LONGEST = 80
     private const val MOST_BYTES = 200
-    private val REFUSED = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+    private val REFUSED = Regex("[\\\\/:*?\"<>|\\p{Cc}]")
     private val INVISIBLE = Regex("[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\u2028\\u2029\\u200B\\uFEFF]")
 
     fun make(name: String): String {
