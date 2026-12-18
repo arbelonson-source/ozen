@@ -17,6 +17,7 @@ SHUTDOWN_SECONDS=${WATCHDOG_SHUTDOWN_SECONDS:-60}
 TOTAL=${WATCHDOG_TOTAL_SECONDS:-0}
 MIN_ATTEMPT=${WATCHDOG_MIN_ATTEMPT_SECONDS:-600}
 FORMATTER_WAIT=${WATCHDOG_FORMATTER_SECONDS:-30}
+GRACE=${WATCHDOG_GRACE_SECONDS:-60}
 [ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ and @UDID@ in an argument become the attempt number and the simulator id)" >&2; exit 2; }
 set -m
 work=$(mktemp -d)
@@ -117,8 +118,21 @@ command_done() {
   [ -e "$work/rc" ] || ! kill -0 "$1" 2>/dev/null
 }
 
+finished_verdict() {
+  tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk '
+    /^Test Suite .* started at/ { open++ }
+    /^Test Suite .* (passed|failed) at/ { open-- }
+    /^✔ Test run with [1-9][0-9]* tests? .*passed/ { summary = 1 }
+    /^✘ Test run with/ { summary = 1 }
+    /^✘/ { bad = 1 }
+    /recorded an issue at/ { bad = 1 }
+    /Executed [0-9]+ tests?, with [1-9][0-9]* failures?/ { bad = 1 }
+    /^Test (Case|Suite) .* failed/ { bad = 1 }
+    END { if (summary && open <= 0) print (bad ? "fail" : "pass") }'
+}
+
 run_attempt() {
-  local n=$1 args=() a pid pgid producer last size quiet tick gap i
+  local n=$1 args=() a pid pgid producer last size quiet tick gap i verdict="" finished_at=0 changed=1 v
   for a in "$@"; do a=${a//@ATTEMPT@/$n}; args+=("${a//@UDID@/$UDID}"); done
   args=("${args[@]:1}")
   rm -f "$work/rc"
@@ -130,6 +144,7 @@ run_attempt() {
   last=$(wc -c < "$LOG" | tr -d ' ')
   quiet=$SECONDS
   STALLED=0
+  FINISHED=""
   while ! command_done "$producer"; do
     tick=$SECONDS
     sleep "$POLL"
@@ -140,9 +155,28 @@ run_attempt() {
     if [ "$size" != "$last" ]; then
       last=$size
       quiet=$SECONDS
-    elif [ $((SECONDS - quiet)) -ge "$SILENCE" ]; then
-      STALLED=1
+      changed=1
     fi
+    if [ "$changed" -eq 1 ]; then
+      changed=0
+      v=$(finished_verdict)
+      [ "$v" = "$verdict" ] || finished_at=$SECONDS
+      verdict=$v
+    fi
+    if [ -n "$verdict" ]; then
+      if [ $((SECONDS - finished_at)) -ge "$GRACE" ]; then
+        FINISHED=$verdict
+        if [ "$verdict" = pass ]; then
+          note "===== all tests passed; xcodebuild did not exit within ${GRACE}s after, stopped it ====="
+        else
+          note "===== the tests ran to the end with failures; xcodebuild did not exit within ${GRACE}s after, stopped it ====="
+        fi
+        [ -n "$pgid" ] && stop_group "$pgid"
+        break
+      fi
+      continue
+    fi
+    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1
     [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
     if [ "$STALLED" -ne 0 ]; then
       [ -n "$pgid" ] && stop_group "$pgid"
@@ -157,7 +191,11 @@ run_attempt() {
   fi
   wait "$pid" 2>/dev/null
   CURRENT_GROUP=""
-  if [ -s "$work/rc" ]; then
+  if [ -n "$FINISHED" ]; then
+    STALLED=0
+    STATUS=0
+    [ "$FINISHED" = pass ] || STATUS=65
+  elif [ -s "$work/rc" ]; then
     STATUS=$(cat "$work/rc")
     STALLED=0
   else
@@ -174,6 +212,7 @@ attempt=1
 while [ "$attempt" -le "$ATTEMPTS" ]; do
   note "===== xcodebuild test attempt $attempt of $ATTEMPTS on ${UDID:-the default destination} (stall watchdog: ${SILENCE}s without output) ====="
   start=$(wc -l < "$LOG" | tr -d ' ')
+  ATTEMPT_START=$start
   run_attempt "$attempt" "$@"
   [ "$STALLED" -eq 0 ] && exit "$STATUS"
   if [ "$STALLED" -eq 2 ]; then

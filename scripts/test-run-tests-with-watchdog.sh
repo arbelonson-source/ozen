@@ -65,6 +65,27 @@ case "$1" in
     sleep 8
     echo "Executed 1 test, with 0 failures"
     ;;
+  pass-hang|pass-exit|issue-hang|fail-hang|partial-hang)
+    echo "Test Suite 'Selected tests' started at 2026-12-18 10:01:28.344."
+    echo "Test Suite 'Selected tests' passed at 2026-12-18 10:01:28.347."
+    echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds"
+    echo '◇ Test run started.'
+    echo '✔ Test "fine" passed after 0.1 seconds.'
+    case "$1" in
+      issue-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom' ;;
+      fail-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom'
+                 echo '✘ Test run with 5 tests in 2 suites failed after 0.2 seconds with 1 issue.' ;;
+      partial-hang) echo "Test Suite 'Second.xctest' started at 2026-12-18 10:01:29.000." ;;
+    esac
+    case "$1" in
+      fail-hang) ;;
+      *) echo '✔ Test run with 5 tests in 2 suites passed after 0.2 seconds.' ;;
+    esac
+    if [ "$1" = pass-exit ]; then sleep 1; exit 0; fi
+    sleep 300 &
+    echo "$!" > "$d/child.pid"
+    wait
+    ;;
   chatty)
     echo '◇ Test "long" started.'
     for i in $(seq 1 60); do echo "line $i"; sleep 1; done
@@ -169,6 +190,40 @@ run chatty WATCHDOG_TOTAL_SECONDS=5
 [ "$took" -le 20 ] || fail "run past its budget lived $took s"
 grep -q "time budget of 5s ran out in attempt 1" "$tmp/out" || fail "budget end not reported"
 grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "budget end not in the raw log"
+
+run pass-hang WATCHDOG_GRACE_SECONDS=3
+[ "$code" -eq 0 ] || fail "a run that passed all its tests and then hung exited $code, not 0"
+[ "$runs" -eq 1 ] || fail "a run that passed and then hung was started $runs times"
+[ "$took" -le 12 ] || fail "a run that passed and then hung lived $took s, grace 3"
+grep -q "===== all tests passed; xcodebuild did not exit within 3s after, stopped it =====" "$tmp/raw.log" || fail "passed-then-hung not marked in the raw log"
+grep -q "Test run with 5 tests" "$tmp/raw.log" || fail "summary missing from the raw log"
+if grep -q "stalled" "$tmp/raw.log"; then fail "a run that had passed was called stalled"; fi
+[ ! -s "$tmp/simctl.calls" ] || fail "a run that had passed touched the simulator"
+sleep 1
+if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the hung run's child process was left running"; fi
+
+run pass-hang WATCHDOG_GRACE_SECONDS=4 WATCHDOG_TOTAL_SECONDS=2
+[ "$code" -eq 0 ] || fail "the time budget ended a run that had already passed (exit $code)"
+if grep -q "cut off" "$tmp/raw.log"; then fail "a run that had passed was called cut off"; fi
+
+run pass-exit WATCHDOG_GRACE_SECONDS=10
+[ "$code" -eq 0 ] || fail "a run that passed and exited by itself exited $code"
+if grep -q "did not exit within" "$tmp/raw.log"; then fail "a run that exited by itself was said to be stopped"; fi
+
+run fail-hang WATCHDOG_GRACE_SECONDS=3
+[ "$code" -eq 65 ] || fail "a run that failed and then hung exited $code, not 65"
+[ "$runs" -eq 1 ] || fail "a run that failed and then hung was started $runs times"
+grep -q "did not exit within 3s after, stopped it" "$tmp/raw.log" || fail "failed-then-hung not marked in the raw log"
+if grep -q "all tests passed" "$tmp/raw.log"; then fail "a failed run was called passed"; fi
+
+run issue-hang WATCHDOG_GRACE_SECONDS=3
+[ "$code" -ne 0 ] || fail "a run with a recorded issue and a passed summary was accepted"
+if grep -q "all tests passed" "$tmp/raw.log"; then fail "a run with a recorded issue was called passed"; fi
+
+run partial-hang WATCHDOG_GRACE_SECONDS=3
+[ "$code" -ne 0 ] || fail "a run whose last test bundle had not finished was accepted"
+if grep -q "all tests passed" "$tmp/raw.log"; then fail "a run with an unfinished bundle was called passed"; fi
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the unfinished bundle's hang was not treated as a stall"
 
 : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
 env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=60 \

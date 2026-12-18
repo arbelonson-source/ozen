@@ -324,6 +324,13 @@ jobs:
         # "===== xcodebuild test attempt", and every recovery step is logged
         # before and after, each with its own time limit.
         #
+        # xcodebuild sometimes never exits after the last test (run
+        # 50269907031: all 3385 tests passed, then 3 minutes of nothing until
+        # the budget ended the job). Once the log has the swift-testing
+        # summary and no XCTest suite is still open, it gets 60 seconds to
+        # exit, then it is stopped and the step ends with the tests' own
+        # verdict: 0 if they passed, 65 if any failed.
+        #
         # The first run with the watchdog (12-18, run 50240815873) went
         # silent at 06:48 and was stopped at 07:03: the runner itself had
         # paused for about 9 minutes, so the watchdog was late and the step
