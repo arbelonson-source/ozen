@@ -64,4 +64,15 @@ struct HistoryArrivalFocusTests {
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil))
         #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: record.segments[0].id, focusNow: record.segments[0].id))
     }
+
+    @Test("focus that moved to the search field or a toolbar button during the delay is not pulled back")
+    func focusOnAControlIsKept() {
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, focusMovesSinceScheduled: 1))
+        #expect(!HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, focusMovesSinceScheduled: 3))
+    }
+
+    @Test("no focus movement during the delay still lets the arrival focus land")
+    func noMovementIsApplied() {
+        #expect(HistoryOpening.arrivalFocusStillApplies(focusWhenScheduled: nil, focusNow: nil, focusMovesSinceScheduled: 0))
+    }
 }
