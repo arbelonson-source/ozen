@@ -30,6 +30,7 @@ PRIVATE_NETWORKS = ["10.0.0.0/8", "127.0.0.0/8", "192.168.0.0/16", "172.16.0.0/1
 
 
 SERVER_PORT = 8765
+QR_LABEL = '<svg role="img" aria-label="QR code for pairing a phone. The address and pairing code are written below it." '
 FUNNEL_HEADER = re.compile(r"^(?:\|-- )?(https|tcp)://([^\s/:]+)(?::(\d+))? \(([^)]*)\)$")
 WEB_ROOT = re.compile(r"^\|-- / +proxy (?:http://)?(?:127\.0\.0\.1|localhost):(\d+)/?$")
 TCP_TARGET = re.compile(r"^\|--> tcp://(?:127\.0\.0\.1|localhost):(\d+)$")
@@ -186,11 +187,11 @@ def main():
 
     svg = io.BytesIO()
     qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2).save(svg)
-    page = f"""<!doctype html><meta charset="utf-8"><title>Ozen pairing</title>
+    page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Ozen pairing</title>
 <style>body{{font:18px system-ui;text-align:center;margin:40px;background:#fff;color:#111}}svg{{width:360px;height:360px}}code{{font-size:16px}}</style>
 <h1>Ozen: pair a phone with this computer</h1>
 <p>Open the iPhone's Camera, point it at the code, and tap the Ozen link. Ozen asks before connecting.</p>
-{svg.getvalue().decode()}
+{svg.getvalue().decode().replace("<svg ", QR_LABEL, 1)}
 <p>Or type it into Ozen's Settings: Transcription engine, Home computer:</p>
 <p>Address: <code>{html.escape(typed)}</code><br>Pairing code: <code>{html.escape(code)}</code></p>
 <p>Anyone with this code can use this computer for captions. Keep it in the family.</p>

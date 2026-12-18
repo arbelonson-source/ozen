@@ -2295,6 +2295,12 @@ public final class CaptionPipeline {
         phase = .failed(PipelineFailure(kind: .engineUnavailable, detail: detail, engineUnavailability: EngineUnavailability(kind: .noInternet, detail: detail)))
     }
 
+    public func failHomeBusyForScreenshots() {
+        let detail = HomeServer.busyPrefix
+        activeEngineKind = .homeServer
+        phase = .failed(PipelineFailure(kind: .engineUnavailable, detail: detail, engineUnavailability: EngineUnavailability(kind: .homeServerUnreachable, detail: detail)))
+    }
+
     /// One more finished line on a seeded conversation, as if just said:
     /// for the UI test that reads back while lines keep coming.
     public func addLineForScreenshots(_ text: String) {

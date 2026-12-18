@@ -466,6 +466,15 @@ class EncryptedLinkProblem(unittest.TestCase):
         self.assertIn("The encrypted connection couldn&#x27;t start: another program is already using port 8766", page)
         self.assertIn("Phones paired to it can&#x27;t connect until this is fixed", page)
 
+    def test_a_screen_reader_gets_the_language_the_code_and_each_problem(self):
+        with tempfile.TemporaryDirectory() as folder:
+            link_status.record(folder, OSError(errno.EADDRINUSE, "in use"), 8766)
+            link_status.record_problem(folder, "A phone gave the wrong pairing code.", "pairing-code")
+            page = self.make_page(folder)
+        self.assertIn('<html lang="en">', page)
+        self.assertRegex(page, r'<svg[^>]*role="img"[^>]*aria-label="[^"]+"')
+        self.assertEqual(page.count('role="alert"'), 2)
+
     def test_the_page_has_no_warning_when_the_encrypted_connection_is_fine(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertNotIn("couldn", self.make_page(folder))

@@ -659,4 +659,85 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     func testWalkLoadingConversationEnglish() { loadingConversation(Self.english, name: "loading-en") }
     func testWalkLoadingConversationHebrew() { loadingConversation(Self.hebrew, name: "loading-he") }
+
+    private func monoxideAlarm(_ words: Words, name: String) {
+        let label = words.rightToLeft ? "שימו לב! גלאי פחמן חד-חמצני" : "Attention! Carbon monoxide alarm"
+        let app = launch(words.variant, walk: "monoxideAlarm", name: name)
+        XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 20), "\(name): no alarm banner reads '\(label)'")
+        let found = walk(app, name)
+        XCTAssertEqual(found.filter { $0.label == label }.count, 1, "\(name): the alarm is not read once")
+        XCTAssertTrue(found.first { $0.label == label }?.isButton == true, "\(name): the alarm banner is not a button")
+        expectAnnouncement(label, name, gated: true)
+    }
+
+    func testWalkMonoxideAlarmEnglish() { monoxideAlarm(Self.english, name: "monoxide-en") }
+    func testWalkMonoxideAlarmHebrew() { monoxideAlarm(Self.hebrew, name: "monoxide-he") }
+
+    private func cameraLight(_ words: Words, hasLight: Bool, name: String) {
+        let app = launch(words.variant, name: name, extra: hasLight ? ["-uiTestCameraLight"] : [])
+        openSettings(app)
+        open(app, row: "soundAlertsRow", screen: "soundAlertsScreen")
+        if hasLight {
+            scrollTo(app, app.descendants(matching: .any)["flashCameraLightToggle"].firstMatch)
+            let found = walk(app, "\(name)-setting")
+            guard let toggle = element(found, id: "flashCameraLightToggle", name) else { return }
+            XCTAssertEqual(toggle.label, words.rightToLeft ? "הבהוב בפנס המצלמה" : "Flash the camera light", "\(name): the switch reads wrongly")
+            XCTAssertTrue(toggle.type == .switch || toggle.type == .toggle, "\(name): the camera light is not a switch: \(toggle.line)")
+        } else {
+            let none = words.rightToLeft ? "בטלפון הזה אין פנס מצלמה" : "This phone has no camera light"
+            scrollTo(app, app.descendants(matching: .any)[none].firstMatch)
+            XCTAssertTrue(walk(app, "\(name)-setting").contains { $0.label == none }, "\(name): a phone without a light does not say so")
+        }
+        let samples = words.rightToLeft
+            ? ["חירום: אזעקה, גלאי עשן", "חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק"]
+            : ["Emergency: alarm, smoke detector", "Important: doorbell, knock at the door, baby crying"]
+        for sample in samples {
+            scrollTo(app, app.buttons[sample].firstMatch)
+            let found = walk(app, "\(name)-sample")
+            XCTAssertTrue(found.contains { $0.isButton && $0.label == sample }, "\(name): '\(sample)' is not read as a button")
+        }
+    }
+
+    func testWalkCameraLightEnglish() { cameraLight(Self.english, hasLight: true, name: "camera-light-en") }
+    func testWalkCameraLightHebrew() { cameraLight(Self.hebrew, hasLight: true, name: "camera-light-he") }
+    func testWalkNoCameraLightEnglish() { cameraLight(Self.english, hasLight: false, name: "no-camera-light-en") }
+    func testWalkNoCameraLightHebrew() { cameraLight(Self.hebrew, hasLight: false, name: "no-camera-light-he") }
+
+    private func subtitlesShare(_ words: Words, name: String) {
+        let app = launch(words.variant, walk: "longHistory", name: name)
+        openSettings(app)
+        open(app, row: words.settingsRowHistory, screen: "historyScreen")
+        let row = app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS %@", words.noam)).firstMatch
+        scrollTo(app, row)
+        row.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let label = words.rightToLeft ? "שיתוף ככתוביות (SRT)" : "Share as subtitles (.srt)"
+        let item = app.buttons[label].firstMatch
+        let more = app.navigationBars.buttons.matching(NSPredicate(format: "identifier IN {'ellipsis','ellipsis.circle'} OR label IN {'More','עוד'}")).firstMatch
+        for _ in 0..<10 where !item.exists {
+            if more.exists { more.tap() }
+            _ = item.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(item.exists, "\(name): no '\(label)' in the menu: \(app.debugDescription)")
+        let found = walk(app, name)
+        XCTAssertTrue(found.contains { $0.isButton && $0.label == label }, "\(name): '\(label)' is not read as a button")
+    }
+
+    func testWalkSubtitlesShareEnglish() { subtitlesShare(Self.english, name: "srt-en") }
+    func testWalkSubtitlesShareHebrew() { subtitlesShare(Self.hebrew, name: "srt-he") }
+
+    private func homeBusy(_ words: Words, name: String) {
+        let title = words.rightToLeft ? "המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע." : "The home computer is busy with other phones. Ozen tries again in a moment."
+        let app = launch(words.variant, walk: "homeBusy", name: name)
+        XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 20), "\(name): no notice reads '\(title)'")
+        Thread.sleep(forTimeInterval: 1)
+        let found = walk(app, name)
+        let again = words.rightToLeft ? "הקישו כדי לנסות שוב" : "Tap to try again"
+        let notice = found.first { $0.isButton && $0.label == title }
+        XCTAssertNotNil(notice, "\(name): the busy notice is not a button")
+        XCTAssertTrue(notice?.value.contains(again) == true, "\(name): the notice does not say what a tap does")
+    }
+
+    func testWalkHomeComputerBusyEnglish() { homeBusy(Self.english, name: "home-busy-en") }
+    func testWalkHomeComputerBusyHebrew() { homeBusy(Self.hebrew, name: "home-busy-he") }
 }

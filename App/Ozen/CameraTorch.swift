@@ -8,7 +8,10 @@ final class CameraTorch: TorchLight {
     private var weLit = false
 
     static var exists: Bool {
-        AVCaptureDevice.default(for: .video)?.hasTorch == true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTestCameraLight") { return true }
+        #endif
+        return AVCaptureDevice.default(for: .video)?.hasTorch == true
     }
 
     func set(_ on: Bool) -> Bool {

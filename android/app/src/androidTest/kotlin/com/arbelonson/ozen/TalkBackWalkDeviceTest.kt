@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,19 +28,28 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.AwayAlertsNotice
+import com.arbelonson.ozen.core.CaptionsStopAnnouncer
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.FileModelChoice
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
+import com.arbelonson.ozen.core.HomeServer
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelSwitch
+import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.TranscribedLine
@@ -50,7 +61,9 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenTheme
+import android.app.Notification
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -385,5 +398,160 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         waitFor(tr("סגירה", "Close"))
         val stops = walk("the message after pairing")
         assertEquals(true, stops.any { it.actionable })
+    }
+
+    private fun roleOf(text: String): Role? =
+        compose.onAllNodes(hasText(text, substring = true) or hasContentDescription(text, substring = true)).fetchSemanticsNodes()
+            .firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.Role) }
+
+    private fun List<TalkBackStop>.assertButton(text: String): TalkBackStop {
+        val stop = named(text)
+        assertTrue("\"$text\" is not a button (role ${roleOf(text)}):\n${TalkBackWalk.describe(this)}", stop.actionable && roleOf(text) == Role.Button)
+        return stop
+    }
+
+    @Test
+    fun theCarbonMonoxideAlertIsShownAndSaidAsAnEmergency() {
+        openApp()
+        val monoxide = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        val said = CopyOnWriteArrayList<String>()
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> said += text }
+            compose.waitUntil(5_000) { app.captions.appIsActive }
+            val heardAt = System.currentTimeMillis() / 1_000.0
+            val alert = SoundAlert(event = monoxide, confidence = 0.9, timestamp = heardAt)
+            compose.runOnUiThread { app.captions.pipeline.onSoundAlert?.invoke(alert) }
+            compose.waitUntil(10_000) { said.isNotEmpty() }
+            val name = if (rightToLeft) "גלאי פחמן חד-חמצני" else "Carbon monoxide alarm"
+            assertEquals(listOf((if (rightToLeft) "שימו לב! " else "Attention! ") + name), said.toList())
+            compose.runOnUiThread { CaptionState.sound(alert) }
+            waitFor(name)
+            walk("the carbon monoxide alert").assertButton(tr("התראה: %1", "Alert: %1", listOf(name)))
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+            compose.runOnUiThread { CaptionState.clear() }
+        }
+    }
+
+    private fun soundAlertsPage(flashLight: Boolean, tried: (refused: () -> Unit) -> Unit = {}) = show {
+        SoundAlertsScreen(
+            preferences = SoundAlertPreferences(),
+            onChange = {},
+            nearMiss = { null },
+            onFeel = { _, _ -> },
+            onSoundsOnly = {},
+            onClose = {},
+            flashLight = flashLight,
+            onFlashLight = {},
+            onTryLight = tried,
+        )
+    }
+
+    @Test
+    fun aPhoneWithoutACameraLightSaysSo() {
+        val availableBefore = CameraLight.isAvailable
+        try {
+            CameraLight.isAvailable = { false }
+            soundAlertsPage(flashLight = false)
+            walk("a phone without a camera light").named(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"))
+        } finally {
+            CameraLight.isAvailable = availableBefore
+        }
+    }
+
+    @Test
+    fun theCameraLightSettingAndItsTryButton() {
+        val availableBefore = CameraLight.isAvailable
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val said = CopyOnWriteArrayList<String>()
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> said += text }
+            CameraLight.isAvailable = { true }
+            soundAlertsPage(flashLight = true) { refused -> refused() }
+            val light = tr("הבהוב בפנס המצלמה", "Flash the camera light")
+            compose.onNodeWithText(light).performScrollTo()
+            val stops = walk("the camera light setting")
+            val toggle = stops.first { it.checkable && light in it.label }
+            assertTrue("the camera light setting is not a switch that is on:\n${TalkBackWalk.describe(stops)}", roleOf(light) == Role.Switch && toggle.checked)
+            val tryLabel = tr("לנסות", "Try it")
+            val tryIt = stops.assertButton("$tryLabel, $light")
+            compose.onNode(hasContentDescription("$tryLabel, $light")).performScrollTo().performClick()
+            assertEquals(listOf(tr("פנס המצלמה מהבהב", "Flashing the camera light")), said.toList())
+            val inUse = tr("פנס המצלמה בשימוש כרגע. אפשר לנסות שוב אחרי סגירת המצלמה.", "The camera light is in use right now. Try again after closing the camera.")
+            waitFor(inUse)
+            assertTrue("the \"in use\" note is not announced as it arrives", walk("the camera light in use").named(inUse).live)
+        } finally {
+            CameraLight.isAvailable = availableBefore
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    @Test
+    fun tryAgainAfterAFailedModelSwitch() {
+        app.settings.change { it.spokenLanguage = UILanguage.Hebrew }
+        val models = FakePhoneModels(app.settings)
+        val settings = app.settings.current.value
+        page { PhoneModelPicker(settings, models, chooseBestAfterTest = false) }
+        val file = PhoneModelCatalog.offered(UILanguage.Hebrew)[1].file
+        compose.runOnUiThread { models.switching.value = PhoneModelSwitch.Failed(file) }
+        waitFor(tr("נסו שוב", "Try again"))
+        walk("the model list after a failed switch").assertButton(tr("נסו שוב", "Try again"))
+        val model = PhoneModelCatalog.all.first()
+        val lighter = PhoneModelCatalog.all.last()
+        show { ModelLoadCrashCard(model, lighter, inUseBytes = null, switching = PhoneModelSwitch.Failed(lighter.file), onSwitch = {}, onRetry = {}) }
+        val card = walk("the crash card after a failed switch")
+        card.assertButton(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)))
+        card.assertButton(tr("נסו שוב", "Try again"))
+    }
+
+    @Test
+    fun theDownloadNotificationButtonsAreNamedInTheAppLanguage() {
+        Localization.language = language
+        val file = PhoneModelCatalog.all.first().file
+        val progress = ModelDownloadService.notification(app, PhoneModelSwitch.Downloading(file, 0.3))
+        val failed = ModelDownloadService.endedNotice(app, PhoneModelSwitch.Failed(file))!!
+        assertEquals(listOf(if (rightToLeft) "ביטול" else "Cancel"), progress.actions.map { it.title.toString() })
+        assertEquals(listOf(if (rightToLeft) "נסו שוב" else "Try again"), failed.actions.map { it.title.toString() })
+        for (notification in listOf(progress, failed)) {
+            val said = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT).mapNotNull { notification.extras.getCharSequence(it)?.toString() }.joinToString(" ")
+            assertEquals("\"$said\" is not in $language", rightToLeft, said.any { it in 'א'..'ת' })
+        }
+    }
+
+    @Test
+    fun shareAsSubtitlesIsAButton() {
+        val id = seedConversation()
+        show { ConversationScreen(app.captions.savedConversations, id, query = "", marksUncertain = true, emphasizeNumbers = true, captionSize = 24.0, onClose = {}, languageCode = language.languageCode) }
+        waitFor(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
+        walk("a saved conversation with the subtitles share").assertButton(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
+    }
+
+    @Test
+    fun theHomeComputerBusyNoticeIsReadAndAnnounced() {
+        val address = "ws://192.168.1.20:8765"
+        app.settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = address
+        }
+        openApp()
+        val busy = PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "test", EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.BUSY_PREFIX))
+        compose.runOnUiThread {
+            CaptionState.clear()
+            CaptionState.show(PipelinePhase.Failed(busy), engine = TranscriptionEngineKind.HomeServer, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
+        }
+        val title = if (rightToLeft) "המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע." else "The home computer is busy with other phones. Ozen tries again in a moment."
+        waitFor(title)
+        val stop = walk("the home computer busy notice").named(title)
+        walk("the home computer busy notice").assertButton(tr("נסו שוב", "Try again"))
+        val status = PhasePresentation(PipelinePhase.Failed(busy), TranscriptionEngineKind.HomeServer, false, null, spokenLanguage = UILanguage.Hebrew)
+        val said = CaptionsStopAnnouncer.stoppedText(status.title, status.detail)
+        assertEquals(tr("הכתוביות נעצרו: %1. %2", "Captions stopped: %1. %2", listOf(title, tr("הקישו כדי לנסות שוב", "Tap to try again"))), said)
     }
 }
