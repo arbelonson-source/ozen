@@ -585,6 +585,31 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().whisperModelVariant == WhisperModelCatalog.generalVariant)
     }
 
+    @Test("a model another run left in the app's own model folder doesn't change the offer: while captions listen it still asks first")
+    func modelOfferIgnoresTheAppsOwnModelFolder() async throws {
+        let leftover = WhisperModelStore().folder(for: WhisperModelCatalog.generalVariant)
+        let files = FileManager.default
+        try #require(!files.fileExists(atPath: leftover.path))
+        for bundle in ModelFolderInspector.requiredBundles {
+            let folder = leftover.appendingPathComponent(bundle, isDirectory: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathComponent("coremldata.bin"))
+        }
+        try ModelFolderInspector.markComplete(leftover)
+        defer { try? files.removeItem(at: leftover) }
+
+        let store = temporaryStore()
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        await viewModel.start()
+        await viewModel.setWhisperModel("small")
+        await viewModel.setSpokenLanguage(.english)
+        #expect(viewModel.isListening)
+
+        let waits = await viewModel.acceptBetterModelOffer()
+        #expect(waits)
+        #expect(store.load().whisperModelVariant == "small")
+    }
+
     @Test("display preferences persist without touching the pipeline")
     func displayPersists() async {
         let store = temporaryStore()
