@@ -93,6 +93,24 @@ class IphoneThresholdsTest(unittest.TestCase):
         done = self.run_script()
         self.assertIn("carbon monoxide alerts: 1 of 7 real alarm tests, 0 of 4 non-alarm tests (the beat detector fired on 1 and 0)", done.stdout)
 
+    def test_carbon_monoxide_tests_are_counted_by_condition_and_kept_out_of_the_smoke_tables(self):
+        monoxide = [
+            ("c1", "monoxide-alone", "synthetic", "monoxide", "", "0", "3100 Hz tone"),
+            ("c2", "monoxide-alone", "synthetic", "monoxide", "", "0", "3400 Hz piezo"),
+            ("c3", "monoxide+bg0", "synthetic", "monoxide", "bg-1.wav", "0", "3100 Hz tone"),
+            ("c4", "monoxide+bg-6", "synthetic", "monoxide", "bg-1.wav", "0", "3100 Hz tone"),
+            ("c5", "monoxide-control", "synthetic", "monoxide-control", "", "0", "four half-second beeps"),
+        ]
+        rows = [("c1", 0, 0.0, "-", 0, 1, 1), ("c2", 0, 0.0, "-", 0, 1, 1), ("c3", 0, 0.0, "-", 0, 1, 1), ("c4", 0, 0.0, "-", 0, 0, 0), ("c5", 0, 0.0, "-", 0, 0, 0)]
+        self.index.write_text(lines(INDEX_HEADER, *INDEX, *monoxide))
+        self.results.write_text(lines(HEADER, *RESULTS, *rows))
+        done = self.run_script()
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("carbon monoxide alarm tests alerted: alone 2 of 2, equal loudness 1 of 1, 6 dB below 0 of 1; look-alike controls 0 of 1", done.stdout)
+        self.assertIn("carbon monoxide alerts: 1 of 7 real alarm tests, 0 of 4 non-alarm tests", done.stdout)
+        self.assertIn("recorded alerts agree with the 0.6 rule on 16 of 16 tests", done.stdout)
+        self.assertEqual(["7", "1", "6 (86%)"], self.table(done.stdout, "Real alarm tests alerted")["all real alarm tests"][:3])
+
     def test_the_current_rule_is_checked_against_the_recorded_alerts(self):
         done = self.run_script("--thresholds", "0.4", "0.6", "0.8")
         self.assertIn("recorded alerts agree with the 0.6 rule on 11 of 11 tests", done.stdout)

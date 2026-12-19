@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 PHONES = ("android", "iphone")
+MONOXIDE_SUFFIX = "-co"
 
 
 def rows(path):
@@ -12,21 +13,46 @@ def rows(path):
         return list(csv.DictReader((line for line in handle if not line.startswith("#")), delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
+def is_monoxide(column):
+    return column.endswith(MONOXIDE_SUFFIX)
+
+
+def is_alarm(column, kind):
+    if is_monoxide(column):
+        return kind.startswith("monoxide") and kind != "monoxide-control"
+    return kind.startswith("alarm")
+
+
 def current(index, phones, results):
-    heard = {phone: {r["name"]: int(r["alerted"]) for r in rows(path)} for phone, path in zip(phones, results)}
+    files = [rows(path) for path in results]
+    has = ["co_alerted" in (file[0] if file else {}) for file in files]
+    if any(has) and not all(has):
+        sys.exit("some result files have a co_alerted column and some do not")
+    columns = list(phones) + ([phone + MONOXIDE_SUFFIX for phone in phones] if all(has) else [])
+    heard = {}
+    for phone, file in zip(phones, files):
+        heard[phone] = {r["name"]: int(r["alerted"]) for r in file}
+        if all(has):
+            heard[phone + MONOXIDE_SUFFIX] = {r["name"]: int(r["co_alerted"]) for r in file}
     listed = rows(index)
-    missing = ["no %s result for %s" % (phone, r["name"]) for r in listed for phone in phones if r["name"] not in heard[phone]]
+    missing = ["no %s result for %s" % (column, r["name"]) for r in listed for column in columns if r["name"] not in heard[column]]
     if missing:
         sys.exit("\n".join(missing))
     table = {}
     for row in listed:
         name = row["name"]
-        table[name] = dict({"kind": row["kind"]}, **{phone: heard[phone][name] for phone in phones})
-    return table
+        table[name] = dict({"kind": row["kind"]}, **{column: heard[column][name] for column in columns})
+    return table, columns
 
 
 def summary(table, phones):
     for phone in phones:
+        if is_monoxide(phone):
+            real = [value[phone] for value in table.values() if is_alarm(phone, value["kind"])]
+            other = [value[phone] for value in table.values() if not is_alarm(phone, value["kind"])]
+            print("%s: carbon monoxide alarm tests alerted: %d of %d" % (phone, sum(real), len(real)))
+            print("%s: other tests falsely alerted: %d of %d" % (phone, sum(other), len(other)))
+            continue
         for title, prefix in (("real alarm tests alerted", "alarm"), ("non-alarm tests falsely alerted", "other")):
             hits = [value[phone] for value in table.values() if value["kind"].startswith(prefix)]
             print("%s: %s: %d of %d" % (phone, title, sum(hits), len(hits)))
@@ -43,6 +69,13 @@ def write(table, phones, path, reason):
 
 def compare(table, phones, path, exact):
     baseline = {r["name"]: r for r in rows(path)}
+    known = set(next(iter(baseline.values()), {}))
+    stale = [phone for phone in phones if phone not in known]
+    if stale:
+        sys.exit("the baseline has no %s column: write it again with this run's results" % ", ".join(stale))
+    extra = [column for column in known if is_monoxide(column) and column not in phones]
+    if extra:
+        sys.exit("the results have no co_alerted column but the baseline has %s: the replay is too old" % ", ".join(sorted(extra)))
     failed = []
     for name in sorted(set(baseline) - set(table)):
         failed.append("GONE from the clip set: " + name)
@@ -53,8 +86,8 @@ def compare(table, phones, path, exact):
         if baseline[name]["kind"] != table[name]["kind"]:
             failed.append("CHANGED KIND: " + name)
             continue
-        alarm = table[name]["kind"].startswith("alarm")
         for phone in phones:
+            alarm = is_alarm(phone, table[name]["kind"])
             was, now = int(baseline[name][phone]), table[name][phone]
             if was == now:
                 continue
@@ -84,13 +117,13 @@ def main():
     phones = args.column or PHONES
     if len(phones) != len(args.results):
         parser.error("%d result files for %d columns" % (len(args.results), len(phones)))
-    table = current(args.index, phones, args.results)
-    summary(table, phones)
+    table, columns = current(args.index, phones, args.results)
+    summary(table, columns)
     if args.command == "compare":
-        return compare(table, phones, args.baseline, args.exact)
+        return compare(table, columns, args.baseline, args.exact)
     if not args.reason or not args.reason.strip():
         parser.error("write needs --reason \"why the baseline changes\"")
-    write(table, phones, args.baseline, args.reason)
+    write(table, columns, args.baseline, args.reason)
     return 0
 
 
