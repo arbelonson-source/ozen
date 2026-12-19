@@ -25,6 +25,10 @@ class SoundAlertJobTests(unittest.TestCase):
         wanted = re.search(r"swift-(\d+\.\d+\.\d+)-release", ci).group(1)
         self.assertIn(f"swift-{wanted}-release", job("sound-alerts"))
 
+    def test_the_iphone_replay_has_room_to_finish(self):
+        limit = int(re.search(r"timeout-minutes: (\d+)", job("sound-alerts-iphone")).group(1))
+        self.assertGreaterEqual(limit, 170, "the replay needs about two hours; run 50451562554 was cut off at 2100 of 2301 clips")
+
 
 if __name__ == "__main__":
     unittest.main()
