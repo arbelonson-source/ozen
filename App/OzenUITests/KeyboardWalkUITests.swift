@@ -81,10 +81,18 @@ final class KeyboardWalkUITests: XCTestCase {
         let seen = tabs(app, up: 14)
         record(seen, "caption-bar")
         let wanted = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
-        let positions = wanted.map { id in seen.firstIndex { $0.identifier == id } }
-        XCTAssertFalse(positions.contains(nil), "Tab never reached every bar button: \(seen.map(\.text))")
-        XCTAssertEqual(positions.compactMap { $0 }, positions.compactMap { $0 }.sorted(), "the bar's buttons are reached out of order: \(seen.map(\.text))")
-        XCTAssertGreaterThan(Set(seen.map(\.text)).count, 4, "Tab is stuck on a few controls: \(seen.map(\.text))")
+        let ids: [String] = seen.map { $0.identifier }
+        let texts: [String] = seen.map { $0.text }
+        var positions: [Int] = []
+        for id in wanted {
+            guard let position = ids.firstIndex(of: id) else {
+                XCTFail("Tab never reached \(id): \(texts)")
+                return
+            }
+            positions.append(position)
+        }
+        XCTAssertEqual(positions, positions.sorted(), "the bar's buttons are reached out of order: \(texts)")
+        XCTAssertGreaterThan(Set(texts).count, 4, "Tab is stuck on a few controls: \(texts)")
     }
 
     func testKeyboardSpaceAndReturnOpenSettingsAndEscapeCloses() {
@@ -139,7 +147,8 @@ final class KeyboardWalkUITests: XCTestCase {
         let seen = tabs(app, up: 20) { $0.identifier == "microphoneDropBannerClose" }
         record(seen, "banner")
         XCTAssertEqual(seen.last?.identifier, "microphoneDropBannerClose", "Tab never reached the banner's Close: \(seen.map(\.text))")
-        XCTAssertLessThan(seen.firstIndex { $0.identifier == "microphoneDropBanner" } ?? 0, seen.count - 1, "Tab did not reach the banner itself before its Close: \(seen.map(\.text))")
+        let reachedBanner = seen.contains { $0.identifier == "microphoneDropBanner" }
+        XCTAssertTrue(reachedBanner, "Tab did not reach the banner itself before its Close: \(seen.map(\.text))")
         press(app, .space)
         let gone = NSPredicate(format: "exists == false")
         wait(for: [expectation(for: gone, evaluatedWith: close)], timeout: 10)
