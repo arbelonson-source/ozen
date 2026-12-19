@@ -14,7 +14,7 @@ import numpy
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 LICENCES = {"CC0", "Public domain", "CC BY 4.0", "CC BY-SA 3.0", "CC BY-SA 4.0", "CC BY-SA 3.0 au"}
-HOSTS = ("https://upload.wikimedia.org/", "https://bigsoundbank.com/")
+HOSTS = ("https://upload.wikimedia.org/",)
 
 
 def load(name, file):
@@ -40,7 +40,7 @@ class ManifestTest(unittest.TestCase):
         for row in found:
             self.assertIn(row["licence"], LICENCES, row["stem"])
             self.assertTrue(row["url"].startswith(HOSTS), row["stem"])
-            self.assertTrue(row["page"].startswith(("https://commons.wikimedia.org/wiki/", "https://bigsoundbank.com/")), row["stem"])
+            self.assertTrue(row["page"].startswith("https://commons.wikimedia.org/wiki/"), row["stem"])
             self.assertTrue(row["author"] and row["title"], row["stem"])
             self.assertRegex(row["sha256"], r"^[0-9a-f]{64}$")
             self.assertTrue(row["licence_url"] or row["licence"] == "Public domain", row["stem"])
@@ -68,6 +68,51 @@ class FetchTest(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):
                 fetch.download("https://example.invalid/a.ogg")
         self.assertEqual(1, opened.call_count)
+
+
+def serve(robots, seen):
+    def reply(request, timeout=None):
+        seen.append(request.full_url)
+        if request.full_url.endswith("/robots.txt"):
+            if isinstance(robots, int):
+                raise refused(robots)
+            return io.BytesIO(robots.encode())
+        return io.BytesIO(b"sound")
+    return reply
+
+
+FORBIDS_UPLOAD = "User-agent: *\nDisallow: /UPLOAD/\n"
+
+
+class RobotsTest(unittest.TestCase):
+    def allowed(self, robots, url):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        with mock.patch("urllib.request.urlopen", side_effect=serve(robots, [])), mock.patch("time.sleep"):
+            return fetch.allowed(url)
+
+    def test_a_path_the_host_disallows_for_every_agent_is_refused_and_the_rest_is_allowed(self):
+        self.assertFalse(self.allowed(FORBIDS_UPLOAD, "https://example.invalid/UPLOAD/flac/1.flac"))
+        self.assertTrue(self.allowed(FORBIDS_UPLOAD, "https://example.invalid/page.html"))
+
+    def test_a_host_without_robots_txt_is_allowed_and_one_that_refuses_it_or_fails_is_not(self):
+        url = "https://example.invalid/a.ogg"
+        self.assertTrue(self.allowed(404, url))
+        self.assertFalse(self.allowed(403, url))
+        self.assertFalse(self.allowed(500, url))
+
+    def test_nothing_is_downloaded_when_one_recording_is_disallowed(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        seen = []
+        with tempfile.TemporaryDirectory() as root:
+            manifest = Path(root) / "set.tsv"
+            lines = ["stem\tfile\turl\tsha256"]
+            for name, path in (("open", "a.ogg"), ("shut", "UPLOAD/b.ogg")):
+                lines.append("%s\t%s\thttps://example.invalid/%s\t%s" % (name, path.split("/")[-1], path, "0" * 64))
+            manifest.write_text("\n".join(lines) + "\n")
+            with mock.patch("urllib.request.urlopen", side_effect=serve(FORBIDS_UPLOAD, seen)), mock.patch("time.sleep"):
+                with self.assertRaises(SystemExit):
+                    fetch.main(str(manifest), str(Path(root) / "out"))
+        self.assertEqual(["https://example.invalid/robots.txt"], seen)
 
 
 class MixTest(unittest.TestCase):
