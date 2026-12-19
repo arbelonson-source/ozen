@@ -5,6 +5,7 @@ from pathlib import Path
 
 CURRENT = 0.6
 FORWARDED = 0.3
+SMOKE_BEAT_CONFIDENCE = 0.9
 THRESHOLDS = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 COLUMNS = ("alerted", "smoke_confidence", "smoke_label", "smoke_beat", "co_beat", "co_alerted")
 CONDITIONS = (("alone", "alarm-alone"), ("equal loudness", "alarm+bg0"), ("6 dB below", "alarm+bg-6"))
@@ -38,7 +39,7 @@ def load(index_path, results_path):
 
 
 def alerts(test, threshold):
-    return test["beat"] or test["confidence"] >= threshold
+    return (test["beat"] and SMOKE_BEAT_CONFIDENCE >= threshold) or test["confidence"] >= threshold
 
 
 def cell(tests, threshold):

@@ -122,6 +122,33 @@ class IphoneThresholdsTest(unittest.TestCase):
         self.assertIsNotNone(header, "the replay test writes no header line")
         self.assertEqual(list(HEADER), header.group(1).split("\\t"))
 
+    def test_the_beat_counts_only_up_to_the_confidence_the_app_gives_it(self):
+        done = self.run_script("--thresholds", "0.6", "0.9", "0.95")
+        real = self.table(done.stdout, "Real alarm tests alerted")
+        self.assertEqual(["1", "1", "1 (100%)", "1 (100%)", "0"], real["three-beep, alone"])
+        self.assertEqual(["7", "1", "4 (57%)", "2 (29%)", "1 (14%)"], real["all real alarm tests"])
+        false = self.table(done.stdout, "Non-alarm tests falsely alerted")
+        self.assertEqual(["4", "0", "1 (25%)", "0", "0"], false["all"])
+
+    def test_a_score_just_under_a_threshold_is_not_an_alert(self):
+        self.results.write_text(lines(HEADER, *[row if row[0] != "n3" else ("n3", 0, 0.59996, "smoke_detector", 0, 0, 0) for row in RESULTS]))
+        done = self.run_script("--thresholds", "0.6")
+        self.assertIn("recorded alerts agree with the 0.6 rule on 11 of 11 tests", done.stdout)
+        self.assertEqual(["1", "0", "0"], self.table(done.stdout, "Non-alarm tests falsely alerted")["kitchen-timer"])
+
+    def test_the_replay_writes_the_confidence_the_policy_compares(self):
+        source = REPLAY.read_text()
+        self.assertIn("String(smokeConfidence)", source)
+        self.assertNotIn("%.4f", source)
+
+    def test_the_threshold_table_waits_for_a_replay_that_ran_clean(self):
+        job = re.search(r"^  sound-alerts-iphone:\n(.*?)(?=^  \S|\Z)", WORKFLOW.read_text(), re.S | re.M).group(1)
+        replay = re.search(r"- name: Play the tests to the app's detector\n(.*?)(?=      - name:)", job, re.S).group(1)
+        report = re.search(r"- name: Recall and false alerts at several classifier confidences\n(.*?)(?=      - )", job, re.S).group(1)
+        step_id = re.search(r"^        id: (\w+)$", replay, re.M)
+        self.assertIsNotNone(step_id, "the replay step has no id to test the outcome of")
+        self.assertIn("steps.%s.outcome == 'success'" % step_id.group(1), report)
+
     def test_the_nightly_prints_the_table_from_the_replay_results(self):
         job = re.search(r"^  sound-alerts-iphone:\n(.*?)(?=^  \S|\Z)", WORKFLOW.read_text(), re.S | re.M).group(1)
         self.assertIn("iphone_thresholds.py", job)

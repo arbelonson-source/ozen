@@ -20,7 +20,7 @@ struct SoundAlertReplayTests {
         var monoxideAlerted = false
 
         var line: String {
-            [name, alerted ? "1" : "0", String(format: "%.4f", smokeConfidence), smokeLabel, smokeBeat ? "1" : "0", monoxideBeat ? "1" : "0", monoxideAlerted ? "1" : "0"]
+            [name, alerted ? "1" : "0", String(smokeConfidence), smokeLabel, smokeBeat ? "1" : "0", monoxideBeat ? "1" : "0", monoxideAlerted ? "1" : "0"]
                 .joined(separator: "\t")
         }
     }
