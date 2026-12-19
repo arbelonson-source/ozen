@@ -94,10 +94,13 @@ model up for the phone. After that it works without the internet.
 You can change your mind at any time in Settings.
 After you tap Start, the status button at the bottom of the caption screen
 shows the download, for example "Downloading the language model · N%"
-(moridim et model ha-dibur · N%). Keep the app open until it finishes. If the
-phone is not on Wi-Fi, the button says "Waiting for Wi‑Fi to download the
-language model" (mamtinim le-Wi-Fi kdei lehorid et model ha-dibur). The
-download then starts by itself when Wi-Fi comes back. You can also tap the
+(moridim et model ha-dibur · N%). Keep the app open until it finishes. Where
+the phone's built-in recognition works on the phone alone for the language you
+speak, captions start at once with it while the model downloads, and switch to
+the model by themselves when it is ready; otherwise captions begin when the
+download ends. If the phone is not on Wi-Fi, the button says "Waiting for
+Wi‑Fi to download the language model" (mamtinim le-Wi-Fi kdei lehorid et model
+ha-dibur). The download then starts by itself when Wi-Fi comes back. You can also tap the
 button, and Ozen asks whether to download over mobile data now or to wait
 for Wi-Fi. Where the phone's built-in recognition works on the phone alone
 for the language you speak, the same question also offers "Captions now,

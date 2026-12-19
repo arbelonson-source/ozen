@@ -228,6 +228,10 @@ class CaptionSession(
         network = network,
         retryWait = RetryWait(SystemClock::elapsedRealtime, retryAwake::keepAwake),
     )
+    init {
+        pipeline.builtInCoversFirstDownload = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    }
+
     private val historyStore = TranscriptHistoryStore(historyFolder)
     internal val fileKeeper = FileTranscriptKeeper(
         historyStore,
@@ -1479,8 +1483,12 @@ class CaptionSession(
     private suspend fun builtInLanguages(): List<String>? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) BuiltInSpeechEngine.installedLanguages(context) else null
 
+    /** Device tests put an engine in place of the phone's recognizer, which an emulator lacks. */
+    internal var builtInEngineOverride: (() -> TranscriptionEngine)? = null
+
     private fun builtInEngine(): TranscriptionEngine? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) BuiltInSpeechEngine(context, builtInRefusal) else null
+        builtInEngineOverride?.invoke()
+            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) BuiltInSpeechEngine(context, builtInRefusal) else null
 
     private val builtInRefusal = BuiltInRefusal()
     private var builtInInstalled: List<String>? = null

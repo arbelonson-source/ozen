@@ -1187,6 +1187,11 @@ class CaptionPipeline(
                 )
                 return
             }
+            if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
+                coverDownloadWithBuiltIn(settings, run)
+            ) {
+                return
+            }
         }
         // Taking over mid-conversation (the home computer or the cloud
         // dropped out), the phone's model can take seconds to load; the
@@ -4115,6 +4120,9 @@ class CaptionPipeline(
             onCaptionsChanged?.invoke()
         }
 
+    /** Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download. */
+    var builtInCoversFirstDownload = false
+
     /** How often a ready model looks for its moment to take over. */
     var handOverCheckSeconds = 1.0
 
@@ -4145,6 +4153,26 @@ class CaptionPipeline(
      */
     private var waitingModelEngine: TranscriptionEngine? = null
     private var waitingModelKey: String? = null
+
+    /** Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here. */
+    private suspend fun coverDownloadWithBuiltIn(settings: AppSettings, run: UUID): Boolean {
+        val builtIn = BuiltInWhileWaiting.captionSettings(settings)
+        val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
+        if (runID != run) return true
+        answer.unavailability?.let { why ->
+            logEvent(PipelineEvent.Kind.Note("the built-in recognition can't caption while the model downloads: ${why.kind.rawValue}"))
+            return false
+        }
+        logEvent(PipelineEvent.Kind.Note("the built-in recognition captions while the model downloads"))
+        tearDownSession()
+        phase = PipelinePhase.Idle
+        nextStartCoversCloud = true
+        coverReason = EngineUnavailability.Kind.WaitingForWiFi
+        coveredSettings = settings.copy()
+        start(builtIn)
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
 
     /**
      * "Captions now with the phone's built-in recognition": while her

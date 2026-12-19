@@ -898,6 +898,10 @@ public final class CaptionPipeline {
                 )
                 return
             }
+            if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
+               await coverDownloadWithBuiltIn(settings, run: run) {
+                return
+            }
         }
         // Taking over mid-conversation (the home computer or the cloud
         // dropped out), the phone's model can take seconds to load; the
@@ -3984,6 +3988,29 @@ public final class CaptionPipeline {
     private var waitingModelRetry: Task<Void, Never>?
     private var waitingModelReady = false
     private var waitingModelLacksRoom = false
+
+    /// Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download.
+    public var builtInCoversFirstDownload = false
+
+    /// Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here.
+    private func coverDownloadWithBuiltIn(_ settings: AppSettings, run: UUID) async -> Bool {
+        let builtInSettings = BuiltInWhileWaiting.captionSettings(for: settings)
+        let answer = await probeEngine(for: builtInSettings).checkAvailability(languageCode: builtInSettings.languageCode)
+        guard runID == run else { return true }
+        if let why = answer.unavailability {
+            logEvent(.note("the built-in recognition can't caption while the model downloads: \(why.kind.rawValue)"))
+            return false
+        }
+        logEvent(.note("the built-in recognition captions while the model downloads"))
+        tearDownSession()
+        phase = .idle
+        nextStartCoversCloud = true
+        coverReason = .waitingForWiFi
+        coveredSettings = settings
+        await start(settings: builtInSettings)
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
 
     /// "Captions now with the phone's built-in recognition": while her
     /// model waits for Wi-Fi, Apple's recognizer captions on the phone
