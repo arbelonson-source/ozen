@@ -1,4 +1,5 @@
 import csv
+import importlib.util
 import os
 import subprocess
 import sys
@@ -9,6 +10,9 @@ RATE = 16000
 LONGEST = 30
 SHORTEST = 24
 LEVELS = (0, -6)
+HERE = os.path.dirname(os.path.abspath(__file__))
+MONOXIDE_BACKGROUNDS_PER_ALARM = 5
+MONOXIDE_KINDS = {"alone": "monoxide-alone", "bg0": "monoxide+bg0", "bg-6": "monoxide+bg-6"}
 
 
 def decode(path):
@@ -68,6 +72,18 @@ def mix(alarm, background, level):
     return both / peak * 0.95 if peak > 0.95 else both
 
 
+def monoxide_rows(backgrounds, out):
+    spec = importlib.util.spec_from_file_location("make_monoxide_set", os.path.join(HERE, "make-monoxide-set.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rows = []
+    for name, variant, kind, other, title in module.build(backgrounds, out, MONOXIDE_BACKGROUNDS_PER_ALARM):
+        control = variant.startswith("x-")
+        rows.append([name, "monoxide-control" if control else MONOXIDE_KINDS[kind], "make-monoxide-set.py",
+                     "monoxide-control" if control else "monoxide", other, "0", title])
+    return rows
+
+
 def main(clips, manifest, out):
     os.makedirs(out, exist_ok=True)
     with open(manifest) as handle:
@@ -105,6 +121,7 @@ def main(clips, manifest, out):
             name = "%s-%s-0" % (stem, other["file"][:-4])
             save(out, name, mix(sound, sounds[other["file"]], 0))
             add(name, "other+bg0", row, other["file"], False)
+    index += monoxide_rows([(row["file"][:-4], sounds[row["file"]]) for row in background], out)
     with open(os.path.join(out, "index.tsv"), "w") as handle:
         handle.write("name\tkind\tsource\tlabel\tbackground\tthree_beep\ttitle\n")
         for line in index:

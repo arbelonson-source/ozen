@@ -122,6 +122,10 @@ public enum SoundEventCatalog {
     /// the labels a device's classifier reports.
     public static let beatOnlyIdentifiers: Set<String> = ["carbon_monoxide_alarm"]
 
+    public static func isOtherSoundReading(_ identifier: String) -> Bool {
+        identifier != "smoke_detector" && !beatOnlyIdentifiers.contains(identifier)
+    }
+
     public static func isSupported(_ identifier: String, byClassifierLabels known: Set<String>?) -> Bool {
         guard let known else { return true }
         return known.contains(identifier) || beatOnlyIdentifiers.contains(identifier)

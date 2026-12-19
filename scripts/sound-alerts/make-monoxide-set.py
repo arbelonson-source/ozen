@@ -5,6 +5,9 @@ import sys
 
 import numpy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from monoxide_picks import backgrounds_for
+
 RATE = 16000
 SECONDS = 30
 
@@ -66,34 +69,44 @@ def save(folder, name, sound):
     (numpy.clip(sound, -1, 1) * 32767).astype("<i2").tofile(os.path.join(folder, name + ".pcm"))
 
 
-def main(clips, manifest, out):
+def build(backgrounds, out, per_alarm=None):
     os.makedirs(out, exist_ok=True)
-    with open(manifest) as handle:
-        rows = list(csv.DictReader(handle, delimiter="\t"))
-    backgrounds = [(row["file"][:-4], decode(os.path.join(clips, row["file"]))) for row in rows if row["label"].startswith("bg-")]
     timings = {"std": (0.10, 0.10, 5.0), "p4": (0.11, 0.09, 4.0), "fast10": (0.09, 0.09, 4.5)}
-    index = []
+    rows = []
+    number = 0
     for hertz in (2900, 3100, 3200, 3400, 3700):
         for wave in ("tone", "piezo"):
             for tname, (on, off, pause) in timings.items():
                 name = "co-%d-%s-%s" % (hertz, wave, tname)
+                title = "synthetic carbon monoxide alarm, %d Hz %s, %.2f s beeps %.2f s apart, %.1f s pause" % (hertz, wave, on, off, pause)
                 sound = alarm(hertz, wave, on, off, pause)
                 save(out, name + "-alone", sound)
-                index.append((name + "-alone", name, "alone"))
-                for bname, bg in backgrounds:
+                rows.append((name + "-alone", name, "alone", "", title))
+                for picked in backgrounds_for(number, len(backgrounds), per_alarm):
+                    bname, bg = backgrounds[picked]
                     for level in (0, -6):
                         n = "%s-%s-%d" % (name, bname, -level)
                         save(out, n, mix(sound, bg, level))
-                        index.append((n, name, "bg%d" % level))
+                        rows.append((n, name, "bg%d" % level, bname, title))
+                number += 1
     extra = {"half-4": (0.5, 0.5, 2.0, 4), "t3-ctrl": (0.5, 0.5, 2.0, 3), "even-short": (0.1, 0.1, 0.1, 4)}
     for name, (on, off, pause, count) in extra.items():
         sound = alarm(3100, "tone", on, off, pause, count)
         save(out, "x-" + name + "-alone", sound)
-        index.append(("x-" + name + "-alone", "x-" + name, "alone"))
+        rows.append(("x-" + name + "-alone", "x-" + name, "alone", "", "look-alike control, 3100 Hz, %d beeps of %.1f s %.1f s apart" % (count, on, off)))
+    return rows
+
+
+def main(clips, manifest, out):
+    with open(manifest) as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    backgrounds = [(row["file"][:-4], decode(os.path.join(clips, row["file"]))) for row in rows if row["label"].startswith("bg-")]
+    index = build(backgrounds, out)
     with open(os.path.join(out, "index.tsv"), "w") as handle:
         handle.write("name\tvariant\tkind\n")
-        for row in index:
-            handle.write("\t".join(row) + "\n")
+        for name, variant, kind, _, _ in index:
+            handle.write("\t".join((name, variant, kind)) + "\n")
 
 
-main(*sys.argv[1:4])
+if __name__ == "__main__":
+    main(*sys.argv[1:4])

@@ -80,6 +80,14 @@ def report(tests, thresholds):
     lines += ["", "carbon monoxide alerts: %d of %d real alarm tests, %d of %d non-alarm tests (the beat detector fired on %d and %d)" % (
         sum(t["co_alerted"] for t in real), len(real), sum(t["co_alerted"] for t in other), len(other),
         sum(t["co_beat"] for t in real), sum(t["co_beat"] for t in other))]
+    monoxide = [t for t in tests if t["kind"].startswith("monoxide")]
+    if monoxide:
+        parts = []
+        for label, kind in (("alone", "monoxide-alone"), ("equal loudness", "monoxide+bg0"), ("6 dB below", "monoxide+bg-6")):
+            chosen = [t for t in monoxide if t["kind"] == kind]
+            parts.append("%s %d of %d" % (label, sum(t["co_alerted"] for t in chosen), len(chosen)))
+        controls = [t for t in monoxide if t["kind"] == "monoxide-control"]
+        lines += ["", "carbon monoxide alarm tests alerted: %s; look-alike controls %d of %d" % (", ".join(parts), sum(t["co_alerted"] for t in controls), len(controls))]
     top = {}
     for t in tests:
         if t["confidence"] > 0:
