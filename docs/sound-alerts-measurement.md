@@ -256,7 +256,7 @@ Any change that raises recall or cuts false alerts on the classifier's side is a
 
 The iPhone replay now writes, besides `alerted`, five more columns for every test: `smoke_confidence` and `smoke_label` (the highest score Apple's classifier gave a smoke-alarm label, `smoke_detector` and any `fire_alarm`, in any window; 0 and `-` when it never reached the 0.3 the detector forwards), `smoke_beat` and `co_beat` (whether `SmokeAlarmPattern` and `CarbonMonoxideAlarmPattern` fired on the same audio, run beside the detector in the test), and `co_alerted` (a Critical carbon monoxide alert through `SoundEventPolicy`, counted on its own). The comparison with the baseline reads `alerted` only, so these columns change no verdict. The beat detector gives its own readings a fixed 0.9; where it fired, a reading of exactly 0.9 is not counted as the classifier's.
 
-`scripts/sound-alerts/iphone_thresholds.py <mixed>/index.tsv iphone-classifier.tsv [--thresholds 0.4 0.5 ...]` turns the file into the tables below, and the nightly job prints it into its summary and keeps it as `sound-thresholds-iphone.txt`. A test alerts at a confidence when the beat detector fired or the classifier's top score is at or above it; at 0.6, the app's floor, that rule agrees with the recorded `alerted` on all 2301 tests. One alert per test is all the policy can raise in a test of 24 to 30 s (the cooldown is 20 s), so nothing else is lost. Nothing is measured below 0.3.
+`scripts/sound-alerts/iphone_thresholds.py <mixed>/index.tsv iphone-classifier.tsv [--thresholds 0.4 0.5 ...]` turns the file into the tables below, and the nightly job prints it into its summary and keeps it as `sound-thresholds-iphone.txt`. A test alerts at a confidence when the beat detector fired or the classifier's top score is at or above it; at 0.6, the app's floor, that rule agreed with the recorded `alerted` on all 2301 tests of run 50465958730. Since the beep and microwave check below, the recorded file differs from it on the 51 tests the check changed (2250 of 2301 agree). One alert per test is all the policy can raise in a test of 24 to 30 s (the cooldown is 20 s), so nothing else is lost. Nothing is measured below 0.3.
 
 From nightly run 50465958730 (Xcode 27.1 simulator, this branch; the same 2301 tests as the table above, and every number at 0.6 equals it):
 
@@ -292,6 +292,60 @@ From nightly run 50465958730 (Xcode 27.1 simulator, this branch; the same 2301 t
 - Raising the floor from 0.6 to 0.9 takes the false alerts from 64 to 14 tests and real alarm recall from 47% to 39% (807 to 659 tests); lowering it to 0.4 gives 887 tests (52%) and 95 false alerts. 14 non-alarm tests still alert at 0.9, four of them scored above 0.98 (`134952`, `49166`, `651011`, `254814`). The three-beep and fire drill rows barely move, because the beat detector hears them at any floor; the change is all in the continuous alarms.
 - The replay took about 1 h 58 min on GitHub's Mac (build included), and the first attempt (run 50451562554) was cut off at the old two-hour limit with about 2100 of 2301 tests played, so the job's limit is now 180 minutes.
 - Choosing the floor is the owner's call; this section holds the numbers for it.
+
+### Why the iPhone alerts on more timers than Android (2026-12-19)
+
+The two phones decide a smoke alarm alert by the same rule. Both forward a reading of 0.3 or more, and `SoundEventPolicy` (Swift and Kotlin, with shared cases) raises a Critical `smoke_detector` alert for one reading of 0.6 or more (0.4 when the person made the sound sensitive). There is no number of windows in a row, because `smoke_detector` is not one of the `sustainedIdentifiers`, and the cooldown is 20 s. The beat detector's reading (a fixed 0.9) is an OR on both, not a check that comes first. What differs is the classifier:
+
+| | Android | iPhone |
+|---|---|---|
+| classifier | YAMNet, 521 labels | Apple's SoundAnalysis `version1` |
+| window, step | 0.975 s every 0.4875 s | 1.5 s every 0.75 s |
+| labels that make `smoke_detector` | `Smoke detector, smoke alarm` and `Fire alarm` (the higher of the two) | `smoke_detector` only; no `fire_alarm` reading appeared in the 2301 tests |
+
+So the extra false alerts (64 of 590 tests against 10) come from Apple's classifier scoring a microwave or timer beep 0.6 or more as a smoke detector where YAMNet does not, not from a looser rule.
+
+Rules tried offline on the iPhone's scores. The per-test scores of run 50465958730 give a floor; the scores window by window of the 871 tests that alert (run 50482323830, a one-off test that is not kept in the repository: every window's catalog scores of 0.3 or more with the window's end time) give the others. The beat detector counts in every row. There are 435 three-beep tests, 29 fire drill, 1247 other alarms and 590 non-alarm:
+
+| rule | three-beep | fire drill | other alarms | false alerts (microwave, timer, beeper) |
+|---|---|---|---|---|
+| now: one window of 0.6 or more | 403 | 23 | 381 | 64 (34, 17, 13) |
+| Android's rule: the same | 403 | 23 | 381 | 64 |
+| one window of 0.7 or more | 402 | 23 | 340 | 48 (24, 11, 13) |
+| one window of 0.9 or more | 384 | 23 | 252 | 14 (5, 5, 4) |
+| 2 windows in a row of 0.6 or more | 389 | 23 | 290 | 32 (17, 9, 6) |
+| 0.9 alone, else 2 windows within 2 s of 0.6 or more | 395 | 23 | 298 | 38 (20, 9, 9) |
+| 3 windows in a row of 0.8 or more | 364 | 23 | 188 | 5 (1, 2, 2) |
+| no alert when `beep` or `microwave_oven` scores within 0.3 of the smoke reading in the same window | 403 | 23 | 365 | 29 (9, 9, 11) |
+
+Every rule that raises the floor or counts windows loses three-beep tests that only the classifier hears (84 of the 464 three-beep and fire drill tests): from 1 (a floor of 0.7) to 39 of the 403. The last rule loses none: in those tests the smoke reading has no `beep` or microwave score within 0.3, while for 35 of the 64 false alerts it has one. Margins of 0.1, 0.2, 0.3 and 0.4 all keep 403 and 23 and leave 41, 34, 29 and 24 false alerts; 0.3 was taken. Split by recording name into two halves, each half keeps its three-beep and fire drill tests and loses about half its false alerts (33 to 14 and 31 to 15).
+
+### The rule, and what it costs
+
+A classifier smoke reading is no alert when, in the same 1.5 s window, `beep` or `microwave_oven` scored within 0.3 of it (`SoundEventPolicy.smokeAlarmRivalMargin`, `SoundEventCatalog.smokeAlarmRivals`), unless the person made the smoke detector sensitive. The beat detector's reading never has a rival, so it always alerts. The rule is the iPhone's only: the margin comes from Apple's scores, and YAMNet's were not measured for it (its replay file holds no `beep` or microwave column), so Android and the shared cases are unchanged.
+
+Run 50489873187 (this change, the same 2301 tests, Xcode 27.1 simulator) against run 50465958730 (before):
+
+| real alarm tests alerted | tests | before | after |
+|---|---|---|---|
+| three-beep, alone / equal loudness / 6 dB below | 15 / 210 / 210 | 15 / 203 / 185 | 15 / 203 / 185 |
+| fire drill, alone / equal loudness / 6 dB below | 1 / 14 / 14 | 1 / 13 / 9 | 1 / 13 / 9 |
+| other alarms, alone | 43 | 15 | 15 |
+| other alarms, equal loudness | 602 | 197 | 190 |
+| other alarms, 6 dB below | 602 | 169 | 160 |
+| all real alarm tests | 1711 | 807 (47%) | 791 (46%) |
+
+| non-alarm tests falsely alerted | tests | before | after |
+|---|---|---|---|
+| kitchen timers | 124 | 17 | 9 |
+| microwaves | 202 | 34 | 9 |
+| other beepers | 84 | 13 | 11 |
+| alone / equal loudness | 295 / 295 | 43 / 21 | 18 / 11 |
+| all | 590 | 64 (11%) | 29 (5%) |
+
+The 16 real alarm tests lost are of five recordings that are not three-beep patterns, and none is lost in every test: `419239` (battery low chirp, 7 of its 24 heard tests), `210513` (fire alarm, 5 of 21), `824778` (smoke detector, 2 of 7), `388709` (1 of 18) and `874698` (panel beeps, 1 of 25). All 35 recordings heard before are still heard in some test, and 20 clips (was 44) still alert falsely.
+
+The rule is fitted to this set and to Apple's classifier of Xcode 27.1. A newer classifier can score `beep` differently, and the nightly file (`--exact`) shows it.
 
 ## Limits
 

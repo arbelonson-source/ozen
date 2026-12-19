@@ -1,5 +1,6 @@
 # 2026-12-18: first baseline, from nightly run 48752383957 (Xcode 27.1 simulator, 59397 classifier readings of other sounds)
 # 2026-12-18: rebuilt from nightly run 50312301443 on this branch: 29 new tests from the school fire drill clips, and 7 real alarm tests the beat detector improvements on master now hear (516057-15473-0, 516057-217172-6, 516057-223273-6, 516057-382709-6, 577314-367142-6, 851902-15473-0, 851902-199445-0)
+# 2026-12-19: rebuilt from nightly run 50489873187 on this branch: a classifier smoke reading that a beep or microwave oven score is within 0.3 of is no alert, so 35 non-alarm tests (kitchen timers, microwaves, beepers) are no longer false and 16 real alarm tests of five continuous or panel alarm recordings (210513, 388709, 419239, 824778, 874698) are no longer heard; no three-beep or fire drill test changed
 name	kind	iphone-app
 101477-178206-0	other+bg0	0
 101477-alone	other-alone	0
@@ -115,10 +116,10 @@ name	kind	iphone-app
 14262-alone	other-alone	0
 14263-217172-0	other+bg0	0
 14263-alone	other-alone	0
-148297-156638-0	other+bg0	1
+148297-156638-0	other+bg0	0
 148297-alone	other-alone	1
 149506-15473-0	other+bg0	0
-149506-alone	other-alone	1
+149506-alone	other-alone	0
 151798-166416-0	other+bg0	0
 151798-alone	other-alone	0
 153149-382709-0	other+bg0	0
@@ -184,7 +185,7 @@ name	kind	iphone-app
 155969-77923-6	alarm+bg-6	0
 155969-alone	alarm-alone	0
 156109-156638-0	other+bg0	0
-156109-alone	other-alone	1
+156109-alone	other-alone	0
 156546-336787-0	other+bg0	0
 156546-alone	other-alone	0
 160606-336787-0	other+bg0	0
@@ -271,8 +272,8 @@ name	kind	iphone-app
 173463-alone	other-alone	0
 173830-199445-0	other+bg0	0
 173830-alone	other-alone	0
-175395-382709-0	other+bg0	1
-175395-alone	other-alone	1
+175395-382709-0	other+bg0	0
+175395-alone	other-alone	0
 175845-178206-0	other+bg0	0
 175845-alone	other-alone	0
 176634-166416-0	other+bg0	0
@@ -331,7 +332,7 @@ name	kind	iphone-app
 186427-382709-0	other+bg0	0
 186427-alone	other-alone	0
 191994-336787-0	other+bg0	0
-191994-alone	other-alone	1
+191994-alone	other-alone	0
 196139-367142-0	other+bg0	0
 196139-alone	other-alone	0
 198612-356331-0	other+bg0	0
@@ -373,12 +374,12 @@ name	kind	iphone-app
 209698-alone	other-alone	0
 210254-371615-0	other+bg0	0
 210254-alone	other-alone	0
-210513-15473-0	alarm+bg0	1
-210513-15473-6	alarm+bg-6	1
+210513-15473-0	alarm+bg0	0
+210513-15473-6	alarm+bg-6	0
 210513-156638-0	alarm+bg0	1
 210513-156638-6	alarm+bg-6	1
 210513-166416-0	alarm+bg0	1
-210513-166416-6	alarm+bg-6	1
+210513-166416-6	alarm+bg-6	0
 210513-178206-0	alarm+bg0	1
 210513-178206-6	alarm+bg-6	1
 210513-199445-0	alarm+bg0	0
@@ -391,8 +392,8 @@ name	kind	iphone-app
 210513-336787-6	alarm+bg-6	1
 210513-356331-0	alarm+bg0	0
 210513-356331-6	alarm+bg-6	0
-210513-367142-0	alarm+bg0	1
-210513-367142-6	alarm+bg-6	1
+210513-367142-0	alarm+bg0	0
+210513-367142-6	alarm+bg-6	0
 210513-371615-0	alarm+bg0	1
 210513-371615-6	alarm+bg-6	1
 210513-382709-0	alarm+bg0	1
@@ -414,12 +415,12 @@ name	kind	iphone-app
 212618-alone	other-alone	0
 213910-46062-0	other+bg0	0
 213910-alone	other-alone	0
-219246-199445-0	other+bg0	1
+219246-199445-0	other+bg0	0
 219246-alone	other-alone	1
 219489-217172-0	other+bg0	0
 219489-alone	other-alone	0
 219506-15473-0	other+bg0	0
-219506-alone	other-alone	1
+219506-alone	other-alone	0
 220764-336787-0	other+bg0	0
 220764-alone	other-alone	0
 221079-178206-0	other+bg0	0
@@ -466,7 +467,7 @@ name	kind	iphone-app
 232905-77923-0	other+bg0	0
 232905-alone	other-alone	0
 232929-217172-0	other+bg0	0
-232929-alone	other-alone	1
+232929-alone	other-alone	0
 233463-367142-0	other+bg0	0
 233463-alone	other-alone	0
 234359-367142-0	other+bg0	0
@@ -474,7 +475,7 @@ name	kind	iphone-app
 235551-77923-0	other+bg0	0
 235551-alone	other-alone	0
 235558-356331-0	other+bg0	0
-235558-alone	other-alone	1
+235558-alone	other-alone	0
 237030-15473-0	alarm+bg0	0
 237030-15473-6	alarm+bg-6	0
 237030-156638-0	alarm+bg0	0
@@ -512,8 +513,8 @@ name	kind	iphone-app
 238712-alone	other-alone	0
 241998-356331-0	other+bg0	0
 241998-alone	other-alone	0
-242006-371615-0	other+bg0	1
-242006-alone	other-alone	1
+242006-371615-0	other+bg0	0
+242006-alone	other-alone	0
 242874-371615-0	other+bg0	0
 242874-alone	other-alone	0
 242875-382709-0	other+bg0	0
@@ -537,7 +538,7 @@ name	kind	iphone-app
 254555-223273-0	other+bg0	0
 254555-alone	other-alone	0
 254814-15473-0	other+bg0	0
-254814-alone	other-alone	1
+254814-alone	other-alone	0
 254907-156638-0	other+bg0	0
 254907-alone	other-alone	0
 254973-178206-0	other+bg0	0
@@ -550,8 +551,8 @@ name	kind	iphone-app
 258264-alone	other-alone	0
 265022-371615-0	other+bg0	0
 265022-alone	other-alone	0
-267961-77923-0	other+bg0	1
-267961-alone	other-alone	1
+267961-77923-0	other+bg0	0
+267961-alone	other-alone	0
 268128-15473-0	other+bg0	0
 268128-alone	other-alone	0
 268147-178206-0	other+bg0	0
@@ -561,7 +562,7 @@ name	kind	iphone-app
 268823-156638-0	other+bg0	0
 268823-alone	other-alone	0
 268966-336787-0	other+bg0	1
-268966-alone	other-alone	1
+268966-alone	other-alone	0
 269380-199445-0	other+bg0	0
 269380-alone	other-alone	0
 271460-15473-0	other+bg0	0
@@ -600,7 +601,7 @@ name	kind	iphone-app
 273626-77923-6	alarm+bg-6	0
 273626-alone	alarm-alone	0
 274806-15473-0	other+bg0	0
-274806-alone	other-alone	1
+274806-alone	other-alone	0
 31345-367142-0	other+bg0	0
 31345-alone	other-alone	0
 316843-15473-0	alarm+bg0	0
@@ -749,8 +750,8 @@ name	kind	iphone-app
 344600-alone	other-alone	0
 344637-367142-0	other+bg0	0
 344637-alone	other-alone	0
-345489-217172-0	other+bg0	1
-345489-alone	other-alone	1
+345489-217172-0	other+bg0	0
+345489-alone	other-alone	0
 345497-15473-0	alarm+bg0	1
 345497-15473-6	alarm+bg-6	1
 345497-156638-0	alarm+bg0	1
@@ -953,7 +954,7 @@ name	kind	iphone-app
 388709-356331-0	alarm+bg0	1
 388709-356331-6	alarm+bg-6	0
 388709-367142-0	alarm+bg0	1
-388709-367142-6	alarm+bg-6	1
+388709-367142-6	alarm+bg-6	0
 388709-371615-0	alarm+bg0	1
 388709-371615-6	alarm+bg-6	1
 388709-382709-0	alarm+bg0	1
@@ -964,9 +965,9 @@ name	kind	iphone-app
 388709-77923-6	alarm+bg-6	0
 388709-alone	alarm-alone	1
 389214-15473-0	other+bg0	0
-389214-alone	other-alone	1
+389214-alone	other-alone	0
 389748-371615-0	other+bg0	0
-389748-alone	other-alone	1
+389748-alone	other-alone	0
 389775-77923-0	other+bg0	0
 389775-alone	other-alone	0
 393524-15473-0	alarm+bg0	0
@@ -1024,16 +1025,16 @@ name	kind	iphone-app
 419239-156638-6	alarm+bg-6	1
 419239-166416-0	alarm+bg0	1
 419239-166416-6	alarm+bg-6	1
-419239-178206-0	alarm+bg0	1
-419239-178206-6	alarm+bg-6	1
-419239-199445-0	alarm+bg0	1
+419239-178206-0	alarm+bg0	0
+419239-178206-6	alarm+bg-6	0
+419239-199445-0	alarm+bg0	0
 419239-199445-6	alarm+bg-6	0
 419239-217172-0	alarm+bg0	1
 419239-217172-6	alarm+bg-6	1
-419239-223273-0	alarm+bg0	1
+419239-223273-0	alarm+bg0	0
 419239-223273-6	alarm+bg-6	0
 419239-336787-0	alarm+bg0	1
-419239-336787-6	alarm+bg-6	1
+419239-336787-6	alarm+bg-6	0
 419239-356331-0	alarm+bg0	1
 419239-356331-6	alarm+bg-6	1
 419239-367142-0	alarm+bg0	1
@@ -1044,8 +1045,8 @@ name	kind	iphone-app
 419239-382709-6	alarm+bg-6	0
 419239-46062-0	alarm+bg0	1
 419239-46062-6	alarm+bg-6	1
-419239-77923-0	alarm+bg0	1
-419239-77923-6	alarm+bg-6	1
+419239-77923-0	alarm+bg0	0
+419239-77923-6	alarm+bg-6	0
 419239-alone	alarm-alone	1
 424791-382709-0	other+bg0	0
 424791-alone	other-alone	0
@@ -1167,7 +1168,7 @@ name	kind	iphone-app
 483894-336787-0	other+bg0	0
 483894-alone	other-alone	0
 483895-367142-0	other+bg0	0
-483895-alone	other-alone	1
+483895-alone	other-alone	0
 48601-223273-0	other+bg0	0
 48601-alone	other-alone	0
 488697-367142-0	other+bg0	0
@@ -1185,7 +1186,7 @@ name	kind	iphone-app
 492965-217172-0	other+bg0	0
 492965-alone	other-alone	0
 493759-223273-0	other+bg0	0
-493759-alone	other-alone	1
+493759-alone	other-alone	0
 509251-15473-0	alarm+bg0	1
 509251-15473-6	alarm+bg-6	0
 509251-156638-0	alarm+bg0	1
@@ -1281,8 +1282,8 @@ name	kind	iphone-app
 530094-alone	alarm-alone	1
 530172-199445-0	other+bg0	0
 530172-alone	other-alone	0
-530198-46062-0	other+bg0	1
-530198-alone	other-alone	1
+530198-46062-0	other+bg0	0
+530198-alone	other-alone	0
 536421-217172-0	other+bg0	0
 536421-alone	other-alone	0
 537134-166416-0	other+bg0	0
@@ -1491,7 +1492,7 @@ name	kind	iphone-app
 613650-alone	alarm-alone	0
 613876-46062-0	other+bg0	0
 613876-alone	other-alone	0
-620188-371615-0	other+bg0	1
+620188-371615-0	other+bg0	0
 620188-alone	other-alone	1
 623746-15473-0	alarm+bg0	0
 623746-15473-6	alarm+bg-6	0
@@ -1542,7 +1543,7 @@ name	kind	iphone-app
 638160-alone	other-alone	0
 641036-46062-0	other+bg0	0
 641036-alone	other-alone	0
-651011-217172-0	other+bg0	1
+651011-217172-0	other+bg0	0
 651011-alone	other-alone	1
 652458-371615-0	other+bg0	0
 652458-alone	other-alone	0
@@ -1607,7 +1608,7 @@ name	kind	iphone-app
 666761-77923-6	alarm+bg-6	1
 666761-alone	alarm-alone	1
 668982-199445-0	other+bg0	0
-668982-alone	other-alone	1
+668982-alone	other-alone	0
 670889-156638-0	other+bg0	0
 670889-alone	other-alone	0
 67337-217172-0	other+bg0	0
@@ -1775,7 +1776,7 @@ name	kind	iphone-app
 736926-77923-6	alarm+bg-6	1
 736926-alone	alarm-alone	1
 742793-156638-0	other+bg0	0
-742793-alone	other-alone	1
+742793-alone	other-alone	0
 742909-367142-0	other+bg0	0
 742909-alone	other-alone	0
 780508-15473-0	alarm+bg0	1
@@ -1933,8 +1934,8 @@ name	kind	iphone-app
 802099-alone	alarm-alone	0
 81081-223273-0	other+bg0	0
 81081-alone	other-alone	0
-81090-371615-0	other+bg0	1
-81090-alone	other-alone	1
+81090-371615-0	other+bg0	0
+81090-alone	other-alone	0
 82098-371615-0	other+bg0	1
 82098-alone	other-alone	1
 823084-166416-0	other+bg0	1
@@ -1958,14 +1959,14 @@ name	kind	iphone-app
 824778-356331-0	alarm+bg0	0
 824778-356331-6	alarm+bg-6	0
 824778-367142-0	alarm+bg0	1
-824778-367142-6	alarm+bg-6	1
+824778-367142-6	alarm+bg-6	0
 824778-371615-0	alarm+bg0	0
 824778-371615-6	alarm+bg-6	0
 824778-382709-0	alarm+bg0	0
 824778-382709-6	alarm+bg-6	0
 824778-46062-0	alarm+bg0	0
 824778-46062-6	alarm+bg-6	0
-824778-77923-0	alarm+bg0	1
+824778-77923-0	alarm+bg0	0
 824778-77923-6	alarm+bg-6	0
 824778-alone	alarm-alone	0
 827736-15473-0	alarm+bg0	1
@@ -2192,7 +2193,7 @@ name	kind	iphone-app
 873787-178206-0	other+bg0	0
 873787-alone	other-alone	0
 874698-15473-0	alarm+bg0	1
-874698-15473-6	alarm+bg-6	1
+874698-15473-6	alarm+bg-6	0
 874698-156638-0	alarm+bg0	1
 874698-156638-6	alarm+bg-6	1
 874698-166416-0	alarm+bg0	1
@@ -2223,7 +2224,7 @@ name	kind	iphone-app
 875009-156638-0	other+bg0	0
 875009-alone	other-alone	0
 882926-371615-0	other+bg0	0
-882926-alone	other-alone	1
+882926-alone	other-alone	0
 882929-15473-0	alarm+bg0	1
 882929-15473-6	alarm+bg-6	1
 882929-156638-0	alarm+bg0	1
@@ -2262,15 +2263,15 @@ name	kind	iphone-app
 91463-77923-0	other+bg0	0
 91463-alone	other-alone	0
 94213-223273-0	other+bg0	0
-94213-alone	other-alone	1
+94213-alone	other-alone	0
 94284-356331-0	other+bg0	0
 94284-alone	other-alone	0
 95122-199445-0	other+bg0	0
-95122-alone	other-alone	1
+95122-alone	other-alone	0
 95739-223273-0	other+bg0	0
 95739-alone	other-alone	0
 96890-166416-0	other+bg0	0
-96890-alone	other-alone	1
+96890-alone	other-alone	0
 97786-166416-0	other+bg0	0
 97786-alone	other-alone	0
 soundbible-2022-15473-0	alarm+bg0	1
