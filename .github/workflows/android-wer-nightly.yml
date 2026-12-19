@@ -282,6 +282,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             2>&1 | tee build-raw.log | xcpretty || { grep -n "error:" build-raw.log | head -40; exit 1; }
       - name: Play the tests to the app's detector
+        id: replay
         env:
           TEST_RUNNER_OZEN_ALERT_CLIPS: ${{ runner.temp }}/mixed
           TEST_RUNNER_OZEN_ALERT_OUT: ${{ runner.temp }}/iphone-classifier.tsv
@@ -301,7 +302,7 @@ jobs:
           { echo '### Smoke alarm alert, iPhone classifier'; echo; echo '```'; tail -n 40 sound-guard-iphone.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Recall and false alerts at several classifier confidences
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.replay.outcome == 'success' }}
         run: |
           test -f "$RUNNER_TEMP/iphone-classifier.tsv" || exit 0
           python3 -I scripts/sound-alerts/iphone_thresholds.py "$RUNNER_TEMP/mixed/index.tsv" \

@@ -55,6 +55,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("a home computer's pairing link waits for a yes, then saves the address and code and switches to it; other links do nothing")
     func pairingLink() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "https://example.com/pair?address=wss://x.net&code=abc")))
         #expect(viewModel.pendingPairing == nil)
@@ -73,6 +75,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("a home-network pairing link saves the certificate pin with the address, a link without one saves none, and a typed address drops it")
     func pairingLinkPin() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let pin = "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk"
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         defer { HomeServerCodeStore.remove() }
@@ -188,6 +192,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("Connect pairs with the computer the alert named, even though closing the alert already cleared it, and not with one scanned since")
     func connectUsesTheShownPairing() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://first.tail.ts.net&code=firstcode")))
         let shown = try #require(viewModel.pendingPairing)
@@ -198,6 +204,22 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.settings.engine == .homeServer)
         #expect(viewModel.settings.homeServerAddress == "wss://first.tail.ts.net")
         #expect(HomeServerCodeStore.read() == "firstcode")
+    }
+
+    @Test("the home-computer screenshot fixture leaves a pairing code that is already saved alone")
+    func homeComputerFixtureKeepsTheSavedPairing() async {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
+        HomeServerCodeStore.save("real-pairing-code")
+        defer {
+            HomeServerCodeStore.showForScreenshots(nil)
+            HomeServerCodeStore.remove()
+        }
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        LargestTextFixtures.showHomeComputerProblem("busy", on: viewModel)
+        #expect(HomeServerCodeStore.read() == "example-code-123")
+        HomeServerCodeStore.showForScreenshots(nil)
+        #expect(HomeServerCodeStore.read() == "real-pairing-code")
     }
 
     @Test("the recording wording clears when the person pauses or resumes by hand, but not when the recording does it")
