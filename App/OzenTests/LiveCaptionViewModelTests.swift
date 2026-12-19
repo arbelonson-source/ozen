@@ -589,14 +589,24 @@ struct LiveCaptionViewModelTests {
     func modelOfferIgnoresTheAppsOwnModelFolder() async throws {
         let leftover = WhisperModelStore().folder(for: WhisperModelCatalog.generalVariant)
         let files = FileManager.default
-        try #require(!files.fileExists(atPath: leftover.path))
+        let aside = leftover.deletingLastPathComponent()
+            .appendingPathComponent("\(leftover.lastPathComponent).aside-\(UUID().uuidString)", isDirectory: true)
+        let hadModel = files.fileExists(atPath: leftover.path)
+        if hadModel {
+            try files.moveItem(at: leftover, to: aside)
+        }
+        defer {
+            try? files.removeItem(at: leftover)
+            if hadModel {
+                try? files.moveItem(at: aside, to: leftover)
+            }
+        }
         for bundle in ModelFolderInspector.requiredBundles {
             let folder = leftover.appendingPathComponent(bundle, isDirectory: true)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data("x".utf8).write(to: folder.appendingPathComponent("coremldata.bin"))
         }
         try ModelFolderInspector.markComplete(leftover)
-        defer { try? files.removeItem(at: leftover) }
 
         let store = temporaryStore()
         let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
