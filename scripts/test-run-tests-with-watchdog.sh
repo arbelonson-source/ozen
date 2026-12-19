@@ -82,11 +82,12 @@ case "$1" in
     sleep 8
     echo "Executed 1 test, with 0 failures"
     ;;
-  xctest-hang|xctest-fail-hang|xctest-open-hang)
+  xctest-hang|xctest-fail-hang|xctest-open-hang|xctest-empty-hang)
     echo "Test Suite 'Selected tests' started at 2026-12-19 10:01:28.344."
     echo "Test Suite 'OzenUITests.xctest' started at 2026-12-19 10:01:28.345."
-    echo "Test Case '-[OzenUITests.WalkUITests testOne]' started."
+    [ "$1" = xctest-empty-hang ] || echo "Test Case '-[OzenUITests.WalkUITests testOne]' started."
     case "$1" in
+      xctest-empty-hang) ;;
       xctest-fail-hang) echo "Test Case '-[OzenUITests.WalkUITests testOne]' failed (3.1 seconds)." ;;
       *) echo "Test Case '-[OzenUITests.WalkUITests testOne]' passed (3.1 seconds)." ;;
     esac
@@ -303,6 +304,11 @@ if grep -q "all tests passed" "$tmp/raw.log"; then fail "a failed UI test run wa
 run xctest-open-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_XCTEST_ONLY=1
 [ "$code" -ne 0 ] || fail "a UI test run whose top suite never closed was accepted"
 grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the unclosed XCTest run was not treated as a stall"
+
+run xctest-empty-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_XCTEST_ONLY=1
+[ "$code" -ne 0 ] || fail "a UI test run that executed no test case was accepted as passed"
+if grep -q "all tests passed" "$tmp/raw.log"; then fail "a UI test run with no test case was called passed"; fi
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the empty XCTest run was not treated as a stall"
 
 run xctest-hang WATCHDOG_GRACE_SECONDS=3
 [ "$code" -ne 0 ] || fail "an XCTest summary alone ended a run without the opt-in"
