@@ -2586,10 +2586,11 @@ extension OzenScreenshotUITests {
 
     func testCarbonMonoxideAlertAtLargestText() throws {
         for (language, name) in [("english", "Carbon monoxide alarm"), ("hebrew", "גלאי פחמן חד-חמצני")] {
-            let app = launchNewPiece(language, ["-uiTestHearSound", "carbon_monoxide_alarm"])
-            let banner = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            let app = launchNewPiece(language, ["-uiTestAwaySound", "carbon_monoxide_alarm"])
+            let banner = app.descendants(matching: .any)["awaySoundBanner"]
             XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(language): the carbon monoxide banner never appeared")
             checkLargestTextLayout(app, "\(language) carbon monoxide banner", picture: "\(language)-largest-text-carbon-monoxide-banner")
+            XCTAssertTrue(banner.label.contains(name), "\(language): the banner does not name the alarm (\(banner.label))")
             XCTAssertTrue(banner.frame.width <= app.windows.firstMatch.frame.width + 1, "\(language): the carbon monoxide banner runs off the side (\(banner.frame))")
             openSoundAlerts(app, language)
             let row = scrollDownUntilVisible(app, identifier: "soundRow-carbon_monoxide_alarm", maxSwipes: 30)

@@ -28,13 +28,9 @@ enum LargestTextFixtures {
             viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
         }
-        if let sound = value(after: "-uiTestHearSound", in: arguments) {
-            viewModel.pipeline.pauseForScreenshots()
-            _ = viewModel.takeFirstAppearance()
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                viewModel.pipeline.hearSoundForScreenshots(sound)
-            }
+        if let sound = value(after: "-uiTestAwaySound", in: arguments), let event = SoundEventCatalog.event(for: sound) {
+            let heardAt = Date().timeIntervalSince1970 - 600
+            viewModel.seedAwaySoundForScreenshots(SoundAlert(event: event, confidence: 0.9, timestamp: heardAt), heardAt: heardAt)
         }
         if let problem = value(after: "-uiTestHomeComputer", in: arguments) {
             let busy = problem == "busy"
