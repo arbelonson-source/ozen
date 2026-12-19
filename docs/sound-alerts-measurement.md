@@ -247,10 +247,52 @@ The iPhone's 64 false-alert tests come from 44 clips (each clip is tested twice,
 
 Any change that raises recall or cuts false alerts on the classifier's side is a choice about how a missed alarm weighs against a false one, and the nightly file does not hold the numbers to make it: it records only alerted or not, not the classifier's confidence.
 
-1. Record the classifier's highest confidence per clip in the replay (a test-only change in `SoundAlertReplayTests.swift`, one more column in the artifact), so a different floor can be tried offline in seconds and not by a new nightly. This is the step before any threshold change; the floor, `SoundEventPolicy.minimumConfidence` 0.6 and `sensitiveConfidence` 0.4, is a product choice the owner makes.
+1. Record the classifier's highest confidence per clip in the replay (done 2026-12-19, see the next section), so a different floor can be tried offline in seconds and not by a new nightly. This is the step before any threshold change; the floor, `SoundEventPolicy.minimumConfidence` 0.6 and `sensitiveConfidence` 0.4, is a product choice the owner makes.
 2. The 15% false-alert rate on non-alarm sounds played alone is almost all microwaves, timers and beepers, the same sounds Android's classifier confuses (see "No safe veto" above). The earlier search found no rule from the sound itself that drops them and keeps every real alarm, and Apple's classifier cannot be run on Linux to look again, so a veto is not proposed.
 3. The 866 missed tests of continuous alarms need a detector for a steady tone or siren in the alarm band, which is exactly what an oven timer and a microwave end beep also are (clips `134952`, `149506`, `489598`, `488697` above). It would raise recall on the sounds the iPhone misses most and risks false alerts on the 590 non-alarm tests, so it is not made here.
 4. Android's YAMNet hears 49 tests the iPhone does not. Bundling it on the iPhone, beside Apple's classifier, would add model size and battery cost and is a product choice.
+
+### Classifier confidence per test (2026-12-19)
+
+The iPhone replay now writes, besides `alerted`, five more columns for every test: `smoke_confidence` and `smoke_label` (the highest score Apple's classifier gave a smoke-alarm label, `smoke_detector` and any `fire_alarm`, in any window; 0 and `-` when it never reached the 0.3 the detector forwards), `smoke_beat` and `co_beat` (whether `SmokeAlarmPattern` and `CarbonMonoxideAlarmPattern` fired on the same audio, run beside the detector in the test), and `co_alerted` (a Critical carbon monoxide alert through `SoundEventPolicy`, counted on its own). The comparison with the baseline reads `alerted` only, so these columns change no verdict. The beat detector gives its own readings a fixed 0.9; where it fired, a reading of exactly 0.9 is not counted as the classifier's. The score is written at full precision (`String(smokeConfidence)`), because the policy compares the exact value: a 0.59996 written as 0.6000 would read as an alert the app refuses.
+
+`scripts/sound-alerts/iphone_thresholds.py <mixed>/index.tsv iphone-classifier.tsv [--thresholds 0.4 0.5 ...]` turns the file into the tables below, and the nightly job prints it into its summary and keeps it as `sound-thresholds-iphone.txt`. A test alerts at a confidence when the beat detector fired and the confidence is no higher than the 0.9 the app gives the beat (`smokeAlarmBeatConfidence`; the policy needs the reading at or above the confidence, so above 0.9 a beat-only test no longer alerts), or the classifier's top score is at or above it; at 0.6, the app's floor, that rule agrees with the recorded `alerted` on all 2301 tests. One alert per test is all the policy can raise in a test of 24 to 30 s (the cooldown is 20 s), so nothing else is lost. Nothing is measured below 0.3.
+
+From nightly run 50465958730 (Xcode 27.1 simulator, this branch; the same 2301 tests as the table above, and every number at 0.6 equals it):
+
+| type, condition | tests | beat alone | >=0.4 | >=0.5 | >=0.6 (now) | >=0.7 | >=0.8 | >=0.9 |
+|---|---|---|---|---|---|---|---|---|
+| fire drill, alone | 1 | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |
+| fire drill, equal loudness | 14 | 13 | 13 (93%) | 13 (93%) | 13 (93%) | 13 (93%) | 13 (93%) | 13 (93%) |
+| fire drill, 6 dB below | 14 | 9 | 9 (64%) | 9 (64%) | 9 (64%) | 9 (64%) | 9 (64%) | 9 (64%) |
+| three-beep, alone | 15 | 13 | 15 (100%) | 15 (100%) | 15 (100%) | 15 (100%) | 15 (100%) | 15 (100%) |
+| three-beep, equal loudness | 210 | 176 | 204 (97%) | 204 (97%) | 203 (97%) | 202 (96%) | 200 (95%) | 197 (94%) |
+| three-beep, 6 dB below | 210 | 130 | 191 (91%) | 187 (89%) | 185 (88%) | 185 (88%) | 179 (85%) | 172 (82%) |
+| other alarms, alone | 43 | 0 | 19 (44%) | 19 (44%) | 15 (35%) | 15 (35%) | 12 (28%) | 11 (26%) |
+| other alarms, equal loudness | 602 | 0 | 229 (38%) | 216 (36%) | 197 (33%) | 179 (30%) | 151 (25%) | 128 (21%) |
+| other alarms, 6 dB below | 602 | 0 | 206 (34%) | 191 (32%) | 169 (28%) | 146 (24%) | 131 (22%) | 113 (19%) |
+| all real alarm tests | 1711 | 342 | 887 (52%) | 855 (50%) | 807 (47%) | 765 (45%) | 711 (42%) | 659 (39%) |
+
+| group | tests | beat alone | >=0.4 | >=0.5 | >=0.6 (now) | >=0.7 | >=0.8 | >=0.9 |
+|---|---|---|---|---|---|---|---|---|
+| alone | 295 | 0 | 57 (19%) | 51 (17%) | 43 (15%) | 34 (12%) | 23 (8%) | 13 (4%) |
+| equal loudness | 295 | 0 | 38 (13%) | 29 (10%) | 21 (7%) | 14 (5%) | 7 (2%) | 1 (0%) |
+| all | 590 | 0 | 95 (16%) | 80 (14%) | 64 (11%) | 48 (8%) | 30 (5%) | 14 (2%) |
+| appliance | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| beeper | 84 | 0 | 23 (27%) | 21 (25%) | 13 (15%) | 13 (15%) | 8 (10%) | 4 (5%) |
+| kitchen-timer | 124 | 0 | 19 (15%) | 17 (14%) | 17 (14%) | 11 (9%) | 6 (5%) | 5 (4%) |
+| microwave | 202 | 0 | 51 (25%) | 40 (20%) | 34 (17%) | 24 (12%) | 16 (8%) | 5 (2%) |
+| music | 36 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| phone-door | 22 | 0 | 1 (5%) | 1 (5%) | 0 | 0 | 0 | 0 |
+| siren-horn | 20 | 0 | 1 (5%) | 1 (5%) | 0 | 0 | 0 | 0 |
+| speech | 34 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| vehicle-beep | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Carbon monoxide: 0 alerts and 0 beat firings in all 2301 tests, as the offline replay said; the catalog treats `carbon_monoxide_alarm` as beat-only, so Apple's classifier adds nothing to it.
+- Raising the floor from 0.6 to 0.9 takes the false alerts from 64 to 14 tests and real alarm recall from 47% to 39% (807 to 659 tests); lowering it to 0.4 gives 887 tests (52%) and 95 false alerts. 14 non-alarm tests still alert at 0.9, four of them scored above 0.98 (`134952`, `49166`, `651011`, `254814`). The three-beep and fire drill rows barely move, because the beat detector hears them at any floor; the change is all in the continuous alarms.
+- The replay took about 1 h 58 min on GitHub's Mac (build included), and the first attempt (run 50451562554) was cut off at the old two-hour limit with about 2100 of 2301 tests played, so the job's limit is now 180 minutes.
+- - Above 0.9 the beat detector stops counting: at 0.95 the real alarm recall is 460 of 1711 tests (27%) and 5 non-alarm tests alert, where counting every beat as an alert would have shown 609 (36%). The 0.4 to 0.9 columns above are the same either way. The classifier scores in this run's file were written to four decimals, and none of them sits exactly on a threshold, so none of the 0.4 to 0.9 counts is in doubt.
+Choosing the floor is the owner's call; this section holds the numbers for it.
 
 ## A detector for tones that last or sweep: measured, not built (2026-12-19)
 

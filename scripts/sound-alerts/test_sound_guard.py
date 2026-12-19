@@ -101,6 +101,20 @@ class SoundGuardTest(unittest.TestCase):
                        "NO LONGER FALSE iphone-app: egg-alone", "NEW FALSE ALERT iphone-app: egg-tap-0"):
             self.assertIn(wanted, done.stdout)
 
+    def test_columns_beside_the_verdict_do_not_change_the_comparison(self):
+        rows = [(name, value, "0.6123", "smoke_detector", 1, 0, 0) for (name, _), value in zip(INDEX, (1, 0, 1, 0))]
+        header = ("name", "alerted", "smoke_confidence", "smoke_label", "smoke_beat", "co_beat", "co_alerted")
+        self.assertEqual(0, self.run_exact("write", (1, 0, 1, 0), "--reason", "first").returncode)
+        (self.folder / "classifier.tsv").write_text(lines(header, *rows))
+        files = [str(self.index), str(self.folder / "classifier.tsv"), str(self.folder / "exact.tsv")]
+        same = subprocess.run([sys.executable, str(HERE / "sound_guard.py"), "compare", *files, "--column", "iphone-app", "--exact"], capture_output=True, text=True)
+        self.assertEqual(0, same.returncode, same.stdout)
+        rows[2] = ("egg-alone", 0, "0.6123", "smoke_detector", 1, 0, 0)
+        (self.folder / "classifier.tsv").write_text(lines(header, *rows))
+        changed = subprocess.run([sys.executable, str(HERE / "sound_guard.py"), "compare", *files, "--column", "iphone-app", "--exact"], capture_output=True, text=True)
+        self.assertEqual(1, changed.returncode)
+        self.assertIn("NO LONGER FALSE iphone-app: egg-alone", changed.stdout)
+
     def test_classifier_windows_are_the_apps(self):
         kotlin = (ROOT / "android/core/src/main/kotlin/com/arbelonson/ozen/core/YamnetSounds.kt").read_text()
         python = (HERE / "replay-yamnet.py").read_text()
