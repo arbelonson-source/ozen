@@ -122,7 +122,7 @@ case "$1" in
     ;;
   chatty)
     echo '◇ Test "long" started.'
-    for i in $(seq 1 60); do echo "line $i"; sleep 1; done
+    for i in $(seq 1 60); do echo "line $i"; sleep "${FAKE_GAP:-1}"; done
     ;;
 esac
 F
@@ -251,7 +251,7 @@ run late-fail WATCHDOG_POLL_SECONDS=8 WATCHDOG_SILENCE_SECONDS=8
 if grep -q "stalled" "$tmp/raw.log"; then fail "a command that had already finished was called stalled"; fi
 if grep -q "the stopped test run's processes" "$tmp/raw.log"; then fail "a command that had already finished was stopped as if it had stalled"; fi
 
-run chatty WATCHDOG_TOTAL_SECONDS=5
+run chatty WATCHDOG_TOTAL_SECONDS=5 WATCHDOG_SILENCE_SECONDS=60
 [ "$code" -ne 0 ] || fail "a run past its time budget passed"
 [ "$runs" -eq 1 ] || fail "run past its budget was started again ($runs runs)"
 [ "$took" -le 20 ] || fail "run past its budget lived $took s"
@@ -400,8 +400,17 @@ run pass-hang WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_GRACE_SECONDS=3
 [ ! -s "$tmp/capture.calls" ] || fail "a finished run that hung ran capture tools"
 if grep -q "stall capture" "$tmp/raw.log"; then fail "a finished run that hung has a capture in its log"; fi
 
-run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=5
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=5 WATCHDOG_SILENCE_SECONDS=60
 [ ! -s "$tmp/capture.calls" ] || fail "a run cut off by the time budget ran capture tools"
+if grep -q "stall capture" "$tmp/raw.log"; then fail "a run cut off by the time budget has a capture in its log"; fi
+
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=8 WATCHDOG_SILENCE_SECONDS=60 FAKE_GAP=3
+[ ! -s "$tmp/capture.calls" ] || fail "a run cut off by the time budget, with slow output, ran capture tools"
+grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "slow output before the time budget was called a stall"
+
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=3 WATCHDOG_SILENCE_SECONDS=2 FAKE_GAP=10
+[ ! -s "$tmp/capture.calls" ] || fail "a run that hit the silence limit and the time budget together ran capture tools"
+if grep -q "stall capture" "$tmp/raw.log"; then fail "a run that hit the silence limit and the time budget together has a capture in its log"; fi
 
 : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
 env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=60 \

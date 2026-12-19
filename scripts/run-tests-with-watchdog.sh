@@ -228,7 +228,6 @@ run_attempt() {
   last=$(wc -c < "$LOG" | tr -d ' ')
   quiet=$SECONDS
   STALLED=0
-  SILENT=0
   FINISHED=""
   while ! command_done "$producer"; do
     tick=$SECONDS
@@ -261,11 +260,10 @@ run_attempt() {
       fi
       continue
     fi
-    SILENT=0
-    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1 && SILENT=1
+    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1
     [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
     if [ "$STALLED" -ne 0 ]; then
-      [ "$SILENT" -eq 1 ] && capture_stall
+      [ "$STALLED" -eq 1 ] && capture_stall
       [ -n "$pgid" ] && stop_group "$pgid"
       break
     fi
