@@ -203,9 +203,14 @@ struct LiveCaptionViewModelTests {
     @Test("the home-computer screenshot fixture leaves a pairing code that is already saved alone")
     func homeComputerFixtureKeepsTheSavedPairing() {
         HomeServerCodeStore.save("real-pairing-code")
-        defer { HomeServerCodeStore.remove() }
+        defer {
+            HomeServerCodeStore.showForScreenshots(nil)
+            HomeServerCodeStore.remove()
+        }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
-        viewModel.seedHomeComputerProblemForScreenshots(.busy)
+        LargestTextFixtures.showHomeComputerProblem("busy", on: viewModel)
+        #expect(HomeServerCodeStore.read() == "example-code-123")
+        HomeServerCodeStore.showForScreenshots(nil)
         #expect(HomeServerCodeStore.read() == "real-pairing-code")
     }
 

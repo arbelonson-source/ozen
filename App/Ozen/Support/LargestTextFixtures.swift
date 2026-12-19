@@ -34,15 +34,7 @@ enum LargestTextFixtures {
             viewModel.seedAwaySoundForScreenshots(SoundAlert(event: event, confidence: 0.9, timestamp: heardAt), heardAt: heardAt)
         }
         if let problem = value(after: "-uiTestHomeComputer", in: arguments) {
-            let busy = problem == "busy"
-            HomeServerCodeStore.showForScreenshots("example-code-123")
-            viewModel.pipeline.pauseForScreenshots()
-            _ = viewModel.takeFirstAppearance()
-            viewModel.seedHomeComputerProblemForScreenshots(busy ? .busy : .answeredWrongly)
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                viewModel.pipeline.failHomeComputerForScreenshots(busy: busy)
-            }
+            showHomeComputerProblem(problem, on: viewModel)
         }
         if arguments.contains("-uiTestBackupQuestion") {
             viewModel.backupOfferedAfterPairing = true
@@ -53,6 +45,19 @@ enum LargestTextFixtures {
             viewModel.openURL(link)
         }
         return viewModel
+    }
+
+    @MainActor
+    static func showHomeComputerProblem(_ problem: String, on viewModel: LiveCaptionViewModel) {
+        let busy = problem == "busy"
+        HomeServerCodeStore.showForScreenshots("example-code-123")
+        viewModel.pipeline.pauseForScreenshots()
+        _ = viewModel.takeFirstAppearance()
+        viewModel.seedHomeComputerProblemForScreenshots(busy ? .busy : .answeredWrongly)
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            viewModel.pipeline.failHomeComputerForScreenshots(busy: busy)
+        }
     }
 
     private static func value(after flag: String, in arguments: [String]) -> String? {
