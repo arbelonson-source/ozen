@@ -176,6 +176,13 @@ class MonoxideColumnsTest(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("NEW FALSE ALERT android: co-bg", done.stdout)
 
+    def test_the_summary_reports_smoke_alerts_on_carbon_monoxide_clips_and_controls(self):
+        self.results((1, 0, 1, 0, 0, 1, 0, 1), (0, 0, 0, 0, 1, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 0))
+        done = self.run_guard("compare")
+        self.assertIn("android: smoke alerts on carbon monoxide clips and controls: 2 of 4", done.stdout)
+        self.assertIn("iphone: smoke alerts on carbon monoxide clips and controls: 0 of 4", done.stdout)
+        self.assertNotIn("android-co: smoke alerts", done.stdout)
+
     def test_results_without_the_carbon_monoxide_column_fail_when_the_baseline_has_it(self):
         (self.folder / "iphone.tsv").write_text(lines(("name", "alerted"), *[(name, 0) for name in self.names]))
         done = self.run_guard("compare")

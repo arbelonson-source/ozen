@@ -29,6 +29,12 @@ class SoundAlertJobTests(unittest.TestCase):
         limit = int(re.search(r"timeout-minutes: (\d+)", job("sound-alerts-iphone")).group(1))
         self.assertGreaterEqual(limit, 170, "the replay needs about two hours; run 50451562554 was cut off at 2100 of 2301 clips")
 
+    def test_the_threshold_tables_need_a_successful_replay(self):
+        text = job("sound-alerts-iphone")
+        step = text[text.index("Recall and false alerts at several classifier confidences"):]
+        condition = re.search(r"if: (.*)", step).group(1)
+        self.assertIn("steps.replay.outcome == 'success'", condition)
+
 
 class CarbonMonoxideInTheSetTests(unittest.TestCase):
     def test_the_mixed_set_holds_the_synthetic_carbon_monoxide_alarms(self):

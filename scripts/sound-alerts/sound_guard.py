@@ -56,6 +56,9 @@ def summary(table, phones):
         for title, prefix in (("real alarm tests alerted", "alarm"), ("non-alarm tests falsely alerted", "other")):
             hits = [value[phone] for value in table.values() if value["kind"].startswith(prefix)]
             print("%s: %s: %d of %d" % (phone, title, sum(hits), len(hits)))
+        monoxide = [value[phone] for value in table.values() if value["kind"].startswith("monoxide")]
+        if monoxide:
+            print("%s: smoke alerts on carbon monoxide clips and controls: %d of %d" % (phone, sum(monoxide), len(monoxide)))
 
 
 def write(table, phones, path, reason):
