@@ -89,6 +89,11 @@ class CacheTests(unittest.TestCase):
         with mock.patch.object(proto, "VERSION", "next"):
             self.assertEqual(self.run_cached()[1], 1)
 
+    def test_version_follows_every_line_of_the_script(self):
+        import hashlib
+        script = (HERE / "tone-siren-prototype.py").read_bytes()
+        self.assertEqual(proto.VERSION, hashlib.sha256(script).hexdigest()[:16])
+
 
 class LoopTests(unittest.TestCase):
     def test_audio_is_repeated_sample_by_sample_to_the_length(self):

@@ -1,7 +1,6 @@
 import collections
 import csv
 import hashlib
-import inspect
 import os
 import sys
 
@@ -45,7 +44,8 @@ def features(sound):
     return {"level": level, "pitch": pitch, "snr": 10 * numpy.log10(around / floor + 1e-20)}
 
 
-VERSION = hashlib.sha256((inspect.getsource(features) + repr((RATE, FRAME, HOP, LOW, HIGH))).encode()).hexdigest()[:16]
+with open(__file__, "rb") as _source:
+    VERSION = hashlib.sha256(_source.read()).hexdigest()[:16]
 
 
 def cached(path, folder, name, loop=0):
