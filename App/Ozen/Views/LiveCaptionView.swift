@@ -34,6 +34,9 @@ struct LiveCaptionView: View {
     /// own, so they don't cover the newest line (see `ControlBarAutoHide`).
     @State private var controlsHidden = false
     @State private var lastTouchAt = Date().timeIntervalSince1970
+    /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
+    /// hid mid-walk took the focus with it.
+    @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
     @State private var controlBarHeight: CGFloat = 96
     @State private var barWidth: CGFloat = 0
     /// Where the captions and the buttons sit while the phone is half
@@ -311,6 +314,7 @@ struct LiveCaptionView: View {
         // appears, before she's had any chance to see or use it.
         .onAppear { revealControls() }
         .simultaneousGesture(TapGesture().onEnded { revealControls() })
+        .modifier(HardwareKeyboardTracking(connected: $hardwareKeyboardConnected, onConnect: revealControls))
         .task(id: viewModel.isListening) {
             while !Task.isCancelled {
                 updateControlsVisibility()
@@ -721,6 +725,7 @@ struct LiveCaptionView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(tr("סגירה", "Close")) { openedConversation = nil }
+                            .keyboardShortcut(.cancelAction)
                     }
                 }
             }
@@ -1704,6 +1709,7 @@ struct LiveCaptionView: View {
             hasLines: !viewModel.segments.isEmpty,
             voiceOverRunning: UIAccessibility.isVoiceOverRunning,
             switchControlRunning: UIAccessibility.isSwitchControlRunning,
+            hardwareKeyboardConnected: hardwareKeyboardConnected,
             pausedForCall: viewModel.isInterruptedBySystem,
             covered: isCoveredBySheet,
             lastTouchAt: lastTouchAt,

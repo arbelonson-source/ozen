@@ -15,6 +15,10 @@ on:
           - iPhone SE (3rd generation)
           - App Store iPhone 6.9-inch
           - App Store iPad 13-inch
+      full_keyboard_access:
+        description: Turn on Full Keyboard Access in the simulator (for KeyboardWalkUITests, which press Tab, Space, Return and Escape)
+        type: boolean
+        default: false
       test:
         description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingFooterAndSwipeMirror); empty runs them all
         type: string
@@ -131,6 +135,18 @@ jobs:
         run: |
           xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
           xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
+
+      - name: Turn on Full Keyboard Access
+        if: ${{ inputs.full_keyboard_access }}
+        timeout-minutes: 8
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl spawn "$UDID" defaults write com.apple.Accessibility FullKeyboardAccessEnabled -bool true
+          xcrun simctl spawn "$UDID" defaults write com.apple.Accessibility KeyboardFullKeyboardAccessEnabled -bool true
+          xcrun simctl shutdown "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl spawn "$UDID" defaults read com.apple.Accessibility | grep -i keyboard || true
 
       - name: Work out which tests to run
         id: only
