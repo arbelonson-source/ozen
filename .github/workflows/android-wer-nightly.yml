@@ -300,12 +300,21 @@ jobs:
           cat sound-guard-iphone.txt
           { echo '### Smoke alarm alert, iPhone classifier'; echo; echo '```'; tail -n 40 sound-guard-iphone.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Recall and false alerts at several classifier confidences
+        if: ${{ !cancelled() }}
+        run: |
+          test -f "$RUNNER_TEMP/iphone-classifier.tsv" || exit 0
+          python3 -I scripts/sound-alerts/iphone_thresholds.py "$RUNNER_TEMP/mixed/index.tsv" \
+            "$RUNNER_TEMP/iphone-classifier.tsv" > sound-thresholds-iphone.txt
+          cat sound-thresholds-iphone.txt
+          { echo '### iPhone classifier, recall and false alerts by confidence'; cat sound-thresholds-iphone.txt; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sound-alert-results-iphone-classifier
           path: |
             sound-guard-iphone.txt
+            sound-thresholds-iphone.txt
             sound-xcodebuild.log
             ${{ runner.temp }}/iphone-classifier.tsv
             ${{ runner.temp }}/mixed/index.tsv
