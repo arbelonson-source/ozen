@@ -55,6 +55,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("a home computer's pairing link waits for a yes, then saves the address and code and switches to it; other links do nothing")
     func pairingLink() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "https://example.com/pair?address=wss://x.net&code=abc")))
         #expect(viewModel.pendingPairing == nil)
@@ -73,6 +75,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("a home-network pairing link saves the certificate pin with the address, a link without one saves none, and a typed address drops it")
     func pairingLinkPin() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let pin = "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk"
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         defer { HomeServerCodeStore.remove() }
@@ -188,6 +192,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("Connect pairs with the computer the alert named, even though closing the alert already cleared it, and not with one scanned since")
     func connectUsesTheShownPairing() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://first.tail.ts.net&code=firstcode")))
         let shown = try #require(viewModel.pendingPairing)
@@ -201,7 +207,9 @@ struct LiveCaptionViewModelTests {
     }
 
     @Test("the home-computer screenshot fixture leaves a pairing code that is already saved alone")
-    func homeComputerFixtureKeepsTheSavedPairing() {
+    func homeComputerFixtureKeepsTheSavedPairing() async {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         HomeServerCodeStore.save("real-pairing-code")
         defer {
             HomeServerCodeStore.showForScreenshots(nil)

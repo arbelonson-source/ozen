@@ -41,10 +41,26 @@ public enum HomeServerCodeStore {
     public static func save(_ key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            SecItemDelete(baseQuery as CFDictionary)
+            remove()
             return true
         }
-        let data = Data(trimmed.utf8)
+        let saved = write(Data(trimmed.utf8))
+        if saved { forgetShownCode() }
+        return saved
+    }
+
+    public static func remove() {
+        forgetShownCode()
+        SecItemDelete(baseQuery as CFDictionary)
+    }
+
+    private static func forgetShownCode() {
+        #if DEBUG
+        shown.value = nil
+        #endif
+    }
+
+    private static func write(_ data: Data) -> Bool {
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if updateStatus == errSecSuccess { return true }
         guard updateStatus == errSecItemNotFound else { return false }
@@ -52,10 +68,6 @@ public enum HomeServerCodeStore {
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-    }
-
-    public static func remove() {
-        SecItemDelete(baseQuery as CFDictionary)
     }
 
     private static var baseQuery: [String: Any] {
