@@ -127,7 +127,15 @@ case "$1" in
     ;;
 esac
 F
-chmod +x "$tmp/simctl" "$tmp/fake"
+cat > "$tmp/prepare" <<'P'
+#!/bin/bash
+d=$WATCHDOG_TEST_DIR
+echo "prepare $1" >> "$d/simctl.calls"
+[ "${FAKE_PREPARE:-}" = hang ] && sleep 300
+[ "${FAKE_PREPARE:-}" = fail ] && { echo "keyboard access stayed off" >&2; exit 1; }
+exit 0
+P
+chmod +x "$tmp/simctl" "$tmp/fake" "$tmp/prepare"
 
 mkdir "$tmp/bin"
 for tool in sample top vm_stat memory_pressure log pgrep; do
@@ -205,6 +213,31 @@ grep -q "\[recovery\] creating a fresh simulator (limit 3s)" "$tmp/raw.log" || f
 grep -q "\[recovery\] starting simulator NEW-UDID: exit 0" "$tmp/raw.log" || fail "recovery end not logged"
 grep -q "processes are gone" "$tmp/raw.log" || fail "the stopped run's processes not checked"
 if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the frozen run's child process was left running"; fi
+
+run stall-once WATCHDOG_PREPARE="$tmp/prepare"
+[ "$code" -eq 0 ] || fail "stalled run with a prepare step exited $code"
+[ "$runs" -eq 2 ] || fail "stalled run with a prepare step started $runs times, not 2"
+[ "$(grep -c '^prepare ' "$tmp/simctl.calls")" -eq 1 ] || fail "the prepare step did not run exactly once"
+grep -q "^prepare NEW-UDID$" "$tmp/simctl.calls" || fail "the prepare step did not get the fresh simulator's id"
+[ "$(grep -n '^bootstatus NEW-UDID -b$' "$tmp/simctl.calls" | cut -d: -f1)" -lt "$(grep -n '^prepare NEW-UDID$' "$tmp/simctl.calls" | cut -d: -f1)" ] || fail "the prepare step ran before the fresh simulator had started"
+grep -q "\[recovery\] preparing simulator NEW-UDID: exit 0" "$tmp/raw.log" || fail "prepare step not in the raw log"
+[ "$(sed -n 2p "$tmp/udids")" = "id=NEW-UDID" ] || fail "second run did not use the prepared simulator"
+
+run pass WATCHDOG_PREPARE="$tmp/prepare"
+[ "$code" -eq 0 ] || fail "passing run with a prepare step exited $code"
+if grep -q '^prepare ' "$tmp/simctl.calls"; then fail "the prepare step ran with no fresh simulator"; fi
+
+run stall-once WATCHDOG_PREPARE="$tmp/prepare" FAKE_PREPARE=fail
+[ "$code" -ne 0 ] || fail "a run passed although the fresh simulator could not be prepared"
+[ "$runs" -eq 1 ] || fail "run started again on a simulator that could not be prepared ($runs runs)"
+grep -q "could not prepare the fresh simulator NEW-UDID" "$tmp/out" || fail "failed prepare not reported"
+grep -q "keyboard access stayed off" "$tmp/raw.log" || fail "the prepare step's own message not in the raw log"
+
+run stall-once WATCHDOG_PREPARE="$tmp/prepare" FAKE_PREPARE=hang WATCHDOG_PREPARE_SECONDS=3
+[ "$code" -ne 0 ] || fail "a run passed although preparing the fresh simulator hung"
+[ "$runs" -eq 1 ] || fail "run started again after a prepare that hung ($runs runs)"
+[ "$took" -le 16 ] || fail "a prepare step that hangs was waited for $took s, limit 3"
+grep -q "\[recovery\] preparing simulator NEW-UDID: no answer after 3s" "$tmp/raw.log" || fail "hung prepare not in the raw log"
 
 run stall-same
 [ "$code" -ne 0 ] || fail "a test frozen twice passed"

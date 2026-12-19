@@ -21,10 +21,16 @@ final class KeyboardWalkUITests: XCTestCase {
         return app
     }
 
+    private func hasFocus(_ node: XCUIElementSnapshot) -> Bool {
+        if let object = node as? NSObject, object.responds(to: NSSelectorFromString("hasKeyboardFocus")) {
+            return (object.value(forKey: "hasKeyboardFocus") as? Bool) == true
+        }
+        return node.hasFocus
+    }
+
     private func find(_ node: XCUIElementSnapshot) -> Focused? {
         if node.elementType == .keyboard || node.elementType == .statusBar { return nil }
-        if let object = node as? NSObject, object.responds(to: NSSelectorFromString("hasKeyboardFocus")),
-           (object.value(forKey: "hasKeyboardFocus") as? Bool) == true, node.elementType != .application, node.elementType != .window {
+        if hasFocus(node), node.elementType != .application, node.elementType != .window {
             return Focused(identifier: node.identifier, label: node.label)
         }
         for child in node.children {
