@@ -5,7 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 
@@ -99,6 +101,56 @@ class FirstCaptionDuringDownloadTest {
         try {
             assertTrue(eventually { pipeline.phase is PipelinePhase.PreparingEngine })
             assertEquals(TranscriptionEngineKind.WhisperKit, pipeline.activeEngineKind)
+        } finally {
+            gate.open()
+        }
+        started.await()
+    }
+
+    @Test
+    fun `stopping right after the first captions began leaves the next start able to go on`() = runTest {
+        val gate = PrepareGate()
+        val pipeline = pipeline(FakeNetworkMonitor(NetworkConditions.wifi), downloadingModel(gate), FakeEngine(TranscriptionEngineKind.AppleSpeech))
+
+        pipeline.start(chosen)
+        pipeline.stop()
+        val again = async { pipeline.start(chosen) }
+        try {
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening }, "the next start stayed on: ${pipeline.phase}")
+            assertEquals(TranscriptionEngineKind.AppleSpeech, pipeline.activeEngineKind)
+        } finally {
+            gate.open()
+        }
+        again.await()
+    }
+
+    @Test
+    fun `a microphone wait of over ten seconds still ends with captions are ready`() = runTest {
+        val gate = PrepareGate()
+        val audio = FakeAudioCapturer().apply { holdPrepare = true }
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { settings -> if (settings.engine == TranscriptionEngineKind.AppleSpeech) FakeEngine(TranscriptionEngineKind.AppleSpeech) else downloadingModel(gate) },
+            recovery = AutoRecoveryPolicy.disabled(),
+            network = FakeNetworkMonitor(NetworkConditions.wifi),
+        )
+        pipeline.builtInCoversFirstDownload = true
+        val announcer = CaptionsStopAnnouncer()
+        val said = mutableListOf<CaptionsStopAnnouncer.Event>()
+        val heard: (PipelinePhase) -> Unit = { phase ->
+            announcer.phaseChanged(phase, true, testScheduler.currentTime / 1000.0)?.let { said += it }
+        }
+        pipeline.onPhaseChange = heard
+        pipeline.onPreparationProgress = heard
+
+        val started = async { pipeline.start(chosen) }
+        try {
+            assertTrue(eventually { audio.isHoldingPrepare })
+            delay(11.seconds)
+            audio.holdPrepare = false
+            audio.releasePrepare()
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening }, "captions did not start: ${pipeline.phase}")
+            assertEquals(listOf(CaptionsStopAnnouncer.Event.Ready), said)
         } finally {
             gate.open()
         }

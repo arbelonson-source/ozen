@@ -94,4 +94,18 @@ struct FirstCaptionDuringDownloadTests {
         await gate.open()
         await started.value
     }
+
+    @Test("the cover never shows the captions as stopped on the way, so a long wait for the microphone still ends with captions are ready", .timeLimit(.minutes(1)))
+    func coverShowsNoIdleOnTheWay() async {
+        let gate = PrepareGate()
+        let pipeline = makePipeline(model: downloadingModel(gate), builtIn: FakeEngine(kind: .appleSpeech))
+        var shown: [PipelinePhase] = []
+        pipeline.onPhaseChange = { shown.append($0) }
+
+        let started = Task { await pipeline.start(settings: chosen) }
+        #expect(await eventually { pipeline.phase == .listening }, "captions waited for the download: \(pipeline.phase)")
+        #expect(!shown.contains(.idle), "the phases shown on the way: \(shown)")
+        await gate.open()
+        await started.value
+    }
 }

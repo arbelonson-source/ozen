@@ -717,7 +717,9 @@ public final class CaptionPipeline {
     }
 
     public func start(settings: AppSettings) async {
-        guard !phase.isListening, !phase.isTransitioning else { return }
+        let restartedByCover = coverRestartPending
+        coverRestartPending = false
+        guard restartedByCover || (!phase.isListening && !phase.isTransitioning) else { return }
         guard !isRecordingVoice else {
             if phase == .idle || phase.failure != nil, retryAfterRecording == nil {
                 retryAfterRecording = HeldRetry(settings: settings, kind: .start)
@@ -3989,6 +3991,8 @@ public final class CaptionPipeline {
     private var waitingModelReady = false
     private var waitingModelLacksRoom = false
 
+    private var coverRestartPending = false
+
     /// Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download.
     public var builtInCoversFirstDownload = false
 
@@ -4003,7 +4007,7 @@ public final class CaptionPipeline {
         }
         logEvent(.note("the built-in recognition captions while the model downloads"))
         tearDownSession()
-        phase = .idle
+        coverRestartPending = true
         nextStartCoversCloud = true
         coverReason = .waitingForWiFi
         coveredSettings = settings

@@ -3,9 +3,11 @@ package com.arbelonson.ozen
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.EngineAvailability
 import com.arbelonson.ozen.core.EnginePreparationProgress
+import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.TranscriptToken
@@ -101,13 +103,37 @@ class FirstCaptionBudgetDeviceTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 33)
     fun aFreshInstallWithNoModelShowsItsFirstCaptionWithinTheBudgetWhileTheModelDownloads() = runBlocking {
         val times = List(RUNS) { secondsToFirstCaption(it) }
         Log.i("OzenFirstCaption", "times in ms: $times, budget $BUDGET_MILLIS ms")
         assertTrue("the first caption on a fresh install took $times ms, budget $BUDGET_MILLIS ms", times.all { it <= BUDGET_MILLIS })
     }
 
+    @Test
+    @SdkSuppress(maxSdkVersion = 32)
+    fun beforeAndroid13AFreshInstallStillDownloadsTheModelFirst() = runBlocking {
+        val work = File(context.cacheDir, "first-caption-before-13").apply { deleteRecursively(); mkdirs() }
+        val release = CountDownLatch(1)
+        val session = withContext(Dispatchers.Main) { freshSession(work, release) }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            delay(OLD_ANDROID_WAIT_MILLIS)
+            val screen = CaptionState.screen.value
+            assertTrue("captions came before the download on Android 12 or older: ${screen.phase}", screen.lines.isEmpty())
+            assertTrue("expected the download to be under way, saw ${screen.phase}", screen.phase is PipelinePhase.PreparingEngine)
+        } finally {
+            release.countDown()
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
     private companion object {
+        const val OLD_ANDROID_WAIT_MILLIS = 4_000L
         const val RUNS = 5
         const val BUDGET_MILLIS = 3_000L
         const val GIVE_UP_MILLIS = 10_000L
