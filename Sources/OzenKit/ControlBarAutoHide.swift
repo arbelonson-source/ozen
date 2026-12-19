@@ -10,12 +10,13 @@ public enum ControlBarAutoHide {
         hasLines: Bool,
         voiceOverRunning: Bool,
         switchControlRunning: Bool,
+        hardwareKeyboardConnected: Bool = false,
         pausedForCall: Bool = false,
         covered: Bool = false,
         lastTouchAt: TimeInterval,
         now: TimeInterval
     ) -> Bool {
-        guard enabled, isListening, followingLatest, hasLines, !voiceOverRunning, !switchControlRunning, !pausedForCall, !covered else { return false }
+        guard enabled, isListening, followingLatest, hasLines, !voiceOverRunning, !switchControlRunning, !hardwareKeyboardConnected, !pausedForCall, !covered else { return false }
         return now - lastTouchAt >= idleSeconds
     }
 }
