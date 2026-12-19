@@ -354,6 +354,43 @@ What stops this: for steady tones, sounds that look like an alarm are in the non
 2. If a siren or steady-tone listener is wanted, the missing piece is data, not code: recordings of real wail sirens, two-tone horns and low (500 to 1000 Hz) fire bells in rooms, and of a continuous oven or washing machine tone through a phone microphone, so that a rule can be tuned on one set and tested on another. Today three sirens carry the whole result.
 3. Cheaper first step, as the proposal above says: the iPhone classifier's confidence per clip is now recorded (the section above); see whether a lower floor, which is the product choice the owner makes, hears more of these than a new detector could.
 
+### Held-out sirens: the sweep rule does not carry over (2026-12-19)
+
+Point 2 above asked for recordings the rule was not tuned on. These are 20 real siren and alarm recordings from two sources that need no account: 12 from Wikimedia Commons (each file's licence page is in `scripts/sound-alerts/siren-set.tsv`: CC0, public domain, CC BY 4.0, CC BY-SA 3.0, 3.0 au and 4.0) and 8 from BigSoundBank (all CC0). The audio is not in the repository, as with the other sets: the manifest holds the licence, author, source page, download address and SHA-256 of each file, and `fetch-siren-set.py` downloads them, checks the checksums and converts them with ffmpeg to 16 kHz mono.
+
+| style | recordings |
+| --- | --- |
+| civil sirens (steady, wail or rising-falling) | Israeli missile alert, Swedish public announcement test, Swiss general alarm and water alarm, Austrian Saturday test, German village motor siren, Chinese air raid, French national alert, pneumatic air raid siren |
+| two-tone (hi-lo) vehicle horns | German fire engine (1960s) and police car (about 2010), French gendarmerie, two French ambulance horns |
+| wail, yelp and piercer of a fire engine | one US recording |
+| civil security truck | one French recording |
+| building alarms | two concert hall evacuation sirens, a school fire alarm, a building fire alarm sounder |
+
+They were mixed by the same unchanged `mix-alarm-set.py` (`mix-siren-set.py` only builds its manifest): alone, at equal loudness and 6 dB below, over the same 14 backgrounds, the first 30 s of each recording, repeated to 24 s when shorter. The rule is the unchanged one (4 repeated sweeps, SNR 25 dB, level -35 dB), and the two looser sweep rows of the section above are shown too, not tuned.
+
+```
+python3 -I scripts/sound-alerts/fetch-siren-set.py scripts/sound-alerts/siren-set.tsv <new empty folder>
+python3 -I scripts/sound-alerts/mix-siren-set.py <folder>/clips <alarm set>/clips scripts/sound-alerts/alarm-set.tsv scripts/sound-alerts/siren-set.tsv <mix folder>
+python3 -I scripts/sound-alerts/siren-heldout.py <mix folder>/mixed <non-alarm tests> <speech 16 kHz pcm> <cache folder> scripts/sound-alerts/siren-set.tsv
+```
+
+| | heard alone | equal loudness | 6 dB below | false alerts (590 non-alarm tests, 295 looped to 24 s, 1139 speech) |
+| --- | --- | --- | --- | --- |
+| the 3 tuned sirens, 4 runs SNR 25 | 3 of 3 | 27 of 42 tests | 20 of 42 | 0 |
+| the 20 new sirens, 4 runs SNR 25 | 0 of 20 | 0 of 280 | 0 of 280 | 0 |
+| the 20 new sirens, 4 runs SNR 20 | 0 of 20 | 0 of 280 | 0 of 280 | 0 |
+| the 20 new sirens, 3 runs SNR 25 | 1 of 20 (the fire engine's wail and yelp) | 0 of 280 | 0 of 280 | 0 |
+
+The rule hears none of the 20 recordings, not even alone, so there is no per-siren recall to tabulate. It fails for three reasons that the pitch tracks show (the loudest bin of each 64 ms frame):
+
+- Not a sweep. The Chinese air raid recording, the Swiss water alarm, one French ambulance horn and the building alarm sounder stay on one note for most of the 30 s (390 Hz, 405 Hz, 1.3 kHz, and 2.4 to 2.9 kHz for the sounder), and the two-tone horns jump between notes with no glide.
+- Too slow. The Austrian Saturday test and the French national alert rise and fall over 10 to 12 s, one or two sweeps in the 30 s used.
+- The loudest bin jumps. In the Israeli and Swedish sirens, the pneumatic siren and the German motor siren it wanders over 370 to 1235 Hz, 357 to 1431 Hz, 391 to 2358 Hz and 384 to 1703 Hz (5th to 95th percentile) with no smooth stretch longer than 3.5 s, which fits sounds rich in harmonics. In the three tuned sirens it follows a smooth line that rises and falls about one octave in one to one and a half seconds.
+
+Two recordings have quiet stretches (one French ambulance recording is silent for most of its first 24 s, the Swedish test is mostly below -35 dB in its first 30 s), but the rule also misses the loud, steady parts of them. All 590 non-alarm tests, the 295 looped clips and the 1139 speech recordings stay at zero false alerts for all three sweep rows, so the rule is safe but narrow: it hears fast wail sirens whose loudest bin follows a smooth line, and on this evidence not other kinds of siren.
+
+Conclusion: the 50 to 56 tests gained on the three tuned sirens do not predict anything about other sirens, so the sweep rule is not wired into either phone. What the held-out set would need from a detector, if one is wanted: hold a stretch of alarm-level tone for several seconds (two-tone horns and hi-lo alarms), follow the pitch through harmonic jumps, and accept sweeps of 10 s. Such a rule would be tuned on half of these 20 plus the three tuned sirens and tested on the other half, with new recordings added for each style that has only one or two (Israeli wail, evacuation tones), and with the same false-alert check. The 590 non-alarm tests and 1139 speech recordings are the bar: any new rule that alerts on one of them is not shippable.
+
 ## Limits
 
 - This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 16 clips pass the three-beep check, so the three-beep rows rest on 16 recordings.
