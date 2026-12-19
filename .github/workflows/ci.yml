@@ -194,7 +194,7 @@ jobs:
           ios=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/master ]; then
             git diff -z --no-renames --name-only origin/master...HEAD | tr '\0' '\n' > "$RUNNER_TEMP/changed"
-            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog)\.sh$)' \
+            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog|verify-tests-ran|test-verify-tests-ran)\.sh$)' \
               "$RUNNER_TEMP/changed" || ios=false
           fi
           echo "iPhone job needed: $ios"
@@ -234,6 +234,8 @@ jobs:
         run: bash scripts/test-unfinished-tests.sh
       - name: The test-run watchdog works with this runner's shell
         run: bash scripts/test-run-tests-with-watchdog.sh
+      - name: The tests-ran check looks at the last attempt only
+        run: bash scripts/test-verify-tests-ran.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
