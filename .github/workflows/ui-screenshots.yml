@@ -220,14 +220,9 @@ jobs:
 
       - name: Verify tests actually ran (don't just trust a green exit code)
         # A run that selected no test at all ("Executed 0 tests", run
-        # 49919407597) ended green with no screenshot.
-        run: |
-          if ! grep -qE "Executed [1-9][0-9]* tests?," xcodebuild-raw.log; then
-            echo "No tests were actually executed - failing rather than trusting a green checkmark." >&2
-            grep -E "Executed|Test Suite" xcodebuild-raw.log || true
-            exit 1
-          fi
-          grep -E "Executed [0-9]+ tests?," xcodebuild-raw.log | tail -n 1
+        # 49919407597) ended green with no screenshot. Only the last
+        # attempt counts: an earlier one that stalled may have run tests.
+        run: bash scripts/verify-tests-ran.sh xcodebuild-raw.log
 
       - name: Keep the raw test log
         # Every run, the cut-off ones included, and before anything else
