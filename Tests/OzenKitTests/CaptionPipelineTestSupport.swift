@@ -35,6 +35,9 @@ final class FakeAudioCapturer: AudioCapturing {
     private(set) var endSessionWhileCapturing = 0
     private var continuation: AsyncStream<[Float]>.Continuation?
 
+    /// Whether capture runs: what `push` hands to nothing while it does not.
+    var isCapturing: Bool { continuation != nil }
+
     func requestPermission() async -> AudioPermission {
         calls.append("requestPermission")
         return permissionAnswer

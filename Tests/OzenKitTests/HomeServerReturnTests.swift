@@ -9,7 +9,8 @@ struct HomeServerReturnTests {
     private let phone = FakeEngine(kind: .whisperKit)
     private let audio = FakeAudioCapturer()
 
-    private func captionsAtHome(quiet: Double = 0) async -> CaptionPipeline {
+    private func captionsAtHome(quiet: Double = 0, opening: Duration = .zero) async -> CaptionPipeline {
+        computer.opening(takes: opening)
         phone.reportsSpeechPositions = true
         let (computer, phone) = (computer, phone)
         let captions = CaptionPipeline(
@@ -34,6 +35,7 @@ struct HomeServerReturnTests {
     }
 
     private func talk(_ captions: CaptionPipeline, _ seconds: Double) async {
+        #expect(await eventually { audio.isCapturing })
         let before = captions.stats.audioSecondsReceived
         for _ in 0..<Int(seconds * 10) {
             audio.push((0..<1_600).map { $0 % 2 == 0 ? 0.3 : -0.3 })
@@ -65,6 +67,14 @@ struct HomeServerReturnTests {
 
     private func pause(_ seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    @Test("a connection cut while the computer is still opening it is the one the captions read")
+    func cutWhileOpening() async {
+        let captions = await captionsAtHome(opening: .milliseconds(400))
+        await computer.dropConnection()
+        await waitForThePhone(captions)
+        captions.stop()
     }
 
     @Test("a computer back soon after dying is asked again long before the usual minute")

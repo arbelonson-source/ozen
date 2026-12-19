@@ -39,11 +39,17 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     private var up = true
     private var latest: Connection?
     private var opens = 0
+    private var openDelay = Duration.zero
 
     var asked: Int { lock.withLock { opens } }
 
+    /// How long each connection takes to open, like a computer on a slow Wi-Fi or a busy test machine.
+    func opening(takes delay: Duration) { lock.withLock { openDelay = delay } }
+
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        try lock.withLock {
+        let delay = lock.withLock { openDelay }
+        if delay > .zero { try? await Task.sleep(for: delay) }
+        return try lock.withLock {
             opens += 1
             guard up else { throw Gone() }
             let connection = Connection()
@@ -54,9 +60,9 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
 
     func start() { lock.withLock { up = true } }
 
+    /// Cuts the connection the engine is reading. One still being opened is waited for: with none read yet, the latest is a check's, already closed, and cutting it left the engine's connection alive and the captions at home.
     func dropConnection() async {
-        let connection = lock.withLock { latest }
-        await connection?.close()
+        await connectionBeingRead()?.close()
     }
 
     private func connectionBeingRead() async -> Connection? {
@@ -69,8 +75,11 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     }
 
     func kill() async {
-        lock.withLock { up = false }
-        await dropConnection()
+        let connection = lock.withLock {
+            up = false
+            return latest
+        }
+        await connection?.close()
     }
 
     func says(_ utterance: Int, _ words: String, final: Bool) async {
