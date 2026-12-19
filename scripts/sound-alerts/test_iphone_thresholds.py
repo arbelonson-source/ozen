@@ -14,7 +14,7 @@ INDEX = [
     ("a1", "alarm-alone", "1.mp3", "alarm", "", "1", "smoke alarm"),
     ("a2", "alarm+bg0", "1.mp3", "alarm", "bg-1.wav", "1", "smoke alarm"),
     ("a3", "alarm+bg-6", "1.mp3", "alarm", "bg-1.wav", "1", "smoke alarm"),
-    ("a4", "alarm-alone", "soundbible-2022.wav", "alarm", "", "0", "school fire alarm"),
+    ("a4", "alarm-alone", "soundbible-2022.wav", "alarm", "", "1", "school fire alarm"),
     ("a5", "alarm+bg0", "2.mp3", "alarm", "bg-1.wav", "0", "siren"),
     ("a6", "alarm+bg-6", "2.mp3", "alarm", "bg-1.wav", "0", "siren"),
     ("a7", "alarm-alone", "2.mp3", "alarm", "", "0", "siren"),

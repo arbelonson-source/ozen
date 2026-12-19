@@ -9,8 +9,8 @@ THRESHOLDS = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 COLUMNS = ("alerted", "smoke_confidence", "smoke_label", "smoke_beat", "co_beat", "co_alerted")
 CONDITIONS = (("alone", "alarm-alone"), ("equal loudness", "alarm+bg0"), ("6 dB below", "alarm+bg-6"))
 TYPES = (
-    ("three-beep", lambda r: r["three_beep"] == "1"),
     ("fire drill", lambda r: r["source"].startswith("soundbible-2022")),
+    ("three-beep", lambda r: r["three_beep"] == "1"),
     ("other alarms", lambda r: True),
 )
 
