@@ -53,7 +53,10 @@ jobs:
       - name: Model release scripts
         run: python3 -m unittest discover -s scripts/model-release -p "test_*.py"
       - name: Sound alert guard script
-        run: python3 -m unittest discover -s scripts/sound-alerts -p "test_*.py"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sound-alerts"
+          "$RUNNER_TEMP/sound-alerts/bin/pip" install -q numpy==2.5.5
+          "$RUNNER_TEMP/sound-alerts/bin/python" -m unittest discover -s scripts/sound-alerts -p "test_*.py"
       - name: Cloud trial script
         run: python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
       - name: The device-test runner stops only what it started
