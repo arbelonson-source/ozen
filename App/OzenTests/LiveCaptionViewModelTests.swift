@@ -200,6 +200,15 @@ struct LiveCaptionViewModelTests {
         #expect(HomeServerCodeStore.read() == "firstcode")
     }
 
+    @Test("the home-computer screenshot fixture leaves a pairing code that is already saved alone")
+    func homeComputerFixtureKeepsTheSavedPairing() {
+        HomeServerCodeStore.save("real-pairing-code")
+        defer { HomeServerCodeStore.remove() }
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.seedHomeComputerProblemForScreenshots(.busy)
+        #expect(HomeServerCodeStore.read() == "real-pairing-code")
+    }
+
     @Test("the recording wording clears when the person pauses or resumes by hand, but not when the recording does it")
     func recordingHoldClearsOnManualChange() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-hold-\(UUID()).json")
