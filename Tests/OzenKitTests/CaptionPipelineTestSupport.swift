@@ -635,3 +635,19 @@ final class BeamLog {
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
+
+struct MissingLineError: Error, CustomStringConvertible {
+    let index: Int
+    let count: Int
+    var description: String { "no line at index \(index), only \(count) so far" }
+}
+
+extension CaptionPipeline {
+    func segment(at index: Int) throws -> TranscriptSegment {
+        guard let line = segments[safe: index] else {
+            Issue.record("expected a line at index \(index), only \(segments.count) so far")
+            throw MissingLineError(index: index, count: segments.count)
+        }
+        return line
+    }
+}

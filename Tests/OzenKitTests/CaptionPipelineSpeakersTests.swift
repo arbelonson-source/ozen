@@ -7,7 +7,7 @@ import Observation
 @MainActor
 struct CaptionPipelineEnrollmentTests {
     @Test("a voice sample recorded while captions wait to retry gives the microphone back to sound alerts", .timeLimit(.minutes(1)))
-    func soundsAfterVoiceSampleWhileRetryWaits() async {
+    func soundsAfterVoiceSampleWhileRetryWaits() async throws {
         let engine = FakeEngine(availability: .unavailable(.temporarilyUnavailable, "busy"))
         let (pipeline, audio, _) = makePipeline(
             engines: [.whisperKit: engine],
@@ -28,7 +28,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("enrollment records through the live capture path, pausing and resuming captions around it")
-    func enrollmentPausesAndResumes() async {
+    func enrollmentPausesAndResumes() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
@@ -68,7 +68,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("stopping a voice recording ends it at once, not after its full length", .timeLimit(.minutes(1)))
-    func enrollmentCancelledStopsAtOnce() async {
+    func enrollmentCancelledStopsAtOnce() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         let recording = Task { @MainActor in
@@ -86,7 +86,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a start or resume asked for during a voice recording leaves the recording its microphone", .timeLimit(.minutes(1)))
-    func startDuringEnrollmentWaits() async {
+    func startDuringEnrollmentWaits() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         let recording = Task { @MainActor in
@@ -105,7 +105,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a voice recorded while captions are still starting brings them back afterwards instead of leaving them paused", .timeLimit(.minutes(1)))
-    func enrollmentDuringStartResumes() async {
+    func enrollmentDuringStartResumes() async throws {
         let slow = FakeEngine()
         let gate = PrepareGate()
         slow.prepareGate = gate
@@ -127,7 +127,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a restart asked for while a voice sample records waits for it, then runs with the new settings", .timeLimit(.minutes(1)))
-    func restartDuringEnrollmentWaits() async {
+    func restartDuringEnrollmentWaits() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
@@ -148,7 +148,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("captions stopped by hand while a restart waits for a voice sample stay stopped", .timeLimit(.minutes(1)))
-    func stopDropsRestartHeldForEnrollment() async {
+    func stopDropsRestartHeldForEnrollment() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
@@ -165,7 +165,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("enrollment while idle leaves the pipeline idle afterwards")
-    func enrollmentFromIdle() async {
+    func enrollmentFromIdle() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         let recording = Task { @MainActor in
@@ -180,7 +180,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a glitched buffer during enrollment is recorded as silence, so the voice print can still be made")
-    func enrollmentGlitch() async {
+    func enrollmentGlitch() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         let recording = Task { @MainActor in
@@ -199,7 +199,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("enrollment before captions ever ran sets up the audio session itself")
-    func enrollmentWithoutSession() async {
+    func enrollmentWithoutSession() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         audio.requiresPreparedSession = true
@@ -215,7 +215,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a microphone that delivers nothing ends the recording instead of hanging it", .timeLimit(.minutes(1)))
-    func enrollmentStalls() async {
+    func enrollmentStalls() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         pipeline.enrollmentStallSeconds = 0.1
@@ -242,7 +242,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("stopping an enrollment midway ends the recording at once and brings captions back", .timeLimit(.minutes(1)))
-    func enrollmentCancelled() async {
+    func enrollmentCancelled() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         pipeline.enrollmentStallSeconds = 3_600
@@ -265,7 +265,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("a voice sample that begins while the phone's model is about to cover for the cloud brings the cover once it ends", .timeLimit(.minutes(1)))
-    func coverWaitsForTheRecording() async {
+    func coverWaitsForTheRecording() async throws {
         let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "offline"))
         let phone = FakeEngine(kind: .whisperKit)
         let audio = FakeAudioCapturer()
@@ -294,7 +294,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("without microphone permission enrollment records nothing and sets nothing up")
-    func enrollmentWithoutPermission() async {
+    func enrollmentWithoutPermission() async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         audio.requiresPreparedSession = true
@@ -306,7 +306,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("an empty token for an unknown utterance creates no row")
-    func emptyNewTokenIgnored() async {
+    func emptyNewTokenIgnored() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -323,7 +323,7 @@ struct CaptionPipelineEnrollmentTests {
 @MainActor
 struct CaptionPipelineSpeakerNameTests {
     @Test("renaming and forgetting a saved speaker updates the lines already on screen")
-    func renameAndForget() async {
+    func renameAndForget() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -337,7 +337,7 @@ struct CaptionPipelineSpeakerNameTests {
         #expect(await eventually { pipeline.segments.count == 1 })
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
-        let segment = pipeline.segments[0]
+        let segment = try pipeline.segment(at: 0)
         #expect(pipeline.displayName(for: segment) == "אבי")
 
         pipeline.renameSpeakers(named: "אבי", to: "אביגדור")
@@ -368,44 +368,44 @@ struct CaptionPipelineNamingLineTests {
     }
 
     @Test("correcting one line to a name another cluster already has moves only that line")
-    func correctionToExistingNameMovesOnlyTheLine() async {
+    func correctionToExistingNameMovesOnlyTheLine() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
-        let danaID = pipeline.segments[0].speakerClusterID
+        let danaID = pipeline.segments[safe: 0]?.speakerClusterID
         let yossiBefore = pipeline.speakerClusters.first { $0.name == "Yossi" }
 
-        pipeline.nameSpeaker(of: pipeline.segments[0], name: "Yossi")
+        pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Yossi")
         await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
-        #expect(pipeline.displayName(for: pipeline.segments[0]) == "Yossi")
-        #expect(pipeline.displayName(for: pipeline.segments[1]) == "Dana")
-        #expect(pipeline.segments[1].speakerClusterID == danaID)
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Yossi")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dana")
+        #expect(pipeline.segments[safe: 1]?.speakerClusterID == danaID)
         #expect(pipeline.speakerClusters.first { $0.name == "Yossi" } == yossiBefore)
         #expect(pipeline.speakerClusters.filter { $0.name == "Dana" }.count == 1)
     }
 
     @Test("a new name typed on a named voice's line opens a cluster from that line's own voice")
-    func newNameOpensItsOwnCluster() async {
+    func newNameOpensItsOwnCluster() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
-        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Moshe")
+        let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Moshe")
         await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(print == [1, 0, 0])
-        #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
-        #expect(pipeline.displayName(for: pipeline.segments[1]) == "Dana")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Moshe")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dana")
         #expect(pipeline.speakerClusters.filter { $0.name == "Dana" }.count == 1)
     }
 
     @Test("a new name on a line whose own voice is no longer kept does not copy the old speaker's voice")
-    func newNameWithoutTheLinesVoiceSavesNoPrint() async {
+    func newNameWithoutTheLinesVoiceSavesNoPrint() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
-        let earlier = pipeline.segments[0]
+        let earlier = try pipeline.segment(at: 0)
         pipeline.startNewConversation()
 
         let print = pipeline.nameSpeaker(of: earlier, name: "Moshe")
@@ -416,7 +416,7 @@ struct CaptionPipelineNamingLineTests {
     }
 
     @Test("a new name on a line that opened after its voice was heard still gets that voice")
-    func newNameOnLineHeardBeforeItOpenedKeepsTheVoice() async {
+    func newNameOnLineHeardBeforeItOpenedKeepsTheVoice() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         let heardBefore = pipeline.speakerClusters.first { $0.name == "Dana" }?.sampleCount ?? 0
@@ -424,16 +424,16 @@ struct CaptionPipelineNamingLineTests {
         #expect(await eventually { (pipeline.speakerClusters.first { $0.name == "Dana" }?.sampleCount ?? 0) > heardBefore })
         engine.emit(token(UUID(), "שלום", final: true))
         #expect(await eventually { pipeline.segments.count == 1 })
-        #expect(await eventually { pipeline.segments[0].speakerClusterID != nil })
+        #expect(await eventually { pipeline.segments[safe: 0]?.speakerClusterID != nil })
 
-        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Moshe")
+        let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Moshe")
 
         #expect(print == [1, 0, 0])
         #expect(pipeline.speakerClusters.contains { $0.name == "Moshe" })
     }
 
     @Test("a short line that opened and finished while its voice was still being read gets that voice and can be named", .timeLimit(.minutes(1)))
-    func lineOpenedWhileTheVoiceWasBeingReadGetsTheVoice() async {
+    func lineOpenedWhileTheVoiceWasBeingReadGetsTheVoice() async throws {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -443,20 +443,20 @@ struct CaptionPipelineNamingLineTests {
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
         engine.emit(token(UUID(), "שלום", final: true))
-        #expect(await eventually { pipeline.segments.count == 1 && pipeline.segments[0].isCommitted })
-        #expect(pipeline.segments[0].speakerClusterID == nil)
+        #expect(await eventually { pipeline.segments.count == 1 && pipeline.segments[safe: 0]?.isCommitted == true })
+        #expect(pipeline.segments[safe: 0]?.speakerClusterID == nil)
 
         embedder.release()
-        #expect(await eventually { pipeline.segments[0].speakerClusterID != nil })
-        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Moshe")
+        #expect(await eventually { pipeline.segments[safe: 0]?.speakerClusterID != nil })
+        let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Moshe")
 
         #expect(print == [1, 0, 0])
-        #expect(pipeline.displayName(for: pipeline.segments[0]) == "Moshe")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Moshe")
         embedder.expectNoHoldTimedOut()
     }
 
     @Test("a short interjection that never opened a line does not name the next speaker's line", .timeLimit(.minutes(1)))
-    func interjectionVoiceIsNotGivenToTheNextSpeakersLine() async {
+    func interjectionVoiceIsNotGivenToTheNextSpeakersLine() async throws {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -475,16 +475,16 @@ struct CaptionPipelineNamingLineTests {
         audio.push([Float](repeating: -0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 3 })
         embedder.release()
-        #expect(await eventually { embedder.callsStarted == 3 && pipeline.segments[0].speakerClusterID != nil })
+        #expect(await eventually { embedder.callsStarted == 3 && pipeline.segments[safe: 0]?.speakerClusterID != nil })
 
-        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dana")
+        let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Dana")
 
         #expect(print == [0, 1, 0])
         embedder.expectNoHoldTimedOut()
     }
 
     @Test("a voice an open line claimed is not passed on to the next line")
-    func openLineKeepsItsOwnVoice() async {
+    func openLineKeepsItsOwnVoice() async throws {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -496,18 +496,18 @@ struct CaptionPipelineNamingLineTests {
         audio.push([Float](repeating: -0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
         embedder.release()
-        #expect(await eventually { pipeline.segments[0].speakerClusterID != nil })
-        let first = pipeline.segments[0].speakerClusterID
+        #expect(await eventually { pipeline.segments[safe: 0]?.speakerClusterID != nil })
+        let first = pipeline.segments[safe: 0]?.speakerClusterID
 
         engine.emit(token(UUID(), "מה נשמע"))
         #expect(await eventually { pipeline.segments.count == 2 })
         #expect(first != nil)
-        #expect(pipeline.segments[1].speakerClusterID == nil)
+        #expect(pipeline.segments[safe: 1]?.speakerClusterID == nil)
         embedder.expectNoHoldTimedOut()
     }
 
     @Test("a voice given to a line that opened while it was being read is not also kept for the next line", .timeLimit(.minutes(1)))
-    func claimedVoiceIsNotPassedOnStale() async {
+    func claimedVoiceIsNotPassedOnStale() async throws {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -522,25 +522,25 @@ struct CaptionPipelineNamingLineTests {
         audio.push([Float](repeating: -0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 2 })
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "שלום", isFinal: true, timestamp: 1_000, startsNewSpeakerTurn: true))
-        #expect(await eventually { pipeline.segments.count == 1 && pipeline.segments[0].isCommitted })
+        #expect(await eventually { pipeline.segments.count == 1 && pipeline.segments[safe: 0]?.isCommitted == true })
         embedder.release()
-        #expect(await eventually { pipeline.segments[0].speakerClusterID != nil })
+        #expect(await eventually { pipeline.segments[safe: 0]?.speakerClusterID != nil })
         #expect(pipeline.speakerClusters.count == 2)
 
         engine.emit(token(UUID(), "מה נשמע"))
         #expect(await eventually { pipeline.segments.count == 2 })
-        #expect(pipeline.segments[1].speakerClusterID == nil)
+        #expect(pipeline.segments[safe: 1]?.speakerClusterID == nil)
         embedder.expectNoHoldTimedOut()
     }
 
     @Test("a line from before a quiet break can still be named")
-    func lineFromAnEarlierConversationCanBeNamed() async {
+    func lineFromAnEarlierConversationCanBeNamed() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
-        let earlier = pipeline.segments[0]
+        let earlier = try pipeline.segment(at: 0)
         pipeline.startNewConversation()
 
         let print = pipeline.nameSpeaker(of: earlier, name: "Cohen")
@@ -550,32 +550,32 @@ struct CaptionPipelineNamingLineTests {
     }
 
     @Test("fixing a spelling on a named voice's line still renames that voice everywhere")
-    func spellingFixRenamesTheVoice() async {
+    func spellingFixRenamesTheVoice() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
-        pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dane")
+        pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Dane")
         await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
-        #expect(pipeline.displayName(for: pipeline.segments[0]) == "Dane")
-        #expect(pipeline.displayName(for: pipeline.segments[1]) == "Dane")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Dane")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dane")
         #expect(!pipeline.speakerClusters.contains { $0.name == "Dana" })
     }
 
     @Test("a name one letter away, given to this line only, moves the line and leaves the voice its name")
-    func nearNameForThisLineOnlyMovesTheLine() async {
+    func nearNameForThisLineOnlyMovesTheLine() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
         await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
-        #expect(pipeline.isRespelling("Dane", ofLine: pipeline.segments[0]))
+        #expect(pipeline.isRespelling("Dane", ofLine: try pipeline.segment(at: 0)))
 
-        let print = pipeline.nameSpeaker(of: pipeline.segments[0], name: "Dane", onlyThisLine: true)
+        let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Dane", onlyThisLine: true)
         await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(print == [1, 0, 0])
-        #expect(pipeline.displayName(for: pipeline.segments[0]) == "Dane")
-        #expect(pipeline.displayName(for: pipeline.segments[1]) == "Dana")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Dane")
+        #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dana")
         #expect(pipeline.speakerClusters.filter { $0.name == "Dana" }.count == 1)
     }
 }
@@ -584,7 +584,7 @@ struct CaptionPipelineNamingLineTests {
 @MainActor
 struct CaptionPipelineSilenceSpeakerTests {
     @Test("silence and faint noise never open a speaker or label a line")
-    func silenceOpensNothing() async {
+    func silenceOpensNothing() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -602,7 +602,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     }
 
     @Test("a short reply spoken before its line appears still gets that voice")
-    func shortReplyGetsRecentSpeaker() async {
+    func shortReplyGetsRecentSpeaker() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -619,7 +619,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     }
 
     @Test("a short reply after someone else's line does not take that person's voice")
-    func shortReplyAfterAnotherLineStaysUnnamed() async {
+    func shortReplyAfterAnotherLineStaysUnnamed() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -638,7 +638,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     }
 
     @Test("a second speaker split out of the same audio doesn't take the voice heard just before")
-    func splitTurnKeepsNoVoice() async {
+    func splitTurnKeepsNoVoice() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -658,7 +658,7 @@ struct CaptionPipelineSilenceSpeakerTests {
     }
 
     @Test("an old voice is not pinned on a line that starts much later")
-    func staleVoiceNotUsed() async {
+    func staleVoiceNotUsed() async throws {
         let clock = TestClock()
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine], now: { clock.now })
@@ -679,7 +679,7 @@ struct CaptionPipelineSilenceSpeakerTests {
 @MainActor
 struct CaptionPipelineNaNEmbeddingTests {
     @Test("a voice print full of NaNs is skipped instead of opening a phantom speaker")
-    func nanSkipped() async {
+    func nanSkipped() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: NaNEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         defer { pipeline.stop() }
@@ -690,7 +690,7 @@ struct CaptionPipelineNaNEmbeddingTests {
     }
 
     @Test("damaged audio from the microphone is counted for the diagnostics report")
-    func glitchedAudioCounted() async {
+    func glitchedAudioCounted() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         defer { pipeline.stop() }

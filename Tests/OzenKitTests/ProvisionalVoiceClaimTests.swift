@@ -53,16 +53,16 @@ struct ProvisionalVoiceClaimTests {
         engine.emit(token(hello, "hello"))
         #expect(await eventually { pipeline.segments.count == 1 })
         audio.push(voiceA)
-        #expect(await eventually { pipeline.segments[0].speakerClusterID != nil })
+        #expect(await eventually { pipeline.segments[safe: 0]?.speakerClusterID != nil })
         engine.emit(token(hello, "hello", final: true))
-        #expect(await eventually { pipeline.segments[0].isCommitted })
+        #expect(await eventually { pipeline.segments[safe: 0]?.isCommitted == true })
         let reply = UUID()
         engine.emit(token(reply, "hi"))
         #expect(await eventually { pipeline.segments.count == 2 })
         audio.push(voiceB)
-        #expect(await eventually { pipeline.segments[1].speakerClusterID != nil })
+        #expect(await eventually { pipeline.segments[safe: 1]?.speakerClusterID != nil })
         engine.emit(token(reply, "hi", final: true))
-        #expect(await eventually { pipeline.segments[1].isCommitted })
+        #expect(await eventually { pipeline.segments[safe: 1]?.isCommitted == true })
         room.windows = 2
         room.chunks = pipeline.stats.audioChunksReceived
         return room
@@ -94,52 +94,52 @@ struct ProvisionalVoiceClaimTests {
         room.engine.emit(token(id, "how are you"))
         #expect(await eventually { room.pipeline.segments.count == 3 })
         room.embedder.release()
-        #expect(await eventually { room.pipeline.segments[2].speakerClusterID != nil })
+        #expect(await eventually { room.pipeline.segments[safe: 2]?.speakerClusterID != nil })
         return id
     }
 
     @Test("a doubtful window after the interjection does not make it the line's voice for good", .timeLimit(.minutes(1)))
-    func doubtfulWindowKeepsTheClaimProvisional() async {
+    func doubtfulWindowKeepsTheClaimProvisional() async throws {
         var room = await room()
         defer { room.pipeline.stop() }
-        let a = room.pipeline.segments[0].speakerClusterID
-        let b = room.pipeline.segments[1].speakerClusterID
+        let a = room.pipeline.segments[safe: 0]?.speakerClusterID
+        let b = room.pipeline.segments[safe: 1]?.speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)
-        #expect(room.pipeline.segments[2].speakerClusterID == a)
+        #expect(room.pipeline.segments[safe: 2]?.speakerClusterID == a)
         await say(room, id, "how are you and you")
         await window(&room, looseVoice)
         await window(&room, voiceB)
 
         #expect(room.pipeline.segments.count == 3)
-        #expect(room.pipeline.segments[2].speakerClusterID == b)
-        #expect(room.pipeline.nameSpeaker(of: room.pipeline.segments[2], name: "Dana") == [0, 1, 0])
+        #expect(room.pipeline.segments[safe: 2]?.speakerClusterID == b)
+        #expect(room.pipeline.nameSpeaker(of: try room.pipeline.segment(at: 2), name: "Dana") == [0, 1, 0])
     }
 
     @Test("a claim made on a doubtful window does not pull the whole line to the third voice later", .timeLimit(.minutes(1)))
-    func doubtfulClaimLeavesNoStaleStart() async {
+    func doubtfulClaimLeavesNoStaleStart() async throws {
         var room = await room()
         defer { room.pipeline.stop() }
-        let b = room.pipeline.segments[1].speakerClusterID
+        let b = room.pipeline.segments[safe: 1]?.speakerClusterID
         let id = await openLineWhileReading(&room, interjection: looseVoice)
         await say(room, id, "how are you and you")
         await window(&room, voiceB)
-        #expect(room.pipeline.segments[2].speakerClusterID == b)
+        #expect(room.pipeline.segments[safe: 2]?.speakerClusterID == b)
         await say(room, id, "how are you and you too then")
         await window(&room, voiceC)
         await window(&room, voiceC)
 
         #expect(room.pipeline.segments.count == 4)
-        #expect(room.pipeline.segments[2].speakerClusterID == b)
+        #expect(room.pipeline.segments[safe: 2]?.speakerClusterID == b)
         #expect(room.pipeline.segments.dropFirst(3).first?.speakerClusterID != b)
         #expect(room.pipeline.segments.dropFirst(3).first?.speakerClusterID != nil)
     }
 
     @Test("when the interjection's own voice is heard again on the line, a later second voice still splits off", .timeLimit(.minutes(1)))
-    func confirmedClaimStillSplits() async {
+    func confirmedClaimStillSplits() async throws {
         var room = await room()
         defer { room.pipeline.stop() }
-        let a = room.pipeline.segments[0].speakerClusterID
-        let b = room.pipeline.segments[1].speakerClusterID
+        let a = room.pipeline.segments[safe: 0]?.speakerClusterID
+        let b = room.pipeline.segments[safe: 1]?.speakerClusterID
         let id = await openLineWhileReading(&room, interjection: voiceA)
         await window(&room, voiceA)
         await say(room, id, "how are you and you")
@@ -147,7 +147,7 @@ struct ProvisionalVoiceClaimTests {
         await window(&room, voiceB)
 
         #expect(room.pipeline.segments.count == 4)
-        #expect(room.pipeline.segments[2].speakerClusterID == a)
+        #expect(room.pipeline.segments[safe: 2]?.speakerClusterID == a)
         #expect(room.pipeline.segments.dropFirst(3).first?.speakerClusterID == b)
     }
 }
