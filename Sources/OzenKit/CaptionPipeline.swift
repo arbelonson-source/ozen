@@ -717,7 +717,9 @@ public final class CaptionPipeline {
     }
 
     public func start(settings: AppSettings) async {
-        guard !phase.isListening, !phase.isTransitioning else { return }
+        let restartedByCover = coverRestartPending
+        coverRestartPending = false
+        guard restartedByCover || (!phase.isListening && !phase.isTransitioning) else { return }
         guard !isRecordingVoice else {
             if phase == .idle || phase.failure != nil, retryAfterRecording == nil {
                 retryAfterRecording = HeldRetry(settings: settings, kind: .start)
@@ -896,6 +898,10 @@ public final class CaptionPipeline {
                     detail: "\(megabytes) MB to download, \(missing) MB more free space needed",
                     engineUnavailability: EngineUnavailability(kind: .notEnoughStorage, detail: "checked before download", downloadMegabytes: megabytes, missingMegabytes: missing)
                 )
+                return
+            }
+            if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
+               await coverDownloadWithBuiltIn(settings, run: run) {
                 return
             }
         }
@@ -3985,6 +3991,54 @@ public final class CaptionPipeline {
     private var waitingModelReady = false
     private var waitingModelLacksRoom = false
 
+    private var coverRestartPending = false
+
+    /// Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download.
+    public var builtInCoversFirstDownload = false
+
+    /// How long the first captions wait for the built-in recognition to say it can run, which may be held by a permission question the person has not answered; past it the model downloads first, as without the cover.
+    public var builtInCoverProbeWaitSeconds: Double = 4
+
+    private func builtInAnswerWithinWait(_ engine: any TranscriptionEngine, languageCode: String) async -> EngineAvailability? {
+        let (answers, answered) = AsyncStream.makeStream(of: EngineAvailability?.self)
+        let seconds = builtInCoverProbeWaitSeconds
+        Task { answered.yield(await engine.checkAvailability(languageCode: languageCode)) }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { answered.yield(nil) }
+        }
+        var iterator = answers.makeAsyncIterator()
+        let first = await iterator.next() ?? nil
+        timer.cancel()
+        return first
+    }
+
+    /// Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here.
+    private func coverDownloadWithBuiltIn(_ settings: AppSettings, run: UUID) async -> Bool {
+        let builtInSettings = BuiltInWhileWaiting.captionSettings(for: settings)
+        let answer = await builtInAnswerWithinWait(probeEngine(for: builtInSettings), languageCode: builtInSettings.languageCode)
+        guard runID == run else { return true }
+        guard let answer else {
+            logEvent(.note("the built-in recognition didn't answer in time (a permission question open?), the model downloads first"))
+            return false
+        }
+        if let why = answer.unavailability {
+            logEvent(.note("the built-in recognition can't caption while the model downloads: \(why.kind.rawValue)"))
+            return false
+        }
+        logEvent(.note("the built-in recognition captions while the model downloads"))
+        tearDownSession()
+        coverRestartPending = true
+        nextStartCoversCloud = true
+        coverReason = .waitingForWiFi
+        // Read again after the probe: a switch changed meanwhile reached
+        // `activeSettings`, not the copy this start was handed.
+        coveredSettings = activeSettings ?? settings
+        await start(settings: builtInSettings)
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
+
     /// "Captions now with the phone's built-in recognition": while her
     /// model waits for Wi-Fi, Apple's recognizer captions on the phone
     /// alone, through the same cover as for the cloud. Her settings stay
@@ -4126,6 +4180,10 @@ public final class CaptionPipeline {
     }
 
     private func endWaitingModel() {
+        if waitingModelTask != nil, waitingModelGettingReady, let preparing {
+            let abandoned = preparing.engine
+            Task { await abandoned.cancelDownload() }
+        }
         waitingModelTask?.cancel()
         waitingModelTask = nil
         waitingModelRetry?.cancel()

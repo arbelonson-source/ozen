@@ -373,6 +373,7 @@ public final class LiveCaptionViewModel {
             network: PathNetworkMonitor(),
             availableStorageBytes: { DeviceStorage.availableBytes() }
         )
+        pipeline.builtInCoversFirstDownload = true
         self.init(
             settingsStore: settingsStore,
             pipeline: pipeline,

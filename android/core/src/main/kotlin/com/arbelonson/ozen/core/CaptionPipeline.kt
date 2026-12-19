@@ -16,10 +16,12 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -1009,7 +1011,9 @@ class CaptionPipeline(
     suspend fun requestMicrophonePermission(): AudioPermission = audio.requestPermission()
 
     suspend fun start(settings: AppSettings) {
-        if (phase.isListening || phase.isTransitioning || isRecordingVoice) return
+        val restartedByCover = coverRestartPending
+        coverRestartPending = false
+        if (isRecordingVoice || (!restartedByCover && (phase.isListening || phase.isTransitioning))) return
         soundsOnlyAskedDuringCall = false
         // Only a second model loading on the phone is worth waiting for: the
         // home computer, the cloud and Apple's recognizer load nothing here,
@@ -1185,6 +1189,11 @@ class CaptionPipeline(
                     "$megabytes MB to download, $missing MB more free space needed",
                     EngineUnavailability(EngineUnavailability.Kind.NotEnoughStorage, "checked before download", megabytes, missing),
                 )
+                return
+            }
+            if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
+                coverDownloadWithBuiltIn(settings, run)
+            ) {
                 return
             }
         }
@@ -4115,6 +4124,9 @@ class CaptionPipeline(
             onCaptionsChanged?.invoke()
         }
 
+    /** Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download. */
+    var builtInCoversFirstDownload = false
+
     /** How often a ready model looks for its moment to take over. */
     var handOverCheckSeconds = 1.0
 
@@ -4145,6 +4157,30 @@ class CaptionPipeline(
      */
     private var waitingModelEngine: TranscriptionEngine? = null
     private var waitingModelKey: String? = null
+
+    private var coverRestartPending = false
+
+    /** Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here. */
+    private suspend fun coverDownloadWithBuiltIn(settings: AppSettings, run: UUID): Boolean {
+        val builtIn = BuiltInWhileWaiting.captionSettings(settings)
+        val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
+        if (runID != run) return true
+        answer.unavailability?.let { why ->
+            logEvent(PipelineEvent.Kind.Note("the built-in recognition can't caption while the model downloads: ${why.kind.rawValue}"))
+            return false
+        }
+        logEvent(PipelineEvent.Kind.Note("the built-in recognition captions while the model downloads"))
+        tearDownSession()
+        coverRestartPending = true
+        nextStartCoversCloud = true
+        coverReason = EngineUnavailability.Kind.WaitingForWiFi
+        // Read again after the probe: a switch changed meanwhile reached
+        // `settingsInUse`, not the copy this start was handed.
+        coveredSettings = (settingsInUse ?: settings).copy()
+        start(builtIn)
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
 
     /**
      * "Captions now with the phone's built-in recognition": while her
@@ -4219,9 +4255,10 @@ class CaptionPipeline(
         waitingModelGettingReady = true
         logEvent(PipelineEvent.Kind.Note("the waiting model gets ready behind the built-in recognition"))
         onWaitingModelLoading?.invoke()
-        waitingModelJob = scope.launch {
+        waitingModelJob = scope.launch(start = CoroutineStart.ATOMIC) {
             var availability: EngineAvailability? = null
             try {
+                ensureActive()
                 // The room it needs, checked as a start checks it: a phone too
                 // full for the model doesn't begin a download that can't finish.
                 val megabytes = engine.pendingDownloadMegabytes()
