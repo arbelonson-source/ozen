@@ -4174,7 +4174,9 @@ class CaptionPipeline(
         coverRestartPending = true
         nextStartCoversCloud = true
         coverReason = EngineUnavailability.Kind.WaitingForWiFi
-        coveredSettings = settings.copy()
+        // Read again after the probe: a switch changed meanwhile reached
+        // `settingsInUse`, not the copy this start was handed.
+        coveredSettings = (settingsInUse ?: settings).copy()
         start(builtIn)
         getWaitingModelReadyIfAllowed()
         return true

@@ -156,4 +156,44 @@ class FirstCaptionDuringDownloadTest {
         }
         started.await()
     }
+
+    @Test
+    fun `stopping the captions during the covered download stops the download too`() = runTest {
+        val gate = PrepareGate()
+        val model = downloadingModel(gate)
+        val pipeline = pipeline(FakeNetworkMonitor(NetworkConditions.wifi), model, FakeEngine(TranscriptionEngineKind.AppleSpeech))
+
+        val started = async { pipeline.start(chosen) }
+        try {
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && model.heldPrepares == 1 })
+            pipeline.stop()
+            assertTrue(eventually { model.downloadCancels == 1 }, "the model kept downloading after stop: ${model.downloadCancels} cancels")
+        } finally {
+            gate.open()
+        }
+        started.await()
+    }
+
+    @Test
+    fun `cellular downloads turned off while the built-in recognition is being asked keep the download from starting`() = runTest {
+        val gate = PrepareGate()
+        val probeGate = PrepareGate()
+        val model = downloadingModel(gate)
+        val builtIn = FakeEngine(TranscriptionEngineKind.AppleSpeech).apply { prepareGate = probeGate }
+        val pipeline = pipeline(FakeNetworkMonitor(NetworkConditions.cellular), model, builtIn)
+
+        val started = async { pipeline.start(chosen.apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { builtIn.heldPrepares == 1 }, "the built-in recognition was never asked")
+            pipeline.setAllowCellularModelDownload(false)
+            probeGate.open()
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening }, "captions did not start: ${pipeline.phase}")
+            delay(2.seconds)
+            assertEquals(0, model.prepareCount, "the model started downloading on cellular after it was turned off")
+        } finally {
+            probeGate.open()
+            gate.open()
+        }
+        started.await()
+    }
 }
