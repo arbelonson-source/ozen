@@ -122,6 +122,12 @@ public enum SoundEventCatalog {
     /// the labels a device's classifier reports.
     public static let beatOnlyIdentifiers: Set<String> = ["carbon_monoxide_alarm"]
 
+    /// The classifier's labels for what a kitchen timer, a microwave and
+    /// other beepers sound like. Apple's classifier scores them for most of
+    /// the beeps it wrongly calls a smoke alarm, and for few of the smoke
+    /// alarms it rightly does (see `SoundEventPolicy.smokeAlarmRivalMargin`).
+    public static let smokeAlarmRivals: Set<String> = ["beep", "microwave_oven"]
+
     public static func isSupported(_ identifier: String, byClassifierLabels known: Set<String>?) -> Bool {
         guard let known else { return true }
         return known.contains(identifier) || beatOnlyIdentifiers.contains(identifier)
@@ -212,11 +218,17 @@ public struct SoundObservation: Sendable, Equatable {
     public let identifier: String
     public let confidence: Double
     public let timestamp: TimeInterval
+    /// For a smoke detector reading from the classifier: the highest score
+    /// the same window gave the sounds a timer or microwave is called
+    /// (`SoundEventCatalog.smokeAlarmRivals`). Nil for any other reading and
+    /// for the beat detector's, which no rival label can overrule.
+    public let rivalConfidence: Double?
 
-    public init(identifier: String, confidence: Double, timestamp: TimeInterval) {
+    public init(identifier: String, confidence: Double, timestamp: TimeInterval, rivalConfidence: Double? = nil) {
         self.identifier = identifier
         self.confidence = confidence
         self.timestamp = timestamp
+        self.rivalConfidence = rivalConfidence
     }
 }
 
@@ -359,6 +371,10 @@ public struct SoundAlertPreferences: Codable, Sendable, Equatable {
 /// sound, or one below the importance the user asked for is dropped.
 public struct SoundEventPolicy: Sendable, Equatable {
     public static let defaultCooldownSeconds: TimeInterval = 20
+    /// A smoke detector reading from the classifier is not an alert when
+    /// the same window scored a rival label (`smokeAlarmRivals`) within this
+    /// much of it, unless the person made the smoke detector sensitive.
+    public static let smokeAlarmRivalMargin: Double = 0.3
     public var preferences: SoundAlertPreferences
     public var minimumConfidence: Double
     /// The floor for a sound in `preferences.sensitiveIdentifiers`. Kept
@@ -430,6 +446,7 @@ public struct SoundEventPolicy: Sendable, Equatable {
         guard let event = SoundEventCatalog.event(for: observation.identifier) else { return nil }
         guard event.importance >= preferences.minimumImportance else { return nil }
         guard !preferences.isMuted(event.identifier) else { return nil }
+        guard !isOutscoredByARival(observation) else { return nil }
         let key = SoundEventCatalog.alertKey(for: event)
         // A continuous sound needs a second confirming window within
         // `persistenceWindowSeconds`, unless it's already confident enough
@@ -466,6 +483,13 @@ public struct SoundEventPolicy: Sendable, Equatable {
         }
         lastAlertAt[key] = observation.timestamp
         return SoundAlert(event: event, confidence: observation.confidence, timestamp: observation.timestamp)
+    }
+
+    private func isOutscoredByARival(_ observation: SoundObservation) -> Bool {
+        guard observation.identifier == "smoke_detector", let rival = observation.rivalConfidence,
+              !preferences.isSensitive(observation.identifier)
+        else { return false }
+        return rival + Self.smokeAlarmRivalMargin > observation.confidence - 1e-9
     }
 
     public mutating func resetCooldowns() {

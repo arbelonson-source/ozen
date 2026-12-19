@@ -62,6 +62,29 @@ struct SoundAnalysisObserverTests {
         #expect(alerts.map(\.event.identifier) == ["door_bell"])
     }
 
+    @Test("a smoke detector reading carries the best score the same window gave a beep or a microwave")
+    func smokeReadingCarriesItsRival() async {
+        let seen = await run([[("smoke_detector", 0.8), ("beep", 0.7), ("microwave_oven", 0.4), ("alarm_clock", 0.9)]])
+        #expect(seen.first { $0.identifier == "smoke_detector" }?.rivalConfidence == 0.7)
+        #expect(seen.filter { $0.identifier != "smoke_detector" }.allSatisfy { $0.rivalConfidence == nil })
+    }
+
+    @Test("a smoke detector reading with no beep or microwave score has no rival")
+    func smokeReadingWithoutRival() async {
+        let seen = await run([[("smoke_detector", 0.8), ("door_bell", 0.5)]])
+        #expect(seen.first { $0.identifier == "smoke_detector" }?.rivalConfidence == nil)
+    }
+
+    @Test("a beep that scores almost as high as the smoke detector gives no alert through the policy, one far below does")
+    func rivalDecidesTheAlert() async {
+        var policy = SoundEventPolicy()
+        let close = await run([[("smoke_detector", 0.85), ("beep", 0.7)]])
+        #expect(close.compactMap { policy.evaluate($0) }.map(\.event.identifier) == ["beep"])
+        policy.resetCooldowns()
+        let far = await run([[("smoke_detector", 0.85), ("beep", 0.4)]])
+        #expect(far.compactMap { policy.evaluate($0) }.map(\.event.identifier) == ["smoke_detector"])
+    }
+
     @Test("a failed request is noted and the stream carries on")
     func failure() {
         let (_, continuation) = AsyncStream<SoundObservation>.makeStream()

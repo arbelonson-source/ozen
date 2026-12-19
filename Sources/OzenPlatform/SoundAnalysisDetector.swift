@@ -199,8 +199,13 @@ final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sen
     }
 
     func forward(_ candidates: [(identifier: String, confidence: Double)], timestamp: TimeInterval) {
+        let rival = candidates.filter { SoundEventCatalog.smokeAlarmRivals.contains($0.identifier) }.map { $0.confidence }.max()
         for observation in SoundEventCatalog.matchingObservations(from: candidates, minimumConfidence: minimumConfidence, timestamp: timestamp) {
-            continuation.yield(observation)
+            if observation.identifier == SoundAnalysisDetector.smokeDetector, let rival {
+                continuation.yield(SoundObservation(identifier: observation.identifier, confidence: observation.confidence, timestamp: observation.timestamp, rivalConfidence: rival))
+            } else {
+                continuation.yield(observation)
+            }
         }
     }
 
