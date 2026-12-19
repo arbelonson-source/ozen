@@ -121,6 +121,7 @@ case "$1" in
     wait
     ;;
   chatty)
+    sleep "${FAKE_FIRST:-0}"
     echo '◇ Test "long" started.'
     for i in $(seq 1 60); do echo "line $i"; sleep "${FAKE_GAP:-1}"; done
     ;;
@@ -408,9 +409,10 @@ run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=8 WATCHDOG_SILENCE
 [ ! -s "$tmp/capture.calls" ] || fail "a run cut off by the time budget, with slow output, ran capture tools"
 grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "slow output before the time budget was called a stall"
 
-run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=3 WATCHDOG_SILENCE_SECONDS=2 FAKE_GAP=10
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=3 WATCHDOG_SILENCE_SECONDS=2 FAKE_GAP=10 FAKE_FIRST=1
 [ ! -s "$tmp/capture.calls" ] || fail "a run that hit the silence limit and the time budget together ran capture tools"
 if grep -q "stall capture" "$tmp/raw.log"; then fail "a run that hit the silence limit and the time budget together has a capture in its log"; fi
+grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "a run that hit the silence limit and the time budget together was not called cut off by the budget"
 
 : > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"; rm -f "$tmp/child.pid"
 env WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=60 \
