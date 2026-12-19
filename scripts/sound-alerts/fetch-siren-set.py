@@ -17,21 +17,42 @@ def convert(source, target):
     subprocess.run(command, check=True)
 
 
-def allowed(url):
-    parts = urlsplit(url)
-    robots = "%s://%s/robots.txt" % (parts.scheme, parts.netloc)
+ROBOTS = {}
+
+
+def read_rules(robots):
+    parser = urllib.robotparser.RobotFileParser()
     try:
         text = fsd50k.fetch(urllib.request.Request(robots, headers=fsd50k.AGENT), 30).decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
-        return 400 <= error.code < 500 and error.code not in (401, 403, 429)
+        if 400 <= error.code < 500 and error.code not in (401, 403, 429):
+            parser.allow_all = True
+        else:
+            parser.disallow_all = True
     except OSError:
-        return False
-    parser = urllib.robotparser.RobotFileParser()
-    parser.parse(text.splitlines())
-    return parser.can_fetch("*", url)
+        parser.disallow_all = True
+    else:
+        parser.parse(text.splitlines())
+    return parser
+
+
+def allowed(url):
+    parts = urlsplit(url)
+    origin = "%s://%s" % (parts.scheme, parts.netloc)
+    if origin not in ROBOTS:
+        ROBOTS[origin] = read_rules(origin + "/robots.txt")
+    return ROBOTS[origin].can_fetch(fsd50k.AGENT["User-Agent"], url) and ROBOTS[origin].can_fetch("*", url)
+
+
+class Guard(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).path != "/robots.txt" and not allowed(newurl):
+            raise urllib.error.HTTPError(newurl, 403, "robots.txt disallows " + newurl, headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def download(url):
+    urllib.request.install_opener(urllib.request.build_opener(Guard))
     request = urllib.request.Request(url, headers=fsd50k.AGENT)
     for attempt in range(1, 8):
         try:

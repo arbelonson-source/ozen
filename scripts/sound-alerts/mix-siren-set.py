@@ -6,6 +6,16 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def link(source, target):
+    if os.path.islink(target):
+        if os.readlink(target) == source:
+            return
+        os.remove(target)
+    elif os.path.lexists(target):
+        sys.exit(target + " is not a link: use an empty output folder")
+    os.symlink(source, target)
+
+
 def main(sirens, backgrounds, alarm_manifest, siren_manifest, out):
     with open(alarm_manifest) as handle:
         rows = [r for r in csv.DictReader(handle, delimiter="\t") if r["label"].startswith("bg-")]
@@ -15,15 +25,13 @@ def main(sirens, backgrounds, alarm_manifest, siren_manifest, out):
     os.makedirs(folder, exist_ok=True)
     lines = ["file\tlabel\ttitle"]
     for row in rows:
-        link = os.path.join(folder, row["file"])
-        if not os.path.lexists(link):
-            os.symlink(os.path.realpath(os.path.join(backgrounds, row["file"])), link)
+        path = os.path.join(folder, row["file"])
+        link(os.path.realpath(os.path.join(backgrounds, row["file"])), path)
         lines.append("%s\t%s\t%s" % (row["file"], row["label"], row["title"]))
     for row in new:
         name = row["stem"] + ".wav"
-        link = os.path.join(folder, name)
-        if not os.path.lexists(link):
-            os.symlink(os.path.realpath(os.path.join(sirens, name)), link)
+        path = os.path.join(folder, name)
+        link(os.path.realpath(os.path.join(sirens, name)), path)
         lines.append("%s\talarm\t%s" % (name, row["title"]))
     manifest = os.path.join(out, "mix-manifest.tsv")
     with open(manifest, "w") as handle:

@@ -18,12 +18,12 @@ LOOP_SECONDS = 24
 def runs(path, cache, name, loop=0):
     found = proto.cached(path, cache, name, loop)
     if found is None:
-        return tuple(0 for _ in ROWS)
+        return None
     return tuple(proto.repeated_sweeps(found, snr, LEVEL) for snr, _ in ROWS)
 
 
 def fires(counts, row):
-    return counts[row] >= ROWS[row][1]
+    return counts is not None and counts[row] >= ROWS[row][1]
 
 
 def work(job):
@@ -78,9 +78,13 @@ def false_alerts(nonalarm, speech, cache, serial=False):
     print("== false alerts")
     for row in range(len(ROWS)):
         parts = []
-        for name, group in (("non-alarm tests", plain), ("looped to %d s" % LOOP_SECONDS, looped), ("speech", voices)):
-            bad = sorted(j[0] for j in group if fires(result[j[0]], row))
-            parts.append("%s %d of %d %s" % (name, len(bad), len(group), bad[:8] if bad else ""))
+        for name, group in (("non-alarm tests", plain), ("clips looped to %d s" % LOOP_SECONDS, looped), ("speech recordings", voices)):
+            measured = [j for j in group if result[j[0]] is not None]
+            bad = sorted(j[0] for j in measured if fires(result[j[0]], row))
+            text = "%s %d of %d measured" % (name, len(bad), len(measured))
+            if len(measured) < len(group):
+                text += ", %d too short to measure" % (len(group) - len(measured))
+            parts.append(text + (" %s" % bad[:8] if bad else ""))
         print("%s: %s" % (label(row), "; ".join(parts)))
 
 

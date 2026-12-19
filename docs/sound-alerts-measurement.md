@@ -356,7 +356,7 @@ What stops this: for steady tones, sounds that look like an alarm are in the non
 
 ### Held-out sirens: the sweep rule does not carry over (2026-12-19)
 
-Point 2 above asked for recordings the rule was not tuned on. These are 12 real siren and alarm recordings from Wikimedia Commons (each file's licence page is in `scripts/sound-alerts/siren-set.tsv`: CC0, public domain, CC BY 4.0, CC BY-SA 3.0, 3.0 au and 4.0). A first version also used 8 CC0 recordings from BigSoundBank, but that site's robots.txt disallows its audio folder (`/UPLOAD/`) for every crawler, so they were removed, and their results with them; they are listed at the end of this section for a person to download by hand. `fetch-siren-set.py` now reads the robots.txt of each host and refuses any file it disallows for a generic agent. The audio is not in the repository, as with the other sets: the manifest holds the licence, author, source page, download address and SHA-256 of each file, and `fetch-siren-set.py` downloads them, checks the checksums and converts them with ffmpeg to 16 kHz mono.
+Point 2 above asked for recordings the rule was not tuned on. These are 12 real siren and alarm recordings from Wikimedia Commons (each file's licence page is in `scripts/sound-alerts/siren-set.tsv`: CC0, public domain, CC BY 4.0, CC BY-SA 3.0, 3.0 au and 4.0). A first version also used 8 CC0 recordings from BigSoundBank, but that site's robots.txt disallows its audio folder (`/UPLOAD/`) for every crawler, so they were removed, and their results with them; they are listed at the end of this section for a person to download by hand. `fetch-siren-set.py` now reads the robots.txt of each host and refuses any file that the host disallows either for the script's own name (`sound-alert-measurement`) or for every agent. It checks every address in the list before it downloads anything, and it checks again before it follows a redirect, so a redirect to another host's file that host disallows is refused, not fetched. The audio is not in the repository, as with the other sets: the manifest holds the licence, author, source page, download address and SHA-256 of each file, and `fetch-siren-set.py` downloads them, checks the checksums and converts them with ffmpeg to 16 kHz mono.
 
 | style | recordings |
 | --- | --- |
@@ -373,12 +373,14 @@ python3 -I scripts/sound-alerts/mix-siren-set.py <folder>/clips <alarm set>/clip
 python3 -I scripts/sound-alerts/siren-heldout.py <mix folder>/mixed <non-alarm tests> <speech 16 kHz pcm> <cache folder> scripts/sound-alerts/siren-set.tsv
 ```
 
-| | heard alone | equal loudness | 6 dB below | false alerts (590 non-alarm tests, 295 looped to 24 s, 1139 speech) |
+| | heard alone | equal loudness | 6 dB below | false alerts (590 non-alarm tests, 295 non-alarm clips looped to 24 s, 1139 speech recordings) |
 | --- | --- | --- | --- | --- |
 | the 3 tuned sirens, 4 runs SNR 25 | 3 of 3 | 27 of 42 tests | 20 of 42 | 0 |
 | the 12 Commons sirens, 4 runs SNR 25 | 0 of 12 | 0 of 168 | 0 of 168 | 0 |
 | the 12 Commons sirens, 4 runs SNR 20 | 0 of 12 | 0 of 168 | 0 of 168 | 0 |
 | the 12 Commons sirens, 3 runs SNR 25 | 1 of 12 (the fire engine's wail and yelp) | 0 of 168 | 0 of 168 | 0 |
+
+What the false-alert column counts: a non-alarm test is one of the 295 non-alarm clips either alone or mixed at equal loudness with one background (590 tests); the looped row has one test per clip (295 clips, each repeated to 24 s alone); the speech row has one test per recording (1139). Only inputs long enough for one 64 ms frame (2048 bytes of 16 kHz PCM) are measured. `siren-heldout.py` prints, for each group, how many it measured and how many were too short, so an empty file cannot pass as a clean test. In the run above no input was too short: all 590 + 295 + 1139 were measured.
 
 The rule hears none of the 12 recordings, not even alone, so there is no per-siren recall to tabulate. It fails for three reasons that the pitch tracks show (the loudest bin of each 64 ms frame):
 
