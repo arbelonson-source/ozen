@@ -58,7 +58,7 @@ enum VoiceOverWalkFixtures {
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast
         }
-        let later = steps.intersection(["alarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed"])
+        let later = steps.intersection(["alarm", "monoxideAlarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed", "homeBusy"])
         guard !later.isEmpty else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -68,6 +68,8 @@ enum VoiceOverWalkFixtures {
             if later.contains("backupOffer") { viewModel.backupOfferedAfterPairing = true }
             if later.contains("secureLinkFailed") { viewModel.pipeline.failSecureLinkForScreenshots() }
             if later.contains("alarm") { viewModel.pipeline.hearSoundForScreenshots("smoke_detector") }
+            if later.contains("monoxideAlarm") { viewModel.pipeline.hearSoundForScreenshots("carbon_monoxide_alarm") }
+            if later.contains("homeBusy") { viewModel.pipeline.failHomeBusyForScreenshots() }
         }
     }
 
