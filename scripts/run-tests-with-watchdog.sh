@@ -200,7 +200,8 @@ capture_stall() {
 finished_verdict() {
   tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk -v xct="$XCTEST_ONLY" '
     /^Test Suite .* started at/ { open++ }
-    xct == 1 && /^Test Suite .(All|Selected) tests. (passed|failed) at/ { summary = 1 }
+    /^Test Case .* (passed|failed)/ { cases++ }
+    xct == 1 && /^Test Suite .(All|Selected) tests. (passed|failed) at/ { xsummary = 1 }
     /^Test Suite .* (passed|failed) at/ { open-- }
     /^✔ Test run with [1-9][0-9]* tests? .*passed/ { summary = 1 }
     /^✘ Test run with/ { summary = 1 }
@@ -208,7 +209,10 @@ finished_verdict() {
     /recorded an issue at/ { bad = 1 }
     /Executed [0-9]+ tests?, with [1-9][0-9]* failures?/ { bad = 1 }
     /^Test (Case|Suite) .* failed/ { bad = 1 }
-    END { if (summary && open <= 0) print (bad ? "fail" : "pass") }'
+    END {
+      if (xsummary && (cases > 0 || bad)) summary = 1
+      if (summary && open <= 0) print (bad ? "fail" : "pass")
+    }'
 }
 
 run_attempt() {
