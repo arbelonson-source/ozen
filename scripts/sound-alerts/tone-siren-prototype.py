@@ -1,5 +1,7 @@
 import collections
 import csv
+import hashlib
+import inspect
 import os
 import sys
 
@@ -10,10 +12,15 @@ FRAME = 1024
 HOP = 512
 SECONDS = HOP / RATE
 WINDOW = numpy.hanning(FRAME)
+PITCH_LOW = 350
+PITCH_HIGH = 4500
+FREQS = numpy.fft.rfftfreq(FRAME, 1 / RATE)
+BINS = numpy.flatnonzero((FREQS >= PITCH_LOW) & (FREQS <= PITCH_HIGH))
+LOW, HIGH = int(BINS[0]), int(BINS[-1]) + 1
 
 
-def load(path):
-    return numpy.fromfile(path, dtype="<i2").astype(numpy.float64) / 32768
+def decode(raw):
+    return numpy.frombuffer(raw[:len(raw) // 2 * 2], dtype="<i2").astype(numpy.float64) / 32768
 
 
 def features(sound):
@@ -24,8 +31,8 @@ def features(sound):
     frames = sound[index]
     power = numpy.abs(numpy.fft.rfft(frames * WINDOW, axis=1)) ** 2
     level = 10 * numpy.log10((frames ** 2).mean(axis=1) + 1e-12)
-    band = power[:, 32:330]
-    peak = band.argmax(axis=1) + 32
+    band = power[:, LOW:HIGH]
+    peak = band.argmax(axis=1) + LOW
     around = numpy.zeros(count)
     pitch = numpy.zeros(count)
     for i in range(count):
@@ -38,19 +45,26 @@ def features(sound):
     return {"level": level, "pitch": pitch, "snr": 10 * numpy.log10(around / floor + 1e-20)}
 
 
-def cached(path, folder, name):
-    target = os.path.join(folder, name + ".npz")
+VERSION = hashlib.sha256((inspect.getsource(features) + repr((RATE, FRAME, HOP, LOW, HIGH))).encode()).hexdigest()[:16]
+
+
+def cached(path, folder, name, loop=0):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    digest = hashlib.sha256(("%s:%d:" % (VERSION, loop)).encode() + raw).hexdigest()[:20]
+    target = os.path.join(folder, "%s-%s.npz" % (name, digest))
     if os.path.exists(target):
         with numpy.load(target) as stored:
             return {key: stored[key] for key in stored.files}
-    found = features(load(path))
+    sound = decode(raw)
+    found = features(looped(sound, loop) if loop else sound)
     if found is not None:
         numpy.savez_compressed(target, **found)
     return found
 
 
 def tonal(found, snr, level):
-    return (found["snr"] >= snr) & (found["level"] >= level) & (found["pitch"] >= 350) & (found["pitch"] <= 4500)
+    return (found["snr"] >= snr) & (found["level"] >= level) & (found["pitch"] >= PITCH_LOW) & (found["pitch"] <= PITCH_HIGH)
 
 
 def steadiest(found, snr, level, seconds):
@@ -60,6 +74,10 @@ def steadiest(found, snr, level, seconds):
         return mask.sum() / window
     total = numpy.concatenate([[0], numpy.cumsum(mask)])
     return ((total[window:] - total[:-window]) / window).max()
+
+
+def smooth(line):
+    return numpy.convolve(numpy.pad(line, 1, mode="edge"), numpy.ones(3) / 3, mode="valid")
 
 
 def glides(found, snr, level):
@@ -77,7 +95,7 @@ def glides(found, snr, level):
     out = []
     for first, last in pieces:
         line = octaves[first:last + 1]
-        line = numpy.convolve(line, numpy.ones(3) / 3, mode="same") if len(line) >= 3 else line
+        line = smooth(line) if len(line) >= 3 else line
         begin, extreme, way = 0, line[0], 0
         runs = []
         for j in range(1, len(line)):
@@ -104,12 +122,11 @@ def repeated_sweeps(found, snr, level):
     return best
 
 
-def looped(found, seconds=24):
-    need = round(seconds / SECONDS)
-    if len(found["snr"]) >= need:
-        return found
-    times = need // len(found["snr"]) + 1
-    return {key: numpy.tile(value, times)[:need] for key, value in found.items()}
+def looped(sound, seconds=24):
+    want = round(seconds * RATE)
+    if len(sound) >= want:
+        return sound
+    return numpy.tile(sound, want // len(sound) + 1)[:want]
 
 
 def kind_of(found, three):
@@ -136,6 +153,7 @@ def main(mixed, speech, iphone, android, cache):
     heard = {"iphone": {r["name"]: r["alerted"] == "1" for r in read(iphone)},
              "android": {r["name"]: r["alerted"] == "1" for r in read(android)}}
     data = {r["name"]: cached(os.path.join(mixed, r["name"] + ".pcm"), cache, r["name"]) for r in rows}
+    looping = {r["name"]: cached(os.path.join(mixed, r["name"] + ".pcm"), cache, r["name"] + "-loop24", 24) for r in rows if r["kind"] == "other-alone"}
     voices = [cached(os.path.join(speech, n), cache, "speech-" + n[:-4]) for n in sorted(os.listdir(speech)) if n.endswith(".pcm")]
     voices = [v for v in voices if v is not None]
     kinds = {r["source"]: kind_of(data[r["name"]], r["three_beep"] == "1" or r["source"] == "soundbible-2022.wav") for r in rows if r["kind"] == "alarm-alone"}
@@ -170,13 +188,14 @@ def main(mixed, speech, iphone, android, cache):
         by_kind = collections.Counter(kinds[r["source"]] for r in late["iphone"])
         false = [r for r in others if fires(data[r["name"]])]
         clips = sorted({"%s %s" % (r["source"][:-4], r["title"][:28]) for r in false})
-        stress = [r["name"] for r in others if r["kind"] == "other-alone" and fires(looped(data[r["name"]]))]
+        stress = [r["name"] for r in others if r["kind"] == "other-alone" and fires(looping[r["name"]])]
         plain = sum(r["kind"] == "other-alone" for r in false)
         speaking = sum(fires(v) for v in voices)
-        print("%s SNR %d dB, level %d dB%s: iPhone +%d of %d, Android +%d of %d (%d recordings) %s | false alerts %d %s | alone %d, looped to 24 s %d | speech %d of %d" % (
+        print("%s SNR %d dB, level %d dB%s: iPhone +%d of %d, Android +%d of %d (recordings %s) %s | false alerts %d %s | alone %d, looped to 24 s %d | speech %d of %d" % (
             name, snr, level, "" if way == "sweep" else ", at least %d%% of the window" % round(share * 100), len(late["iphone"]), sum(not heard["iphone"][r["name"]] for r in alarms),
             len(late["android"]), sum(not heard["android"][r["name"]] for r in alarms),
-            len({r["source"] for r in late["iphone"]}), dict(by_kind), len(false), clips, plain, len(stress), speaking, len(voices)))
+            " ".join(sorted({r["source"][:-4] for r in late["iphone"]})), dict(by_kind), len(false), clips, plain, len(stress), speaking, len(voices)))
 
 
-main(*sys.argv[1:6])
+if __name__ == "__main__":
+    main(*sys.argv[1:6])
