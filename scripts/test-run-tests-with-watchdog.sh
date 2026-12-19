@@ -82,6 +82,22 @@ case "$1" in
     sleep 8
     echo "Executed 1 test, with 0 failures"
     ;;
+  xctest-hang|xctest-fail-hang|xctest-open-hang)
+    echo "Test Suite 'Selected tests' started at 2026-12-19 10:01:28.344."
+    echo "Test Suite 'OzenUITests.xctest' started at 2026-12-19 10:01:28.345."
+    echo "Test Case '-[OzenUITests.WalkUITests testOne]' started."
+    case "$1" in
+      xctest-fail-hang) echo "Test Case '-[OzenUITests.WalkUITests testOne]' failed (3.1 seconds)." ;;
+      *) echo "Test Case '-[OzenUITests.WalkUITests testOne]' passed (3.1 seconds)." ;;
+    esac
+    if [ "$1" != xctest-open-hang ]; then
+      echo "Test Suite 'OzenUITests.xctest' passed at 2026-12-19 10:01:40.000."
+      echo "Test Suite 'Selected tests' passed at 2026-12-19 10:01:40.001."
+    fi
+    sleep 300 &
+    echo "$!" > "$d/child.pid"
+    wait
+    ;;
   pass-hang|pass-exit|issue-hang|fail-hang|partial-hang)
     echo "Test Suite 'Selected tests' started at 2026-12-18 10:01:28.344."
     echo "Test Suite 'Selected tests' passed at 2026-12-18 10:01:28.347."
@@ -274,6 +290,23 @@ run partial-hang WATCHDOG_GRACE_SECONDS=3
 [ "$code" -ne 0 ] || fail "a run whose last test bundle had not finished was accepted"
 if grep -q "all tests passed" "$tmp/raw.log"; then fail "a run with an unfinished bundle was called passed"; fi
 grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the unfinished bundle's hang was not treated as a stall"
+
+run xctest-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_XCTEST_ONLY=1
+[ "$code" -eq 0 ] || fail "a UI test run that passed its XCTest suites and then hung exited $code, not 0"
+[ "$runs" -eq 1 ] || fail "a UI test run that passed and then hung was started $runs times"
+grep -q "all tests passed; xcodebuild did not exit within 3s after, stopped it" "$tmp/raw.log" || fail "XCTest passed-then-hung not marked in the raw log"
+
+run xctest-fail-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_XCTEST_ONLY=1
+[ "$code" -eq 65 ] || fail "a UI test run that failed and then hung exited $code, not 65"
+if grep -q "all tests passed" "$tmp/raw.log"; then fail "a failed UI test run was called passed"; fi
+
+run xctest-open-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_XCTEST_ONLY=1
+[ "$code" -ne 0 ] || fail "a UI test run whose top suite never closed was accepted"
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the unclosed XCTest run was not treated as a stall"
+
+run xctest-hang WATCHDOG_GRACE_SECONDS=3
+[ "$code" -ne 0 ] || fail "an XCTest summary alone ended a run without the opt-in"
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "without the opt-in the hang was not treated as a stall"
 
 run stall-once WATCHDOG_CAPTURE_SECONDS=120
 [ "$code" -eq 0 ] || fail "a stall with the capture tools present exited $code"

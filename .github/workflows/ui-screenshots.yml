@@ -23,8 +23,12 @@ on:
 jobs:
   screenshots:
     runs-on: xcode-27
-    # Every test at once, on an iPad, runs well past half an hour.
-    timeout-minutes: 90
+    # Every test at once, on an iPad, runs well past half an hour. Room for
+    # a stalled test run on top: 10 minutes of set-up, the build step's
+    # limit, the test step's limit and 12 for the log, screenshot and
+    # result-bundle uploads and the failure report (all tests 10 + 25 + 75
+    # + 12 = 122; chosen tests 10 + 25 + 40 + 12 = 87).
+    timeout-minutes: ${{ inputs.test == '' && 125 || 90 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -81,6 +85,8 @@ jobs:
             UDID=$(xcrun simctl create "$FAMILY" "$TYPE" "$RUNTIME")
             echo "Using simulator: $FAMILY on $RUNTIME ($UDID)"
             echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+            echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+            echo "device_type=$TYPE" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The two sizes App Store Connect asks screenshots in.
@@ -104,38 +110,39 @@ jobs:
                 | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-[0-9]+$"))
                     | . + {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)$") | (.a | tonumber) * 1000 + (.b | tonumber))})
                 | map(select(.v <= $max)) | sort_by(.v) | reverse
-                | .[] | .value[] | select(.name | test($family)) | "\(.udid) \(.name)"' \
+                | .[] | .key as $runtime | .value[] | select(.name | test($family))
+                | "\(.udid)\t\($runtime)\t\(.deviceTypeIdentifier)\t\(.name)"' \
             | head -n1)
           if [ -z "$DEVICE" ]; then
             echo "No available $FAMILY simulator found" >&2
             xcrun simctl list devices available
             exit 1
           fi
-          UDID=${DEVICE%% *}
-          echo "Using simulator: ${DEVICE#* } ($UDID)"
+          IFS=$'\t' read -r UDID RUNTIME DEVICE_TYPE NAME <<< "$DEVICE"
+          echo "Using simulator: $NAME ($UDID)"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+          echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
 
-      - name: Boot the simulator with a tidy status bar
+      - name: Boot the simulator
+        # The tidy status bar is set at the start of each test run (below),
+        # so a fresh simulator made for a second run gets it too.
+        timeout-minutes: 8
         run: |
           xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
           xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
-          xcrun simctl status_bar "${{ steps.sim.outputs.udid }}" override \
-            --time 9:41 --batteryState charged --batteryLevel 100 \
-            --wifiBars 3 --cellularMode active --cellularBars 4
 
-      - name: Run the screenshot UI tests
+      - name: Work out which tests to run
+        id: only
         env:
           ONLY_TEST: ${{ inputs.test }}
         run: |
-          set -o pipefail
-          mkdir -p /tmp/ozen-screenshots
           ONLY=""
           if [ -n "$ONLY_TEST" ]; then
             if ! printf '%s' "$ONLY_TEST" | grep -qE '^([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*( ([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*)*$'; then
               echo "Not a test name: $ONLY_TEST" >&2
               exit 1
             fi
-            ONLY=""
             for T in $ONLY_TEST; do
               case "$T" in
                 */*) ONLY="$ONLY -only-testing:OzenUITests/$T" ;;
@@ -143,34 +150,136 @@ jobs:
               esac
             done
           fi
-          xcodebuild test \
+          echo "args=$ONLY" >> "$GITHUB_OUTPUT"
+
+      - name: Build for testing
+        # Built once, apart from the run: a test run that stalls is started
+        # again without building again.
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
             -project Ozen.xcodeproj \
             -scheme OzenUITests \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            $ONLY \
             2>&1 | tee xcodebuild-raw.log | xcpretty
 
-      - name: Show why it failed
-        if: failure()
+      - name: Run the screenshot UI tests
+        # Ends the run as a failure, where the job's own limit would end it
+        # as "cancelled" before any log or screenshot is kept (runs
+        # 50417328479 and others on 2026-12-18/19: the hosted Mac's
+        # simulator froze and the job sat until its limit with nothing).
+        # The same watchdog as the iPhone job of ci.yml: a run silent for
+        # 10 minutes is stopped (with a capture of what the runner and the
+        # app were doing), a fresh simulator of the same kind is made and the
+        # tests run once more on it; a test that froze both times is named as
+        # a real hang; a run that finished its tests and then never exited is
+        # accepted after 60 seconds. Both runs are in xcodebuild-raw.log.
+        #
+        # 10 minutes, not the 6 of the unit tests: no passing run kept a raw
+        # log, but a UI test is quiet from its start to its end and a failing
+        # one waited 278 s for a screen that never came (run 50404641537, a
+        # test that does not stall); the simulator's own start (4 minutes
+        # here) is the step before this one and is not counted.
+        #
+        # Times: chosen tests, first run up to 10 minutes of tests + 10 of
+        # silence + 1 of capture, recovery at most 2.5, second run up to 15 =
+        # 38.5 minutes, inside the 39-minute budget, inside the 40-minute
+        # step limit. All tests (about 40 minutes): the same recovery leaves
+        # the second run no room if the first froze late, and the watchdog
+        # then gives up by name with the log kept; the budget is 73 minutes
+        # inside the 75-minute limit.
+        timeout-minutes: ${{ inputs.test == '' && 75 || 40 }}
+        env:
+          WATCHDOG_UDID: ${{ steps.sim.outputs.udid }}
+          WATCHDOG_DEVICE_TYPE: ${{ steps.sim.outputs.device_type }}
+          WATCHDOG_RUNTIME: ${{ steps.sim.outputs.runtime }}
+          WATCHDOG_SILENCE_SECONDS: 600
+          WATCHDOG_ATTEMPTS: 2
+          WATCHDOG_XCTEST_ONLY: 1
+          WATCHDOG_TOTAL_SECONDS: ${{ inputs.test == '' && 4380 || 2340 }}
+          WATCHDOG_MIN_ATTEMPT_SECONDS: ${{ inputs.test == '' && 2400 || 600 }}
+          ONLY_ARGS: ${{ steps.only.outputs.args }}
         run: |
-          grep -nE "error:|failed|✘|recorded an issue|Fatal error|crashed|Terminating app|Restarting after unexpected exit|Test session results" xcodebuild-raw.log | head -80 || true
-          echo "----- last 80 lines -----"
-          tail -n 80 xcodebuild-raw.log
+          mkdir -p /tmp/ozen-screenshots
+          bash scripts/run-tests-with-watchdog.sh bash -c '
+            UDID=$1
+            shift
+            xcrun simctl status_bar "$UDID" override \
+              --time 9:41 --batteryState charged --batteryLevel 100 \
+              --wifiBars 3 --cellularMode active --cellularBars 4 \
+              || echo "status bar override failed, screenshots show the real one"
+            exec "$@"
+          ' ozen-ui-attempt @UDID@ \
+            xcodebuild test-without-building \
+            -project Ozen.xcodeproj \
+            -scheme OzenUITests \
+            -destination "platform=iOS Simulator,id=@UDID@" \
+            -resultBundlePath ui-tests-@ATTEMPT@.xcresult \
+            $ONLY_ARGS
+
+      - name: Verify tests actually ran (don't just trust a green exit code)
+        # A run that selected no test at all ("Executed 0 tests", run
+        # 49919407597) ended green with no screenshot.
+        run: |
+          if ! grep -qE "Executed [1-9][0-9]* tests?," xcodebuild-raw.log; then
+            echo "No tests were actually executed - failing rather than trusting a green checkmark." >&2
+            grep -E "Executed|Test Suite" xcodebuild-raw.log || true
+            exit 1
+          fi
+          grep -E "Executed [0-9]+ tests?," xcodebuild-raw.log | tail -n 1
+
+      - name: Keep the raw test log
+        # Every run, the cut-off ones included, and before anything else
+        # that could hang ("Show why it failed" did on 2026-12-18).
+        if: always()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-screenshots-xcodebuild-log
+          path: xcodebuild-raw.log
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 14
 
       - name: List what was captured
         if: always()
+        timeout-minutes: 1
         run: ls -la /tmp/ozen-screenshots || true
 
       - uses: actions/upload-artifact@v7
         if: always()
+        timeout-minutes: 3
         with:
           name: ui-screenshots
           path: /tmp/ozen-screenshots
           if-no-files-found: warn
 
-      - name: Keep the raw test log
-        if: failure() || (success() && contains(inputs.test, 'testRevealedSettingsButtonStaysInside'))
+      - name: Keep the result bundle of a failed or cut-off run
+        if: failure() || cancelled()
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
-          name: ui-screenshots-xcodebuild-log
-          path: xcodebuild-raw.log
+          name: ui-screenshots-result-bundle
+          path: ui-tests-*.xcresult
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7
+
+      - name: Show why it failed
+        # Also on a cancel: a job cut off by its limit is "cancelled", not
+        # "failed", and that is when the running test needs naming. The last
+        # run only: an earlier one that stalled and was run again left its
+        # frozen test unfinished in the same file.
+        if: failure() || cancelled()
+        timeout-minutes: 2
+        run: |
+          if [ -f xcodebuild-raw.log ]; then
+            START=$(grep -n '^===== xcodebuild test attempt' xcodebuild-raw.log | tail -n 1 | cut -d: -f1 || true)
+            tail -n +"${START:-1}" xcodebuild-raw.log > "$RUNNER_TEMP/last-attempt.log"
+            bash scripts/unfinished-tests.sh "$RUNNER_TEMP/last-attempt.log"
+            echo "----- failing tests -----"
+            grep -nE "error:|failed|✘|recorded an issue|Fatal error|crashed|Terminating app|Restarting after unexpected exit|Test session results" xcodebuild-raw.log | head -80 || true
+            echo "----- last 80 lines -----"
+            tail -n 80 xcodebuild-raw.log
+          fi
