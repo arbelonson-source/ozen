@@ -217,6 +217,22 @@ The mixed folder is the smoke alarm set above (2301 tests, 590 of them not alarm
 
 False alerts: none in the 2301 tests of the smoke alarm set (the 590 non-alarm tests, the 59 real alarms and their 1652 mixes) and none in the 993 speech recordings, on either phone.
 
+### Carbon monoxide in the nightly (2026-12-19)
+
+Why the nightly said "0 carbon monoxide alerts in all 2301 tests": the set has no carbon monoxide recording (none of the 59 alarm clips is a four-beep alarm, no title mentions one), and the Android replay ran only the smoke listener, so only the iPhone replay could count one. Both apps feed every chunk of audio to `CarbonMonoxideAlarmPattern` (`YamnetSoundDetector`, `SoundAnalysisDetector`), so the detector was on the path of the phones all along; the nightly now plays the synthetic alarms through it.
+
+Result of the 333 synthetic tests (30 alarms alone, 150 mixes at equal loudness, 150 at 6 dB below, 3 look-alike controls). Android: replay of this change on a builder, and the nightly job on GitHub passes against the baseline. iPhone: run 50485894224 (Xcode 27.1 simulator), the app's own `SoundAnalysisDetector` and `SoundEventPolicy`; the Linux beat replay gives the same numbers.
+
+| carbon monoxide alert raised | tests | Android | iPhone app |
+|---|---|---|---|
+| alone | 30 | 30 (100%) | 30 (100%) |
+| equal loudness | 150 | 128 (85%) | 128 (85%) |
+| 6 dB below | 150 | 76 (51%) | 76 (51%) |
+| look-alike controls | 3 | 0 | 0 |
+| the 2301 smoke tests | 2301 | 0 | 0 |
+
+A carbon monoxide alert comes from the beat alone, so the two phones agree test by test. The synthetic alarms are also heard by the sound classifiers as a smoke alarm or a beeper, so a smoke alert comes with it: Android (YAMNet) on 15 of 30 alone, 2 of 150 and 1 of 150 mixed, and on all 3 controls; Apple's classifier on 30 of 30 alone, 115 of 150 and 87 of 150 mixed, and on all 3 controls. These are recorded in the baselines as they are and are not claims about a real carbon monoxide alarm, which was never tested. No test of the 2301 changed on the iPhone app, and 17 smoke alarm tests the beat detector already hears on both phones (on Android 4 of them) entered `alarm-baseline.tsv`, which was behind the code. The iPhone replay took 2 h 26 min with the 333 added tests, inside the 180 minute limit.
+
 ## What the iPhone alerts on, and what it misses (2026-12-18)
 
 The iPhone numbers are the "iPhone classifier" job of nightly run 50312301443 (Xcode 27.1 simulator; the branch of the pull request that added the job). The Android numbers are the same nightly's job of master d51456555, on the same 2301 clip names (the name lists are identical). "Alerted" is the Critical smoke alert as the app raises it: Android is YAMNet through `SoundEventPolicy` plus the beat; iPhone is Apple's classifier plus the beat, through `SoundEventPolicy`. Three-beep means the 15 clips marked three-beep in the mixed set's `index.tsv` (the fire drill, which `mix-alarm-set.py` does not mark, is its own row); "other alarms" are the 43 continuous tones, sirens, bells, chirps and panel beeps. Nothing in the real set is a 520 Hz alarm or a carbon monoxide alarm; those are synthetic and are in the next table.
@@ -290,7 +306,7 @@ From nightly run 50465958730 (Xcode 27.1 simulator, this branch; the same 2301 t
 | speech | 34 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | vehicle-beep | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-- Carbon monoxide: 0 alerts and 0 beat firings in all 2301 tests, as the offline replay said; the catalog treats `carbon_monoxide_alarm` as beat-only, so Apple's classifier adds nothing to it.
+- Carbon monoxide: 0 alerts and 0 beat firings in all 2301 tests (the nightly now also plays synthetic alarms, see above), as the offline replay said; the catalog treats `carbon_monoxide_alarm` as beat-only, so Apple's classifier adds nothing to it.
 - Raising the floor from 0.6 to 0.9 takes the false alerts from 64 to 14 tests and real alarm recall from 47% to 39% (807 to 659 tests); lowering it to 0.4 gives 887 tests (52%) and 95 false alerts. 14 non-alarm tests still alert at 0.9, four of them scored above 0.98 (`134952`, `49166`, `651011`, `254814`). The three-beep and fire drill rows barely move, because the beat detector hears them at any floor; the change is all in the continuous alarms.
 - The replay took about 1 h 58 min on GitHub's Mac (build included), and the first attempt (run 50451562554) was cut off at the old two-hour limit with about 2100 of 2301 tests played, so the job's limit is now 180 minutes.
 - Choosing the floor is the owner's call; this section holds the numbers for it.
