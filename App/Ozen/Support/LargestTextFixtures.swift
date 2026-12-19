@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import OzenKit
+import OzenPlatform
 
 enum LargestTextFixtures {
     @MainActor
@@ -34,6 +35,7 @@ enum LargestTextFixtures {
         }
         if let problem = value(after: "-uiTestHomeComputer", in: arguments) {
             let busy = problem == "busy"
+            HomeServerCodeStore.showForScreenshots("example-code-123")
             viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
             viewModel.seedHomeComputerProblemForScreenshots(busy ? .busy : .answeredWrongly)

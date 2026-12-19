@@ -57,7 +57,6 @@ public final class LiveCaptionViewModel {
     func seedHomeComputerProblemForScreenshots(_ check: HomeServerCheck) {
         settings.engine = .homeServer
         settings.homeServerAddress = "192.168.1.20:8765"
-        HomeServerCodeStore.save("example-code-123")
         homeServerCheckForScreenshots = check
     }
     func seedRepeatNotHeardForScreenshots() {

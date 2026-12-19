@@ -5,7 +5,27 @@ public enum HomeServerCodeStore {
     private static let service = "com.arbelonson.ozen.homeserver"
     private static let account = "pairing-code"
 
+    #if DEBUG
+    private final class ShownCode: @unchecked Sendable {
+        private let lock = NSLock()
+        private var code: String?
+        var value: String? {
+            get { lock.lock(); defer { lock.unlock() }; return code }
+            set { lock.lock(); defer { lock.unlock() }; code = newValue }
+        }
+    }
+
+    private static let shown = ShownCode()
+
+    public static func showForScreenshots(_ key: String?) {
+        shown.value = key
+    }
+    #endif
+
     public static func read() -> String? {
+        #if DEBUG
+        if let key = shown.value { return key }
+        #endif
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
