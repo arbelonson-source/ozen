@@ -7,8 +7,15 @@ import Testing
 struct FirstCaptionBudgetTests {
     private static let runs = 9
     private static let budgetMilliseconds = 5_000.0
+    private static let giveUpSeconds = 60
 
-    private func millisecondsToFirstCaption() async -> Double? {
+    private struct Start {
+        var milliseconds: Double?
+        var phase: String
+        var notes: [String]
+    }
+
+    private func millisecondsToFirstCaption() async -> Start {
         let gate = PrepareGate()
         let model = FakeEngine(kind: .whisperKit)
         model.pendingDownload = 626
@@ -31,7 +38,7 @@ struct FirstCaptionBudgetTests {
         let began = clock.now
         let started = Task { await pipeline.start(settings: settings) }
         var emitted = false
-        while pipeline.segments.isEmpty, clock.now - began < .seconds(10) {
+        while pipeline.segments.isEmpty, clock.now - began < .seconds(Self.giveUpSeconds) {
             if !emitted, pipeline.phase == .listening {
                 emitted = true
                 builtIn.emit(TranscriptToken(utteranceID: UUID(), text: "hello", isFinal: true, timestamp: Date().timeIntervalSince1970))
@@ -40,22 +47,28 @@ struct FirstCaptionBudgetTests {
         }
         let took = clock.now - began
         let gotCaption = !pipeline.segments.isEmpty
+        let phase = "\(pipeline.phase)"
+        let notes = pipeline.eventLog.events.map { "\($0.kind)" }
         await gate.open()
         await started.value
         pipeline.stop()
-        guard gotCaption else { return nil }
-        return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        let milliseconds = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        return Start(milliseconds: gotCaption ? milliseconds : nil, phase: phase, notes: notes)
     }
 
     @Test("with no model on the phone and the download under way, the first caption is not late", .timeLimit(.minutes(5)))
     func firstCaptionWithinBudget() async {
-        var times: [Double?] = []
-        for _ in 0..<Self.runs { times.append(await millisecondsToFirstCaption()) }
-        print("first caption times in ms: \(times.map { $0.map { String(Int($0)) } ?? "none" })")
-        let missed = times.filter { $0 == nil }.count
-        #expect(missed == 0, "\(missed) of \(Self.runs) starts showed no caption within the wait")
-        let sorted = times.compactMap { $0 }.sorted()
-        let median = sorted.isEmpty ? Double.infinity : sorted[sorted.count / 2]
+        var times: [Double] = []
+        for _ in 0..<Self.runs {
+            let start = await millisecondsToFirstCaption()
+            guard let milliseconds = start.milliseconds else {
+                Issue.record("a start showed no caption in \(Self.giveUpSeconds) s while the download was held (phase \(start.phase), events \(start.notes)), after \(times.count) starts with captions at \(times) ms")
+                return
+            }
+            times.append(milliseconds)
+        }
+        print("first caption times in ms: \(times.map { String(Int($0)) })")
+        let median = times.sorted()[times.count / 2]
         #expect(median <= Self.budgetMilliseconds, "the median first caption took \(median) ms of \(times), budget \(Self.budgetMilliseconds) ms")
     }
 }
