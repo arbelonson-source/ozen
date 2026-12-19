@@ -137,6 +137,7 @@ public final class LiveCaptionViewModel {
         return modelLoadCrash.lighter
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
+    @ObservationIgnored private let modelStore: WhisperModelStore
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -398,6 +399,7 @@ public final class LiveCaptionViewModel {
             listeningRecorder: ListeningRecords.makeRecorder(),
             awaySoundStore: UserDefaultsAwaySoundStore(),
             previewDemand: previewDemand,
+            modelStore: WhisperModelStore(),
             modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
@@ -431,9 +433,14 @@ public final class LiveCaptionViewModel {
         listeningRecorder: ListeningRecorder? = nil,
         awaySoundStore: (any AwaySoundRecordStore)? = nil,
         previewDemand: PreviewDemandBox = PreviewDemandBox(),
-        modelLoadingMarker: ModelLoadingMarker = WhisperModelStore().loadingMarker
+        modelStore: WhisperModelStore? = nil,
+        modelLoadingMarker: ModelLoadingMarker? = nil
     ) {
-        self.modelLoadingMarker = modelLoadingMarker
+        let modelStore = modelStore ?? WhisperModelStore(
+            downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
+        )
+        self.modelStore = modelStore
+        self.modelLoadingMarker = modelLoadingMarker ?? modelStore.loadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
@@ -1319,7 +1326,7 @@ public final class LiveCaptionViewModel {
     /// the store's shared downloads, so captions started meanwhile join it,
     /// and the model screen shows its progress like any running download.
     private func downloadPickedModel(_ variant: String) {
-        let store = WhisperModelStore()
+        let store = modelStore
         guard let option = WhisperModelCatalog.option(for: variant),
               ModelDownloadGate.startsOnPick(
                   onPhoneEngine: settings.engine == .whisperKit,
@@ -1334,8 +1341,9 @@ public final class LiveCaptionViewModel {
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
+        let modelStore = modelStore
         Task {
-            _ = try? await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { _ in }
+            _ = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
         }
     }
 
@@ -1547,7 +1555,7 @@ public final class LiveCaptionViewModel {
         if follows {
             settings.handPickedWhisperVariant = nil
             let fitted = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
-            let store = WhisperModelStore()
+            let store = modelStore
             if PhoneModelLanguage.downloadsFirst(fitted, over: current, language: language, isInstalled: { store.isInstalled($0) }) {
                 fetch = fitted
             } else {
@@ -1568,7 +1576,7 @@ public final class LiveCaptionViewModel {
     private func stopDownload(of abandoned: String?, besides fetch: String?) async {
         let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
         guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
-        await WhisperModelStore().cancelDownload(variant: variant)
+        await modelStore.cancelDownload(variant: variant)
     }
 
     /// The model in use keeps running, with its note, until the one that can
@@ -1576,8 +1584,9 @@ public final class LiveCaptionViewModel {
     /// screen offers the other.
     private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
+        let modelStore = modelStore
         languageModelDownload = Task { [weak self] in
-            let fetched = try? await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { _ in }
+            let fetched = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
             guard fetched != nil, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
@@ -1884,12 +1893,12 @@ public final class LiveCaptionViewModel {
         let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
-            installed: WhisperModelStore().isInstalled(variant),
+            installed: modelStore.isInstalled(variant),
             sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
             shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
-                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
                 availableBytes: DeviceStorage.availableBytes()
             ),
             network: pipeline.networkConditions,
@@ -1914,9 +1923,10 @@ public final class LiveCaptionViewModel {
         backupModelFailedVariant = nil
         backupModelProgress = 0
         backupModelVariant = variant
+        let modelStore = modelStore
         Task {
             do {
-                _ = try await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { fraction in
+                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
@@ -2336,7 +2346,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func acceptBetterModelOffer() async -> Bool {
         let variant = settings.recommendedWhisperVariant
-        return await modelRowTapped(variant, isInstalled: WhisperModelStore().isInstalled(variant))
+        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant))
     }
 
     /// "Not now" on that offer: it comes back later, see
