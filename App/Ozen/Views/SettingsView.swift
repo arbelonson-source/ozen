@@ -747,6 +747,7 @@ struct SettingsView: View {
                 }
                 .disabled(isCheckingHomeServer)
                 .accessibilityValue(isCheckingHomeServer ? tr("בודקים…", "Checking…") : "")
+                .accessibilityIdentifier("homeServerTestButton")
                 if let homeServerCheck {
                     homeServerCheckLabel(homeServerCheck)
                 }
