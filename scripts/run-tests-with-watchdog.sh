@@ -21,6 +21,7 @@ GRACE=${WATCHDOG_GRACE_SECONDS:-60}
 CAPTURE=${WATCHDOG_CAPTURE_SECONDS:-60}
 CAPTURE_TOOL=${WATCHDOG_CAPTURE_TOOL_SECONDS:-}
 CAPTURE_SIMCTL=${WATCHDOG_CAPTURE_SIMCTL:-xcrun simctl}
+XCTEST_ONLY=${WATCHDOG_XCTEST_ONLY:-0}
 [ $# -gt 0 ] || { echo "usage: $0 <test command> (@ATTEMPT@ and @UDID@ in an argument become the attempt number and the simulator id)" >&2; exit 2; }
 set -m
 work=$(mktemp -d)
@@ -197,8 +198,9 @@ capture_stall() {
 }
 
 finished_verdict() {
-  tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk '
+  tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk -v xct="$XCTEST_ONLY" '
     /^Test Suite .* started at/ { open++ }
+    xct == 1 && /^Test Suite .(All|Selected) tests. (passed|failed) at/ { summary = 1 }
     /^Test Suite .* (passed|failed) at/ { open-- }
     /^✔ Test run with [1-9][0-9]* tests? .*passed/ { summary = 1 }
     /^✘ Test run with/ { summary = 1 }
