@@ -252,6 +252,64 @@ Any change that raises recall or cuts false alerts on the classifier's side is a
 3. The 866 missed tests of continuous alarms need a detector for a steady tone or siren in the alarm band, which is exactly what an oven timer and a microwave end beep also are (clips `134952`, `149506`, `489598`, `488697` above). It would raise recall on the sounds the iPhone misses most and risks false alerts on the 590 non-alarm tests, so it is not made here.
 4. Android's YAMNet hears 49 tests the iPhone does not. Bundling it on the iPhone, beside Apple's classifier, would add model size and battery cost and is a product choice.
 
+## A detector for tones that last or sweep: measured, not built (2026-12-19)
+
+The iPhone app misses 904 of the 1711 real alarm tests and Android 1092. Only 38 of the iPhone's misses are three-beep alarms (see the section above). This section asks whether one more detector, for a loud tone that lasts or sweeps, would hear the rest without a new false alert. On this set it would not, so nothing is added to the apps. The prototype is `scripts/sound-alerts/tone-siren-prototype.py` (numpy, with the frame maths a phone detector would use: 1024-sample Hann frames every 512 samples, the loudest bin from 350 Hz to 4.5 kHz, its height over the middle of the spectrum, and the frame's level). It is not a class in `OzenKit`: nothing passed, so it would be code no phone runs.
+
+```
+python3 -I scripts/sound-alerts/tone-siren-prototype.py <mixed> <speech 16 kHz pcm> iphone.tsv android.tsv <cache folder>
+```
+
+`iphone.tsv` and `android.tsv` are the per-clip results of the nightly (run 50465958730 for the iPhone classifier, the scheduled nightly of master f38317779 for Android). The speech folder is 1139 speech recordings (`he`, `other*` and `raw-he` of the test-speech set), more than the 993 of the carbon monoxide section.
+
+### What is missed, by kind
+
+The kind comes from a rough rule on the recording alone (the share of frames with a clear tone, and the spread of that tone's pitch), not from listening. Three-beep is the 15 marked in `index.tsv` plus the fire drill. Tests heard, of the tests of that kind:
+
+| kind of recording | recordings | tests | iPhone app | Android |
+|---|---|---|---|---|
+| three-beep | 16 | 464 | 426 (92%) | 405 (87%) |
+| steady or pulsed tone | 17 | 493 | 265 (54%) | 150 (30%) |
+| siren, sweep or two-tone | 16 | 464 | 37 (8%) | 28 (6%) |
+| bell, buzzer or horn with no steady pitch | 10 | 290 | 79 (27%) | 36 (12%) |
+
+- Siren, sweep or two-tone: `155969 165542 204960 210513 22457 316843 382614 563284 609721 613650 623746 783829 802099 82797 828487 830310`. This is the biggest gap, 427 of the iPhone's 904 misses. `165542`, `382614` and `613650` are wail sirens: a tone that sweeps between about 500 and 1000 Hz, jumps back and sweeps again, a new sweep every 1.1 to 1.5 s.
+- Bell, buzzer or horn: `237030 273626 319413 388709 393524 419239 460310 780508 824778 863217`. A bell or a buzz has no pitch a tone detector can hold.
+- Steady or pulsed tone: `121908 155006 170944 338355 372087 386756 44029 467435 557484 660302 666761 72757 792484 792642 827736 834335 874698`. Most are heard already; `386756` alternates two tones, 800 and 970 Hz, several times a second, and the rule files it here.
+- The 24 recordings the iPhone never hears (none is three-beep): 13 sirens, sweeps or two-tone (`155969 165542 204960 316843 382614 563284 613650 623746 783829 802099 82797 828487 830310`), 5 bells and buzzers (`237030 273626 319413 393524 460310`) and 6 steady or pulsed tones (`121908 338355 386756 467435 660302 72757`). Android never hears 25: the same list without `319413` and `467435`, and with `44029`, `780508` and `874698`.
+
+### What the prototype hears, and what it falsely alerts on
+
+Two prototypes, each replayed over all 2301 tests (the 590 non-alarm tests among them: 62 kitchen timers, 101 microwaves, 42 other beepers and the rest) and the 1139 speech recordings. A test counts when the prototype fires at any point of the clip.
+
+- Steady tone: in some window of 6 or 10 s, the share of frames that have a clear tone (the loudest bin at least SNR dB over the middle of the spectrum, the frame at least L dB below full scale, pitch 350 Hz to 4.5 kHz) is at least 90% (97% for one row). Sirens and two-tone alarms pass it too, since only the presence of a clear tone counts, not its pitch.
+- Repeated sweeps: tone frames joined while the pitch moves under about 4% a frame, each stretch cut into rising and falling runs of at least a third of an octave; it fires on 3 or 4 runs in a row of similar length, no more than 0.4 s apart.
+
+| prototype | iPhone misses heard (of 904) | Android misses heard (of 1092) | recordings | false alerts, of 590 non-alarm tests | speech, of 1139 |
+|---|---|---|---|---|---|
+| steady tone, 6 s, SNR 30, level -35 | 163 | 175 | 32 | 17 (15 clips) | 0 |
+| steady tone, 6 s, SNR 35, level -35 | 106 | 115 | 21 | 7 (6 clips) | 0 |
+| steady tone, 10 s, SNR 40, level -35 | 28 | 33 | 5 | 1 (`413391`) | 0 |
+| steady tone, 10 s, SNR 35, level -35, 97% | 25 | 29 | 5 | 1 (`413391`) | 0 |
+| steady tone, 6 s, SNR 30, level -15 | 3 | 3 | 2 | 0 | 0 |
+| repeated sweeps, 4 runs, SNR 25, level -35 | 4 | 4 | 2 | 0 | 0 |
+| repeated sweeps, 4 runs, SNR 20, level -35 | 7 | 7 | 2 | 0 | 1 |
+| repeated sweeps, 3 runs, SNR 25, level -35 | 23 | 23 | 4 | 0 | 13 |
+
+Where the extra tests come from, for the first row: 107 are siren, sweep or two-tone recordings, 47 steady or pulsed tones, 4 bells or buzzers and 5 three-beep tests the beat detector lost.
+
+The false alerts of the two 6 s rows are sounds the set files as not alarms: an electronic alarm sequence (`389775`, "Alarms from hell"), a pure 1.2 kHz tone that lasts 21 s (`413391`, "Jarring synth alarm"), a rising and falling sweep sound effect (`119634`), a dial tone, a fax, a clarinet, a trumpet, a violin, a chant, an extractor fan and music, and, in the SNR 30 row only, one microwave mix (`541598`, "Microwave finished"). The 10 s rows alert on `413391` and nothing else, so none of the 62 kitchen timers, 101 microwaves and 42 other beepers holds a clear tone that long. To test that, each non-alarm clip alone was looped to 24 s like the alarms: the 10 s rows and the SNR 35 row alert on the same clips as before, and the SNR 30 row on one more (10 of the 295 clips alone, 9 before).
+
+So the operating points with no false alert hear 3 to 7 of the iPhone's 904 misses (under 1%, two recordings, the same two sirens), and the first row with real recall, 28 tests of 5 recordings at 10 s, alerts on a steady synthetic tone that nothing I tried tells from the steady alarms it must hear: loud, narrow and steady, as a steady alarm tone is. The sweep rows are tuned on the same two sirens that they hear, and the three-run row alerts on 13 speech recordings.
+
+What stops this: sounds that look like an alarm are in the non-alarm set, each of them alerts every prototype sensitive enough to matter, and what is left without them is two recordings. The siren and low-tone alarms are also the ones that fall under a background at the same level, because the background lowers the tone's height over the spectrum.
+
+### Proposal, not done
+
+1. Keep the apps as they are. A detector that hears 28 more tests of 904 (3%) and alerts on a steady alarm-like tone is not worth a Critical alert's trust.
+2. If a siren or steady-tone listener is wanted, the missing piece is data, not code: recordings of real wail sirens, two-tone horns and low (500 to 1000 Hz) fire bells in rooms, and of a continuous oven or washing machine tone through a phone microphone, so that a rule can be tuned on one set and tested on another. Today two sirens carry the whole result.
+3. Cheaper first step, as the proposal above says: record the iPhone classifier's confidence per clip (PR #1084) and see whether a lower floor, which is the product choice the owner makes, hears more of these than a new detector could.
+
 ## Limits
 
 - This is a smaller, different set than the 948 recordings behind the earlier 34% to 84% figures (commit `b2b3b4506`), which is not in the repository, so the percentages do not compare. Only 16 clips pass the three-beep check, so the three-beep rows rest on 16 recordings.
