@@ -11,6 +11,7 @@ struct ControlBarAutoHideTests {
         hasLines: Bool = true,
         voiceOverRunning: Bool = false,
         switchControlRunning: Bool = false,
+        hardwareKeyboardConnected: Bool = false,
         pausedForCall: Bool = false,
         covered: Bool = false,
         idle: TimeInterval = 10
@@ -22,6 +23,7 @@ struct ControlBarAutoHideTests {
             hasLines: hasLines,
             voiceOverRunning: voiceOverRunning,
             switchControlRunning: switchControlRunning,
+            hardwareKeyboardConnected: hardwareKeyboardConnected,
             pausedForCall: pausedForCall,
             covered: covered,
             lastTouchAt: 1_000,
@@ -44,6 +46,13 @@ struct ControlBarAutoHideTests {
     @Test("captions paused for a call keep the bar, which is where it says so and where the tap to try again is")
     func keptWhilePausedForCall() {
         #expect(!hides(pausedForCall: true))
+    }
+
+    @Test("a hardware keyboard keeps the bar: Tab walks its buttons, and a bar that left mid-walk takes the focus with it")
+    func keptWhileAKeyboardIsConnected() {
+        #expect(!hides(hardwareKeyboardConnected: true))
+        #expect(!hides(hardwareKeyboardConnected: true, idle: 600))
+        #expect(hides(hardwareKeyboardConnected: false, idle: 600))
     }
 
     @Test("anything that needs the buttons keeps them: not listening, reading back, no lines yet, VoiceOver, switched off")

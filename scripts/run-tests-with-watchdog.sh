@@ -13,6 +13,8 @@ SIMCTL=${WATCHDOG_SIMCTL:-xcrun simctl}
 PRETTY=${WATCHDOG_PRETTY:-xcpretty}
 CREATE_SECONDS=${WATCHDOG_CREATE_SECONDS:-30}
 BOOT_SECONDS=${WATCHDOG_BOOT_SECONDS:-120}
+PREPARE=${WATCHDOG_PREPARE:-}
+PREPARE_SECONDS=${WATCHDOG_PREPARE_SECONDS:-150}
 SHUTDOWN_SECONDS=${WATCHDOG_SHUTDOWN_SECONDS:-60}
 TOTAL=${WATCHDOG_TOTAL_SECONDS:-0}
 MIN_ATTEMPT=${WATCHDOG_MIN_ATTEMPT_SECONDS:-600}
@@ -95,6 +97,10 @@ fresh_simulator() {
   [ -n "$new" ] || giveup "creating a fresh simulator printed no id"
   step "starting simulator $new" "$BOOT_SECONDS" "$work/boot.out" $SIMCTL bootstatus "$new" -b \
     || giveup "the fresh simulator $new did not start within ${BOOT_SECONDS}s, so the run was not started again"
+  if [ -n "$PREPARE" ]; then
+    step "preparing simulator $new" "$PREPARE_SECONDS" "$work/prepare.out" $PREPARE "$new" \
+      || giveup "could not prepare the fresh simulator $new within ${PREPARE_SECONDS}s, so the run was not started again"
+  fi
   UDID=$new
 }
 

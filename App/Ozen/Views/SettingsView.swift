@@ -208,6 +208,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סגירה", "Close"), action: close)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
             .sheet(isPresented: $showingEnrollment) {
