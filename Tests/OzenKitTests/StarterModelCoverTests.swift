@@ -203,6 +203,39 @@ struct StarterModelCoverTests {
         await started.value
     }
 
+    @Test("a starter start cut short by Stop that finishes while a newer one runs doesn't let the chosen model start beside it", .timeLimit(.minutes(1)))
+    func obsoleteStarterStartFinishingLate() async {
+        let r = rig(holdStarter: true, holdStarterCheck: true)
+        let first = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.starter.heldChecks == 1 })
+        r.pipeline.stop()
+        let second = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.starter.heldChecks == 2 })
+        await r.starterCheckGate.open()
+        #expect(await eventually { r.starter.heldPrepares == 1 }, "the starter never downloaded: \(r.pipeline.phase)")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(r.model.prepareCount == 0, "the chosen model started beside a starter start that was still running")
+        await r.starterGate.open()
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
+        await r.modelGate.open()
+        await first.value
+        await second.value
+    }
+
+    @Test("turning mobile data off while the starter checks its files starts no download on mobile data", .timeLimit(.minutes(1)))
+    func mobileDataOffDuringStarterChecks() async {
+        let r = rig(network: .cellular, holdStarterCheck: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldChecks == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        await r.starterCheckGate.open()
+        await started.value
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.prepareCount == 0, "the starter downloaded on mobile data after the switch went off")
+        #expect(r.model.prepareCount == 0, "the chosen model downloaded on mobile data after the switch went off")
+        #expect(r.pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+    }
+
     @Test("a setting changed while the starter downloads is kept when the starter fails and the chosen model downloads first", .timeLimit(.minutes(1)))
     func fallbackKeepsLiveSettings() async {
         let r = rig(holdStarter: true)

@@ -1193,7 +1193,7 @@ class CaptionPipeline(
                 if (refuseDownload(megabytes, allowCellular)) return
             }
             if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
-                coverDownloadWithStarter(settings)
+                coverDownloadWithStarter(settings, neededMegabytes, run)
             ) {
                 return
             }
@@ -4228,11 +4228,19 @@ class CaptionPipeline(
      * takes over at a pause. Base that can't get ready leaves the chosen
      * model's own download first, as before. False where there is no starter.
      */
-    private suspend fun coverDownloadWithStarter(settings: AppSettings): Boolean {
+    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID): Boolean {
+        val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
+        val starterNeeds = probeEngine(probed).pendingInstallMegabytes() ?: 0
+        if (runID != run) return true
         // Kept as the covered settings themselves, so what is changed while
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
         val starter = StarterModel.settingsFor(latest) ?: return false
+        if (storageShortfall(starterNeeds + chosenNeedsMegabytes) != null) {
+            logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
+            return false
+        }
+        if (runID != run) return true
         logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
         tearDownSession()
         coverRestartPending = true

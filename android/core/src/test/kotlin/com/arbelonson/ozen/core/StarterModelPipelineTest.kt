@@ -28,6 +28,7 @@ class StarterModelPipelineTest {
         builtInCovers: Boolean = false,
         modelGate: PrepareGate? = null,
         baseGate: PrepareGate? = null,
+        freeMegabytes: Long? = null,
     ): Pair<Rig, CaptionPipeline> {
         val base = FakeEngine(TranscriptionEngineKind.WhisperKit).apply {
             pendingDownload = 60
@@ -61,6 +62,7 @@ class StarterModelPipelineTest {
             },
             recovery = AutoRecoveryPolicy.disabled(),
             network = rig.network,
+            availableStorageBytes = freeMegabytes?.let { free -> { free * 1_000_000L } },
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
         pipeline.handOverCheckSeconds = 0.02
@@ -533,6 +535,35 @@ class StarterModelPipelineTest {
         first.await()
         second.await()
         assertTrue(eventually { pipeline.runsTheChosenModel() })
+    }
+
+    @Test
+    fun `a phone too full for both downloads leaves the chosen model's own download first, not a silent stall`() = runTest {
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate, freeMegabytes = 850)
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { rig.model.heldPrepares == 1 }, "the chosen model never started downloading: ${pipeline.phase}")
+            assertEquals(0, rig.base.prepareCount, "Base downloaded and left no room for the chosen model")
+            assertFalse(pipeline.coversWithStarter)
+        } finally {
+            modelGate.open()
+        }
+        started.await()
+    }
+
+    @Test
+    fun `room for both downloads still gets Base`() = runTest {
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate, freeMegabytes = 4_000)
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter }, "no captions from Base: ${pipeline.phase}")
+            assertEquals(1, rig.base.prepareCount)
+        } finally {
+            modelGate.open()
+        }
+        started.await()
     }
 
     @Test

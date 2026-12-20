@@ -893,6 +893,11 @@ public final class CaptionPipeline {
                 )
                 return
             }
+            // The switch may have been turned off during the file and free-space
+            // checks above, which a start covering the chosen model (the
+            // starter) doesn't refresh its settings for: asked again, as it is now.
+            allowCellular = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+            if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
                await coverDownloadWithBuiltIn(settings, run: run) {
                 return
@@ -4016,7 +4021,10 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
-    private var starterStarting = false
+    // Counts the starter starts running: a connection report then must not begin the
+    // chosen model's download beside them, which a starter start would overwrite.
+    // A counter, so an obsolete start finishing can't clear a newer one's hold.
+    private var starterStarting = 0
 
     public var coversWithStarter: Bool { isCoveringForCloud && starterCover }
 
@@ -4106,9 +4114,9 @@ public final class CaptionPipeline {
         coverReason = .waitingForWiFi
         coveredSettings = latest
         starterCover = true
-        starterStarting = true
+        starterStarting += 1
         await start(settings: starter)
-        starterStarting = false
+        starterStarting -= 1
         guard coversWithStarter else { return true }
         if let why = phase.failure, why.engineUnavailability != nil {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
@@ -4159,7 +4167,7 @@ public final class CaptionPipeline {
     /// engine twice, and a recording being transcribed stops its download.
     private func getWaitingModelReadyIfAllowed(on conditions: NetworkConditions? = nil) {
         guard isCoveringForCloud, coverReason == .waitingForWiFi, phase != .idle,
-              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, !starterStarting, !isTranscribingRecording,
+              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, starterStarting == 0, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
         let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
