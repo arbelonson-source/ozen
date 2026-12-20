@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.util.Log
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ChunkedList
 import com.arbelonson.ozen.core.ConversationBreak
@@ -13,7 +14,6 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
-import android.util.Log
 import java.io.IOException
 import java.util.TreeMap
 import java.util.UUID
@@ -87,7 +87,7 @@ class ConversationSaver(
      */
     private val saveDone: () -> Unit = {},
     /** Told of an autosave that failed; the autosave goes on with the next one. */
-    private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed, the next one will try again", it) },
+    private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
