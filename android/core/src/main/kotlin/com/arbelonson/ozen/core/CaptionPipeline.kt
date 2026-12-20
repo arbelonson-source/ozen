@@ -4073,6 +4073,7 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
+        if (starterCover && currentEngine?.hasUndecodedSpeech == true) return false
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -4132,6 +4133,9 @@ class CaptionPipeline(
 
     private var starterCover = false
     private var starterGivenUp = false
+    // Set while Base's own start runs: a network change then must not begin the
+    // chosen model's download beside it, which Base's start would overwrite.
+    private var starterStarting = false
 
     /** Whether the captions now come from the Base starter model, with the chosen model downloading or loading behind it. */
     val coversWithStarter: Boolean get() = isCoveringForCloud && starterCover
@@ -4219,6 +4223,8 @@ class CaptionPipeline(
      * model's own download first, as before. False where there is no starter.
      */
     private suspend fun coverDownloadWithStarter(settings: AppSettings): Boolean {
+        // Kept as the covered settings themselves, so what is changed while
+        // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
         val starter = StarterModel.settingsFor(latest) ?: return false
         logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
@@ -4228,7 +4234,12 @@ class CaptionPipeline(
         coverReason = EngineUnavailability.Kind.WaitingForWiFi
         coveredSettings = latest
         starterCover = true
-        start(starter)
+        starterStarting = true
+        try {
+            start(starter)
+        } finally {
+            starterStarting = false
+        }
         if (!coversWithStarter) return true
         val failure = (phase as? PipelinePhase.Failed)?.takeIf { it.reason.engineUnavailability != null }
         if (failure != null) {
@@ -4285,7 +4296,7 @@ class CaptionPipeline(
     private fun getWaitingModelReadyIfAllowed(conditions: NetworkConditions? = null) {
         val chosen = coveredSettings?.copy() ?: return
         if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || phase == PipelinePhase.Idle) return
-        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording) return
+        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting) return
         val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
         val held = waitingModelHeldUntil

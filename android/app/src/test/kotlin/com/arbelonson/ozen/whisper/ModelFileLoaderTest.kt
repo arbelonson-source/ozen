@@ -374,6 +374,53 @@ class ModelFileLoaderTest {
     }
 
     @Test
+    fun `turning cellular downloads off during a download on the phone plan stops it, and keeps what came`() = runBlocking {
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { NetworkConditions.cellular }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = true) { if ((it.fraction ?: 0.0) > 0.3) loader.setCellularDownloadAllowed(false) }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        val kept = File(file.path + ".part").length()
+        assertTrue(kept in 1 until data.size, "went on over the phone plan: $kept of ${data.size}")
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `turning cellular downloads off during a download on Wi-Fi does not stop it`() = runBlocking {
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { NetworkConditions.wifi }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = true) { if ((it.fraction ?: 0.0) > 0.3) loader.setCellularDownloadAllowed(false) }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelLoadFailed, failure.kind)
+        assertContentEquals(data, file.readBytes())
+    }
+
+    @Test
+    fun `turning cellular downloads on during a download that began without them lets it go on over the phone plan`() = runBlocking {
+        var network = NetworkConditions.wifi
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { network }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = false) {
+                if ((it.fraction ?: 0.0) > 0.3) {
+                    loader.setCellularDownloadAllowed(true)
+                    network = NetworkConditions.cellular
+                }
+            }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelLoadFailed, failure.kind)
+        assertContentEquals(data, file.readBytes())
+    }
+
+    @Test
     fun `a download of a model no longer chosen is stopped when asked, ends as a download that did not finish, and keeps what came`() = runBlocking {
         val served = ChunkedModel(data, pause = 20)
         val loader = loader(served)

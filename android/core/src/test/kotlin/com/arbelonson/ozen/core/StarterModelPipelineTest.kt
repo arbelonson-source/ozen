@@ -361,6 +361,114 @@ class StarterModelPipelineTest {
     }
 
     @Test
+    fun `a network change while Base is still in its first checks starts no download of the chosen model beside it`() = runTest {
+        val checkGate = PrepareGate()
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular, modelGate = modelGate)
+        rig.base.pendingCheckGate = checkGate
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldChecks == 1 }, "Base never reached its first checks: ${pipeline.phase}")
+            rig.network.change(NetworkConditions.wifi)
+            delay(500.milliseconds)
+            assertEquals(0, rig.model.prepareCount, "the chosen model started downloading while Base was still checking")
+            checkGate.open()
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter })
+            assertTrue(eventually { rig.model.heldPrepares == 1 }, "the chosen model never downloaded behind Base")
+            assertEquals(1, rig.model.prepareCount)
+            assertEquals(1, rig.base.prepareCount)
+        } finally {
+            checkGate.open()
+            modelGate.open()
+        }
+        started.await()
+        assertTrue(eventually { pipeline.runsTheChosenModel() })
+    }
+
+    @Test
+    fun `Stop while Base is still in its first checks and a network change came leaves nothing downloading`() = runTest {
+        val checkGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular)
+        rig.base.pendingCheckGate = checkGate
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldChecks == 1 })
+            rig.network.change(NetworkConditions.wifi)
+            delay(200.milliseconds)
+            pipeline.stop()
+        } finally {
+            checkGate.open()
+        }
+        started.await()
+        delay(500.milliseconds)
+        assertEquals(PipelinePhase.Idle, pipeline.phase)
+        assertEquals(0, rig.base.prepareCount)
+        assertEquals(0, rig.model.prepareCount)
+    }
+
+    @Test
+    fun `a Base that fails after mobile data downloads were turned off waits for Wi-Fi instead of downloading the chosen model on mobile data`() = runTest {
+        val baseGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular, baseGate = baseGate)
+        rig.base.availability = EngineAvailability.Unavailable(EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "cellular downloads were turned off"))
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldPrepares == 1 })
+            pipeline.setAllowCellularModelDownload(false)
+        } finally {
+            baseGate.open()
+        }
+        started.await()
+        delay(500.milliseconds)
+        assertEquals(0, rig.model.prepareCount, "the chosen model downloaded on mobile data after it was turned off: ${rig.model.cellularAllowedSeen}")
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+    }
+
+    @Test
+    fun `a Base that fails after an important word was added still starts the chosen model with that word`() = runTest {
+        val baseGate = PrepareGate()
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(baseGate = baseGate, modelGate = modelGate)
+        rig.base.availability = EngineAvailability.Unavailable(EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "cut off"))
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { rig.base.heldPrepares == 1 })
+            pipeline.setVocabulary(listOf("Ozen"))
+        } finally {
+            baseGate.open()
+        }
+        assertTrue(eventually { rig.model.heldPrepares == 1 }, "the chosen model never downloaded: ${pipeline.phase}")
+        modelGate.open()
+        started.await()
+        assertTrue(eventually { pipeline.runsTheChosenModel() })
+        assertEquals(listOf("Ozen"), pipeline.activeSettings?.vocabulary)
+    }
+
+    @Test
+    fun `speech Base heard but has not decoded yet is not cut off by the handover, and shows once`() = runTest {
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate)
+        pipeline.start(chosen())
+        assertTrue(eventually { pipeline.coversWithStarter && rig.model.heldPrepares == 1 })
+        rig.base.emit(line("sentence A"))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        rig.base.undecodedSpeech = true
+
+        modelGate.open()
+        delay(2.seconds)
+        assertTrue(pipeline.coversWithStarter, "handed over with a sentence still waiting to be decoded")
+        assertEquals(0, rig.model.streamsStarted)
+
+        rig.base.emit(line("sentence B"))
+        rig.base.undecodedSpeech = false
+        assertTrue(eventually { pipeline.runsTheChosenModel() }, "never handed over once Base was done: ${pipeline.phase}")
+        assertEquals(listOf("sentence A", "sentence B"), pipeline.segments.map { it.text })
+        rig.model.emit(line("sentence C"))
+        assertTrue(eventually { pipeline.segments.size == 3 })
+        assertEquals(listOf("sentence A", "sentence B", "sentence C"), pipeline.segments.map { it.text })
+    }
+
+    @Test
     fun `a chosen model that is Base itself downloads as before`() = runTest {
         val (rig, pipeline) = rig()
         val settings = chosen().apply { phoneModelFile = baseFile }

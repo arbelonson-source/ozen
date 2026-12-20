@@ -394,6 +394,10 @@ class FakeEngine(
         decodeReport?.invoke(position, tokens)
     }
 
+    /** Whether speech the engine took in still waits to be decoded into a finished line. */
+    @Volatile var undecodedSpeech = false
+    override val hasUndecodedSpeech: Boolean get() = undecodedSpeech
+
     private val cellularHistory = ArrayList<Boolean>()
 
     /** Every answer handed to `setCellularDownloadAllowed`, in order. */

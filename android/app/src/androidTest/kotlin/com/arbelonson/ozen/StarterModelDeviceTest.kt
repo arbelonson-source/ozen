@@ -3,7 +3,6 @@ package com.arbelonson.ozen
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.PipelinePhase
@@ -86,11 +85,14 @@ class StarterModelDeviceTest {
             historyFolder = File(work, "history"),
         ).apply {
             appIsActive = true
+            pipeline.builtInCoversFirstDownload = false
             modelFetcher = SlowLink(context.filesDir, LINK_BYTES_PER_SECOND)
         }
     }
 
     private suspend fun <T> main(block: () -> T): T = withContext(Dispatchers.Main) { block() }
+
+    private fun finishedLines() = CaptionState.screen.value.lines.filter { it.isFinal }
 
     private suspend fun waitFor(millis: Long, check: () -> Boolean): Long? {
         val started = SystemClock.elapsedRealtime()
@@ -102,7 +104,6 @@ class StarterModelDeviceTest {
     }
 
     @Test
-    @SdkSuppress(maxSdkVersion = 32)
     fun aFreshInstallCaptionsWithBaseOnceItArrivesThenHandsOverToTheChosenModelAtAPause() = runBlocking {
         val work = File(context.cacheDir, "starter-model").apply { deleteRecursively(); mkdirs() }
         val clip = DeviceClips.asset("ask-not.wav")
@@ -117,16 +118,23 @@ class StarterModelDeviceTest {
             assertTrue("Base was not on the phone", baseFile.isFile)
             Log.i(TAG, "first caption $first ms after Start at 25 Mbit/s, Base ${baseFile.length()} bytes, Small downloading behind it")
 
-            val handedOver = waitFor(HANDOVER_MILLIS) { session.pipeline.builtInHandOvers == 1 && session.pipeline.phase == PipelinePhase.Listening }
-                ?: throw AssertionError("never handed over to Small: ${main { session.pipeline.phase }}")
+            var before = emptyList<CaptionLine>()
+            val handedOver = waitFor(HANDOVER_MILLIS) {
+                if (session.pipeline.coversWithStarter) before = finishedLines()
+                session.pipeline.builtInHandOvers == 1 && session.pipeline.phase == PipelinePhase.Listening
+            } ?: throw AssertionError("never handed over to Small: ${main { session.pipeline.phase }}")
             Log.i(TAG, "handed over to Small ${first + handedOver} ms after Start")
-            val after = main { CaptionState.screen.value.lines.map { it.text } }
+            val after = main { finishedLines() }
             assertEquals(SMALL, main { session.pipeline.activeSettings?.phoneModel?.file })
             assertFalse(main { session.pipeline.coversWithStarter })
+            assertTrue("no finished caption was kept across the handover", before.isNotEmpty())
+            assertEquals("a finished line was lost or changed at the handover", before.map { it.text }, after.take(before.size).map { it.text })
+            assertEquals("a line shows twice after the handover", after.size, after.map { it.id }.distinct().size)
+            val repeated = after.drop(before.size).map { it.text }.filter { it in before.map { line -> line.text } }
+            assertTrue("a line from before the handover came again after it: $repeated", repeated.isEmpty())
             delay(2_000)
-            val later = main { CaptionState.screen.value.lines.map { it.text } }
-            assertEquals("a line was lost or doubled at the handover", after, later.take(after.size))
-            assertTrue("no caption was kept across the handover", after.isNotEmpty())
+            val later = main { finishedLines().map { it.text } }
+            assertEquals("a finished line was lost or doubled after the handover", after.map { it.text }, later.take(after.size))
         } finally {
             main {
                 session.close()
