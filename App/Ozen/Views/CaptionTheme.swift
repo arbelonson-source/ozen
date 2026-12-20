@@ -31,32 +31,13 @@ struct CaptionTheme {
         let increased = contrast == .increased
         cardFill = increased ? 0.2 : 0.1
         boxesNumbers = resolved == .highContrast
-        switch resolved {
-        case .dark, .matchPhone:
-            background = .black
-            text = .white
-            pendingText = increased ? .white : .white.opacity(0.78)
-            // About 15:1 on black, like the yellow-on-black theme's text.
-            numberText = Color(red: 1.0, green: 0.88, blue: 0.2)
-            chrome = .white
-            colorScheme = .dark
-        case .highContrast:
-            background = .black
-            text = Color(red: 1.0, green: 0.88, blue: 0.2)
-            pendingText = increased ? Color(red: 1.0, green: 0.88, blue: 0.2) : Color(red: 1.0, green: 0.88, blue: 0.2).opacity(0.78)
-            // White keeps 7:1 on black; the box tells it from the yellow.
-            numberText = .white
-            chrome = Color(red: 1.0, green: 0.88, blue: 0.2)
-            colorScheme = .dark
-        case .light:
-            background = .white
-            text = .black
-            pendingText = increased ? .black : .black.opacity(0.7)
-            // A deep blue, close to 9:1 on white.
-            numberText = Color(red: 0, green: 0.25, blue: 0.7)
-            chrome = .black
-            colorScheme = .light
-        }
+        let look = CaptionColors.look(for: resolved)
+        background = Color(rgb: look.background)
+        text = Color(rgb: look.text)
+        pendingText = increased ? text : Color(rgb: look.pendingText).opacity(look.pendingAlpha)
+        numberText = Color(rgb: look.numberText)
+        chrome = Color(rgb: look.chrome)
+        colorScheme = resolved == .light ? .light : .dark
         preferredScheme = theme == .matchPhone ? nil : colorScheme
     }
 
@@ -78,15 +59,15 @@ extension Color {
     /// Any other colour comes back unchanged.
     nonisolated var deepShade: Color {
         switch self {
-        case .yellow: return Color(red: 0.55, green: 0.38, blue: 0)
-        case .orange: return Color(red: BannerPalette.orange.red, green: BannerPalette.orange.green, blue: BannerPalette.orange.blue)
-        case .green: return Color(red: 0, green: 0.45, blue: 0.15)
-        case .red: return Color(red: BannerPalette.red.red, green: BannerPalette.red.green, blue: BannerPalette.red.blue)
-        case .purple: return Color(red: 0.45, green: 0.18, blue: 0.65)
-        case .blue: return Color(red: 0, green: 0.32, blue: 0.75)
+        case .yellow: return Color(rgb: BannerPalette.yellow)
+        case .orange: return Color(rgb: BannerPalette.orange)
+        case .green: return Color(rgb: BannerPalette.green)
+        case .red: return Color(rgb: BannerPalette.red)
+        case .purple: return Color(rgb: BannerPalette.purple)
+        case .blue: return Color(rgb: BannerPalette.blue)
         // The system's secondary grey is see-through: under white text it
         // showed whatever was behind the banner.
-        case .secondary: return Color(white: 0.3)
+        case .secondary: return Color(rgb: BannerPalette.grey)
         default: return self
         }
     }
@@ -95,5 +76,15 @@ extension Color {
     /// dark backgrounds, the deeper shade on light ones.
     nonisolated func readable(on scheme: ColorScheme) -> Color {
         scheme == .light ? deepShade : self
+    }
+}
+
+extension Color {
+    nonisolated init(rgb: CaptionColors.RGB) {
+        switch (rgb.red, rgb.green, rgb.blue) {
+        case (1, 1, 1): self = .white
+        case (0, 0, 0): self = .black
+        default: self.init(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
     }
 }
