@@ -4818,6 +4818,47 @@
      "found": true
     }
    ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נ"
+    }
+   ],
+   "text": "כן בן הן שן אמרו",
+   "note": "Hebrew final letters: a one-letter alert is not read as a prefix letter plus that letter in the common words yes, son, they and tooth",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "הם שם",
+   "note": "Hebrew final letters: a one-letter alert is not read as a prefix letter plus that letter in the words they and there",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ומDana שמDana בא",
+   "note": "Hebrew final letters: a prefix that ends in an ordinary letter still finds a name written in other letters behind it",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "ומDana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "שמDana",
+     "wordIndex": 1
+    }
+   ]
   }
  ]
 }
