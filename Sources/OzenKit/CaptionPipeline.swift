@@ -738,7 +738,8 @@ public final class CaptionPipeline {
         // and waiting kept captions on "loading model" after the home
         // computer's address was entered during a load, until the app was
         // closed.
-        if isPreparingEngine, settings.engine == .whisperKit {
+        let startsStarterBesideModel = starterCover && nextStartCoversCloud && waitingModelTask != nil
+        if isPreparingEngine, settings.engine == .whisperKit, !startsStarterBesideModel {
             let stops = stopCount
             let mine = UUID()
             newestWaitingStart = mine
@@ -791,6 +792,7 @@ public final class CaptionPipeline {
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
         if !isCoveringForCloud {
+            starterCover = false
             coverReason = nil
             coverDetail = nil
             coveredSettings = nil
@@ -887,6 +889,10 @@ public final class CaptionPipeline {
                await coverDownloadWithBuiltIn(settings, run: run) {
                 return
             }
+            if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
+               await coverDownloadWithStarter(settings) {
+                return
+            }
             // The built-in recognition didn't take the first captions: the
             // download goes on as without a cover, on the permission and
             // connection as they are after the wait, not as they were.
@@ -906,7 +912,7 @@ public final class CaptionPipeline {
         // home computer that took over never heard it.
         let earlyFan = earlySource.map { audioFanOut($0, run: run) }
         if let earlyFan { fanOut = earlyFan }
-        let loadsModelOnPhone = settings.engine == .whisperKit
+        let loadsModelOnPhone = settings.engine == .whisperKit && !startsStarterBesideModel
         if loadsModelOnPhone {
             isPreparingEngine = true
             preparing = (settings.whisperModelVariant, engine)
@@ -1138,6 +1144,9 @@ public final class CaptionPipeline {
     public func stop() {
         stopCount += 1
         forgetCloudWaitRestart()
+        starterGivenUp = false
+        if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
+        starterCover = false
         recentAudio.clear()
         pendingReplay = []
         pendingReplayDedupe = []
@@ -1261,7 +1270,7 @@ public final class CaptionPipeline {
     /// instead of a failure about an engine nobody chose. The settings to
     /// start with in its place, or nil to carry on as before.
     private func insteadOfARefusingBuiltIn() async -> AppSettings? {
-        guard isCoveringForCloud, coverReason == .waitingForWiFi, !waitingModelReady, let chosen = coveredSettings else { return nil }
+        guard isCoveringForCloud, coverReason == .waitingForWiFi, !waitingModelReady, !starterCover, let chosen = coveredSettings else { return nil }
         let builtInSettings = BuiltInWhileWaiting.captionSettings(for: chosen)
         guard let why = await probeEngine(for: builtInSettings).checkAvailability(languageCode: builtInSettings.languageCode).unavailability
         else { return nil }
@@ -1280,8 +1289,9 @@ public final class CaptionPipeline {
     private func keepCovering(_ settings: inout AppSettings) {
         guard isCoveringForCloud else { return }
         if coverReason == .waitingForWiFi {
-            let chosen = settings.engine == .appleSpeech ? (coveredSettings ?? settings) : settings
-            let resumed = BuiltInWhileWaiting.resumeSettings(chosen: chosen, modelReady: waitingModelReady)
+            let starter = starterCover
+            let chosen = starter || settings.engine == .appleSpeech ? (coveredSettings ?? settings) : settings
+            let resumed = starter ? StarterModel.resumeSettings(chosen: chosen, modelReady: waitingModelReady) : BuiltInWhileWaiting.resumeSettings(chosen: chosen, modelReady: waitingModelReady)
             settings = resumed.settings
             nextStartCoversCloud = resumed.keepsBuiltIn
             return
@@ -3986,6 +3996,13 @@ public final class CaptionPipeline {
     /// Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download.
     public var builtInCoversFirstDownload = false
 
+    public var starterCoversFirstDownload = false
+
+    private var starterCover = false
+    private var starterGivenUp = false
+
+    public var coversWithStarter: Bool { isCoveringForCloud && starterCover }
+
     /// How long the first captions wait for the built-in recognition to say it can run, which may be held by a permission question the person has not answered; past it the model downloads first, as without the cover.
     public var builtInCoverProbeWaitSeconds: Double = 4
 
@@ -4048,6 +4065,33 @@ public final class CaptionPipeline {
         coverReason = .waitingForWiFi
         coveredSettings = latest
         await start(settings: BuiltInWhileWaiting.captionSettings(for: latest))
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
+
+    /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
+    private func coverDownloadWithStarter(_ settings: AppSettings) async -> Bool {
+        let latest = activeSettings ?? settings
+        guard let starter = StarterModel.settingsFor(latest) else { return false }
+        logEvent(.note("the Base starter model captions while the chosen model downloads"))
+        tearDownSession()
+        coverRestartPending = true
+        nextStartCoversCloud = true
+        coverReason = .waitingForWiFi
+        coveredSettings = latest
+        starterCover = true
+        await start(settings: starter)
+        guard coversWithStarter else { return true }
+        if let why = phase.failure, why.engineUnavailability != nil {
+            logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
+            cancelScheduledRetry()
+            starterGivenUp = true
+            starterCover = false
+            tearDownSession()
+            phase = .idle
+            await start(settings: latest)
+            return true
+        }
         getWaitingModelReadyIfAllowed()
         return true
     }
