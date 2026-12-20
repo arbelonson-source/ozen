@@ -32,13 +32,14 @@ public actor DownloadCoordinator {
     /// still wants it.
     public func run(
         for url: URL,
-        owner: AnyHashable? = nil,
+        owner: (any Hashable & Sendable)? = nil,
         progress: @escaping @Sendable (Double) -> Void,
         checking: @escaping @Sendable () -> Void,
         _ operation: @escaping @Sendable (@escaping @Sendable (Double) -> Void, @escaping @Sendable () -> Void) async throws -> URL
     ) async throws -> URL {
         try Task.checkCancellation()
         let caller = UUID()
+        let owner = owner.map { AnyHashable($0) }
         if var existing = inFlight[url] {
             joinCount += 1
             existing.wanting.append((caller, owner))
@@ -65,8 +66,9 @@ public actor DownloadCoordinator {
     /// The owner stops wanting this download. It goes on for any caller
     /// that still does, including one that never named itself, and ends
     /// when the last one leaves.
-    public func withdraw(for url: URL, owner: AnyHashable) async {
+    public func withdraw(for url: URL, owner: some Hashable & Sendable) async {
         guard var running = inFlight[url] else { return }
+        let owner = AnyHashable(owner)
         running.wanting.removeAll { $0.owner == owner }
         inFlight[url] = running
         guard running.wanting.isEmpty else { return }

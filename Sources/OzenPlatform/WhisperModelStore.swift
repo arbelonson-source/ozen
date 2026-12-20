@@ -205,7 +205,7 @@ public struct WhisperModelStore: Sendable {
 
     /// Leaves a download of `variant` for `owner`, an engine that asked for
     /// it: it goes on while anyone else, Settings say, still wants it.
-    public func withdrawDownload(variant: String, owner: AnyHashable) async {
+    public func withdrawDownload(variant: String, owner: some Hashable & Sendable) async {
         await DownloadCoordinator.shared.withdraw(for: folder(for: variant), owner: owner)
     }
 
@@ -241,7 +241,7 @@ public struct WhisperModelStore: Sendable {
     public func download(
         variant: String,
         allowCellular: Bool = true,
-        owner: AnyHashable? = nil,
+        owner: (any Hashable & Sendable)? = nil,
         checking: @escaping @Sendable () -> Void = {},
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
