@@ -83,6 +83,8 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** The folder the last shared export sits in: it goes when a conversation is deleted as expired. */
+    private val sharedCopies: java.io.File? = null,
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -346,7 +348,7 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen)
+            writer.deleteExpiredNow(retention, now, onScreen).also(::forgetSharedCopyAfter)
         }
     }
 
@@ -771,8 +773,13 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         scope.launch(io) {
             deleteOldClips(retention, at)
-            writer.deleteExpiredNow(retention, at, onScreen)
+            forgetSharedCopyAfter(writer.deleteExpiredNow(retention, at, onScreen))
         }
+    }
+
+    /** The last shared export may hold the words just deleted: it goes with them, whichever conversation it was. */
+    private fun forgetSharedCopyAfter(deleted: Int) {
+        if (deleted > 0) sharedCopies?.deleteRecursively()
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */

@@ -644,6 +644,7 @@ class CaptionSession(
         onMainThread = ::onMainThread,
         speakerNames = pipeline::speakerNames,
         saveDone = ::refreshSavingTrouble,
+        sharedCopies = File(context.cacheDir, SHARED_FOLDER),
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
