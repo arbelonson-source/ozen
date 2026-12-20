@@ -6,26 +6,14 @@ import OzenKit
 /// moment ago instead of drifting with hue math.
 enum SpeakerColor {
     /// For the dark themes: 9-12.5:1 against black.
-    private static let palette: [Color] = [
-        Color(red: 0.98, green: 0.75, blue: 0.18),  // amber
-        Color(red: 0.45, green: 0.78, blue: 0.98),  // sky
-        Color(red: 0.95, green: 0.55, blue: 0.60),  // rose
-        Color(red: 0.55, green: 0.85, blue: 0.55),  // green
-        Color(red: 0.80, green: 0.65, blue: 0.98),  // violet
-    ]
+    private static let palette: [Color] = CaptionColors.speakerOnDark.map { Color(rgb: $0) }
 
     /// The same hues in the same order for the white theme, where the
     /// pastels above fall to 1.7-2.3:1 and a name is barely there: 5.8-7:1.
-    private static let deepPalette: [Color] = [
-        Color(red: 0.55, green: 0.36, blue: 0.0),   // amber
-        Color(red: 0.0, green: 0.36, blue: 0.62),   // sky
-        Color(red: 0.70, green: 0.15, blue: 0.25),  // rose
-        Color(red: 0.10, green: 0.45, blue: 0.15),  // green
-        Color(red: 0.42, green: 0.25, blue: 0.70),  // violet
-    ]
+    private static let deepPalette: [Color] = CaptionColors.speakerOnLight.map { Color(rgb: $0) }
 
     static func color(forClusterID id: Int?, speakerName: String? = nil, slots: SpeakerColorSlots? = nil, on scheme: ColorScheme) -> Color {
-        let grey: Color = scheme == .light ? Color(white: 0.4) : .gray
+        let grey = Color(rgb: scheme == .light ? CaptionColors.unnamedSpeakerOnLight : CaptionColors.unnamedSpeakerOnDark)
         guard let speaker = SpeakerColorSlots.speaker(clusterID: id, name: speakerName) else { return grey }
         let colors = scheme == .light ? deepPalette : palette
         let slot = slots?.slot(for: speaker) ?? SpeakerColorSlots.aloneSlot(for: speaker)
