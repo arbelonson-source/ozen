@@ -7,6 +7,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.coroutines.CoroutineContext
@@ -251,7 +253,7 @@ class FakeEngine(
     val vocabularySeen: List<List<String>> get() = vocabularyHistory.toList()
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
-        hop()
+        if (!ignoresCancellation) hop()
         prepareCount += 1
         val gate = prepareGate
         if (gate != null) {
@@ -306,12 +308,21 @@ class FakeEngine(
     var pendingInstall: Int? = null
 
     override suspend fun pendingInstallMegabytes(): Int? {
-        hop()
+        if (!ignoresCancellation) hop()
         return pendingInstall ?: pendingDownload
     }
 
     /** Runs each time `pendingDownloadMegabytes` is asked. */
     var duringPendingDownloadCheck: (() -> Unit)? = null
+
+    /** Holds every `pendingDownloadMegabytes` after the first `checksBeforePendingGate` at this gate. */
+    var pendingCheckGate: PrepareGate? = null
+    var checksBeforePendingGate = 0
+    var heldChecks = 0
+        private set
+
+    /** Like an engine whose storage checks and setup never look at cancellation: they run on after a stop. */
+    var ignoresCancellation = false
 
     override suspend fun pendingDownloadMegabytes(): Int? {
         hop()
@@ -321,6 +332,15 @@ class FakeEngine(
             hop()
         }
         pendingDownloadChecks += 1
+        val gate = pendingCheckGate
+        if (gate != null && pendingDownloadChecks > checksBeforePendingGate) {
+            heldChecks += 1
+            try {
+                if (ignoresCancellation) withContext(NonCancellable) { gate.wait() } else gate.wait()
+            } finally {
+                heldChecks -= 1
+            }
+        }
         return pendingDownload
     }
 
@@ -380,7 +400,7 @@ class FakeEngine(
     val cellularAllowedSeen: List<Boolean> get() = cellularHistory.toList()
 
     override suspend fun setCellularDownloadAllowed(allowed: Boolean) {
-        hop()
+        if (!ignoresCancellation) hop()
         cellularHistory.add(allowed)
     }
 

@@ -717,7 +717,9 @@ public final class CaptionPipeline {
     }
 
     public func start(settings: AppSettings) async {
-        guard !phase.isListening, !phase.isTransitioning else { return }
+        let restartedByCover = coverRestartPending
+        coverRestartPending = false
+        guard restartedByCover || (!phase.isListening && !phase.isTransitioning) else { return }
         guard !isRecordingVoice else {
             if phase == .idle || phase.failure != nil, retryAfterRecording == nil {
                 retryAfterRecording = HeldRetry(settings: settings, kind: .start)
@@ -853,7 +855,7 @@ public final class CaptionPipeline {
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = nil
-        let allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
         if let megabytes = await engine.pendingDownloadMegabytes() {
             guard runID == run else { return }
             // Right after launch the system may not have said yet whether
@@ -866,24 +868,7 @@ public final class CaptionPipeline {
                 }
                 guard runID == run else { return }
             }
-            switch ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellular) {
-            case .proceed:
-                break
-            case .waitForWiFi:
-                fail(
-                    .engineUnavailable,
-                    detail: "\(megabytes) MB to download, waiting for Wi-Fi",
-                    engineUnavailability: EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode", downloadMegabytes: megabytes)
-                )
-                return
-            case .offline:
-                fail(
-                    .engineUnavailable,
-                    detail: "\(megabytes) MB to download, no internet connection",
-                    engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes)
-                )
-                return
-            }
+            if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             // The room it needs, not only the download: a model compiled on
             // the phone needs about twice its download for a while, and
             // checking the download alone let one start that couldn't finish.
@@ -897,6 +882,17 @@ public final class CaptionPipeline {
                     engineUnavailability: EngineUnavailability(kind: .notEnoughStorage, detail: "checked before download", downloadMegabytes: megabytes, missingMegabytes: missing)
                 )
                 return
+            }
+            if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
+               await coverDownloadWithBuiltIn(settings, run: run) {
+                return
+            }
+            // The built-in recognition didn't take the first captions: the
+            // download goes on as without a cover, on the permission and
+            // connection as they are after the wait, not as they were.
+            if builtInCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
+                allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
+                if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
@@ -3985,6 +3981,77 @@ public final class CaptionPipeline {
     private var waitingModelReady = false
     private var waitingModelLacksRoom = false
 
+    private var coverRestartPending = false
+
+    /// Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download.
+    public var builtInCoversFirstDownload = false
+
+    /// How long the first captions wait for the built-in recognition to say it can run, which may be held by a permission question the person has not answered; past it the model downloads first, as without the cover.
+    public var builtInCoverProbeWaitSeconds: Double = 4
+
+    private func builtInAnswerWithinWait(_ engine: any TranscriptionEngine, languageCode: String) async -> EngineAvailability? {
+        let (answers, answered) = AsyncStream.makeStream(of: EngineAvailability?.self)
+        let seconds = builtInCoverProbeWaitSeconds
+        Task { answered.yield(await engine.checkAvailability(languageCode: languageCode)) }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { answered.yield(nil) }
+        }
+        var iterator = answers.makeAsyncIterator()
+        let first = await iterator.next() ?? nil
+        timer.cancel()
+        return first
+    }
+
+    private func refuseDownload(megabytes: Int, allowCellular: Bool) -> Bool {
+        switch ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellular) {
+        case .proceed:
+            return false
+        case .waitForWiFi:
+            fail(
+                .engineUnavailable,
+                detail: "\(megabytes) MB to download, waiting for Wi-Fi",
+                engineUnavailability: EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode", downloadMegabytes: megabytes)
+            )
+        case .offline:
+            fail(
+                .engineUnavailable,
+                detail: "\(megabytes) MB to download, no internet connection",
+                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes)
+            )
+        }
+        return true
+    }
+
+    /// Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here.
+    private func coverDownloadWithBuiltIn(_ settings: AppSettings, run: UUID) async -> Bool {
+        let probed = BuiltInWhileWaiting.captionSettings(for: settings)
+        let answer = await builtInAnswerWithinWait(probeEngine(for: probed), languageCode: probed.languageCode)
+        guard runID == run else { return true }
+        guard let answer else {
+            logEvent(.note("the built-in recognition didn't answer in time (a permission question open?), the model downloads first"))
+            return false
+        }
+        if let why = answer.unavailability {
+            logEvent(.note("the built-in recognition can't caption while the model downloads: \(why.kind.rawValue)"))
+            return false
+        }
+        logEvent(.note("the built-in recognition captions while the model downloads"))
+        // Read again after the probe: a switch changed meanwhile (sound
+        // alerts, a word, the input) reached `activeSettings`, not the copy
+        // this start was handed, and neither the cover nor the model it
+        // hands over to may go back to the old one.
+        let latest = activeSettings ?? settings
+        tearDownSession()
+        coverRestartPending = true
+        nextStartCoversCloud = true
+        coverReason = .waitingForWiFi
+        coveredSettings = latest
+        await start(settings: BuiltInWhileWaiting.captionSettings(for: latest))
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
+
     /// "Captions now with the phone's built-in recognition": while her
     /// model waits for Wi-Fi, Apple's recognizer captions on the phone
     /// alone, through the same cover as for the cloud. Her settings stay
@@ -4047,10 +4114,35 @@ public final class CaptionPipeline {
                     return
                 }
             }
-            await engine.setCellularDownloadAllowed(allowCellular)
+            // Asked again after the awaits above: a Stop, or cellular
+            // downloads turned off, meanwhile reached the pipeline but not
+            // the `allowCellular` this task was started with.
+            guard !Task.isCancelled else {
+                await self?.waitingModelPrepared(.unavailable(.modelDownloadFailed, "stopped before the download began"), engine: engine, key: key)
+                return
+            }
+            if let self {
+                let live = self.liveCellularPermission(fallback: allowCellular)
+                guard ModelDownloadGate.decide(network: self.network?.current, allowCellular: live) == .proceed else {
+                    await self.waitingModelPrepared(.unavailable(.waitingForWiFi, "cellular downloads were turned off before the download began"), engine: engine, key: key)
+                    return
+                }
+                await engine.setCellularDownloadAllowed(live)
+                let latest = self.liveCellularPermission(fallback: live)
+                if latest != live { await engine.setCellularDownloadAllowed(latest) }
+                guard !Task.isCancelled else {
+                    await self.waitingModelPrepared(.unavailable(.modelDownloadFailed, "stopped before the download began"), engine: engine, key: key)
+                    return
+                }
+            }
             let availability = await engine.prepare(languageCode: chosen.languageCode, progress: report)
             await self?.waitingModelPrepared(availability, engine: engine, key: key)
         }
+    }
+
+    private func liveCellularPermission(fallback: Bool) -> Bool {
+        guard let covered = coveredSettings else { return fallback }
+        return covered.allowCellularModelDownload || cellularDownloadApproved
     }
 
     private func waitingModelPrepared(_ availability: EngineAvailability, engine: any TranscriptionEngine, key: String) async {
@@ -4126,6 +4218,10 @@ public final class CaptionPipeline {
     }
 
     private func endWaitingModel() {
+        if waitingModelTask != nil, waitingModelGettingReady, let preparing {
+            let abandoned = preparing.engine
+            Task { await abandoned.cancelDownload() }
+        }
         waitingModelTask?.cancel()
         waitingModelTask = nil
         waitingModelRetry?.cancel()
