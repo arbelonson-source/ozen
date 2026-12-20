@@ -74,6 +74,10 @@ struct ColourContrastSharedCasesTests {
             }
             pairs["readable.\(name).onWhite"] = Pair(tint, on: BannerPalette.white)
         }
+        for importance in SoundEvent.Importance.allCases where AlertFlash.pattern(for: importance, reduceMotion: false) != nil {
+            pairs["flash.ios.\(importance).onWhite"] = Pair(AlertFlash.lightScreenTint(for: importance), on: BannerPalette.white)
+        }
+        pairs["flash.ios.standIn.onWhite"] = Pair(AlertFlash.standInLightScreenTint, on: BannerPalette.white)
         return pairs
     }
 
