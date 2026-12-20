@@ -182,6 +182,35 @@ class PairingRequestsTest {
     }
 
     @Test
+    fun `a re-pair whose settings cannot be written keeps the working code and address`() = runBlocking<Unit> {
+        assertTrue(codes.save("oldcode"))
+        val working = PairingRequests(settings, codes::save)
+        working.open("ozen://pair?address=wss://old.tail.ts.net&code=oldcode")
+        assertTrue(working.acceptPending())
+        val refusing = SettingsHolder(SettingsStore(settingsFile)) { throw IOException("No space left on device") }
+        val pairing = PairingRequests(refusing, codes::save, readCode = codes::read)
+        pairing.open("ozen://pair?address=wss://new.tail.ts.net&code=newcode")
+        assertFalse(pairing.acceptPending())
+        assertTrue(pairing.saveFailed.value)
+        assertEquals("oldcode", codes.read())
+        assertEquals("wss://old.tail.ts.net", SettingsStore(settingsFile).load().homeServerAddress)
+        assertEquals("wss://old.tail.ts.net", refusing.current.value.homeServerAddress)
+    }
+
+    @Test
+    fun `a re-pair whose code cannot be saved leaves the old address on disk too`() = runBlocking<Unit> {
+        val working = PairingRequests(settings, codes::save)
+        working.open("ozen://pair?address=wss://old.tail.ts.net&code=oldcode")
+        assertTrue(working.acceptPending())
+        val pairing = PairingRequests(settings, { false }, readCode = codes::read)
+        pairing.open("ozen://pair?address=wss://new.tail.ts.net&code=newcode")
+        assertFalse(pairing.acceptPending())
+        assertEquals("oldcode", codes.read())
+        assertEquals("wss://old.tail.ts.net", SettingsStore(settingsFile).load().homeServerAddress)
+        assertEquals("wss://old.tail.ts.net", settings.current.value.homeServerAddress)
+    }
+
+    @Test
     fun `leaving the screen while the code saves still finishes the pairing, so the address and code stay a pair`() = runBlocking<Unit> {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

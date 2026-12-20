@@ -17,6 +17,7 @@ class PairingRequests(
     private val settings: SettingsHolder,
     private val saveCode: (String) -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val readCode: () -> String? = { null },
 ) {
     val pending = MutableStateFlow<HomeServerPairing?>(null)
     val linkBroken = MutableStateFlow(false)
@@ -46,6 +47,8 @@ class PairingRequests(
     }
 
     private suspend fun save(pairing: HomeServerPairing): Boolean {
+        val before = settings.current.value
+        val oldCode = withContext(io) { readCode() }
         if (!withContext(io) { saveCode(pairing.code) }) {
             saveFailed.value = true
             return false
@@ -58,6 +61,14 @@ class PairingRequests(
             }
         }
         if (!saved) {
+            withContext(io) {
+                oldCode?.let(saveCode)
+                settings.changeAndSave {
+                    it.homeServerAddress = before.homeServerAddress
+                    it.homeServerCertificatePin = before.homeServerCertificatePin
+                    it.engine = before.engine
+                }
+            }
             saveFailed.value = true
             return false
         }
