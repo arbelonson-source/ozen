@@ -4678,7 +4678,13 @@ public final class CaptionPipeline {
     /// microphone a moment after a call.
     private func soundsOnlyFailedToStart(run: UUID, retrying: Bool, permissionDenied: Bool = false) {
         guard runID == run, !systemInterrupted else { return }
-        if retrying, !permissionDenied {
+        if permissionDenied {
+            soundsOnlyChosen = false
+            soundsOnlyStoppedByItself = false
+            fail(.microphonePermissionDenied, detail: "AVAudioApplication record permission denied (sounds only)")
+            return
+        }
+        if retrying {
             retrySoundsOnly()
             return
         }

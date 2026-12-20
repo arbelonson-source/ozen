@@ -1354,8 +1354,9 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    /// Counts each time sounds-only was switched on, so a screen that asked
-    /// for it can see that it took and close itself.
+    /// Counts each time sounds-only was switched on, or came back with the
+    /// microphone-denied failure that the main screen shows, so a screen
+    /// that asked for it can see that it was answered and close itself.
     public private(set) var soundsOnlyStarts = 0
 
     /// For the night: captions stop and the speech model is let go, while
@@ -1365,7 +1366,7 @@ public final class LiveCaptionViewModel {
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
         await pipeline.listenForSoundsOnly()
-        if pipeline.isListeningForSoundsOnly { soundsOnlyStarts += 1 }
+        if pipeline.isListeningForSoundsOnly || pipeline.phase.failure?.kind == .microphonePermissionDenied { soundsOnlyStarts += 1 }
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
     }
