@@ -1325,6 +1325,101 @@ class QuietEndOfASentence(unittest.TestCase):
         self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
 
 
+CLIPS_DIR = os.path.join(os.path.dirname(SERVER_DIR), "scripts", "model-release", "clips")
+LOUDEST_FRAME_RMS = 0.1
+FRAME = 160
+
+
+def frame_loudness(audio):
+    whole = len(audio) - len(audio) % FRAME
+    return np.sqrt(np.mean(audio[:whole].reshape(-1, FRAME) ** 2, axis=1))
+
+
+def read_clip(name):
+    """A clip scaled so its loudest 10 ms is the same for all of them: they
+    differ a hundredfold in level, and one stand-in for Silero has to fit
+    every one."""
+    import wave
+    with wave.open(os.path.join(CLIPS_DIR, name)) as clip:
+        assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (S.RATE, 1, 2), name
+        audio = np.frombuffer(clip.readframes(clip.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+    return audio * (LOUDEST_FRAME_RMS / frame_loudness(audio).max())
+
+
+def voice_by_loudness(audio, options=None):
+    """Silero as the voice a tenth as loud as the loudest 10 ms, gaps under
+    0.1 s closed."""
+    stretches = []
+    for number in np.flatnonzero(frame_loudness(audio) >= 0.1 * LOUDEST_FRAME_RMS):
+        start, end = number * FRAME, (number + 1) * FRAME
+        if stretches and start - stretches[-1]["end"] < S.RATE // 10:
+            stretches[-1]["end"] = end
+        else:
+            stretches.append({"start": start, "end": end})
+    return stretches
+
+
+class FinalLineDelay(unittest.TestCase):
+    """How long after someone stops talking the finished line is sent.
+
+    The five clips of scripts/model-release/clips are played in real time in
+    100 ms frames, as the phone sends them, each followed by 1.5 s of quiet.
+    The model is stood in for by a pass that takes 0.05 s, and Silero by the
+    clip's own loudness, so what is timed is this server's own waiting: the
+    pause, the voice check at its end and the hand-over to the model. The
+    time the model itself takes depends on the computer and is not in it.
+
+    Measured 2026-12-20 on a 16-core builder laptop: median 0.84 s, worst
+    0.98 s. The budget is 1.3 s, 0.46 s over the median: a busy CI machine
+    shifts these timings by tens of milliseconds, while a longer pause or an
+    extra wait before the pass is a change of a quarter second or more, and
+    that is what should fail."""
+
+    CLIPS = ("00.wav", "01.wav", "02.wav", "03.wav", "04.wav")
+    QUIET_AFTER = 1.5
+    FRAME_SECONDS = 0.1
+    MEDIAN_BUDGET_SECONDS = 1.3
+
+    async def delay_after(self, name):
+        audio = read_clip(name)
+        speech_end = voice_by_loudness(audio)[-1]["end"] / S.RATE
+        sent = []
+
+        class Clocked:
+            async def send(self, text):
+                if json.loads(text)["final"]:
+                    sent.append(time.monotonic())
+
+        session = S.Session(Clocked(), SlowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+        samples = np.concatenate([audio, np.zeros(int(self.QUIET_AFTER * S.RATE), dtype=np.float32)])
+        step = int(self.FRAME_SECONDS * S.RATE)
+        worker = asyncio.create_task(session.run())
+        start = time.monotonic()
+        for i in range(0, len(samples), step):
+            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - time.monotonic()))
+            session.add_chunk(samples[i:i + step])
+        at_end = time.monotonic()
+        session.finished = True
+        session.changed.set()
+        await asyncio.wait_for(worker, 10)
+        self.assertTrue(sent, name)
+        self.assertLess(sent[-1], at_end, f"{name}: the last line came only when the stream ended")
+        return sent[-1] - (start + speech_end)
+
+    def play_all(self):
+        async def together():
+            return await asyncio.gather(*(self.delay_after(name) for name in self.CLIPS))
+        with mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
+            return asyncio.run(together())
+
+    def test_the_median_wait_for_a_finished_line_stays_in_budget(self):
+        delays = sorted(float(d) for d in self.play_all())
+        median, worst = delays[len(delays) // 2], delays[-1]
+        print(f"FINAL-LINE-DELAY server median {median:.2f} s, worst {worst:.2f} s, "
+              f"all {[round(d, 2) for d in delays]}")
+        self.assertLessEqual(median, self.MEDIAN_BUDGET_SECONDS, delays)
+
+
 def tone(amplitude, count=1024):
     return amplitude * np.sin(np.arange(count) * 0.3)
 
