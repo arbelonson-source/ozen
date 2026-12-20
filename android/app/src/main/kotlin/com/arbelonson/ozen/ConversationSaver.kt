@@ -6,6 +6,7 @@ import com.arbelonson.ozen.core.ConversationBreak
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
+import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
@@ -83,6 +84,10 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** The diagnostics journal: the caption lines marked problems kept of an expired conversation leave it with the conversation. */
+    private val journal: SessionJournal? = null,
+    /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
+    private val journalChanged: () -> Unit = {},
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -346,7 +351,7 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen)
+            writer.deleteExpiredNow(retention, now, onScreen, journal).also(::journalLinesGone)
         }
     }
 
@@ -771,8 +776,12 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         scope.launch(io) {
             deleteOldClips(retention, at)
-            writer.deleteExpiredNow(retention, at, onScreen)
+            journalLinesGone(writer.deleteExpiredNow(retention, at, onScreen, journal))
         }
+    }
+
+    private fun journalLinesGone(deleted: Int) {
+        if (deleted > 0) journalChanged()
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */

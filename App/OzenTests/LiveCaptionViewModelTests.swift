@@ -3629,6 +3629,35 @@ struct LiveCaptionViewModelHistoryRetentionTests {
         #expect(await viewModel.deleteExpiredHistory(now: now + 60 * day) == 1)
     }
 
+    @Test("an expired conversation takes the caption lines a marked problem kept of it out of the journal")
+    func expiryClearsMarkedCaptionLines() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-retention-journal-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let settingsStore = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        let journal = SessionJournal(fileURL: directory.appendingPathComponent("journal.log"))
+        let viewModel = LiveCaptionViewModel(settingsStore: settingsStore, pipeline: pipeline, historyStore: history, journal: journal)
+        await viewModel.finishLaunchHousekeeping()
+
+        let day: TimeInterval = 86_400
+        let now = Date().timeIntervalSince1970
+        let old = TranscriptSessionRecord(
+            id: UUID(), startedAt: now - 40 * day, endedAt: now - 40 * day, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "מזמן", speakerName: nil, speakerClusterID: nil, startTimestamp: now - 40 * day, isCommitted: true)]
+        )
+        try history.save(old)
+        journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone -", at: now - 40 * day + 10)
+        journal.append("  line (1): words from long ago", at: now - 40 * day + 11)
+
+        viewModel.historyRetention = .month
+        #expect(await viewModel.deleteExpiredHistory() == 1)
+        let kept = journal.entries().map(\.text)
+        #expect(!kept.contains { $0.contains("words from long ago") })
+        #expect(kept.contains { $0.hasPrefix("PROBLEM MARKED") })
+    }
+
     @Test("with captions running on screen for days, an autosave still lets old conversations expire")
     func expiresWhileTheAppStaysOpen() async throws {
         let engine = FakeEngine()

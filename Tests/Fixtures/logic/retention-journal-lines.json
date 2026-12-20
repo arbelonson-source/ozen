@@ -1,0 +1,88 @@
+{
+ "about": "Cases for what happens to the diagnostics journal when saved conversations are deleted as expired, read by OzenKitTests (RetentionJournalSharedCasesTests, Swift) and core RetentionJournalSharedCasesTest (Kotlin). Times are days before now. A conversation is startedDaysAgo and endedDaysAgo (null: never closed, judged by its first line), starred, and protected when it is still on screen; names are only for reading. journal is what the journal holds, oldest first (daysAgo, text); left is the texts it holds after everything older than retentionDays is deleted: the caption lines marked problems kept of a deleted conversation are gone, its other lines and every other conversation's stay.",
+ "retentionDays": 30,
+ "cases": [
+  {
+   "note": "an expired conversation takes its marked caption lines, nothing else",
+   "conversations": [
+    {"name": "old", "startedDaysAgo": 41, "endedDaysAgo": 40, "starred": false, "protected": false},
+    {"name": "recent", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false, "protected": false}
+   ],
+   "journal": [
+    {"daysAgo": 40.9, "text": "listening"},
+    {"daysAgo": 40.5, "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"},
+    {"daysAgo": 40.49, "text": "  line (1): old words"},
+    {"daysAgo": 40, "text": "stopped"},
+    {"daysAgo": 2.9, "text": "listening"},
+    {"daysAgo": 2.5, "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"},
+    {"daysAgo": 2.49, "text": "  line (1): recent words"},
+    {"daysAgo": 2, "text": "stopped"}
+   ],
+   "left": [
+    "listening",
+    "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+    "stopped",
+    "listening",
+    "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+    "  line (1): recent words",
+    "stopped"
+   ]
+  },
+  {
+   "note": "a conversation kept by a star keeps its marked caption lines",
+   "conversations": [
+    {"name": "starred", "startedDaysAgo": 41, "endedDaysAgo": 40, "starred": true, "protected": false}
+   ],
+   "journal": [
+    {"daysAgo": 40.5, "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"},
+    {"daysAgo": 40.49, "text": "  line (1): starred words"}
+   ],
+   "left": [
+    "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+    "  line (1): starred words"
+   ]
+  },
+  {
+   "note": "the conversation still on screen keeps its marked caption lines",
+   "conversations": [
+    {"name": "live", "startedDaysAgo": 41, "endedDaysAgo": 40, "starred": false, "protected": true}
+   ],
+   "journal": [
+    {"daysAgo": 40.5, "text": "PROBLEM MARKED: engine whisperKit model - lang he microphone -"},
+    {"daysAgo": 40.49, "text": "  line (1): live words"}
+   ],
+   "left": [
+    "PROBLEM MARKED: engine whisperKit model - lang he microphone -",
+    "  line (1): live words"
+   ]
+  },
+  {
+   "note": "two expired conversations both take their marked lines, and a mark between conversations that belongs to a kept one stays",
+   "conversations": [
+    {"name": "first", "startedDaysAgo": 60, "endedDaysAgo": 59, "starred": false, "protected": false},
+    {"name": "second", "startedDaysAgo": 50, "endedDaysAgo": 49, "starred": false, "protected": false},
+    {"name": "kept", "startedDaysAgo": 5, "endedDaysAgo": 4, "starred": false, "protected": false}
+   ],
+   "journal": [
+    {"daysAgo": 59.5, "text": "  line (1): first words"},
+    {"daysAgo": 49.5, "text": "  line (1): second words"},
+    {"daysAgo": 4.5, "text": "  line (1): kept words"}
+   ],
+   "left": [
+    "  line (1): kept words"
+   ]
+  },
+  {
+   "note": "nothing expired leaves the journal as it is",
+   "conversations": [
+    {"name": "recent", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false, "protected": false}
+   ],
+   "journal": [
+    {"daysAgo": 2.5, "text": "  line (1): recent words"}
+   ],
+   "left": [
+    "  line (1): recent words"
+   ]
+  }
+ ]
+}

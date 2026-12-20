@@ -405,13 +405,15 @@ public final class TranscriptHistoryWriter: Sendable {
     }
 
     /// Deletes conversations that have outlived the retention setting,
-    /// after the saves already queued. Returns how many were deleted.
+    /// after the saves already queued. Returns how many were deleted. The
+    /// caption lines marked problems kept of a deleted conversation leave
+    /// `journal` too.
     @discardableResult
-    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>) -> Int {
+    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Int {
         guard let cutoff = retention.cutoff(now: now) else { return 0 }
         return queue.sync { [store, lastWritten] in
             lastWritten.record = nil
-            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected)
+            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected, journal: journal)
         }
     }
 

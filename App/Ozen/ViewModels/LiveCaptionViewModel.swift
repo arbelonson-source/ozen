@@ -2191,11 +2191,12 @@ public final class LiveCaptionViewModel {
         let onScreen = Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
         let writer = historyWriter
         let clips = problemAudio
+        let journal = self.journal
         let deleted = await Task.detached(priority: .utility) {
             if let cutoff = retention.cutoff(now: now) {
                 clips?.deleteClips(olderThan: cutoff)
             }
-            return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen)
+            return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen, journal: journal)
         }.value
         if deleted > 0 { ExportScratchFolder.standard.clear() }
         return deleted
