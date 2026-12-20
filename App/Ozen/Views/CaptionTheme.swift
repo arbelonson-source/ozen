@@ -80,7 +80,7 @@ extension Color {
 }
 
 extension Color {
-    init(rgb: CaptionColors.RGB) {
+    nonisolated init(rgb: CaptionColors.RGB) {
         switch (rgb.red, rgb.green, rgb.blue) {
         case (1, 1, 1): self = .white
         case (0, 0, 0): self = .black
