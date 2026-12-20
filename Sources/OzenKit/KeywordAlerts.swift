@@ -72,10 +72,54 @@ public enum HebrewText {
     /// `separatingJoiners` to turn into a space rather than silently
     /// vanishing and fusing the two halves together.
     public static func stripNiqqud(_ text: String) -> String {
-        let withoutNiqqud = text.unicodeScalars.filter { scalar in
+        let withoutNiqqud = splittingPresentationForms(text).unicodeScalars.filter { scalar in
             !((0x0591...0x05C7).contains(scalar.value) && scalar.properties.generalCategory == .nonspacingMark)
         }
         return String(String.UnicodeScalarView(withoutNiqqud))
+    }
+
+    /// A letter with its points written as one presentation-form character
+    /// (a shin with its dot, a dalet with a dagesh, as a PDF or a word
+    /// processor pastes them) becomes the letter and its points again, so
+    /// `stripNiqqud` can take the points off.
+    static func splittingPresentationForms(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0xFB1D...0xFB4E).contains($0.value) }) else { return text }
+        var split = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if (0xFB1D...0xFB4E).contains(scalar.value) {
+                split.append(contentsOf: String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars)
+            } else {
+                split.append(scalar)
+            }
+        }
+        return String(split)
+    }
+
+    static let ordinaryToFinalLetter: [Unicode.Scalar: Unicode.Scalar] = ["כ": "ך", "מ": "ם", "נ": "ן", "פ": "ף", "צ": "ץ"]
+    static let finalToOrdinaryLetter: [Unicode.Scalar: Unicode.Scalar] = ["ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"]
+
+    static func isHebrewLetter(_ scalar: Unicode.Scalar) -> Bool { (0x05D0...0x05EA).contains(scalar.value) }
+
+    /// Each Hebrew word with its letters in the form the spelling rule gives:
+    /// the final kaf, mem, nun, pe and tsadi only at the end of a word, the
+    /// ordinary ones everywhere else. A name typed with an ordinary letter at
+    /// its end, or a caption that writes one, is then the same string as the
+    /// proper spelling, while a longer word ("Dani" for "Dan") stays another
+    /// word. A letter standing alone is left as it is.
+    static func restoringFinalLetters(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x05DA...0x05E6).contains($0.value) }) else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var restored = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            let ordinary = finalToOrdinaryLetter[scalar] ?? scalar
+            guard index > 0, isHebrewLetter(scalars[index - 1]), let final = ordinaryToFinalLetter[ordinary] else {
+                restored.append(scalar)
+                continue
+            }
+            let continues = index + 1 < scalars.count && isHebrewLetter(scalars[index + 1])
+            restored.append(continues ? ordinary : final)
+        }
+        return String(restored)
     }
 
     /// Invisible marks that only steer which way text runs: the
@@ -119,7 +163,7 @@ public enum HebrewText {
     /// "احمد" or "Алена", and the captions spell "José", "أحمد" and
     /// "Алёна", so the alert stayed silent all conversation.
     public static func normalize(_ text: String) -> String {
-        foldingAccents(normalizeKeepingAccents(text))
+        restoringFinalLetters(foldingAccents(normalizeKeepingAccents(text)))
     }
 
     /// `normalize` without the accent folding: "si" and "sí" stay two
@@ -163,14 +207,14 @@ public enum HebrewText {
     }
 
     /// The letters a name is spelled two ways in, written as one: the Arabic
-    /// alefs with hamza or madda as a plain alef, a hamza on waw or ya as the
+    /// alefs with hamza, madda or wasla as a plain alef, a hamza on waw or ya as the
     /// plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
     /// `mergingEndings` also the
     /// alef maqsura as ya and ta marbuta as ha. Shared by alert words and
     /// word fixes, as on Android.
     static func foldedLetter(_ scalar: Unicode.Scalar, mergingEndings: Bool) -> Unicode.Scalar {
         switch scalar {
-        case "أ", "إ", "آ": return "ا"
+        case "أ", "إ", "آ", "ٱ": return "ا"
         case "ؤ": return "و"
         case "ئ": return "ي"
         case "ı": return "i"
