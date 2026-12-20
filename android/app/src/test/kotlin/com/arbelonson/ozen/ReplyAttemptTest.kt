@@ -55,4 +55,20 @@ class ReplyAttemptTest {
         attempt.handedOver(listOf("c"))
         assertEquals(Failure.Ignore, attempt.failed("a"))
     }
+
+    @Test
+    fun aReplyThatAlreadyPlayedSomeOfItIsNotSaidAgain() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a", "b"))
+        attempt.started("a")
+        assertEquals(Failure.GiveUp, attempt.failed("b"))
+    }
+
+    @Test
+    fun aPieceOfAnotherReplyStartingIsNotCounted() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a", "b"))
+        attempt.started("old")
+        assertEquals(Failure.Retry, attempt.failed("a"))
+    }
 }

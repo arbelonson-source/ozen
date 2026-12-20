@@ -32,6 +32,8 @@ class SpokenReplies(
     private var started = false
     private var settleUntil = 0L
 
+    private var lastReply: Pair<String, Float>? = null
+
     var onSpeaking: ((Boolean) -> Unit)? = null
 
     val notSpoken = MutableStateFlow(false)
@@ -53,12 +55,19 @@ class SpokenReplies(
         val trimmed = text.trim()
         if (trimmed.isEmpty() || !voice.canSay(trimmed)) return false
         notSpoken.value = false
+        lastReply = trimmed to rate
         if (hold.willSpeak(captions.isListening)) captions.pause()
         voice.speak(trimmed, rate)
         return true
     }
 
+    fun speakAgain(): Boolean = lastReply?.let { (text, rate) -> speak(text, rate) } ?: false
+
     fun askToRepeat(rate: Float): Boolean = speak(REPEAT_REQUEST, rate)
+
+    fun dismissNotSpoken() {
+        notSpoken.value = false
+    }
 
     fun stop() {
         notSpoken.value = false

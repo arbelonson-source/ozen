@@ -678,7 +678,10 @@ private fun OzenApp(
                             HoldPhoneVoice(app.captions.voice)
                             SayScreen(
                                 draft = sayDraft,
-                                onDraft = { sayDraft = it },
+                                onDraft = {
+                                    sayDraft = it
+                                    app.captions.dismissReplyNotSpoken()
+                                },
                                 speaking = state.speaking,
                                 phrases = QuickPhrases.shown(current.quickPhrases, Localization.language),
                                 canSay = app.captions::canSay,
@@ -695,6 +698,7 @@ private fun OzenApp(
                                 onClose = { saying = false },
                                 voiceNotices = VoiceNotice.forSay(Localization.language, voices),
                                 notSpoken = replyNotSpoken,
+                                onTryAgain = { app.captions.speakReplyAgain() },
                             )
                         }
                         Front.History -> HistoryScreen(
@@ -742,7 +746,10 @@ private fun OzenApp(
                                 }.takeIf { app.captions.canAskToRepeat() },
                                 repeatSilentNotice = repeatSilentNotice,
                                 onDismissRepeatSilent = { repeatSilentNotice = null },
-                                onSay = { if (state.speaking) app.captions.stopSpeaking() else saying = true },
+                                onSay = { if (state.speaking) app.captions.stopSpeaking() else {
+                                    app.captions.dismissReplyNotSpoken()
+                                    saying = true
+                                } },
                                 onDismissSavingTrouble = app.captions::dismissSavingTrouble,
                                 onDismissMicrophoneDrop = app.captions::dismissMicrophoneDrop,
                                 onDismissRoutedElsewhere = app.captions::dismissRoutedElsewhere,

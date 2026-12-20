@@ -58,6 +58,34 @@ class SpokenRepliesTest {
     }
 
     @Test
+    fun `the not spoken notice goes when the person dismisses it`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.notSpoken.value)
+        replies.dismissNotSpoken()
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
+    fun `try again says the reply that failed again, as it was asked for`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.speakAgain())
+        assertEquals(listOf("Two pills after dinner", "Two pills after dinner"), voice.said)
+        assertEquals(listOf(0.45f, 0.45f), voice.rates)
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
+    fun `try again with nothing said before says nothing`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        assertFalse(replies.speakAgain())
+        assertEquals(emptyList(), voice.said)
+    }
+
+    @Test
     fun `captions pause while the phone talks and come back once its voice has died away`() = runTest {
         val replies = SpokenReplies(voice, this, captions)
         assertTrue(replies.speak("  Two pills after dinner  ", rate = 0.45f))

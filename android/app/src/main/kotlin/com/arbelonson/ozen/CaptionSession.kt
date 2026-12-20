@@ -1056,6 +1056,10 @@ class CaptionSession(
 
     val replyNotSpoken get() = replies.notSpoken
 
+    fun speakReplyAgain() = replies.speakAgain()
+
+    fun dismissReplyNotSpoken() = replies.dismissNotSpoken()
+
     fun addQuickPhrase(phrase: String) {
         settings.change { it.quickPhrases = QuickPhrases.adding(phrase, it.quickPhrases, Localization.language) }
     }

@@ -62,6 +62,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         override fun onStart(utteranceId: String) {
             main.post {
                 if (utteranceId in pending) {
+                    current?.attempt?.started(utteranceId)
                     isSpeaking = true
                     onSpeakingChanged?.invoke(true)
                 }
@@ -69,7 +70,10 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         }
 
         override fun onDone(utteranceId: String) {
-            main.post { ended(utteranceId) }
+            main.post {
+                current?.attempt?.started(utteranceId)
+                ended(utteranceId)
+            }
         }
 
         @Deprecated("Deprecated in Java")
@@ -104,6 +108,8 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     internal val utteranceListener: UtteranceProgressListener get() = progress
 
     @Volatile internal var onQueued: ((List<String>) -> Unit)? = null
+
+    @Volatile internal var onHanded: ((List<String>) -> Unit)? = null
 
     override fun hasVoice(language: UILanguage): Boolean = installed.value?.contains(language) == true
 
@@ -267,12 +273,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         made.answered = true
         waiting?.let { reply ->
             waiting = null
-            if (ok) {
-                hand(made, reply, retry = false)
-            } else {
-                unsaid(reply)
-                onNotSpoken?.invoke()
-            }
+            if (ok) hand(made, reply, retry = false) else unsaid(reply)
         }
         idleLater()
     }
@@ -352,6 +353,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             reply.taken = true
             pending.remove(reply.holding)
             if (pending.isEmpty()) quiet()
+            onHanded?.invoke(ids)
             return
         }
         pending.removeAll(ids.toSet())
@@ -365,17 +367,21 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
 
     private enum class Said { Taken, Refused, NoVoice }
 
-    // The engine broke off a reply it had taken: said again once, and told
-    // not spoken if that breaks off too, never taken for finished.
+    // The engine broke off a reply, before or after it took it: said again
+    // once if none of it had played yet, otherwise told not spoken, and never
+    // taken for finished. Every id of the reply is let go of either way.
     private fun failed(utteranceId: String) {
         val reply = current ?: return
+        if (utteranceId !in pending) return
         val ids = reply.attempt.ids
         val failure = reply.attempt.failed(utteranceId)
-        if (failure == ReplyAttempt.Failure.Ignore || reply.holding !in pending) return
+        if (failure == ReplyAttempt.Failure.Ignore) return
         pending.removeAll(ids)
         val made = connection
         engineThread.execute { made?.engine?.stop() }
         if (failure == ReplyAttempt.Failure.Retry) {
+            reply.taken = false
+            pending += reply.holding
             sayWhenConnected(reply, refused = null)
         } else {
             unsaid(reply)
