@@ -448,7 +448,7 @@ else
 fi
 
 code_file="$home_dir/pairing-code"
-if [[ ! -s "$code_file" ]]; then
+if [[ ! -f "$code_file" ]] || ! LC_ALL=C grep -q '[!-~]' "$code_file"; then
     (umask 077; "$token_python" -c 'import secrets; print(secrets.token_urlsafe(12))' > "$code_file")
 fi
 chmod 600 "$code_file"
@@ -474,11 +474,15 @@ cd "$home_dir"
 ${cache_exports}if [[ $cpu == 0 ]]; then
     export LD_LIBRARY_PATH="\$(venv/bin/python -c 'import nvidia.cublas.lib, nvidia.cudnn.lib; print(list(nvidia.cublas.lib.__path__)[0] + ":" + list(nvidia.cudnn.lib.__path__)[0])'):\${LD_LIBRARY_PATH:-}"
 fi
-export OZEN_TOKEN="\$(cat pairing-code)"
-if ! grep -q '[^[:space:]]' pairing-code; then
+if [[ ! -f pairing-code ]]; then
+    echo "Ozen server not started: pairing-code is missing. Run setup again to make a new code." >&2
+    exit 2
+fi
+if ! LC_ALL=C grep -q '[!-~]' pairing-code; then
     echo "Ozen server not started: pairing-code is empty. Delete it and run setup again to make a new code." >&2
     exit 2
 fi
+export OZEN_TOKEN="\$(cat pairing-code)"
 delay=5
 while true; do
     status=0

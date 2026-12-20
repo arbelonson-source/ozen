@@ -2865,7 +2865,9 @@ class LaunchScripts(unittest.TestCase):
         files = {"run.sh": generated, "clock": "1000\n", "pairing-code": code,
                  "runs": "".join(f"{lasted} {status}\n" for lasted, status in runs), "server.err": "e" * err_bytes}
         for name, text in files.items():
-            with open(os.path.join(home, name), "w") as f:
+            if text is None:
+                continue
+            with open(os.path.join(home, name), "w", encoding="utf-8", newline="") as f:
                 f.write(text)
         with open(os.path.join(home, "server.err"), "a") as err:
             done = subprocess.run(["bash", os.path.join(home, "run.sh")], stderr=err, timeout=60,
@@ -2873,7 +2875,7 @@ class LaunchScripts(unittest.TestCase):
         return home, done.returncode
 
     def read(self, home, name):
-        with open(os.path.join(home, name)) as f:
+        with open(os.path.join(home, name), encoding="utf-8", newline="") as f:
             return f.read()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
@@ -2913,13 +2915,55 @@ class LaunchScripts(unittest.TestCase):
                 self.assertEqual(self.read(home, "runs"), "1 0\n")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
-    def test_an_empty_pairing_code_file_ends_the_launcher_with_a_usage_error(self):
-        for code in ("", "\n", "  \r\n"):
+    def test_a_pairing_code_file_the_server_would_read_as_empty_ends_the_launcher_with_a_usage_error(self):
+        for code in ("", "\n", "  \r\n", "\ufeff", "\ufeff\r\n", "\u05e9\u05dc\u05d5\u05dd\n", "\x7f\n"):
             with self.subTest(code=code):
                 home, status = self.run_loop([(1, 1), (1, 0)], code=code)
                 self.assertEqual(status, 2)
                 self.assertEqual(self.read(home, "runs"), "1 1\n1 0\n")
                 self.assertIn("pairing-code is empty", self.read(home, "server.err"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_pairing_code_with_a_byte_order_mark_or_windows_line_ending_still_starts_the_server(self):
+        for code in ("\ufeffx\r\n", "x\r\n", "\ufeffx"):
+            with self.subTest(code=code):
+                home, status = self.run_loop([(1, 0)], code=code)
+                self.assertEqual(status, 0)
+                self.assertEqual(self.read(home, "runs"), "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_missing_pairing_code_file_says_it_is_missing_and_ends_the_launcher(self):
+        home, status = self.run_loop([(1, 0)], code=None)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.read(home, "runs"), "1 0\n")
+        err = self.read(home, "server.err")
+        self.assertIn("pairing-code is missing", err)
+        self.assertNotIn("is empty", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_setup_makes_a_new_code_when_the_file_holds_no_usable_code(self):
+        text = self.script("setup.sh")
+        start = text.index('code_file="$home_dir/pairing-code"')
+        snippet = text[start:text.index('chmod 600 "$code_file"', start)]
+        cases = {"missing": None, "empty": "", "blank": " \r\n", "mark only": "\ufeff\n",
+                 "non-ASCII": "\u05e9\u05dc\u05d5\u05dd\n"}
+        for name, code in cases.items():
+            with self.subTest(case=name):
+                home = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, home, True)
+                if code is not None:
+                    with open(os.path.join(home, "pairing-code"), "w", encoding="utf-8", newline="") as f:
+                        f.write(code)
+                subprocess.run(["bash", "-c", "set -euo pipefail\n" + snippet],
+                               env=dict(os.environ, home_dir=home, token_python="python3"), check=True)
+                self.assertRegex(self.read(home, "pairing-code"), r"^[A-Za-z0-9_-]{16}\n$")
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        with open(os.path.join(home, "pairing-code"), "w", encoding="utf-8", newline="") as f:
+            f.write("\ufeffkeep-me\r\n")
+        subprocess.run(["bash", "-c", "set -euo pipefail\n" + snippet],
+                       env=dict(os.environ, home_dir=home, token_python="python3"), check=True)
+        self.assertEqual(self.read(home, "pairing-code"), "\ufeffkeep-me\r\n")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
     def test_a_restart_loop_rolls_server_err_over_in_place(self):
