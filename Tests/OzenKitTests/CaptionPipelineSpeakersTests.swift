@@ -610,7 +610,7 @@ struct CaptionPipelineSilenceSpeakerTests {
 
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { pipeline.speakerClusters.count == 1 })
-        let voice = pipeline.speakerClusters[0].id
+        let voice = try #require(pipeline.speakerClusters[safe: 0]).id
 
         let id = UUID()
         engine.emit(token(id, "כן", final: true))
@@ -646,7 +646,7 @@ struct CaptionPipelineSilenceSpeakerTests {
 
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { pipeline.speakerClusters.count == 1 })
-        let voice = pipeline.speakerClusters[0].id
+        let voice = try #require(pipeline.speakerClusters[safe: 0]).id
 
         engine.emit(token(UUID(), "מה שלומך?", final: true))
         var reply = token(UUID(), "טוב, תודה", final: true)
