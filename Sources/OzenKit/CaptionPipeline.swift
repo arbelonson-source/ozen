@@ -610,7 +610,11 @@ public final class CaptionPipeline {
     /// waiting start gives up instead of starting captions she stopped.
     private var isPreparingEngine = false
     /// The model the phone is preparing, and its engine, while it does.
-    private var preparing: (variant: String, engine: any TranscriptionEngine)?
+    private var preparing: (variant: String, engine: any TranscriptionEngine, id: UUID)?
+    /// The preparation the newest waiting start awaits: only its progress
+    /// is shown on the waiting screen, not a download that an abandoned
+    /// preparation's callback still hears of from another caller.
+    private var waitingFor: UUID?
     private(set) var preparationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// The newest start waiting on an abandoned load. Two model switches in
     /// a row both waited, and the older one, a model she had already
@@ -756,11 +760,15 @@ public final class CaptionPipeline {
                 Task { await abandoned.cancelDownload() }
             }
             while isPreparingEngine {
+                if newestWaitingStart == mine { waitingFor = preparing?.id }
                 await withCheckedContinuation { preparationWaiters[UUID()] = $0 }
             }
             slowWait.cancel()
             let shown = waitingShown ?? waiting
-            if newestWaitingStart == mine { waitingShown = nil }
+            if newestWaitingStart == mine {
+                waitingShown = nil
+                waitingFor = nil
+            }
             guard stopCount == stops, newestWaitingStart == mine, phase == .preparingEngine(shown) else { return }
             phase = .idle
         }
@@ -907,9 +915,10 @@ public final class CaptionPipeline {
         let earlyFan = earlySource.map { audioFanOut($0, run: run) }
         if let earlyFan { fanOut = earlyFan }
         let loadsModelOnPhone = settings.engine == .whisperKit
+        let preparation = UUID()
         if loadsModelOnPhone {
             isPreparingEngine = true
-            preparing = (settings.whisperModelVariant, engine)
+            preparing = (settings.whisperModelVariant, engine, preparation)
         }
         let slowLoad = loadsModelOnPhone ? Task { [weak self] in await self?.sayLoadIsSlow(run: run) } : nil
         // Checked above only as the download starts: without this, a
@@ -920,7 +929,7 @@ public final class CaptionPipeline {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Abandoned, with a later start waiting for it to finish.
-                if self.runID != run, self.showToWaitingStart(progress) { return }
+                if self.runID != run, self.showToWaitingStart(progress, from: preparation) { return }
                 guard self.runID == run, case .preparingEngine(let shown) = self.phase else { return }
                 let time = self.now()
                 guard progress.isNews(after: shown, shownAt: self.progressShownAt, now: time) else { return }
@@ -3299,8 +3308,8 @@ public final class CaptionPipeline {
     /// really happening (the rest of a download, a first set-up) instead of
     /// "loading" for as long as it takes. False when no start waits on
     /// screen.
-    private func showToWaitingStart(_ progress: EnginePreparationProgress) -> Bool {
-        guard let waiting = waitingShown, phase == .preparingEngine(waiting) else { return false }
+    private func showToWaitingStart(_ progress: EnginePreparationProgress, from preparation: UUID) -> Bool {
+        guard waitingFor == preparation, let waiting = waitingShown, phase == .preparingEngine(waiting) else { return false }
         let time = now()
         guard progress.isNews(after: waiting, shownAt: progressShownAt, now: time) else { return true }
         progressShownAt = time
@@ -4096,11 +4105,12 @@ public final class CaptionPipeline {
         let engine = probeEngine(for: chosen)
         let key = engineCacheKey(chosen)
         isPreparingEngine = true
-        preparing = (chosen.whisperModelVariant, engine)
+        let preparation = UUID()
+        preparing = (chosen.whisperModelVariant, engine, preparation)
         waitingModelGettingReady = true
         logEvent(.note("the waiting model gets ready behind the built-in recognition"))
         let report: @Sendable (EnginePreparationProgress) -> Void = { [weak self] progress in
-            Task { @MainActor [weak self] in _ = self?.showToWaitingStart(progress) }
+            Task { @MainActor [weak self] in _ = self?.showToWaitingStart(progress, from: preparation) }
         }
         waitingModelTask = Task { [weak self] in
             // The room it needs, checked as a start checks it: a phone too

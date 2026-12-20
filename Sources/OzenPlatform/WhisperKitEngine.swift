@@ -213,6 +213,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         } else {
             do {
                 folder = try await downloadAndReport()
+                try Task.checkCancellation()
                 fetchedThisTime = true
             } catch {
                 if StorageSpaceGate.isOutOfSpace(error) {
@@ -264,6 +265,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     loadingMarker.settle(loadingNote)
                     do {
                         folder = try await downloadAndReport()
+                        try Task.checkCancellation()
                     } catch let downloadError {
                         if StorageSpaceGate.isOutOfSpace(downloadError) {
                             return Self.outOfSpace(variant: variant, error: downloadError)
