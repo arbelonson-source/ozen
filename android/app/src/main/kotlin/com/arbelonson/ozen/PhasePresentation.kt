@@ -216,6 +216,7 @@ class PhasePresentation private constructor(
             spokenLanguage: UILanguage = UILanguage.Hebrew,
             pausedForRecording: Boolean = false,
             soundAlertsPaused: Boolean = false,
+            coveredByStarterModel: Boolean = false,
         ): PhasePresentation {
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
@@ -285,7 +286,7 @@ class PhasePresentation private constructor(
                     isBusy = true,
                 )
 
-                PipelinePhase.Listening -> listening(engine, coveringForCloud, coveredEngine, coverReason, network, modelGettingReady, modelJustReady, coverDetail, spokenLanguage)
+                PipelinePhase.Listening -> listening(engine, coveringForCloud, coveredEngine, coverReason, network, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, coveredByStarterModel)
 
                 PipelinePhase.Paused ->
                     if (pausedForSpeech) {
@@ -324,6 +325,7 @@ class PhasePresentation private constructor(
             modelJustReady: Boolean,
             coverDetail: String?,
             spokenLanguage: UILanguage,
+            coveredByStarterModel: Boolean,
         ): PhasePresentation {
             fun listening(detail: String, action: Action) = PhasePresentation(
                 title = tr("מאזינה", "Listening"),
@@ -388,6 +390,16 @@ class PhasePresentation private constructor(
 
                 // The phone's built-in recognition writes the captions until the
                 // chosen model, still to download, is ready (see `BuiltInWhileWaiting`).
+                coveringForCloud && coverReason == EngineUnavailability.Kind.WaitingForWiFi && coveredByStarterModel ->
+                    listening(
+                        if (modelGettingReady) {
+                            tr("עם מודל התחלה קטן, בזמן שהמודל שבחרתם בהכנה · הקישו כדי להשהות", "With a small starter model while the model you chose gets ready · Tap to pause")
+                        } else {
+                            tr("עם מודל התחלה קטן, עד שהמודל שבחרתם יירד ב־Wi‑Fi · הקישו כדי להשהות", "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause")
+                        },
+                        Action.Pause,
+                    )
+
                 coveringForCloud && coverReason == EngineUnavailability.Kind.WaitingForWiFi ->
                     listening(
                         if (modelGettingReady) {
