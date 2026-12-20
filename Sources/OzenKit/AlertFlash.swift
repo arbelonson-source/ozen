@@ -38,3 +38,16 @@ public struct AlertFlash: Sendable, Equatable {
         return arriving >= flashing
     }
 }
+
+extension AlertFlash {
+    public static func lightScreenTint(for importance: SoundEvent.Importance) -> BannerPalette.Components {
+        switch importance {
+        case .critical: return BannerPalette.red
+        case .high: return BannerPalette.orange
+        case .medium: return BannerPalette.blue
+        case .low: return BannerPalette.grey
+        }
+    }
+
+    public static let standInLightScreenTint: BannerPalette.Components = BannerPalette.yellow
+}

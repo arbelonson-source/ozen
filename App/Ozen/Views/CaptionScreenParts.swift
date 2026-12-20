@@ -352,6 +352,7 @@ struct AlertFlashOverlay: View {
     let alert: SoundAlert?
     var standIn: BuzzStandIn? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var flashing: Run?
     /// Kept after a flash ends, so its last fade doesn't change colour.
     @State private var tint = Tint.sound(.critical)
@@ -374,9 +375,15 @@ struct AlertFlashOverlay: View {
     }
 
     private var colour: Color {
+        if colorScheme == .light {
+            switch tint {
+            case .sound(let importance): return Color(rgb: AlertFlash.lightScreenTint(for: importance))
+            case .heard: return Color(rgb: AlertFlash.standInLightScreenTint)
+            }
+        }
         switch tint {
-        case .sound(let importance): SoundAlertsView.tint(importance)
-        case .heard: .yellow
+        case .sound(let importance): return SoundAlertsView.tint(importance)
+        case .heard: return .yellow
         }
     }
 
