@@ -102,16 +102,16 @@ struct QuietTickTests {
     }
 
     @Test("a line that opens during a one second sleep wakes the loop at once", .timeLimit(.minutes(1)))
-    func lineOpeningWakesTheLoop() async {
+    func lineOpeningWakesTheLoop() async throws {
         let clock = VirtualClock()
         let engine = FakeEngine()
         clock.holdsIdleSleeps = true
         let pipeline = makeQuietPipeline(clock: clock, engine: engine, watchdog: .disabled)
         await pipeline.start(settings: .default)
-        #expect(await eventually { clock.sleeps.count >= 1 })
+        try #require(await eventually { clock.sleeps.count >= 1 })
         let count = clock.sleeps.count
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "hello", isFinal: false, timestamp: clock.now))
-        #expect(await eventually { clock.sleeps.count >= count + 3 })
+        try #require(await eventually { clock.sleeps.count >= count + 3 })
         let next = clock.sleeps[count...]
         pipeline.stop()
         #expect(next.contains { $0.seconds == 0.25 })
