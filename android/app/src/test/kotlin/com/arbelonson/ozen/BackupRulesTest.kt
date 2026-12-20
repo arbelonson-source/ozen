@@ -10,6 +10,8 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 
 class BackupRulesTest {
+    private val perPhoneMarkers = listOf("ozen-model-load.xml", "ozen-listening.xml", "ozen-away-sound.xml")
+
     private fun parse(path: String): Document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path))
 
     @Test
@@ -24,7 +26,19 @@ class BackupRulesTest {
         val excludes = transfer.getElementsByTagName("exclude")
         val left = (0 until excludes.length).map { excludes.item(it) as Element }.map { it.getAttribute("domain") to it.getAttribute("path") }.toSet()
         val models = PhoneModelCatalog.all.map { it.file }.flatMap { listOf(it, "$it.part") }.map { "file" to it }.toSet()
-        assertEquals(setOf("file" to "${CaptionSession.PROBLEM_AUDIO_FOLDER}/", "file" to CaptionSession.JOURNAL_FILE) + models, left)
+        assertEquals(setOf("file" to "${CaptionSession.PROBLEM_AUDIO_FOLDER}/", "file" to CaptionSession.JOURNAL_FILE) + models + perPhoneMarkers.map { "sharedpref" to it }, left)
+    }
+
+    @Test
+    fun `a move to a new phone leaves each per-phone marker behind in every rules section`() {
+        val rules = parse("src/main/res/xml/data_extraction_rules.xml").documentElement
+        val sections = (0 until rules.childNodes.length).map { rules.childNodes.item(it) }.filterIsInstance<Element>()
+        assertTrue(sections.any { it.tagName == "device-transfer" })
+        for (section in sections) {
+            val excludes = section.getElementsByTagName("exclude")
+            val left = (0 until excludes.length).map { excludes.item(it) as Element }.filter { it.getAttribute("domain") == "sharedpref" }.map { it.getAttribute("path") }.toSet()
+            for (marker in perPhoneMarkers) assertTrue(marker in left, "$marker would be copied by ${section.tagName}")
+        }
     }
 
     @Test
@@ -37,7 +51,7 @@ class BackupRulesTest {
             assertTrue(model.file in left, "${model.file} would be copied to the new phone")
             assertTrue("${model.file}.part" in left, "${model.file}.part would be copied to the new phone")
         }
-        assertTrue(left.none { it.startsWith("shared_prefs") || it.startsWith("databases") || it.contains("history") || it.contains("settings") })
+        assertTrue((left - perPhoneMarkers.toSet()).none { it.startsWith("shared_prefs") || it.startsWith("databases") || it.contains("history") || it.contains("settings") })
         assertEquals(0, (transfer.parentNode as Element).getElementsByTagName("include").length)
     }
 }
