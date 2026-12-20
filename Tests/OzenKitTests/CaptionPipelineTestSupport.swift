@@ -181,6 +181,13 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var downloadWait: (@Sendable () async throws -> Void)?
     /// Runs when `cancelDownload` is asked, like a store withdrawing.
     var onCancelDownload: (@Sendable () async -> Void)?
+    private var reporter: (@Sendable (EnginePreparationProgress) -> Void)?
+    /// Sends a progress report through the callback of the latest
+    /// `prepare`, even after that preparation has returned, like a download
+    /// held elsewhere that still reports to a caller that left.
+    func reportLate(_ update: EnginePreparationProgress) {
+        lock.withLock { reporter }?(update)
+    }
     /// Parks `stream` before it reads any audio, like a model that is
     /// still loading or running behind: chunks pile up unread.
     var streamGate: PrepareGate?
@@ -255,7 +262,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
     ) async -> EngineAvailability {
-        lock.withLock { prepares += 1 }
+        lock.withLock { prepares += 1; reporter = progress }
         if let prepareGate {
             lock.withLock { held += 1 }
             await prepareGate.wait()

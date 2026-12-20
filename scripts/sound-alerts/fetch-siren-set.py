@@ -22,8 +22,10 @@ ROBOTS = {}
 
 def read_rules(robots):
     parser = urllib.robotparser.RobotFileParser()
+    request = urllib.request.Request(robots, headers=fsd50k.AGENT)
+    request.robots = True
     try:
-        text = fsd50k.fetch(urllib.request.Request(robots, headers=fsd50k.AGENT), 30).decode("utf-8", "replace")
+        text = fsd50k.fetch(request, 30).decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         if 400 <= error.code < 500 and error.code not in (401, 403, 429):
             parser.allow_all = True
@@ -44,15 +46,30 @@ def allowed(url):
     return ROBOTS[origin].can_fetch(fsd50k.AGENT["User-Agent"], url) and ROBOTS[origin].can_fetch("*", url)
 
 
+ROBOTS_HOPS = 3
+
+
 class Guard(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urlsplit(newurl).path != "/robots.txt" and not allowed(newurl):
+        if getattr(req, "robots", False):
+            hops = getattr(req, "robots_hops", 0) + 1
+            if hops > ROBOTS_HOPS:
+                raise urllib.error.HTTPError(newurl, 403, "too many redirects for robots.txt", headers, fp)
+            follow = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if follow is not None:
+                follow.robots, follow.robots_hops = True, hops
+            return follow
+        if not allowed(newurl):
             raise urllib.error.HTTPError(newurl, 403, "robots.txt disallows " + newurl, headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url):
+def guard():
     urllib.request.install_opener(urllib.request.build_opener(Guard))
+
+
+def download(url):
+    guard()
     request = urllib.request.Request(url, headers=fsd50k.AGENT)
     for attempt in range(1, 8):
         try:
@@ -66,6 +83,7 @@ def download(url):
 def main(manifest, dest):
     with open(manifest) as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
+    guard()
     for url in sorted({row["url"] for row in rows}):
         if not allowed(url):
             sys.exit("robots.txt disallows fetching " + url + ": a person must download it by hand")

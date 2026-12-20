@@ -360,9 +360,9 @@ struct CaptionPipelineNamingLineTests {
         return (pipeline, engine, audio)
     }
 
-    private func line(_ text: String, engine: FakeEngine, audio: FakeAudioCapturer, pipeline: CaptionPipeline, count: Int) async {
+    private func line(_ text: String, engine: FakeEngine, audio: FakeAudioCapturer, pipeline: CaptionPipeline, count: Int) async throws {
         engine.emit(token(UUID(), text))
-        #expect(await eventually { pipeline.segments.count == count })
+        try #require(await eventually { pipeline.segments.count == count })
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { pipeline.segments[count - 1].speakerClusterID != nil })
     }
@@ -371,12 +371,12 @@ struct CaptionPipelineNamingLineTests {
     func correctionToExistingNameMovesOnlyTheLine() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let danaID = pipeline.segments[safe: 0]?.speakerClusterID
         let yossiBefore = pipeline.speakerClusters.first { $0.name == "Yossi" }
 
         pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Yossi")
-        await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
+        try await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Yossi")
         #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dana")
@@ -389,10 +389,10 @@ struct CaptionPipelineNamingLineTests {
     func newNameOpensItsOwnCluster() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
         let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Moshe")
-        await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
+        try await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(print == [1, 0, 0])
         #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Moshe")
@@ -404,7 +404,7 @@ struct CaptionPipelineNamingLineTests {
     func newNameWithoutTheLinesVoiceSavesNoPrint() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let earlier = try pipeline.segment(at: 0)
         pipeline.startNewConversation()
 
@@ -539,7 +539,7 @@ struct CaptionPipelineNamingLineTests {
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         let earlier = try pipeline.segment(at: 0)
         pipeline.startNewConversation()
 
@@ -553,10 +553,10 @@ struct CaptionPipelineNamingLineTests {
     func spellingFixRenamesTheVoice() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
 
         pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Dane")
-        await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
+        try await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Dane")
         #expect(pipeline.displayName(for: try pipeline.segment(at: 1)) == "Dane")
@@ -567,11 +567,11 @@ struct CaptionPipelineNamingLineTests {
     func nearNameForThisLineOnlyMovesTheLine() async throws {
         let (pipeline, engine, audio) = await listening()
         defer { pipeline.stop() }
-        await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
+        try await line("שלום", engine: engine, audio: audio, pipeline: pipeline, count: 1)
         #expect(pipeline.isRespelling("Dane", ofLine: try pipeline.segment(at: 0)))
 
         let print = pipeline.nameSpeaker(of: try pipeline.segment(at: 0), name: "Dane", onlyThisLine: true)
-        await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
+        try await line("מה נשמע", engine: engine, audio: audio, pipeline: pipeline, count: 2)
 
         #expect(print == [1, 0, 0])
         #expect(pipeline.displayName(for: try pipeline.segment(at: 0)) == "Dane")

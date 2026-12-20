@@ -72,7 +72,7 @@ struct HomeServerReturnTests {
     @Test("a connection cut while the computer is still opening it is the one the captions read")
     func cutWhileOpening() async {
         let captions = await captionsAtHome(opening: .milliseconds(400))
-        captions.switchBackAfterAnsweredChecks = 1_000
+        captions.homeServerReturnCheckSeconds = 1_000
         await computer.dropConnection()
         await waitForThePhone(captions)
         captions.stop()

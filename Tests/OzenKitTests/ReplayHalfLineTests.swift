@@ -281,7 +281,7 @@ struct ReplayHalfLineTests {
     }
 
     @Test("a replay with no words keeps the half line once the model has taken more than the grace of live audio")
-    func slowModelWithNoWordsKeepsTheHalfLine() async {
+    func slowModelWithNoWordsKeepsTheHalfLine() async throws {
         let (pipeline, audio, cloud, phone) = rig()
         let gate = PrepareGate()
         let reads = LiveReads()
@@ -293,7 +293,9 @@ struct ReplayHalfLineTests {
         #expect(await eventually { reads.taken == 160_000 })
         #expect(Double(reads.taken) > Self.graceSamples)
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "live words", isFinal: true, timestamp: 2_000))
-        #expect(await eventually { pipeline.segments.count == 3 })
+        let threeLines = await eventually { pipeline.segments.count == 3 }
+        if !threeLines { await reads.resume.open() }
+        try #require(threeLines)
         #expect(pipeline.segments.map(\.text).first == "line A is done")
         #expect(pipeline.segments[1].text.hasPrefix("line B starts"))
         #expect(pipeline.segments.last?.text == "live words")
@@ -301,7 +303,7 @@ struct ReplayHalfLineTests {
     }
 
     @Test("a replay line that was open at the grace and ends as pure overlap leaves the half line and later words alone")
-    func overlapLineOpenAtTheGraceEndsTheCheck() async {
+    func overlapLineOpenAtTheGraceEndsTheCheck() async throws {
         let (pipeline, audio, cloud, phone) = rig()
         await pipeline.start(settings: cloudSettings)
         await said(pipeline, audio, seconds: 3, level: 0.1)
@@ -309,7 +311,7 @@ struct ReplayHalfLineTests {
         #expect(await eventually { pipeline.segments.count == 1 })
         await said(pipeline, audio, seconds: 6, level: 0.2)
         cloud.emit(TranscriptToken(utteranceID: UUID(), text: "line B starts", isFinal: false, timestamp: 1_001))
-        #expect(await eventually { pipeline.segments.count == 2 })
+        try #require(await eventually { pipeline.segments.count == 2 })
         await dropAndReplay(pipeline, audio, cloud, phone)
 
         let replayLine = UUID()
@@ -378,7 +380,7 @@ struct ReplayHalfLineTests {
     }
 
     @Test("a replay with no words keeps the half line once the model has decoded more than the grace of live audio")
-    func decodedPastTheGraceKeepsTheHalfLine() async {
+    func decodedPastTheGraceKeepsTheHalfLine() async throws {
         let (pipeline, audio, cloud, phone) = rig()
         phone.reportsDecoding = true
         await halfLineThenDropWithSlowModel(pipeline, audio, cloud)
@@ -387,21 +389,21 @@ struct ReplayHalfLineTests {
         phone.reportDecoded(replayLength + 160_000)
         try? await Task.sleep(for: .milliseconds(200))
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "live words", isFinal: true, timestamp: 2_000))
-        #expect(await eventually { pipeline.segments.count == 3 })
+        try #require(await eventually { pipeline.segments.count == 3 })
         #expect(pipeline.segments.first?.text == "line A is done")
         #expect(pipeline.segments[1].text.hasPrefix("line B starts"))
         #expect(pipeline.segments.last?.text == "live words")
     }
 
     @Test("a model that says nothing about its decoding is counted by the audio it took, as before")
-    func noDecodePositionCountsPulls() async {
+    func noDecodePositionCountsPulls() async throws {
         let (pipeline, audio, cloud, phone) = rig()
         await halfLineThenDropWithSlowModel(pipeline, audio, cloud)
         let replayLength = await eagerReadReplayLength(phone)
         phone.reportDecoded(replayLength + 32_000)
         try? await Task.sleep(for: .milliseconds(200))
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "live words", isFinal: true, timestamp: 2_000))
-        #expect(await eventually { pipeline.segments.count == 3 })
+        try #require(await eventually { pipeline.segments.count == 3 })
         #expect(pipeline.segments[1].text.hasPrefix("line B starts"))
         #expect(pipeline.segments.last?.text == "live words")
     }
@@ -423,7 +425,7 @@ struct ReplayHalfLineTests {
     }
 
     @Test("a pass that crosses the grace with speech that begins after it keeps the half line")
-    func speechBeginningAfterTheGraceKeepsTheHalfLine() async {
+    func speechBeginningAfterTheGraceKeepsTheHalfLine() async throws {
         let (pipeline, audio, cloud, phone) = rig()
         phone.reportsDecoding = true
         await halfLineThenDropWithSlowModel(pipeline, audio, cloud)
@@ -433,7 +435,7 @@ struct ReplayHalfLineTests {
         phone.emit(TranscriptToken(
             utteranceID: UUID(), text: "live words", isFinal: true, timestamp: 2_000,
             speechStartSample: replayLength + 140_000))
-        #expect(await eventually { pipeline.segments.count == 3 })
+        try #require(await eventually { pipeline.segments.count == 3 })
         #expect(pipeline.segments.first?.text == "line A is done")
         #expect(pipeline.segments[1].text.hasPrefix("line B starts"))
         #expect(pipeline.segments.last?.text == "live words")

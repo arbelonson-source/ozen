@@ -59,6 +59,7 @@ tasks.test {
     useJUnitPlatform { excludeTags("home-server-kill") }
     systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
     inputs.dir("../../Tests/Fixtures")
+    inputs.dir("../../scripts/model-release/clips")
     inputs.file("../../Sources/OzenKit/Resources/Translations.json")
     inputs.files(
         "../../README.md",

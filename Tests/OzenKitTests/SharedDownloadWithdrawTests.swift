@@ -110,4 +110,53 @@ struct SharedDownloadWithdrawTests {
         await first.value
         await second.value
     }
+
+    @Test("a later start waiting for another load does not show the progress of a download whose caller withdrew", .timeLimit(.minutes(1)))
+    func waitingScreenIgnoresAWithdrawnPreparation() async throws {
+        let gate = PrepareGate()
+        let abandoned = FakeEngine(kind: .whisperKit)
+        abandoned.downloadWait = {
+            await gate.wait()
+            throw CancellationError()
+        }
+        abandoned.onCancelDownload = { await gate.open() }
+        let loading = FakeEngine(kind: .whisperKit)
+        let hold = PrepareGate()
+        loading.prepareGate = hold
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in settings.whisperModelVariant == "first-model" ? abandoned : loading },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            network: FakeNetworkMonitor(.wifi)
+        )
+        var first = chosen
+        first.whisperModelVariant = "first-model"
+        var second = chosen
+        second.whisperModelVariant = "second-model"
+
+        let started = Task { await pipeline.start(settings: first) }
+        #expect(await eventually(within: .seconds(10)) { abandoned.prepareCount == 1 })
+        pipeline.stop()
+        await abandoned.cancelDownload()
+        await started.value
+
+        let loader = Task { await pipeline.start(settings: second) }
+        #expect(await eventually(within: .seconds(10)) { loading.heldPrepares == 1 })
+        pipeline.stop()
+        let waiter = Task { await pipeline.start(settings: second) }
+        let waiting = EnginePreparationProgress(stage: .loadingModel)
+        #expect(await eventually(within: .seconds(10)) { pipeline.phase == .preparingEngine(waiting) })
+
+        abandoned.reportLate(EnginePreparationProgress(stage: .downloadingModel, fraction: 0.5))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(pipeline.phase == .preparingEngine(waiting), "the waiting screen showed a withdrawn download: \(pipeline.phase)")
+
+        await hold.open()
+        _ = await eventually(within: .seconds(10)) { pipeline.phase == .listening }
+        pipeline.stop()
+        await loader.value
+        await waiter.value
+    }
 }
