@@ -17,6 +17,20 @@ public struct ExportScratchFolder: Sendable {
         return folder
     }
 
+    @discardableResult
+    public func writeShare(_ text: String, name: String, fileExtension: String, key: UUID) -> URL? {
+        let folder = root.appendingPathComponent("shared-\(key.uuidString)", isDirectory: true)
+        let url = folder.appendingPathComponent("\(SharedFileName.make(from: name)).\(fileExtension)")
+        do {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     public func clear() {
         try? FileManager.default.removeItem(at: root)
     }
