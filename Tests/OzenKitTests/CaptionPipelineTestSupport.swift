@@ -262,7 +262,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
     ) async -> EngineAvailability {
-        lock.withLock { prepares += 1; reporter = progress }
+        lock.withLock { prepares += 1; reporter = progress; preparing += 1 }
+        defer { lock.withLock { preparing -= 1; if preparing == 0 { cancelPending = false } } }
         if let prepareGate {
             lock.withLock { held += 1 }
             await prepareGate.wait()
@@ -296,11 +297,12 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
 
     private(set) var downloadCancels = 0
     private var cancelPending = false
+    private var preparing = 0
 
     func cancelDownload() async {
         lock.withLock {
             downloadCancels += 1
-            cancelPending = true
+            cancelPending = preparing > 0
         }
         await afterProgressGate?.open()
         await onCancelDownload?()
@@ -310,8 +312,17 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     /// Free space the download needs at its peak; nil means the download.
     var pendingInstall: Int?
 
+    var pendingInstallGate: PrepareGate?
+    var heldInstalls: Int { lock.withLock { heldInstallChecks } }
+    private var heldInstallChecks = 0
+
     func pendingInstallMegabytes() async -> Int? {
-        lock.withLock { pendingInstall ?? pendingDownload }
+        if let pendingInstallGate {
+            lock.withLock { heldInstallChecks += 1 }
+            await pendingInstallGate.wait()
+            lock.withLock { heldInstallChecks -= 1 }
+        }
+        return lock.withLock { pendingInstall ?? pendingDownload }
     }
 
     /// Runs on the main actor each time `pendingDownloadMegabytes` is asked.

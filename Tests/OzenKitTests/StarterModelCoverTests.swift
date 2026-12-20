@@ -326,4 +326,104 @@ struct StarterModelCoverTests {
         #expect(heard[..<live].filter { abs($0) == 0.2 }.count == 32_000, "the speech the starter had not written was lost at the handover")
         await started.value
     }
+
+    @Test("Stop while the starter's room is checked leaves captions stopped and the microphone closed", .timeLimit(.minutes(1)))
+    func stopDuringRoomCheck() async {
+        let r = rig()
+        let gate = PrepareGate()
+        r.starter.pendingInstallGate = gate
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.starter.heldInstalls == 1 })
+        r.pipeline.stop()
+        await gate.open()
+        await started.value
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.pipeline.phase == .idle, "captions started again after Stop: \(r.pipeline.phase)")
+        #expect(!r.audio.isCapturing, "the microphone was reopened after Stop")
+        #expect(!r.pipeline.coversWithStarter)
+        #expect(r.starter.prepareCount == 0)
+        #expect(r.model.prepareCount == 0)
+    }
+
+    @Test("a switch changed while the starter's room is checked reaches the starter and the chosen model", .timeLimit(.minutes(1)))
+    func settingsChangedDuringRoomCheck() async {
+        let r = rig()
+        let gate = PrepareGate()
+        r.starter.pendingInstallGate = gate
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldInstalls == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        r.pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true))
+        await gate.open()
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 }, "\(r.pipeline.phase)")
+        #expect(r.pipeline.activeSettings?.allowCellularModelDownload == false, "mobile data was allowed again after the room check")
+        #expect(r.pipeline.activeSettings?.soundAlerts.isEnabled == true, "the sound alert switch went back after the room check")
+        await r.modelGate.open()
+        await started.value
+        #expect(r.pipeline.activeSettings?.allowCellularModelDownload == false)
+    }
+
+    @Test("a first final line that arrives after later speech still has that speech replayed to the chosen model", .timeLimit(.minutes(1)))
+    func delayedFinalKeepsLaterSpeech() async {
+        let r = rig()
+        r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
+        await said(r, seconds: 3, level: 0.1)
+        await said(r, seconds: 3, level: 0.2)
+        r.starter.emit(TranscriptToken(
+            utteranceID: UUID(), text: "line A is done", isFinal: true, timestamp: Date().timeIntervalSince1970,
+            speechStartSample: 0, speechEndSample: 48_000
+        ))
+        #expect(await eventually { r.pipeline.segments.count == 1 })
+        await r.modelGate.open()
+        #expect(await eventually { r.pipeline.activeSettings?.whisperModelVariant == chosen().whisperModelVariant && r.pipeline.phase == .listening })
+        r.audio.push([Float](repeating: 0.5, count: 1_600))
+        #expect(await eventually { r.model.samplesSeen.contains(0.5) })
+        let heard = r.model.samplesSeen
+        let live = heard.firstIndex(of: 0.5) ?? 0
+        #expect(heard[..<live].filter { abs($0) == 0.2 }.count == 48_000, "speech the starter had not decoded was lost at the handover")
+        await started.value
+    }
+
+    @Test("turning mobile data off, then losing Wi-Fi, stops the starter's download", .timeLimit(.minutes(1)))
+    func mobileDataOffThenWiFiLost() async {
+        let r = rig(network: .wifi, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        #expect(r.starter.downloadCancels == 0)
+        r.monitor.change(to: .cellular)
+        #expect(await eventually { r.starter.downloadCancels == 1 }, "the starter went on over mobile data")
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("losing Wi-Fi leaves a download approved for this session going", .timeLimit(.minutes(1)))
+    func wiFiLostAfterApproval() async {
+        let r = rig(network: .wifi, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular(false)) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.approveCellularDownload()
+        r.monitor.change(to: .cellular)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.downloadCancels == 0)
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("losing Wi-Fi with mobile data allowed leaves the download going", .timeLimit(.minutes(1)))
+    func wiFiLostWithMobileDataAllowed() async {
+        let r = rig(network: .wifi, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        r.monitor.change(to: .cellular)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.downloadCancels == 0)
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
 }

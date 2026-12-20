@@ -898,7 +898,7 @@ public final class CaptionPipeline {
                 return
             }
             if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
-               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes) {
+               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
             // The built-in recognition didn't take the first captions: the
@@ -2554,7 +2554,7 @@ public final class CaptionPipeline {
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
-            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
+            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? firstHeardPosition(of: incoming)
             // A line cut off by a lost connection was never finished: the replay hears it again.
             let finished = incoming.isFinal && !incoming.isCutOff
             utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
@@ -3654,6 +3654,13 @@ public final class CaptionPipeline {
         }
     }
 
+    /// Where a line first counts as heard. For the starter, which can hand in a line only after later speech arrived, the audio position its words come from, not the time they arrived: the speech after that was not decoded.
+    private func firstHeardPosition(of token: TranscriptToken) -> Int {
+        let arrived = recentAudio.totalAppended
+        guard starterCover, let sample = token.speechStartSample ?? token.speechEndSample else { return arrived }
+        return min(arrived, max(sessionAudioStart, sessionAudioStart + sample - replayedSamples))
+    }
+
     private func replayFromNow() -> ReplayFrom {
         var begin = sessionAudioStart
         var dedupe: [String] = []
@@ -4080,10 +4087,14 @@ public final class CaptionPipeline {
     }
 
     /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
-    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int) async -> Bool {
+    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
+        guard let probed = StarterModel.settingsFor(activeSettings ?? settings) else { return false }
+        let starterNeeds = await probeEngine(for: probed).pendingInstallMegabytes() ?? 0
+        guard runID == run else { return true }
+        // Read again after the probe: a switch changed meanwhile reached
+        // `activeSettings`, not the copy this start was handed.
         let latest = activeSettings ?? settings
         guard let starter = StarterModel.settingsFor(latest) else { return false }
-        let starterNeeds = await probeEngine(for: starter).pendingInstallMegabytes() ?? 0
         if storageShortfall(forDownloadOf: starterNeeds + chosenNeedsMegabytes) != nil {
             logEvent(.note("no room for both the starter and the chosen model, the chosen model downloads first"))
             return false
@@ -4306,14 +4317,17 @@ public final class CaptionPipeline {
     public func setAllowCellularModelDownload(_ allowed: Bool) async {
         activeSettings?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
-        if !allowed, isPreparingEngine, let running = preparing?.engine,
-           ModelDownloadGate.decide(network: network?.current, allowCellular: allowsCellularDownload) == .waitForWiFi {
-            logEvent(.note("mobile data was turned off, the download in progress stops"))
-            await running.cancelDownload()
-        }
+        if !allowed { await stopDownloadOnMobileData(network?.current, because: "mobile data was turned off") }
         getWaitingModelReadyIfAllowed()
         guard allowed, isWaitingForWiFi else { return }
         await retry()
+    }
+
+    private func stopDownloadOnMobileData(_ conditions: NetworkConditions?, because reason: String) async {
+        guard isPreparingEngine, let running = preparing?.engine,
+              ModelDownloadGate.decide(network: conditions, allowCellular: allowsCellularDownload) == .waitForWiFi else { return }
+        logEvent(.note("\(reason), the download in progress stops"))
+        await running.cancelDownload()
     }
 
     /// The app is back on screen. If the model was waiting for room on the
@@ -4355,6 +4369,9 @@ public final class CaptionPipeline {
         let allowCellular = allowsCellularDownload
         let previous = lastNetwork
         lastNetwork = conditions
+        if previous != conditions, !allowCellular, isPreparingEngine {
+            Task { [weak self] in await self?.stopDownloadOnMobileData(conditions, because: "the connection went to mobile data") }
+        }
         getWaitingModelReadyIfAllowed(on: conditions)
         if conditions.isConnected {
             if let previous, previous != conditions, activeEngineKind == .cloud, phase.isListening {
