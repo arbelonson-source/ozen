@@ -652,6 +652,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     val scope = rememberCoroutineScope()
     var draft by keyDraft
     var saveFailed by remember(service) { mutableStateOf(false) }
+    var deleteFailed by remember(service) { mutableStateOf(false) }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
@@ -726,6 +727,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                 if (saveFailed) Warning(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
                 keyCheck?.takeIf { !refused }?.let { KeyCheckLine(it) }
                 if (hasKey) {
+                    if (deleteFailed) Warning(tr("המפתח לא נמחק מהטלפון. נסו שוב.", "The key wasn’t deleted from the phone. Try again."))
                     TextButton(onClick = { confirmingDelete = true }) {
                         Text(tr("מחיקת המפתח", "Delete key"), color = MaterialTheme.colorScheme.error)
                     }
@@ -752,7 +754,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { engineSettings.deleteCloudKey() }
+                        scope.launch { deleteFailed = !engineSettings.deleteCloudKey() }
                         confirmingDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }
@@ -790,6 +792,7 @@ private fun HomeComputerSection(
     val hasCode by engineSettings.pairingCodeHeld.collectAsStateWithLifecycle()
     var code by codeDraft
     var codeSaveFailed by remember { mutableStateOf(false) }
+    var codeDeleteFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val addressFocus = remember { FocusRequester() }
@@ -981,6 +984,7 @@ private fun HomeComputerSection(
         }
         item { HomeComputerBeam(engineSettings, current.homeServerBeam, onMoved = forgetCheck) }
         if (hasCode) {
+            if (codeDeleteFailed) item { Warning(tr("הקוד לא נמחק מהטלפון. נסו שוב.", "The code wasn’t deleted from the phone. Try again."), Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             item {
                 TextButton(onClick = { confirmingCodeDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text(tr("מחיקת הקוד", "Delete code"), color = MaterialTheme.colorScheme.error)
@@ -1001,7 +1005,7 @@ private fun HomeComputerSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { engineSettings.deletePairingCode() }
+                        scope.launch { codeDeleteFailed = !engineSettings.deletePairingCode() }
                         forgetCheck()
                         confirmingCodeDelete = false
                     },

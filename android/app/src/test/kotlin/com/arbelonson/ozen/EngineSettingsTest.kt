@@ -670,6 +670,32 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a pairing code that could not be deleted is reported, stays marked as held and does not restart captions`() = runBlocking<Unit> {
+        val stuck = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, keys, stuck, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        engine.chooseEngine(TranscriptionEngineKind.HomeServer)
+        stuck.save("code-one")
+        engine.loadKeyState()
+        restarts = 0
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.hasPairingCode())
+        assertNull(stuck.read())
+        assertEquals(0, restarts)
+    }
+
+    @Test
+    fun `a cloud key that could not be deleted is reported and stays marked as held`() = runBlocking<Unit> {
+        val stuck = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, stuck, codes, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        stuck.save("fake-key-one", settings.current.value.cloudProvider)
+        engine.loadKeyState()
+        assertTrue(engine.hasCloudKey())
+        assertFalse(engine.deleteCloudKey())
+        assertTrue(engine.hasCloudKey())
+        assertNull(stuck.read(settings.current.value.cloudProvider))
+    }
+
+    @Test
     fun `a pairing code the phone could not seal is reported and does not restart captions`() = runBlocking<Unit> {
         val failing = EngineSettings(settings, keys, HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher(failsToSeal = true)), { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
         failing.chooseEngine(TranscriptionEngineKind.HomeServer)

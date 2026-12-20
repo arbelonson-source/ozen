@@ -163,15 +163,20 @@ class EngineSettings(
         }
     }
 
-    suspend fun deleteCloudKey() {
-        withContext(NonCancellable) {
+    /** False when the key could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deleteCloudKey(): Boolean {
+        return withContext(NonCancellable) {
             val service = provider
-            credentialWork.withLock {
-                withContext(io) { cloudKeys.remove(service) }
-                cloudKeysHeld.value = cloudKeysHeld.value - service
-                forgetKeyCheck()
+            val removed = credentialWork.withLock {
+                val removed = withContext(io) { cloudKeys.remove(service) }
+                if (removed) {
+                    cloudKeysHeld.value = cloudKeysHeld.value - service
+                    forgetKeyCheck()
+                }
+                removed
             }
-            if (cloudIsTheEngine) restart()
+            if (removed && cloudIsTheEngine) restart()
+            removed
         }
     }
 
@@ -234,13 +239,16 @@ class EngineSettings(
         return true
     }
 
-    suspend fun deletePairingCode() {
-        withContext(NonCancellable) {
-            credentialWork.withLock {
-                withContext(io) { homeServerCode.remove() }
-                pairingCodeHeld.value = false
+    /** False when the code could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deletePairingCode(): Boolean {
+        return withContext(NonCancellable) {
+            val removed = credentialWork.withLock {
+                val removed = withContext(io) { homeServerCode.remove() }
+                if (removed) pairingCodeHeld.value = false
+                removed
             }
-            if (homeComputerIsTheEngine) restart()
+            if (removed && homeComputerIsTheEngine) restart()
+            removed
         }
     }
 
