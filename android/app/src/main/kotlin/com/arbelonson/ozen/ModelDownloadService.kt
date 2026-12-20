@@ -12,9 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
+import com.arbelonson.ozen.core.errorGuardedScope
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,7 +29,13 @@ import kotlinx.coroutines.launch
  */
 class ModelDownloadService : Service() {
     private val models get() = (application as OzenApplication).captions.phoneModels
-    private val scope = MainScope()
+    private val scope = errorGuardedScope {
+        try {
+            (application as OzenApplication).captions.noteUnrelatedError(it)
+        } finally {
+            finish()
+        }
+    }
     private var watching: Job? = null
     private var renewing: Job? = null
     private var wake: DownloadWakeLock? = null
@@ -84,7 +90,7 @@ class ModelDownloadService : Service() {
             wakeLockHeld = wake?.held == true
             if (state.keepsServiceUp) {
                 if (state != posted) {
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this, state))
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, progressNotification(this, state))
                     posted = state
                 }
                 delay(UPDATE_MILLISECONDS)
@@ -166,6 +172,8 @@ class ModelDownloadService : Service() {
         )
 
         private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null, title, intent).build()
+
+        @Volatile internal var progressNotification: (Context, PhoneModelSwitch) -> Notification = { context, state -> notification(context, state) }
 
         internal fun notification(context: Context, state: PhoneModelSwitch): Notification {
             channel(context)

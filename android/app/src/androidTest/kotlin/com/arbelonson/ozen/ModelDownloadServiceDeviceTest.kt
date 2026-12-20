@@ -22,6 +22,7 @@ import java.io.RandomAccessFile
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -261,6 +262,27 @@ class ModelDownloadServiceDeviceTest {
             assertFalse(heldWakeLocks(), heldWakeLocks().contains("ozen:model-download"))
         } finally {
             app.settings.change { it.allowCellularModelDownload = cellularBefore }
+        }
+    }
+
+    @Test
+    fun anErrorWhilePostingTheProgressNotificationEndsTheServiceButNotTheAppOrTheDownload() {
+        val attempts = AtomicInteger()
+        ModelDownloadService.progressNotification = { _, _ ->
+            attempts.incrementAndGet()
+            throw IllegalStateException("fake notification failure")
+        }
+        try {
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Speech model on the phone").performScrollTo()
+            compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+            assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+            compose.waitUntil(15_000) { attempts.get() > 0 }
+            compose.waitUntil("the service did not end after its error", 15_000) { !ModelDownloadService.running && !runningInTheForeground() }
+            release.countDown()
+            compose.waitUntil("the download did not finish after the service's error", 15_000) { app.settings.current.value.phoneModelFile == target.file }
+        } finally {
+            ModelDownloadService.progressNotification = { context, state -> ModelDownloadService.notification(context, state) }
         }
     }
 
