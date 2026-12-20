@@ -352,7 +352,7 @@ struct CaptionPipelineAlertTests {
     }
 
     @Test("sound observations become alerts through the policy, and audio reaches the detector")
-    func soundAlerts() async {
+    func soundAlerts() async throws {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
         defer { pipeline.stop() }
@@ -370,7 +370,7 @@ struct CaptionPipelineAlertTests {
         detector.push(SoundObservation(identifier: "speech", confidence: 0.99, timestamp: 106))
         detector.push(SoundObservation(identifier: "cough", confidence: 0.2, timestamp: 107))
         detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.8, timestamp: 108))
-        #expect(await eventually { pipeline.soundAlerts.count == 2 })
+        try #require(await eventually { pipeline.soundAlerts.count == 2 })
         #expect(pipeline.soundAlerts.last?.event.identifier == "smoke_detector")
 
         pipeline.dismissSoundAlert(id: pipeline.soundAlerts[0].id)
@@ -380,7 +380,7 @@ struct CaptionPipelineAlertTests {
     }
 
     @Test("the screen's alert is the strongest of one reading, and a dismissed banner doesn't bring back the one before")
-    func screenSoundAlert() async {
+    func screenSoundAlert() async throws {
         let detector = FakeSoundDetector()
         let (pipeline, audio, _) = makePipeline(soundDetector: detector)
         defer { pipeline.stop() }
@@ -390,7 +390,7 @@ struct CaptionPipelineAlertTests {
 
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.9, timestamp: 100))
         detector.push(SoundObservation(identifier: "knock", confidence: 0.9, timestamp: 150))
-        #expect(await eventually { pipeline.soundAlerts.count == 2 })
+        try #require(await eventually { pipeline.soundAlerts.count == 2 })
         let knock = pipeline.soundAlerts[1]
         pipeline.dismissSoundAlert(id: knock.id)
         #expect(pipeline.screenSoundAlert?.id == knock.id)
@@ -464,7 +464,7 @@ struct CaptionPipelineAlertTests {
         await pipeline.restart(settings: noiseTrained)
         #expect(await eventually { pipeline.phase.isListening })
         engine.emit(TranscriptToken(utteranceID: UUID(), text: line, isFinal: true, timestamp: 110, confidence: 0.82))
-        #expect(await eventually { pipeline.segments.count == 2 })
+        try #require(await eventually { pipeline.segments.count == 2 })
 
         #expect(CaptionConfidence.isUncertain(pipeline.segments[0], engine: .whisperKit, model: a3) == false)
         #expect(CaptionConfidence.isUncertain(pipeline.segments[1], engine: .whisperKit, model: a3))

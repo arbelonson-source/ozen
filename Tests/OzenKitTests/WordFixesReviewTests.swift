@@ -69,7 +69,7 @@ struct WordFixesReviewTests {
     }
 
     @Test("a hand correction reads the line as it is now, survives the engine's later text, and moves the keyword highlight")
-    func handCorrection() async {
+    func handCorrection() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
         defer { pipeline.stop() }
@@ -80,7 +80,7 @@ struct WordFixesReviewTests {
         let open = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval", isFinal: false, timestamp: 1_000))
         engine.emit(TranscriptToken(utteranceID: open, text: "and aval again", isFinal: false, timestamp: 1_001))
-        #expect(await eventually { pipeline.segments.count == 2 })
+        try #require(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.correctWord(inSegment: open, with: fix("aval", "Avi")) == nil)
         pipeline.commitStaleSegments(now: 1_000_000)
         #expect(pipeline.segments[0].isCommitted)
@@ -89,56 +89,56 @@ struct WordFixesReviewTests {
         #expect(pipeline.segments[0].text == "I saw Avi")
         #expect(pipeline.keywordHitSegmentIDs.contains(id))
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval today", isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments[0].text == "I saw Avi today" })
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "I saw Avi today" })
     }
 
     @Test("a second correction of the same word stays when the engine rewrites the line")
-    func secondCorrectionOfSameWordStays() async {
+    func secondCorrectionOfSameWordStays() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
         defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval", isFinal: false, timestamp: 1_000))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         pipeline.commitStaleSegments(now: 1_000_000)
         #expect(pipeline.correctWord(inSegment: id, with: fix("aval", "Avi")) == "I saw Avi")
         #expect(pipeline.correctWord(inSegment: id, with: fix("Avi", "Avy")) == "I saw Avy")
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval today", isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments[0].text == "I saw Avy today" })
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "I saw Avy today" })
     }
 
     @Test("a hand correction of a word the line no longer has comes back nil, so it is not taken as done or kept for the line")
-    func handCorrectionOfAWordNoLongerThere() async {
+    func handCorrectionOfAWordNoLongerThere() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
         defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval", isFinal: false, timestamp: 1_000))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         pipeline.commitStaleSegments(now: 1_000_000)
         #expect(pipeline.correctWord(inSegment: id, with: fix("aval", "Avi")) == "I saw Avi")
         #expect(pipeline.correctWord(inSegment: id, with: fix("aval", "Avital")) == nil)
         #expect(pipeline.segments[0].text == "I saw Avi")
         engine.emit(TranscriptToken(utteranceID: id, text: "I saw aval today", isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments[0].text == "I saw Avi today" })
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "I saw Avi today" })
     }
 
     @Test("a later fix for a word doesn't take over an earlier fix of the same word with a prefix letter")
-    func laterFixKeepsEarlierPrefixedFix() async {
+    func laterFixKeepsEarlierPrefixedFix() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
         defer { pipeline.stop() }
         await pipeline.start(settings: AppSettings.default)
         let id = UUID()
         engine.emit(TranscriptToken(utteranceID: id, text: "לנועה נועה", isFinal: false, timestamp: 1_000))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         pipeline.commitStaleSegments(now: 1_000_000)
         #expect(pipeline.correctWord(inSegment: id, with: fix("לנועה", "לדנה")) == "לדנה נועה")
         #expect(pipeline.correctWord(inSegment: id, with: fix("נועה", "נעמי")) == "לדנה נעמי")
         engine.emit(TranscriptToken(utteranceID: id, text: "לנועה נועה היום", isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments[0].text == "לדנה נעמי היום" })
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "לדנה נעמי היום" })
     }
 
     @Test("a text fix the disk refused on an old conversation is written by the next save, and reported until then")

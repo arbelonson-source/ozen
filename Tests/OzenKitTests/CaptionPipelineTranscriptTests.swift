@@ -289,7 +289,7 @@ struct CaptionPipelineTokenTests {
     }
 
     @Test("audio windows are embedded and the pending utterance gets a speaker cluster")
-    func speakerAssignment() async {
+    func speakerAssignment() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -311,7 +311,7 @@ struct CaptionPipelineTokenTests {
         let id2 = UUID()
         engine.emit(token(id, "מי מדבר", final: true))
         engine.emit(token(id2, "אני"))
-        #expect(await eventually { pipeline.segments.count == 2 })
+        try #require(await eventually { pipeline.segments.count == 2 })
         audio.push([Float](repeating: -0.5, count: 24_000))
         #expect(await eventually { pipeline.segments.last?.speakerClusterID == 1 })
         #expect(pipeline.speakerClusters.count == 2)
@@ -391,16 +391,16 @@ struct CaptionPipelineTokenTests {
     }
 
     @Test("naming a speaker returns the centroid for persistence and renames the cluster")
-    func nameSpeaker() async {
+    func nameSpeaker() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "היי"))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         audio.push([Float](repeating: 0.5, count: 24_000))
-        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        try #require(await eventually { pipeline.segments.first?.speakerClusterID != nil })
 
         let centroid = pipeline.nameSpeaker(of: pipeline.segments[0], name: "סבתא")
         #expect(centroid == [1, 0, 0])
@@ -408,7 +408,7 @@ struct CaptionPipelineTokenTests {
     }
 
     @Test("an enrolled profile names the matching voice from its first window")
-    func enrolledProfileNamesFirstUtterance() async {
+    func enrolledProfileNamesFirstUtterance() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -416,9 +416,9 @@ struct CaptionPipelineTokenTests {
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "היי"))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         audio.push([Float](repeating: 0.5, count: 24_000))
-        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        try #require(await eventually { pipeline.segments.first?.speakerClusterID != nil })
 
         #expect(pipeline.displayName(for: pipeline.segments[0]) == "דנה")
         #expect(pipeline.stats.speakerClustersOpened == 0)
@@ -440,7 +440,7 @@ struct CaptionPipelineTokenTests {
     }
 
     @Test("a profile saved by a different, since-replaced embedder is not seeded as a phantom speaker")
-    func mismatchedProfileLengthIsNotEnrolled() async {
+    func mismatchedProfileLengthIsNotEnrolled() async throws {
         let engine = FakeEngine()
         let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
@@ -455,9 +455,9 @@ struct CaptionPipelineTokenTests {
         await pipeline.start(settings: .default)
         let id = UUID()
         engine.emit(token(id, "היי"))
-        #expect(await eventually { pipeline.segments.count == 1 })
+        try #require(await eventually { pipeline.segments.count == 1 })
         audio.push([Float](repeating: 0.5, count: 24_000))
-        #expect(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        try #require(await eventually { pipeline.segments.first?.speakerClusterID != nil })
 
         #expect(pipeline.displayName(for: pipeline.segments[0]) != "דנה")
         #expect(pipeline.stats.speakerClustersOpened == 1)
