@@ -35,19 +35,22 @@ val TranscriptSessionSummary.lastActiveAt: Double get() = endedAt ?: lastLineAt 
 
 val TranscriptSessionSummary.isKeptByChoice: Boolean get() = starredCount > 0 || (title != null && !titleIsAutomatic)
 
-fun TranscriptHistoryStore.deleteConversations(inactiveBefore: Double, protecting: Set<UUID> = emptySet()): Int {
+fun TranscriptHistoryStore.deleteConversations(
+    inactiveBefore: Double,
+    protecting: Set<UUID> = emptySet(),
+    log: (String) -> Unit = {},
+): Int {
     sweepStrayTemporaries()
     var deleted = 0
     for (summary in listSummaries()) {
         if (summary.lastActiveAt < inactiveBefore && !summary.isKeptByChoice && summary.id !in protecting) {
-            val ok = try {
+            try {
                 delete(summary.id)
-                true
-            } catch (_: Exception) {
-                false
+                deleted += 1
+            } catch (error: Exception) {
+                log("delete failed: ${error::class.java.simpleName}")
             }
-            if (ok) deleted += 1
         }
     }
-    return deleted
+    return deleted + deleteUnreadable(inactiveBefore, protecting, log)
 }

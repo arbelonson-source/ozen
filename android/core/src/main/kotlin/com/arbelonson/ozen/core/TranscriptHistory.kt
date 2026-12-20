@@ -1360,6 +1360,41 @@ class TranscriptHistoryStore(
         Files.delete(file.toPath())
     }
 
+    /**
+     * Deletes the conversation files that cannot be read (damaged for good,
+     * or empty) and were last written before [modifiedBefore]: the list
+     * skips them, so nothing else would ever remove the words they may
+     * still hold. A file in [protecting], or one that cannot be read at this
+     * moment (not the same as damaged), stays. A file that cannot be deleted
+     * is reported to [log] by name, never by content. Returns how many went.
+     */
+    fun deleteUnreadable(modifiedBefore: Double, protecting: Set<UUID> = emptySet(), log: (String) -> Unit = {}): Int = synchronized(lock) {
+        var deleted = 0
+        for (file in recordFiles()) {
+            val modified = modificationDate(file) ?: continue
+            if (modified.toMillis() / 1_000.0 >= modifiedBefore) continue
+            val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }
+            if (id != null && id in protecting) continue
+            if (cachedSummary(file) != null) continue
+            val data = readBytes(file) ?: continue
+            if (decodeRecord(data) != null) continue
+            try {
+                if (id != null) {
+                    forget(id)
+                    encodedLines.forget(id)
+                }
+                summaryFile(file).delete()
+                searchTextFile(file).delete()
+                for (older in olderSearchTextFiles(file)) older.delete()
+                Files.deleteIfExists(file.toPath())
+                deleted += 1
+            } catch (error: Exception) {
+                log("delete failed: ${file.name}: ${error::class.java.simpleName}")
+            }
+        }
+        deleted
+    }
+
     fun deleteAll(): Unit = synchronized(lock) {
         shared.bumpAll()
         synchronized(memory) { memory.clear() }

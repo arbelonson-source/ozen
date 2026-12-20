@@ -453,7 +453,9 @@ public final class LiveCaptionViewModel {
         self.historyStore = historyStore ?? TranscriptHistoryStore(
             directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-history-\(UUID())")
         )
-        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore)
+        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore, log: { text in
+            journal?.append(text, at: Date().timeIntervalSince1970)
+        })
         self.knownSoundIdentifiers = knownSoundIdentifiers
         self.audioManager = audioManager
         self.synthesizer = synthesizer

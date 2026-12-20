@@ -59,16 +59,25 @@ extension TranscriptSessionSummary {
 extension TranscriptHistoryStore {
     /// Deletes conversations last active before `cutoff`, except ones kept
     /// by choice (see `isKeptByChoice`) and the ones in `protected` (the
-    /// conversation still on screen). Returns how many were deleted.
+    /// conversation still on screen), and the files too damaged to be listed
+    /// that were last written before it. Returns how many were deleted. A
+    /// delete the phone refuses is told to `log`, by name only.
     @discardableResult
-    public func deleteConversations(inactiveBefore cutoff: TimeInterval, protecting protected: Set<UUID> = []) -> Int {
+    public func deleteConversations(
+        inactiveBefore cutoff: TimeInterval,
+        protecting protected: Set<UUID> = [],
+        log: (String) -> Void = { _ in }
+    ) -> Int {
         var deleted = 0
         for summary in listSummaries()
         where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
-            if (try? delete(id: summary.id)) != nil {
+            do {
+                try delete(id: summary.id)
                 deleted += 1
+            } catch {
+                log("delete failed: \(summary.id.uuidString).json")
             }
         }
-        return deleted
+        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, log: log)
     }
 }

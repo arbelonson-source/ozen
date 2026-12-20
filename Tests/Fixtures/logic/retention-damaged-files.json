@@ -1,0 +1,14 @@
+{
+ "about": "Cases for deleting expired conversations when some files cannot be read, read by OzenKitTests (DamagedConversationsSharedCasesTests, Swift) and core DamagedConversationsSharedCasesTest (Kotlin). Each case is one file in the history folder: content is what the file holds (null makes a real, readable conversation that ended ageDays ago); ageDays is how long ago the file was last written; name is uuid for a name like the app writes or other for a name it does not; protected puts a uuid-named file's id in the set of conversations still on screen; gone says whether the file must be deleted when everything older than retentionDays goes. Both platforms keep the same expectations.",
+ "retentionDays": 30,
+ "cases": [
+  {"note": "text that is not a conversation, long ago", "content": "this is not a conversation", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
+  {"note": "an empty file, long ago", "content": "", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
+  {"note": "valid JSON of the wrong shape, long ago", "content": "{\"segments\": 5, \"startedAt\": \"yesterday\"}", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
+  {"note": "a damaged file with a name the app never writes, long ago", "content": "this is not a conversation", "ageDays": 40, "name": "other", "protected": false, "gone": true},
+  {"note": "a damaged file written a few days ago stays: it may be one being written", "content": "this is not a conversation", "ageDays": 3, "name": "uuid", "protected": false, "gone": false},
+  {"note": "a damaged file of the conversation on screen stays", "content": "this is not a conversation", "ageDays": 40, "name": "uuid", "protected": true, "gone": false},
+  {"note": "a readable conversation long ago goes as before", "content": null, "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
+  {"note": "a readable conversation a few days ago stays as before", "content": null, "ageDays": 3, "name": "uuid", "protected": false, "gone": false}
+ ]
+}

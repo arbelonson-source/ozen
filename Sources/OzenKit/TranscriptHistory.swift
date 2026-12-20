@@ -1494,6 +1494,42 @@ public struct TranscriptHistoryStore: Sendable {
         try FileManager.default.removeItem(at: url)
     }
 
+    /// Deletes the conversation files that cannot be read (damaged for good,
+    /// or empty) and were last written before `cutoff`: the list skips them,
+    /// so nothing else would ever remove the words they may still hold. A
+    /// file named in `protected`, or one that cannot be read at this moment
+    /// (not the same as damaged), stays. A file that cannot be deleted is
+    /// reported to `log` by name, never by content. Returns how many went.
+    public func deleteUnreadable(modifiedBefore cutoff: TimeInterval, protecting protected: Set<UUID> = [], log: (String) -> Void = { _ in }) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        var deleted = 0
+        for url in recordFiles() {
+            guard let modified = Self.modificationDate(of: url), modified.timeIntervalSince1970 < cutoff else { continue }
+            let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
+            if let id, protected.contains(id) { continue }
+            if cachedSummary(forRecordFile: url) != nil { continue }
+            guard let data = try? Data(contentsOf: url), Self.decodeRecord(from: data) == nil else { continue }
+            if let id {
+                memory.forget(url)
+                encodedLines.forget(id)
+                searchLines.forget(id)
+            }
+            try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
+            try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
+            for older in olderSearchTextURLs(forRecordFile: url) {
+                try? FileManager.default.removeItem(at: older)
+            }
+            do {
+                try FileManager.default.removeItem(at: url)
+                deleted += 1
+            } catch {
+                log("delete failed: \(url.lastPathComponent)")
+            }
+        }
+        return deleted
+    }
+
     public func deleteAll() throws {
         lock.lock()
         defer { lock.unlock() }
