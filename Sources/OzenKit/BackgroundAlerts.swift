@@ -63,6 +63,12 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         alertsWhenScreenOff && allowed == nil
     }
 
+    public static func shouldAskPermission(
+        alertsWhenScreenOff: Bool, allowed: Bool?, isListening: Bool, isListeningForSoundsOnly: Bool
+    ) -> Bool {
+        (isListening || isListeningForSoundsOnly) && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
+    }
+
     public init(isEnabled: Bool = true, cooldownSeconds: Double = 30, quietHours: QuietHours = .default) {
         self.isEnabled = isEnabled
         self.cooldownSeconds = cooldownSeconds

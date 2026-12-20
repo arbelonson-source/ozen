@@ -176,16 +176,19 @@ struct OzenApp: App {
                     args: ["\(DeviceWord.brand)"]
                 ))
             }
-            // Asked once, the first time captions run, if nobody answered
-            // during onboarding (see shouldAskPermission).
-            .onChange(of: viewModel.phase.isListening) { _, listening in
-                guard listening, !Self.isRunningTests, !Self.isScreenshotRun else { return }
+            // Asked once, the first time captions or sounds-only run, if
+            // nobody answered during onboarding (see shouldAskPermission).
+            .onChange(of: viewModel.phase.isListening || viewModel.isListeningForSoundsOnly) { _, running in
+                guard running, !Self.isRunningTests, !Self.isScreenshotRun else { return }
                 let enabled = viewModel.notifyWhenInBackground
+                let listening = viewModel.phase.isListening
+                let soundsOnly = viewModel.isListeningForSoundsOnly
                 Task {
                     let allowed = await AlertNotifier.shared.isAllowed()
-                    if BackgroundAlertPolicy.shouldAskPermission(alertsWhenScreenOff: enabled, allowed: allowed) {
-                        _ = await AlertNotifier.shared.requestAuthorization()
-                    }
+                    let ask = BackgroundAlertPolicy.shouldAskPermission(
+                        alertsWhenScreenOff: enabled, allowed: allowed, isListening: listening, isListeningForSoundsOnly: soundsOnly
+                    )
+                    if ask { _ = await AlertNotifier.shared.requestAuthorization() }
                 }
             }
             // When a free Apple ID install stops opening, and a reminder
