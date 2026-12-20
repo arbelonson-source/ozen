@@ -493,6 +493,7 @@ private fun OzenApp(
     val state by remember(screenState) { derivedStateOf { screenState.value.aroundTheLines } }
     val current by app.settings.current.collectAsStateWithLifecycle()
     val voices by app.captions.voice.installed.collectAsStateWithLifecycle()
+    val replyNotSpoken by app.captions.replyNotSpoken.collectAsStateWithLifecycle()
     val recording by app.transcriber.state.collectAsStateWithLifecycle()
     var showingHistory by rememberSaveable { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf<Pair<UUID, UUID?>?>(null) }
@@ -693,6 +694,7 @@ private fun OzenApp(
                                 captionSize = current.display.fontSize,
                                 onClose = { saying = false },
                                 voiceNotices = VoiceNotice.forSay(Localization.language, voices),
+                                notSpoken = replyNotSpoken,
                             )
                         }
                         Front.History -> HistoryScreen(

@@ -1252,7 +1252,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።",
   "With a small starter model while the model you chose gets ready · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በመዘጋጀት ላይ እያለ · ለማቆም ይንኩ",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ",
+  "Not spoken. Tap Play to try again.": "አልተነገረም። እንደገና ለመሞከር «ያጫውቱ»ን ይንኩ።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2507,7 +2508,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "بنموذج بدء صغير ريثما يجهز النموذج الذي اخترتموه · المسوا للإيقاف المؤقت",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت",
+  "Not spoken. Tap Play to try again.": "لم يُنطق. اضغطوا على «تشغيل» للمحاولة مجددًا."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3762,7 +3764,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。",
   "With a small starter model while the model you chose gets ready · Tap to pause": "使用小型启动模型，您选择的模型正在准备中 · 点一下暂停",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停",
+  "Not spoken. Tap Play to try again.": "未能朗读。点按“播放”重试。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -5017,7 +5020,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Avec un petit modèle de départ, pendant que le modèle choisi se prépare · Touchez pour mettre en pause",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause",
+  "Not spoken. Tap Play to try again.": "Non prononcé. Touchez « Lire » pour réessayer."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6272,7 +6276,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Mit einem kleinen Startmodell, während das gewählte Modell vorbereitet wird · Zum Anhalten tippen",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen",
+  "Not spoken. Tap Play to try again.": "Nicht gesprochen. Tippen Sie auf „Abspielen“, um es erneut zu versuchen."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7527,7 +7532,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।",
   "With a small starter model while the model you chose gets ready · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल तैयार हो रहा है · रोकने के लिए टैप करें",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें",
+  "Not spoken. Tap Play to try again.": "बोला नहीं जा सका। फिर से कोशिश करने के लिए “चलाएं” दबाएं।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8782,7 +8788,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Com um pequeno modelo inicial enquanto o modelo escolhido é preparado · Toque para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar",
+  "Not spoken. Tap Play to try again.": "Não foi falado. Toque em “Reproduzir” para tentar novamente."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -10037,7 +10044,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "С небольшой начальной моделью, пока готовится выбранная модель · Нажмите для паузы",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы",
+  "Not spoken. Tap Play to try again.": "Не произнесено. Нажмите «Воспроизвести», чтобы повторить."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11292,7 +11300,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Con un modelo inicial pequeño mientras se prepara el modelo elegido · Toca para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar",
+  "Not spoken. Tap Play to try again.": "No se dijo en voz alta. Toque «Reproducir» para volver a intentarlo."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12547,6 +12556,7 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "З невеликою початковою моделлю, поки готується обрана модель · Натисніть для паузи",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи",
+  "Not spoken. Tap Play to try again.": "Не вимовлено. Натисніть «Відтворити», щоб повторити."
  }
 }

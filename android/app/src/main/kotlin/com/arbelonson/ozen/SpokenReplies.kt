@@ -7,6 +7,7 @@ import com.arbelonson.ozen.core.SpeechSynthesizing
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class SpokenReplies(
@@ -33,8 +34,11 @@ class SpokenReplies(
 
     var onSpeaking: ((Boolean) -> Unit)? = null
 
+    val notSpoken = MutableStateFlow(false)
+
     init {
         voice.onSpeakingChanged = ::speakingChanged
+        voice.onNotSpoken = { notSpoken.value = true }
     }
 
     val isSpeaking: Boolean get() = voice.isSpeaking
@@ -48,6 +52,7 @@ class SpokenReplies(
     fun speak(text: String, rate: Float): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || !voice.canSay(trimmed)) return false
+        notSpoken.value = false
         if (hold.willSpeak(captions.isListening)) captions.pause()
         voice.speak(trimmed, rate)
         return true
@@ -55,7 +60,10 @@ class SpokenReplies(
 
     fun askToRepeat(rate: Float): Boolean = speak(REPEAT_REQUEST, rate)
 
-    fun stop() = voice.stop()
+    fun stop() {
+        notSpoken.value = false
+        voice.stop()
+    }
 
     fun userTookControl() = hold.userTookControl()
 

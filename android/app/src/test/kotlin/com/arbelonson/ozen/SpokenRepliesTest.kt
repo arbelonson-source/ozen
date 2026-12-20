@@ -44,6 +44,20 @@ class SpokenRepliesTest {
     }
 
     @Test
+    fun `a reply the voice could not say is shown as not spoken until the next reply or a stop`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        assertFalse(replies.notSpoken.value)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.notSpoken.value)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        assertFalse(replies.notSpoken.value)
+        voice.engineFailed()
+        replies.stop()
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
     fun `captions pause while the phone talks and come back once its voice has died away`() = runTest {
         val replies = SpokenReplies(voice, this, captions)
         assertTrue(replies.speak("  Two pills after dinner  ", rate = 0.45f))

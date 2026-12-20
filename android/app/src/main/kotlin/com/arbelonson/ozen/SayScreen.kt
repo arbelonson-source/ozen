@@ -66,11 +66,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -115,6 +117,7 @@ internal fun SayScreen(
     captionSize: Double,
     onClose: () -> Unit,
     voiceNotices: List<String> = emptyList(),
+    notSpoken: Boolean = false,
 ) {
     BackHandler(onBack = onClose)
     var lastTyped by rememberSaveable { mutableStateOf<String?>(null) }
@@ -236,6 +239,9 @@ internal fun SayScreen(
                         modifier = Modifier.fillMaxWidth().semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
                     )
                     if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
+                    if (notSpoken) {
+                        Text(tr("לא הושמע. אפשר ללחוץ על השמעה כדי לנסות שוב.", "Not spoken. Tap Play to try again."), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                    }
                     VoiceNotices(voiceNotices)
                     MediaVolumeNotice()
                     SpeakingRouteNotice()

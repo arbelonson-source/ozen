@@ -274,6 +274,36 @@ class PhoneVoiceDeviceTest {
         assertWithin(1_000, { "the first reply was still being said after going quiet: $events" }) { !engine.isSpeaking }
     }
 
+    @Test
+    fun aReplyTheSpeechEngineFailsOnIsSaidAgainOnce() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { ids -> if (queued.incrementAndGet() == 1) voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS) }
+        val events = said(voice)
+        assertEquals("the reply was not said again", 2, queued.get())
+        assertEquals("told not spoken though it was said", 0, notSpoken.get())
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+    }
+
+    @Test
+    fun aReplyTheSpeechEngineFailsOnTwiceIsReportedNotSpoken() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { ids ->
+            queued.incrementAndGet()
+            voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS)
+        }
+        val events = said(voice)
+        assertWithin(5_000, { "never told not spoken after ${queued.get()} tries: $events" }) { notSpoken.get() == 1 }
+        assertEquals("said more than once more", 2, queued.get())
+        assertFalse("still busy", voice.isBusy)
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+    }
+
     private fun connected(): PhoneVoice {
         lateinit var voice: PhoneVoice
         instrumentation.runOnMainSync {
