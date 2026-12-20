@@ -222,6 +222,10 @@ struct ModelManagerView: View {
                         if let size = sizesOnDisk[option.variant] {
                             Text(tr("· %1 בפועל", "· %1 actual", args: ["\(Self.format(bytes: size))"]))
                         }
+                    } else if viewModel.failedModelDownloads.hasFailed(option.variant) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .accessibilityHidden(true)
+                        Text(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"))
                     } else if isPartial {
                         Image(systemName: "exclamationmark.arrow.circlepath")
                             .accessibilityHidden(true)
@@ -339,6 +343,7 @@ struct ModelManagerView: View {
         Task {
             do {
                 try await store.delete(variant: option.variant)
+                viewModel.clearModelDownloadFailure(option.variant)
             } catch {
                 viewModel.noteDeleteFailure(error)
                 deleteFailed = true

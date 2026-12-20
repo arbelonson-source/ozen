@@ -1343,9 +1343,29 @@ public final class LiveCaptionViewModel {
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
-        let modelStore = modelStore
-        Task {
-            _ = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+        Task { [weak self] in
+            _ = await self?.fetchModel(variant, allowCellular: allowCellular)
+        }
+    }
+
+    /// Models whose download from the model screen or a language switch
+    /// failed, so their rows say so (`FailedModelDownloads`); a try that was
+    /// stopped on purpose is not one.
+    public private(set) var failedModelDownloads = FailedModelDownloads()
+
+    public func clearModelDownloadFailure(_ variant: String) {
+        failedModelDownloads.started(variant)
+    }
+
+    private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
+        failedModelDownloads.started(variant)
+        do {
+            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+            failedModelDownloads.ended(variant, error: nil)
+            return true
+        } catch {
+            failedModelDownloads.ended(variant, error: Task.isCancelled ? CancellationError() : error)
+            return false
         }
     }
 
@@ -1586,10 +1606,9 @@ public final class LiveCaptionViewModel {
     /// screen offers the other.
     private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
-        let modelStore = modelStore
         languageModelDownload = Task { [weak self] in
-            let fetched = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
-            guard fetched != nil, let self, !Task.isCancelled,
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular)
+            guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
             await self.setWhisperModel(variant)

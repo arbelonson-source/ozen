@@ -2399,7 +2399,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         func add() { lock.withLock { value += 1 } }
     }
 
-    private func modelViewModel(failing: Bool, builds: BuildCount) -> LiveCaptionViewModel {
+    private func modelViewModel(failing: Bool, builds: BuildCount, modelStore: WhisperModelStore? = nil) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-choose-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
@@ -2414,8 +2414,27 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         return LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: directory.appendingPathExtension("json")),
             pipeline: pipeline,
-            historyStore: TranscriptHistoryStore(directoryURL: directory)
+            historyStore: TranscriptHistoryStore(directoryURL: directory),
+            modelStore: modelStore
         )
+    }
+
+    @Test("a download that fails after hand-picking a model shows on that model's row, and trying again clears it")
+    func pickedModelDownloadFailureIsShown() async {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        let store = WhisperModelStore(downloadBase: blocker.appendingPathComponent("models", isDirectory: true))
+        let viewModel = modelViewModel(failing: false, builds: BuildCount(), modelStore: store)
+        let before = viewModel.settings.whisperModelVariant
+        let other = WhisperModelCatalog.options.map(\.variant).first { $0 != before }!
+
+        _ = await viewModel.modelRowTapped(other, isInstalled: false)
+        #expect(viewModel.settings.whisperModelVariant == other)
+        #expect(await eventually { viewModel.failedModelDownloads.hasFailed(other) })
+        #expect(!viewModel.failedModelDownloads.hasFailed(before))
+
+        viewModel.clearModelDownloadFailure(other)
+        #expect(!viewModel.failedModelDownloads.hasFailed(other))
     }
 
     @Test("tapping the selected model whose download failed tries the download again")
