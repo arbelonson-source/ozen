@@ -634,6 +634,8 @@ public struct TranscriptHistoryStore: Sendable {
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
     var linesEncoded: Int { encodedLines.encodes }
+    /// Times a load, a listing or a search read a whole conversation file.
+    var recordFileReads: Int { memory.recordReads }
 
     /// Bumped whenever `TranscriptSessionSummary` changes meaning, so
     /// summaries written by an older build are rebuilt instead of trusted.
@@ -861,6 +863,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
         return Self.decodeRecord(from: data)
     }
@@ -872,6 +875,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// screen. Nil when there is no such file, or it is damaged for good.
     public func loadThrowing(id: UUID) throws -> TranscriptSessionRecord? {
         let data: Data
+        memory.countRecordRead()
         do {
             data = try Data(contentsOf: fileURL(for: id))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -894,9 +898,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// A file that fails to decode (truncated write, a future format the
     /// current build doesn't understand) comes back nil and is skipped by
     /// the list and search — one bad session must never hide every other.
-    private static func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+    private func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return decodeRecord(from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// A file cut off mid-write still gives every whole line before the cut
@@ -1002,13 +1007,14 @@ public struct TranscriptHistoryStore: Sendable {
     /// Each voice's name in the form searches compare, worked out once for
     /// a whole conversation: a lecture has two names and two thousand lines.
     private struct NormalizedNames {
-        private var seen: [String: String] = [:]
+        private var seen: [[UInt8]: String] = [:]
 
         mutating func normalized(_ name: String?) -> String {
             guard let name else { return "" }
-            if let known = seen[name] { return known }
+            let key = Array(name.utf8)
+            if let known = seen[key] { return known }
             let made = TranscriptHistoryStore.normalizedForSearch(name)
-            seen[name] = made
+            seen[key] = made
             return made
         }
     }
@@ -1286,7 +1292,7 @@ public struct TranscriptHistoryStore: Sendable {
             .compactMap { url -> TranscriptSessionSummary? in
                 if let cached = cachedSummary(forRecordFile: url) { return cached }
                 let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
+                guard let record = decodeRecord(at: url) else { return nil }
                 let summary = TranscriptSessionSummary(summarizing: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 return summary
@@ -1328,7 +1334,7 @@ public struct TranscriptHistoryStore: Sendable {
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
                 let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
+                guard let record = decodeRecord(at: url) else { return nil }
                 var summary = TranscriptSessionSummary(summarizing: record)
                 let text = Self.searchableText(of: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)

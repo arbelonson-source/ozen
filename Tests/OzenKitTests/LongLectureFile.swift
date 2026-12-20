@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 extension LongLecture {
@@ -6,3 +7,4 @@ extension LongLecture {
         return try LongLecture(recipe: Data(contentsOf: file))
     }
 }
+#endif

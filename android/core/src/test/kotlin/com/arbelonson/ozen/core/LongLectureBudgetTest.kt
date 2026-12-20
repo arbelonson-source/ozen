@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,9 +28,14 @@ class LongLectureBudgetTest {
     }
 
     private fun normalized(work: () -> Unit): Int {
-        val before = TranscriptHistoryStore.normalizedCount.get()
-        work()
-        return TranscriptHistoryStore.normalizedCount.get() - before
+        val count = AtomicInteger()
+        TranscriptHistoryStore.normalizationCounter.set(count)
+        try {
+            work()
+        } finally {
+            TranscriptHistoryStore.normalizationCounter.remove()
+        }
+        return count.get()
     }
 
     @Test

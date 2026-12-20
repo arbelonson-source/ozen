@@ -401,7 +401,7 @@ struct HistoryDetailView: View {
             guard !Task.isCancelled else { return }
             subtitlesURL = url
             #if DEBUG
-            VoiceOverWalkFixtures.logTime("subtitles ready")
+            VoiceOverWalkFixtures.logTime(url == nil ? "subtitles failed" : "subtitles ready")
             #endif
         }
         .sheet(item: $fixingLine) { line in

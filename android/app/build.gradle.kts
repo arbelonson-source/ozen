@@ -134,4 +134,5 @@ dependencies {
 tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
+    inputs.file(rootProject.file("../Tests/Fixtures/logic/long-lecture.json"))
 }

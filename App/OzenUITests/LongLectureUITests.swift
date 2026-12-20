@@ -35,6 +35,20 @@ final class LongLectureUITests: XCTestCase {
         return seconds
     }
 
+    private static let listSeconds = 30.0
+    private static let openSeconds = 30.0
+    private static let subtitlesSeconds = 60.0
+    private static let summarySeconds = 60.0
+    private static let scrollSeconds = 300.0
+    private static let flickSeconds = 5.0
+    private static let searchSeconds = 60.0
+    private static let memoryMegabytes = 1_000.0
+
+    private func within(_ step: String, _ value: Double, _ ceiling: Double, _ unit: String) {
+        if unit == "MB" { XCTAssertGreaterThan(value, 0, "\(step) was not measured") }
+        XCTAssertLessThanOrEqual(value, ceiling, "\(step) took \(value) \(unit), over its \(ceiling) \(unit) budget")
+    }
+
     private func appears(_ element: XCUIElement, within seconds: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
@@ -94,25 +108,34 @@ final class LongLectureUITests: XCTestCase {
         let lastTail = phrase(in: lastText, fromTheEnd: true)
         let firstHead = phrase(in: firstText, fromTheEnd: false)
         note("memory after launch", String(format: "%.0f MB", footprint()))
+        within("the memory after launch", footprint(), Self.memoryMegabytes, "MB")
         openHistory(app)
 
         let row = app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS 'Lecture seven fourteen'")).firstMatch
-        _ = took("History list shows the lecture") { XCTAssertTrue(row.waitForExistence(timeout: 60)) }
+        let listing = took("History list shows the lecture") { XCTAssertTrue(row.waitForExistence(timeout: 60), "the lecture never showed in History") }
+        within("the History list", listing, Self.listSeconds, "s")
         let beforeOpen = Date().timeIntervalSince1970 * 1000
-        _ = took("open: first line shown") {
+        let opening = took("open: first line shown") {
             row.tap()
             XCTAssertTrue(appears(line(app, containing: firstHead), within: 120), "the first line never showed")
         }
-        let ready = Date().timeIntervalSince1970 * 1000
+        within("opening", opening, Self.openSeconds, "s")
         var srtAt: Double?
         for _ in 0..<600 where srtAt == nil {
             srtAt = appLog().first { $0.hasSuffix("subtitles ready") }.flatMap { $0.split(separator: " ").dropFirst().first.flatMap { Double($0) } }
             if srtAt == nil { Thread.sleep(forTimeInterval: 0.2) }
         }
-        note("share as .srt: ready after opening", String(format: "%.2f s", ((srtAt ?? ready) - beforeOpen) / 1000))
+        let subtitlesAt = try XCTUnwrap(srtAt, "the subtitles were never ready (a failed write logs \"subtitles failed\")")
+        let subtitles = (subtitlesAt - beforeOpen) / 1000
+        note("share as .srt: ready after opening", String(format: "%.2f s", subtitles))
+        within("the subtitles", subtitles, Self.subtitlesSeconds, "s")
         let summary = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'Numbers mentioned'")).firstMatch
-        note("open: summary and numbers present", summary.waitForExistence(timeout: 60) ? "yes" : "not within 60 s")
+        let summarising = took("open: summary and numbers present") {
+            XCTAssertTrue(summary.waitForExistence(timeout: Self.summarySeconds), "the summary and numbers never showed within \(Self.summarySeconds) s")
+        }
+        within("the summary and numbers", summarising, Self.summarySeconds, "s")
         note("memory after opening", String(format: "%.0f MB", footprint()))
+        within("the memory after opening", footprint(), Self.memoryMegabytes, "MB")
 
         var swipes = 0
         let scrolling = took("scroll to the end") {
@@ -123,8 +146,12 @@ final class LongLectureUITests: XCTestCase {
             }
             XCTAssertTrue(target.exists, "never reached the last line")
         }
-        note("scroll to the end: flicks", "\(swipes), \(String(format: "%.2f", scrolling / Double(max(swipes, 1)))) s each")
+        let flick = scrolling / Double(max(swipes, 1))
+        note("scroll to the end: flicks", "\(swipes), \(String(format: "%.2f", flick)) s each")
+        within("scrolling to the end", scrolling, Self.scrollSeconds, "s")
+        within("one flick", flick, Self.flickSeconds, "s")
         note("memory at the end", String(format: "%.0f MB", footprint()))
+        within("the memory at the end", footprint(), Self.memoryMegabytes, "MB")
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let field = app.searchFields.firstMatch
@@ -133,7 +160,7 @@ final class LongLectureUITests: XCTestCase {
         for word in words {
             field.tap()
             let typed = word == words[0]
-            _ = took("search \(word)") {
+            let searching = took("search \(word)") {
                 field.typeText(word)
                 if typed {
                     XCTAssertTrue(appears(app.descendants(matching: .any).matching(identifier: "conversationRow").matching(NSPredicate(format: "label CONTAINS[c] %@", word)).firstMatch, within: 120), "no result for \(word)")
@@ -141,11 +168,13 @@ final class LongLectureUITests: XCTestCase {
                     XCTAssertTrue(app.staticTexts["Nothing found for “\(word)”."].waitForExistence(timeout: 120), "no empty answer for \(word)")
                 }
             }
+            within("searching for \(word)", searching, Self.searchSeconds, "s")
             if typed {
-                _ = took("open from the search: the match shown") {
+                let matching = took("open from the search: the match shown") {
                     app.descendants(matching: .any).matching(identifier: "conversationRow").firstMatch.tap()
                     XCTAssertTrue(appears(line(app, containing: word), within: 120), "the match never showed")
                 }
+                within("opening the match for \(word)", matching, Self.searchSeconds, "s")
                 app.navigationBars.buttons.element(boundBy: 0).tap()
             }
             field.tap()
@@ -159,6 +188,7 @@ final class LongLectureUITests: XCTestCase {
         note("memory after searching", String(format: "%.0f MB", footprint()))
         let peak = appLog().compactMap { $0.hasPrefix("memory MB: ") ? Double($0.dropFirst("memory MB: ".count)) : nil }.max() ?? 0
         note("memory peak", String(format: "%.0f MB", peak))
+        within("the memory peak", peak, Self.memoryMegabytes, "MB")
         try report.joined(separator: "\n").write(to: Self.outputDirectory.appendingPathComponent("long-lecture-numbers.txt"), atomically: true, encoding: .utf8)
     }
 }

@@ -1595,7 +1595,7 @@ class TranscriptHistoryStore(
 
         internal val saidSplitCount = AtomicInteger()
 
-        internal val normalizedCount = AtomicInteger()
+        internal val normalizationCounter = ThreadLocal<AtomicInteger?>()
 
         internal fun preparedSearch(text: String): PreparedSearch? {
             val separator = "\n" + SAID_MARK + "\n"
@@ -1621,7 +1621,7 @@ class TranscriptHistoryStore(
          * found by "2500", "0501234567" or "1030" too, not split in two.
          */
         private fun normalizedForSearch(text: String): String {
-            normalizedCount.incrementAndGet()
+            normalizationCounter.get()?.incrementAndGet()
             val separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replace("\n", " ")))
             val withoutNiqqud = foldingArabicSpelling(HebrewText.stripNiqqud(separated))
             val result = StringBuilder(withoutNiqqud.length)

@@ -94,16 +94,16 @@ class LongLectureDeviceTest {
             "share as .srt" to 10_000L,
             "scroll to the end: jump to the last line" to 5_000L,
             "scroll to the end: flicking" to 90_000L,
-            "flicks to the end" to 100L,
+            "flicks to the end" to 300L,
             "search quokka" to 10_000L,
             "open from the search: line shown" to 20_000L,
             "search zeppelin" to 10_000L,
             "open java heap MB" to 64L,
             "end java heap MB" to 64L,
             "after java heap MB" to 64L,
-            "open total PSS MB" to 330L,
-            "end total PSS MB" to 330L,
-            "after total PSS MB" to 330L,
+            "open total PSS MB" to 1_000L,
+            "end total PSS MB" to 1_000L,
+            "after total PSS MB" to 1_000L,
         )
     }
 

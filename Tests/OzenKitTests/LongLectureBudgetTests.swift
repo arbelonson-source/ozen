@@ -68,14 +68,17 @@ struct LongLectureBudgetTests {
             let file = directory.appendingPathComponent("\(record.id.uuidString).json")
             try Data("not a conversation".utf8).write(to: file)
             try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3_600)], ofItemAtPath: file.path)
+            let readsBefore = store.recordFileReads
             #expect(store.listSummaries().first?.segmentCount == 2_000)
             #expect(store.search(lecture.nearEndWord).count == 1)
             #expect(store.search(lecture.absentWord).isEmpty)
+            #expect(store.recordFileReads == readsBefore, "listing and searching read the lecture file \(store.recordFileReads - readsBefore) times")
             for word in [lecture.nearEndWord, lecture.absentWord] {
                 let took = best(5) { _ = store.search(word) }
                 #expect(took < Self.listMilliseconds, "searching for \(word) took \(took) ms")
             }
             #expect(best(5) { _ = store.listSummaries() } < Self.listMilliseconds)
+            #expect(store.recordFileReads == readsBefore, "the timed runs read the lecture file \(store.recordFileReads - readsBefore) times")
         }
     }
 
@@ -84,7 +87,9 @@ struct LongLectureBudgetTests {
         try withStore { store, _ in
             _ = try store.save(record)
             var loaded: TranscriptSessionRecord?
+            let readsBefore = store.recordFileReads
             let took = best(5) { loaded = try? store.loadThrowing(id: record.id) }
+            #expect(store.recordFileReads - readsBefore == 5, "five openings read the file \(store.recordFileReads - readsBefore) times")
             #expect(loaded?.segments == record.segments)
             #expect(took < Self.openMilliseconds, "opening took \(took) ms")
         }
