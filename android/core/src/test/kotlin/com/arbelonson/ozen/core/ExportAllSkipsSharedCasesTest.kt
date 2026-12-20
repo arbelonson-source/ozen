@@ -1,0 +1,74 @@
+package com.arbelonson.ozen.core
+
+import java.io.File
+import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ExportAllSkipsSharedCasesTest {
+    @Test
+    fun `every set of conversations with some unreadable is written and counted as in the shared table`() {
+        val text = File(System.getProperty("ozen.fixtures"), "logic/export-all-skips.json").readText(Charsets.UTF_8)
+        val cases = Json.parseToJsonElement(text).jsonObject.getValue("cases").jsonArray
+        assertTrue(cases.size >= 6)
+        val failures = mutableListOf<String>()
+        for (element in cases) {
+            val item = element.jsonObject
+            val note = item.getValue("note").jsonPrimitive.content
+            val entries = item.getValue("conversations").jsonArray.map { it.jsonObject }
+            val made = entries.map { entry ->
+                val started = entry.getValue("startedAt").jsonPrimitive.double
+                TranscriptSessionRecord(
+                    id = UUID.randomUUID(),
+                    startedAt = started,
+                    endedAt = null,
+                    engine = TranscriptionEngineKind.WhisperKit,
+                    modelVariant = "small",
+                    inputName = null,
+                    segments = listOf(SavedSegment(UUID.randomUUID(), entry.getValue("text").jsonPrimitive.content, null, null, started, true)),
+                ) to entry.getValue("readable").jsonPrimitive.boolean
+            }
+            val out = StringBuilder()
+            val oldestFirst = made.sortedBy { it.first.startedAt }.asSequence().map { (record, readable) -> if (readable) record else null }
+            val outcome = TranscriptHistoryStore.exportAllCounting(oldestFirst, { 0 }, false, false, out)
+            val expected = item.getValue("expected").jsonObject
+            val written = out.toString()
+            if (outcome.wroteAny != expected.getValue("wroteAny").jsonPrimitive.boolean) failures += "$note: wroteAny was ${outcome.wroteAny}"
+            if (outcome.skipped != expected.getValue("skipped").jsonPrimitive.int) failures += "$note: skipped was ${outcome.skipped}"
+            var from = 0
+            for (readText in expected.getValue("readTexts").jsonArray.map { it.jsonPrimitive.content }) {
+                val found = written.indexOf(readText, from)
+                if (found < 0) failures += "$note: $readText missing or out of order" else from = found + readText.length
+            }
+            for ((record, readable) in made) {
+                if (!readable && written.contains(record.segments[0].text)) failures += "$note: unreadable ${record.segments[0].text} was written"
+            }
+            val notice = expected["notice"]?.takeIf { it.toString() != "null" }?.jsonObject
+            if (notice != null) {
+                if (TranscriptHistoryStore.exportAllSkippedNotice(outcome.skipped, UILanguage.Hebrew) != notice.getValue("hebrew").jsonPrimitive.content) failures += "$note: Hebrew notice"
+                if (TranscriptHistoryStore.exportAllSkippedNotice(outcome.skipped, UILanguage.English) != notice.getValue("english").jsonPrimitive.content) failures += "$note: English notice"
+                val line = TranscriptHistoryStore.exportAllSkippedNotice(outcome.skipped)
+                if (line == null || !written.endsWith("\n\n──────────\n\n$line")) failures += "$note: the file does not end with the notice"
+            } else {
+                if (written.contains(TranscriptHistoryStore.exportAllSkippedNotice(maxOf(outcome.skipped, 1))!!)) failures += "$note: a notice was written"
+                if (!outcome.wroteAny && written.isNotEmpty()) failures += "$note: wrote with nothing readable"
+            }
+        }
+        assertEquals(emptyList(), failures, failures.joinToString("\n"))
+    }
+
+    @Test
+    fun `no skip, no line; a count gives the line`() {
+        assertNull(TranscriptHistoryStore.exportAllSkippedNotice(0))
+        assertEquals("Conversations that could not be read: 5", TranscriptHistoryStore.exportAllSkippedNotice(5, UILanguage.English))
+    }
+}

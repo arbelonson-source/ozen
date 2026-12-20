@@ -85,4 +85,33 @@ class WriteAllConversationsTest {
         assertTrue(writeAllConversations(saved(newestFirst, locked = setOf(locked)), true, "he", out))
         assertEquals(TranscriptHistoryStore.exportAllText(newestFirst.filter { it.id != locked }, ::localOffset, true, false), out.toString())
     }
+
+    @Test
+    fun `the file says how many conversations were left out, and the count reaches the screen`() {
+        val gone = newestFirst[1].id
+        val locked = newestFirst[0].id
+        val out = StringBuilder()
+        val outcome = writeAllConversationsCounting(saved(newestFirst, setOf(gone), locked = setOf(locked)), true, "he", out)
+        assertTrue(outcome.wroteAny)
+        assertEquals(2, outcome.skipped)
+        val notice = TranscriptHistoryStore.exportAllSkippedNotice(2)!!
+        assertTrue(out.endsWith("\n\n──────────\n\n$notice"), out.toString())
+        assertEquals(1, out.split(notice).size - 1)
+    }
+
+    @Test
+    fun `when every conversation is unreadable nothing is written but the count is known`() {
+        val out = StringBuilder()
+        val outcome = writeAllConversationsCounting(saved(newestFirst, newestFirst.map { it.id }.toSet()), true, "he", out)
+        assertFalse(outcome.wroteAny)
+        assertEquals(3, outcome.skipped)
+        assertEquals("", out.toString())
+    }
+
+    @Test
+    fun `when everything reads there is no notice`() {
+        val out = StringBuilder()
+        assertEquals(0, writeAllConversationsCounting(saved(newestFirst), true, "he", out).skipped)
+        assertFalse(out.contains(TranscriptHistoryStore.exportAllSkippedNotice(1)!!.substringBefore(":")))
+    }
 }

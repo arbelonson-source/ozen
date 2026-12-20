@@ -437,6 +437,8 @@ data class StarredConversation(
     }
 }
 
+data class ExportAllOutcome(val wroteAny: Boolean, val skipped: Int)
+
 /**
  * A lightweight stand-in for a [TranscriptSessionRecord] used for listing
  * and searching, so browsing years of history never has to decode every
@@ -1894,21 +1896,50 @@ class TranscriptHistoryStore(
          * to write.
          */
         fun exportAll(
-            records: Sequence<TranscriptSessionRecord>,
+            records: Sequence<TranscriptSessionRecord?>,
             utcOffsetAt: (Double) -> Int,
             marksUncertain: Boolean,
             decimalComma: Boolean,
             out: Appendable,
             currentLanguageCode: String = "he",
-        ): Boolean {
+        ): Boolean = exportAllCounting(records, utcOffsetAt, marksUncertain, decimalComma, out, currentLanguageCode).wroteAny
+
+        /**
+         * As [exportAll], and says how many entries of [records] were null,
+         * a conversation that could not be read. When some were left out,
+         * the text ends with a rule and the line [exportAllSkippedNotice]
+         * gives, so the file of "everything" never looks complete when it
+         * is not.
+         */
+        fun exportAllCounting(
+            records: Sequence<TranscriptSessionRecord?>,
+            utcOffsetAt: (Double) -> Int,
+            marksUncertain: Boolean,
+            decimalComma: Boolean,
+            out: Appendable,
+            currentLanguageCode: String = "he",
+        ): ExportAllOutcome {
             var first = true
+            var skipped = 0
             for (record in records) {
-                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else "\n\n──────────\n\n")
+                if (record == null) continue
+                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else EXPORT_ALL_RULE)
                 first = false
                 out.append(exportText(record, utcOffsetAt, marksUncertain, decimalComma, currentLanguageCode))
             }
-            return !first
+            return ExportAllOutcome(!first, skipped)
         }
+
+        internal const val EXPORT_ALL_RULE = "\n\n──────────\n\n"
+
+        /**
+         * "Conversations that could not be read: 2", or null when every
+         * conversation was read. Written at the end of the file of
+         * everything and shown in the app, so what was left out is never a
+         * surprise.
+         */
+        fun exportAllSkippedNotice(count: Int, language: UILanguage = Localization.language): String? =
+            if (count > 0) tr("שיחות שלא ניתן היה לקרוא: %1", "Conversations that could not be read: %1", listOf(count.toString()), language) else null
 
         /** "Conversations from Ozen 2026-11-07.txt": the date is the phone's own at [now]. */
         fun exportAllFileName(now: Double, utcOffsetSeconds: Int): String {

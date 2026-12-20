@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import OzenKit
@@ -29,6 +30,7 @@ struct HistoryView: View {
     @State private var openingRecording = false
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
+    @State private var exportSkipped = 0
 
     private var transcribeSection: some View {
         Section {
@@ -324,6 +326,10 @@ struct HistoryView: View {
             if let transcribing {
                 TranscribeRecordingView(model: transcribing)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AllConversationsExport.skippedNotification).receive(on: DispatchQueue.main)) { exportSkipped = $0.object as? Int ?? 0 }
+        .alert(TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped) ?? "", isPresented: Binding(get: { exportSkipped > 0 }, set: { if !$0 { exportSkipped = 0 } })) {
+            Button(tr("סגירה", "Close"), role: .cancel) {}
         }
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
