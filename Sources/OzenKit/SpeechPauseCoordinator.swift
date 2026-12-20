@@ -104,6 +104,18 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
         return captionsPaused
     }
 
+    /// After the settle delay, when no captions are held for the phrase: the
+    /// phone talking set the audio session up again, and with captions
+    /// stopped or paused by hand nothing else will hand it back, so the
+    /// music or podcast the person had playing stays silent. True means:
+    /// give the session back now. Not while captions run or are held for the
+    /// phrase, nor when another phrase was asked for or is still playing,
+    /// nor during a call (the system has the session then).
+    public func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false) -> Bool {
+        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !duringCall else { return false }
+        return phase == .idle || phase == .paused
+    }
+
     /// The user paused, resumed, stopped or restarted by hand. Their
     /// choice wins over any automatic resume still pending.
     public mutating func userTookControl() {

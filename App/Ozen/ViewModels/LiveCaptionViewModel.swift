@@ -2614,7 +2614,11 @@ public final class LiveCaptionViewModel {
     }
 
     private func speakingDidChange(_ speaking: Bool) {
-        guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
+        guard !speaking else { return }
+        guard let generation = speechPause.speechWentQuiet() else {
+            releaseSessionAfterSpeaking(generation: speechPause.generation)
+            return
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
@@ -2627,6 +2631,19 @@ public final class LiveCaptionViewModel {
             guard resume else { return }
             await self.pipeline.resume(settings: self.settings)
             self.historySessionDidChangePhase()
+        }
+    }
+
+    private func releaseSessionAfterSpeaking(generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
+            guard let self, self.speechPause.shouldReleaseSession(
+                generation: generation,
+                synthesizerBusy: self.synthesizer?.isBusy ?? false,
+                phase: self.pipeline.phase,
+                duringCall: self.isInterruptedBySystem
+            ) else { return }
+            self.pipeline.releaseSessionAfterSpeaking()
         }
     }
 

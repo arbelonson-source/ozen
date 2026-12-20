@@ -136,4 +136,39 @@ struct SpeechPauseCoordinatorTests {
         Localization.$override.withValue(.hebrew) { #expect(!synthesizer.canSay("123")) }
         Localization.$override.withValue(.english) { #expect(synthesizer.canSay("123")) }
     }
+
+    @Test("with captions stopped or paused by hand, the session goes back once the phone is quiet")
+    func releasesWhenCaptionsAreStopped() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        #expect(coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle))
+        #expect(coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .paused))
+    }
+
+    @Test("running captions keep the session, and so do captions held for the phrase")
+    func keepsItWhileCaptionsRun() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        #expect(!coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .listening))
+        #expect(!coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .startingAudio))
+
+        var held = SpeechPauseCoordinator()
+        let paused = held.willSpeak(captionsListening: true)
+        #expect(paused)
+        #expect(!held.shouldReleaseSession(generation: held.generation, synthesizerBusy: false, phase: .paused))
+    }
+
+    @Test("a newer phrase, a phrase still playing or a call keep the session")
+    func keepsItWhenSpeechContinues() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let first = coordinator.generation
+        _ = coordinator.willSpeak(captionsListening: false)
+        #expect(!coordinator.shouldReleaseSession(generation: first, synthesizerBusy: false, phase: .idle))
+        #expect(!coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: true, phase: .idle))
+        #expect(!coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle, duringCall: true))
+        #expect(coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle))
+    }
 }

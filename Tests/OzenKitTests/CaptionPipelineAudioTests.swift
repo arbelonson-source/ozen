@@ -612,3 +612,36 @@ struct CaptionPipelineEmbeddingThreadTests {
         #expect(await eventually { pipeline.speakerClusters.count == 1 })
     }
 }
+
+@Suite("CaptionPipeline after the phone has spoken")
+@MainActor
+struct CaptionPipelineSpeakingSessionTests {
+    @Test("with captions stopped, the session is handed back once")
+    func stoppedHandsItBack() {
+        let (pipeline, audio, _) = makePipeline()
+        #expect(pipeline.phase == .idle)
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("captions paused by hand have it handed back too")
+    func pausedHandsItBack() async {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.pause(releasingAudio: true)
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
+    @Test("while captions are listening, the session stays")
+    func listeningKeepsIt() async {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        #expect(pipeline.phase == .listening)
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == 0)
+    }
+}

@@ -5015,6 +5015,14 @@ public final class CaptionPipeline {
         audio.endSession()
     }
 
+    /// The phone finished saying a phrase while captions are stopped or
+    /// paused by hand. Saying it took the audio session, and nothing else
+    /// hands it back.
+    public func releaseSessionAfterSpeaking() {
+        guard phase == .idle || phase == .paused else { return }
+        releaseAudioSession()
+    }
+
     /// A start stopped while its audio session was being set up. The setup
     /// finished anyway, after `stop()` had handed the session back, and
     /// would leave it active. Not when something else wants it now: a
