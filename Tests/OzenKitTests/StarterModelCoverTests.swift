@@ -20,16 +20,25 @@ struct StarterModelCoverTests {
         let builtIn: FakeEngine
         let modelGate: PrepareGate
         let starterGate: PrepareGate
+        let starterCheckGate: PrepareGate
+        let audio: FakeAudioCapturer
+        let monitor: FakeNetworkMonitor
     }
 
     private func rig(
         network: NetworkConditions = .wifi,
         builtIn: FakeEngine = FakeEngine(kind: .appleSpeech, availability: .unavailable(.languageNotSupportedOnDevice, "no on-device language")),
         starterOn: Bool = true,
-        holdStarter: Bool = false
+        holdStarter: Bool = false,
+        holdStarterCheck: Bool = false,
+        freeMegabytes: Int64? = nil
     ) -> Rig {
         let modelGate = PrepareGate()
         let starterGate = PrepareGate()
+        let starterCheckGate = PrepareGate()
+        let audio = FakeAudioCapturer()
+        let monitor = FakeNetworkMonitor(network)
+        let storage = FakeStorage(megabytes: freeMegabytes)
         let model = FakeEngine(kind: .whisperKit)
         model.pendingDownload = 626
         model.duringPrepare = { model.pendingDownload = nil }
@@ -38,8 +47,9 @@ struct StarterModelCoverTests {
         starter.pendingDownload = 146
         starter.duringPrepare = { starter.pendingDownload = nil }
         if holdStarter { starter.prepareGate = starterGate }
+        if holdStarterCheck { starter.pendingCheckGate = starterCheckGate }
         let pipeline = CaptionPipeline(
-            audio: FakeAudioCapturer(),
+            audio: audio,
             engineFactory: { settings in
                 if settings.engine == .appleSpeech { return builtIn }
                 return settings.whisperModelVariant == StarterModel.variant ? starter : model
@@ -47,14 +57,15 @@ struct StarterModelCoverTests {
             embedder: FakeEmbedder(),
             recovery: .disabled,
             audioWatchdog: .disabled,
-            network: FakeNetworkMonitor(network)
+            network: monitor,
+            availableStorageBytes: { storage.available() }
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
         pipeline.handOverCheckSeconds = 0.02
         pipeline.switchBackBreathWaitSeconds = 0.3
         pipeline.builtInCoversFirstDownload = true
         pipeline.starterCoversFirstDownload = starterOn
-        return Rig(pipeline: pipeline, model: model, starter: starter, builtIn: builtIn, modelGate: modelGate, starterGate: starterGate)
+        return Rig(pipeline: pipeline, model: model, starter: starter, builtIn: builtIn, modelGate: modelGate, starterGate: starterGate, starterCheckGate: starterCheckGate, audio: audio, monitor: monitor)
     }
 
     private func line(_ text: String) -> TranscriptToken {
@@ -173,6 +184,146 @@ struct StarterModelCoverTests {
         #expect(r.pipeline.activeSettings?.whisperModelVariant == "base")
         #expect(r.model.prepareCount == 1)
         await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("a connection report while the starter starts doesn't begin the chosen download beside it, and Stop ends the chosen download", .timeLimit(.minutes(1)))
+    func networkReportDuringStarterStartup() async {
+        let r = rig(holdStarterCheck: true)
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.starter.heldChecks == 1 })
+        r.monitor.change(to: .wifi)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.model.prepareCount == 0, "the chosen download began while the starter was still starting")
+        await r.starterCheckGate.open()
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
+        r.pipeline.stop()
+        #expect(await eventually { r.model.downloadCancels == 1 }, "Stop left the chosen download running")
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("a setting changed while the starter downloads is kept when the starter fails and the chosen model downloads first", .timeLimit(.minutes(1)))
+    func fallbackKeepsLiveSettings() async {
+        let r = rig(holdStarter: true)
+        r.starter.duringPrepare = nil
+        r.starter.availability = .unavailable(.modelDownloadFailed, "no connection to the model host")
+        var settings = chosen()
+        settings.soundAlerts = SoundAlertPreferences(isEnabled: false)
+        let started = Task { await r.pipeline.start(settings: settings) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        r.pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true))
+        await r.starterGate.open()
+        #expect(await eventually { r.model.heldPrepares == 1 }, "the chosen model never started downloading: \(r.pipeline.phase)")
+        #expect(r.pipeline.activeSettings?.soundAlerts.isEnabled == true, "the fallback went back to the settings from before the change")
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("a phone too full for both downloads leaves the chosen model's own download first, not a silent stall", .timeLimit(.minutes(1)))
+    func roomForBothOrNoStarter() async {
+        let r = rig(freeMegabytes: 950)
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.model.heldPrepares == 1 }, "the chosen model never started downloading: \(r.pipeline.phase)")
+        #expect(r.starter.prepareCount == 0, "the starter downloaded and left no room for the chosen model")
+        #expect(!r.pipeline.coversWithStarter)
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("room for both downloads still gets the starter", .timeLimit(.minutes(1)))
+    func roomForBoth() async {
+        let r = rig(freeMegabytes: 4_000)
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.pipeline.phase == .listening && r.pipeline.coversWithStarter })
+        await r.modelGate.open()
+        await started.value
+    }
+
+    private func onCellular(_ allowed: Bool = true) -> AppSettings {
+        var settings = chosen()
+        settings.allowCellularModelDownload = allowed
+        return settings
+    }
+
+    @Test("turning mobile data off stops the starter's download on mobile data", .timeLimit(.minutes(1)))
+    func mobileDataOffStopsStarter() async {
+        let r = rig(network: .cellular, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        #expect(await eventually { r.starter.downloadCancels == 1 }, "the starter kept downloading over mobile data")
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("turning mobile data off stops the chosen download behind the starter on mobile data", .timeLimit(.minutes(1)))
+    func mobileDataOffStopsChosen() async {
+        let r = rig(network: .cellular)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        #expect(await eventually { r.model.downloadCancels == 1 }, "the chosen model kept downloading over mobile data")
+        #expect(r.starter.downloadCancels == 0)
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("turning mobile data off leaves a Wi-Fi download alone", .timeLimit(.minutes(1)))
+    func mobileDataOffOnWiFi() async {
+        let r = rig(network: .wifi, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.downloadCancels == 0)
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
+
+    @Test("turning mobile data off leaves a download approved for this session alone", .timeLimit(.minutes(1)))
+    func mobileDataOffAfterApproval() async {
+        let r = rig(network: .cellular, holdStarter: true)
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.approveCellularDownload()
+        await r.pipeline.setAllowCellularModelDownload(false)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.downloadCancels == 0)
+        await r.starterGate.open()
+        await r.modelGate.open()
+        await started.value
+    }
+
+    private func speech(seconds: Double, level: Float) -> [[Float]] {
+        (0..<Int(seconds * 10)).map { _ in (0..<1_600).map { $0 % 2 == 0 ? level : -level } }
+    }
+
+    private func said(_ r: Rig, seconds: Double, level: Float) async {
+        let before = r.pipeline.stats.audioSecondsReceived
+        for chunk in speech(seconds: seconds, level: level) { r.audio.push(chunk) }
+        #expect(await eventually { r.pipeline.stats.audioSecondsReceived >= before + seconds - 0.01 })
+    }
+
+    @Test("speech the starter heard but had not written yet goes to the chosen model at the handover", .timeLimit(.minutes(1)))
+    func handoverKeepsUndecodedSpeech() async {
+        let r = rig()
+        r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
+        let started = Task { await r.pipeline.start(settings: chosen()) }
+        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
+        await said(r, seconds: 3, level: 0.1)
+        r.starter.emit(line("line A is done"))
+        #expect(await eventually { r.pipeline.segments.count == 1 })
+        await said(r, seconds: 2, level: 0.2)
+        await r.modelGate.open()
+        #expect(await eventually { r.pipeline.activeSettings?.whisperModelVariant == chosen().whisperModelVariant && r.pipeline.phase == .listening })
+        r.audio.push([Float](repeating: 0.5, count: 1_600))
+        #expect(await eventually { r.model.samplesSeen.contains(0.5) })
+        let heard = r.model.samplesSeen
+        let live = heard.firstIndex(of: 0.5) ?? 0
+        #expect(heard[..<live].filter { abs($0) == 0.2 }.count == 32_000, "the speech the starter had not written was lost at the handover")
         await started.value
     }
 }

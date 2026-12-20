@@ -610,7 +610,11 @@ public final class CaptionPipeline {
     /// waiting start gives up instead of starting captions she stopped.
     private var isPreparingEngine = false
     /// The model the phone is preparing, and its engine, while it does.
-    private var preparing: (variant: String, engine: any TranscriptionEngine)?
+    private var preparing: (variant: String, engine: any TranscriptionEngine, id: UUID)?
+    /// The preparation the newest waiting start awaits: only its progress
+    /// is shown on the waiting screen, not a download that an abandoned
+    /// preparation's callback still hears of from another caller.
+    private var waitingFor: UUID?
     private(set) var preparationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// The newest start waiting on an abandoned load. Two model switches in
     /// a row both waited, and the older one, a model she had already
@@ -757,11 +761,15 @@ public final class CaptionPipeline {
                 Task { await abandoned.cancelDownload() }
             }
             while isPreparingEngine {
+                if newestWaitingStart == mine { waitingFor = preparing?.id }
                 await withCheckedContinuation { preparationWaiters[UUID()] = $0 }
             }
             slowWait.cancel()
             let shown = waitingShown ?? waiting
-            if newestWaitingStart == mine { waitingShown = nil }
+            if newestWaitingStart == mine {
+                waitingShown = nil
+                waitingFor = nil
+            }
             guard stopCount == stops, newestWaitingStart == mine, phase == .preparingEngine(shown) else { return }
             phase = .idle
         }
@@ -890,7 +898,7 @@ public final class CaptionPipeline {
                 return
             }
             if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
-               await coverDownloadWithStarter(settings) {
+               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes) {
                 return
             }
             // The built-in recognition didn't take the first captions: the
@@ -913,9 +921,10 @@ public final class CaptionPipeline {
         let earlyFan = earlySource.map { audioFanOut($0, run: run) }
         if let earlyFan { fanOut = earlyFan }
         let loadsModelOnPhone = settings.engine == .whisperKit && !startsStarterBesideModel
+        let preparation = UUID()
         if loadsModelOnPhone {
             isPreparingEngine = true
-            preparing = (settings.whisperModelVariant, engine)
+            preparing = (settings.whisperModelVariant, engine, preparation)
         }
         let slowLoad = loadsModelOnPhone ? Task { [weak self] in await self?.sayLoadIsSlow(run: run) } : nil
         // Checked above only as the download starts: without this, a
@@ -926,7 +935,7 @@ public final class CaptionPipeline {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Abandoned, with a later start waiting for it to finish.
-                if self.runID != run, self.showToWaitingStart(progress) { return }
+                if self.runID != run, self.showToWaitingStart(progress, from: preparation) { return }
                 guard self.runID == run, case .preparingEngine(let shown) = self.phase else { return }
                 let time = self.now()
                 guard progress.isNews(after: shown, shownAt: self.progressShownAt, now: time) else { return }
@@ -3309,8 +3318,8 @@ public final class CaptionPipeline {
     /// really happening (the rest of a download, a first set-up) instead of
     /// "loading" for as long as it takes. False when no start waits on
     /// screen.
-    private func showToWaitingStart(_ progress: EnginePreparationProgress) -> Bool {
-        guard let waiting = waitingShown, phase == .preparingEngine(waiting) else { return false }
+    private func showToWaitingStart(_ progress: EnginePreparationProgress, from preparation: UUID) -> Bool {
+        guard waitingFor == preparation, let waiting = waitingShown, phase == .preparingEngine(waiting) else { return false }
         let time = now()
         guard progress.isNews(after: waiting, shownAt: progressShownAt, now: time) else { return true }
         progressShownAt = time
@@ -4000,6 +4009,7 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
+    private var starterStarting = false
 
     public var coversWithStarter: Bool { isCoveringForCloud && starterCover }
 
@@ -4070,9 +4080,14 @@ public final class CaptionPipeline {
     }
 
     /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
-    private func coverDownloadWithStarter(_ settings: AppSettings) async -> Bool {
+    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int) async -> Bool {
         let latest = activeSettings ?? settings
         guard let starter = StarterModel.settingsFor(latest) else { return false }
+        let starterNeeds = await probeEngine(for: starter).pendingInstallMegabytes() ?? 0
+        if storageShortfall(forDownloadOf: starterNeeds + chosenNeedsMegabytes) != nil {
+            logEvent(.note("no room for both the starter and the chosen model, the chosen model downloads first"))
+            return false
+        }
         logEvent(.note("the Base starter model captions while the chosen model downloads"))
         tearDownSession()
         coverRestartPending = true
@@ -4080,16 +4095,19 @@ public final class CaptionPipeline {
         coverReason = .waitingForWiFi
         coveredSettings = latest
         starterCover = true
+        starterStarting = true
         await start(settings: starter)
+        starterStarting = false
         guard coversWithStarter else { return true }
         if let why = phase.failure, why.engineUnavailability != nil {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             starterGivenUp = true
             starterCover = false
+            let fallback = coveredSettings ?? latest
             tearDownSession()
             phase = .idle
-            await start(settings: latest)
+            await start(settings: fallback)
             return true
         }
         getWaitingModelReadyIfAllowed()
@@ -4130,7 +4148,7 @@ public final class CaptionPipeline {
     /// engine twice, and a recording being transcribed stops its download.
     private func getWaitingModelReadyIfAllowed(on conditions: NetworkConditions? = nil) {
         guard isCoveringForCloud, coverReason == .waitingForWiFi, phase != .idle,
-              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, !isTranscribingRecording,
+              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, !starterStarting, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
         let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
@@ -4140,11 +4158,12 @@ public final class CaptionPipeline {
         let engine = probeEngine(for: chosen)
         let key = engineCacheKey(chosen)
         isPreparingEngine = true
-        preparing = (chosen.whisperModelVariant, engine)
+        let preparation = UUID()
+        preparing = (chosen.whisperModelVariant, engine, preparation)
         waitingModelGettingReady = true
         logEvent(.note("the waiting model gets ready behind the built-in recognition"))
         let report: @Sendable (EnginePreparationProgress) -> Void = { [weak self] progress in
-            Task { @MainActor [weak self] in _ = self?.showToWaitingStart(progress) }
+            Task { @MainActor [weak self] in _ = self?.showToWaitingStart(progress, from: preparation) }
         }
         waitingModelTask = Task { [weak self] in
             // The room it needs, checked as a start checks it: a phone too
@@ -4242,6 +4261,7 @@ public final class CaptionPipeline {
             if moment, !Task.isCancelled, isCoveringForCloud, let latest = coveredSettings, engineCacheKey(latest) == key {
                 waitingModelTask = nil
                 logEvent(.note("the model is ready, captions go over to it from the built-in recognition"))
+                if starterCover { prepareReplay(from: replayFromNow()) }
                 await switchBack(to: latest)
                 if phase.isListening, activeEngineKind == latest.engine { builtInHandOvers += 1 }
                 return
@@ -4286,6 +4306,11 @@ public final class CaptionPipeline {
     public func setAllowCellularModelDownload(_ allowed: Bool) async {
         activeSettings?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
+        if !allowed, isPreparingEngine, let running = preparing?.engine,
+           ModelDownloadGate.decide(network: network?.current, allowCellular: allowsCellularDownload) == .waitForWiFi {
+            logEvent(.note("mobile data was turned off, the download in progress stops"))
+            await running.cancelDownload()
+        }
         getWaitingModelReadyIfAllowed()
         guard allowed, isWaitingForWiFi else { return }
         await retry()
