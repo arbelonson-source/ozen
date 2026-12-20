@@ -73,7 +73,12 @@ android {
     }
 
     sourceSets {
+        getByName("test") {
+            kotlin.srcDir("../core/src/testSupport/kotlin")
+        }
         getByName("androidTest") {
+            kotlin.srcDir("../core/src/testSupport/kotlin")
+            assets.srcDir("../../Tests/Fixtures")
             assets.srcDir("../../Tests/OzenPlatformTests/Fixtures")
             assets.srcDir("../../scripts/model-release/clips")
         }
@@ -115,6 +120,8 @@ dependencies {
     }
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.kotlinx.serialization.json)
+    androidTestImplementation(libs.kotlinx.serialization.json)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
@@ -126,4 +133,5 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
 }

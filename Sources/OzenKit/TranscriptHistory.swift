@@ -999,6 +999,20 @@ public struct TranscriptHistoryStore: Sendable {
 
     static let saidMark = "§"
 
+    /// Each voice's name in the form searches compare, worked out once for
+    /// a whole conversation: a lecture has two names and two thousand lines.
+    private struct NormalizedNames {
+        private var seen: [String: String] = [:]
+
+        mutating func normalized(_ name: String?) -> String {
+            guard let name else { return "" }
+            if let known = seen[name] { return known }
+            let made = TranscriptHistoryStore.normalizedForSearch(name)
+            seen[name] = made
+            return made
+        }
+    }
+
     /// A conversation's prepared search text, split back into its two
     /// halves. The as-said half stays one string until a result's preview
     /// needs its lines: every search used to split it for every saved
@@ -1190,9 +1204,10 @@ public struct TranscriptHistoryStore: Sendable {
         guard !words.isEmpty else { return [] }
         var holdingAll: [UUID] = []
         var holdingAny: [UUID] = []
+        var names = NormalizedNames()
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) {
                 holdingAll.append(segment.id)
             } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
@@ -1208,8 +1223,9 @@ public struct TranscriptHistoryStore: Sendable {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
         var firstHoldingAny: UUID?
+        var names = NormalizedNames()
         for segment in record.segments {
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
             if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
         }

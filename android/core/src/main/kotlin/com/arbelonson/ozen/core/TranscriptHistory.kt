@@ -1571,6 +1571,8 @@ class TranscriptHistoryStore(
 
         internal val saidSplitCount = AtomicInteger()
 
+        internal val normalizedCount = AtomicInteger()
+
         internal fun preparedSearch(text: String): PreparedSearch? {
             val separator = "\n" + SAID_MARK + "\n"
             val mark = text.indexOf(separator)
@@ -1595,6 +1597,7 @@ class TranscriptHistoryStore(
          * found by "2500", "0501234567" or "1030" too, not split in two.
          */
         private fun normalizedForSearch(text: String): String {
+            normalizedCount.incrementAndGet()
             val separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replace("\n", " ")))
             val withoutNiqqud = foldingArabicSpelling(HebrewText.stripNiqqud(separated))
             val result = StringBuilder(withoutNiqqud.length)
@@ -1702,17 +1705,18 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
             val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
-                lines.add(segment.id to searchableLine(segment))
+                lines.add(segment.id to searchableLine(segment, names))
             }
             val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
             if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
             return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
         }
 
-        private fun searchableLine(segment: SavedSegment): String =
-            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: "")
+        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
+            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { names.getOrPut(it) { normalizedForSearch(it) } } ?: "")
 
         /**
          * The first of [matchingSegmentIDs], found without preparing the
@@ -1724,8 +1728,9 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return null
             var holdingAny: UUID? = null
+            val names = HashMap<String, String>()
             for (segment in record.segments) {
-                val line = searchableLine(segment)
+                val line = searchableLine(segment, names)
                 if (words.all { it.found(line) }) return segment.id
                 if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
             }

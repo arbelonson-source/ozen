@@ -400,6 +400,9 @@ struct HistoryDetailView: View {
             }.value
             guard !Task.isCancelled else { return }
             subtitlesURL = url
+            #if DEBUG
+            VoiceOverWalkFixtures.logTime("subtitles ready")
+            #endif
         }
         .sheet(item: $fixingLine) { line in
             FixWordSheet(text: line.text, languageCode: record?.languageCode(of: line, orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode, fixes: viewModel.wordFixes) { fix, always in
