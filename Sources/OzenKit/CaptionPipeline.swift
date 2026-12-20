@@ -2554,7 +2554,7 @@ public final class CaptionPipeline {
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
-            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? firstHeardPosition(of: incoming)
+            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
             // A line cut off by a lost connection was never finished: the replay hears it again.
             let finished = incoming.isFinal && !incoming.isCutOff
             utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
@@ -3654,13 +3654,6 @@ public final class CaptionPipeline {
         }
     }
 
-    /// Where a line first counts as heard. For the starter, which can hand in a line only after later speech arrived, the audio position its words come from, not the time they arrived: the speech after that was not decoded.
-    private func firstHeardPosition(of token: TranscriptToken) -> Int {
-        let arrived = recentAudio.totalAppended
-        guard starterCover, let sample = token.speechStartSample ?? token.speechEndSample else { return arrived }
-        return min(arrived, max(sessionAudioStart, sessionAudioStart + sample - replayedSamples))
-    }
-
     private func replayFromNow() -> ReplayFrom {
         var begin = sessionAudioStart
         var dedupe: [String] = []
@@ -3959,6 +3952,7 @@ public final class CaptionPipeline {
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
         if isReadingVoice { return false }
+        if starterCover, currentEngine?.hasUndecodedSpeech == true { return false }
         if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
@@ -4272,7 +4266,6 @@ public final class CaptionPipeline {
             if moment, !Task.isCancelled, isCoveringForCloud, let latest = coveredSettings, engineCacheKey(latest) == key {
                 waitingModelTask = nil
                 logEvent(.note("the model is ready, captions go over to it from the built-in recognition"))
-                if starterCover { prepareReplay(from: replayFromNow()) }
                 await switchBack(to: latest)
                 if phase.isListening, activeEngineKind == latest.engine { builtInHandOvers += 1 }
                 return

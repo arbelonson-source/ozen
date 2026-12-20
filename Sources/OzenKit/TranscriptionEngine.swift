@@ -315,6 +315,11 @@ public protocol TranscriptionEngine: Sendable {
     /// can act on the position only after it has handled all of them.
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async
 
+    /// Whether speech the stream has taken in is still waiting to be decoded
+    /// into a finished line: heard, not yet captioned. A model taking over at
+    /// a pause waits for this to be false, or restarting cuts that speech off.
+    var hasUndecodedSpeech: Bool { get }
+
     /// Whether this engine says when its stream is connected (`setConnectionReport`).
     var reportsConnection: Bool { get }
 
@@ -347,6 +352,7 @@ public protocol TranscriptionEngine: Sendable {
 public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
     var reportsSpeechPositions: Bool { false }
+    var hasUndecodedSpeech: Bool { false }
 
     func forgetApproval() async {}
 

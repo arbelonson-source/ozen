@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +12,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class StarterModelPipelineTest {
     private val baseFile = "ggml-base-q5_1.bin"
@@ -543,5 +552,84 @@ class StarterModelPipelineTest {
         assertEquals(PipelinePhase.Listening, pipeline.phase)
         assertFalse(pipeline.coversWithStarter)
         assertEquals(0, rig.model.prepareCount)
+    }
+    private val handoverCases = Json.parseToJsonElement(
+        File(System.getProperty("ozen.fixtures"), "logic/starter-handover.json").readText(Charsets.UTF_8),
+    ).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+
+    private fun TestScope.handoverToken(step: JsonObject, final: Boolean) = TranscriptToken(
+        utteranceID = UUID.randomUUID(),
+        text = step.getValue("text").jsonPrimitive.content,
+        isFinal = final,
+        timestamp = virtualNow(),
+        speechStartSample = step["start"]?.jsonPrimitive?.intOrNull,
+        speechEndSample = step["end"]?.jsonPrimitive?.intOrNull,
+    )
+
+    private suspend fun runHandoverCase(entry: JsonObject, scope: TestScope) {
+        val name = entry.getValue("name").jsonPrimitive.content
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = scope.rig(modelGate = modelGate)
+        pipeline.homeServerSwitchBackQuietSeconds = 0.3
+        pipeline.start(chosen())
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && rig.model.heldPrepares == 1 }, "$name: the starter never captioned")
+        fun shows(text: String) = pipeline.segments.any { it.text == text }
+        for (step in entry.getValue("steps").jsonArray.map { it.jsonObject }) {
+            when (val op = step.getValue("op").jsonPrimitive.content) {
+                "say" -> {
+                    val before = pipeline.stats.audioSecondsReceived
+                    val seconds = step.getValue("seconds").jsonPrimitive.double
+                    val level = step.getValue("level").jsonPrimitive.double.toFloat()
+                    repeat((seconds * 10).toInt()) { rig.audio.push(FloatArray(1_600) { if (it % 2 == 0) level else -level }) }
+                    assertTrue(eventually { pipeline.stats.audioSecondsReceived >= before + seconds - 0.01 }, "$name: audio not taken in")
+                }
+                "final", "preview" -> {
+                    val text = step.getValue("text").jsonPrimitive.content
+                    with(scope) { rig.base.emit(handoverToken(step, op == "final")) }
+                    assertTrue(eventually { shows(text) }, "$name: $text never showed")
+                }
+                "pending" -> rig.base.undecodedSpeech = step.getValue("on").jsonPrimitive.content.toBoolean()
+                "modelReady" -> modelGate.open()
+                "holdsTheStarter" -> {
+                    delay(600.milliseconds)
+                    assertTrue(pipeline.coversWithStarter && rig.model.streamsStarted == 0, "$name: handed over with speech still in flight")
+                }
+                "chosen" -> {
+                    assertTrue(eventually { pipeline.runsTheChosenModel() }, "$name: never handed over: ${pipeline.phase}")
+                    rig.audio.push(FloatArray(1_600) { 0.5f })
+                    assertTrue(eventually { rig.model.samplesSeen.any { it == 0.5f } }, "$name: the chosen model heard nothing")
+                }
+                "chosenFinal" -> {
+                    val text = step.getValue("text").jsonPrimitive.content
+                    with(scope) { rig.model.emit(handoverToken(step, true)) }
+                    assertTrue(eventually { shows(text) }, "$name: $text never showed")
+                }
+                "stop" -> pipeline.stop()
+                "holdsStopped" -> {
+                    delay(600.milliseconds)
+                    assertTrue(pipeline.phase == PipelinePhase.Idle && rig.model.streamsStarted == 0, "$name: captions came back after Stop: ${pipeline.phase}")
+                }
+                else -> throw AssertionError("$name: unknown step $step")
+            }
+        }
+        delay(300.milliseconds)
+        val expected = entry.getValue("expect").jsonObject
+        assertEquals(expected.getValue("lines").jsonArray.map { it.jsonPrimitive.content }, pipeline.segments.map { it.text }, "$name: lines")
+        val active = when {
+            pipeline.phase == PipelinePhase.Idle -> "idle"
+            pipeline.runsTheChosenModel() -> "chosen"
+            else -> "starter"
+        }
+        assertEquals(expected.getValue("active").jsonPrimitive.content, active, "$name: active")
+        assertEquals(expected.getValue("handOvers").jsonPrimitive.int, pipeline.builtInHandOvers, "$name: hand-overs")
+        val heard = rig.model.samplesSeen.filter { it != 0f }.map { Math.round(Math.abs(it) * 10) / 10.0 }.toSortedSet().toList()
+        assertEquals(expected.getValue("chosenHeard").jsonArray.map { it.jsonPrimitive.double }, heard, "$name: the chosen model heard audio the starter had already taken")
+        modelGate.open()
+    }
+
+    @Test
+    fun `the starter hands over to the chosen model the same way in every shared case`() = runTest {
+        assertTrue(handoverCases.size >= 6)
+        for (entry in handoverCases) runHandoverCase(entry, this)
     }
 }

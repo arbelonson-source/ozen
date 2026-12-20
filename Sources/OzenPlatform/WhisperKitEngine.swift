@@ -70,6 +70,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
     public nonisolated var reportsDecodeProgress: Bool { true }
     public nonisolated var reportsSpeechPositions: Bool { true }
+    private nonisolated let undecoded = UndecodedSpeechFlag()
+    public nonisolated var hasUndecodedSpeech: Bool { undecoded.isWaiting }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report
@@ -488,7 +490,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
             intake.markFinished()
         }
-        defer { intakeTask.cancel() }
+        defer {
+            intakeTask.cancel()
+            undecoded.set(false)
+        }
 
         // Reports how far the decoding has got in the audio this stream was
         // given, for the replay grace (`reportsDecodeProgress`). `gone` is
@@ -525,6 +530,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let status = intake.status()
             let total = status.count
 
+            undecoded.set(status.lastSpeechEnd != nil)
             guard let speechEnd = status.lastSpeechEnd else {
                 // Nothing but silence so far: don't run the model at all
                 // (that's where hallucinations come from), just keep a
