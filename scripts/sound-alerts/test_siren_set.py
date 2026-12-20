@@ -60,11 +60,20 @@ class ManifestTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
-    def test_a_throttled_download_waits_and_tries_again(self):
+    def test_a_throttled_download_waits_a_minute_longer_each_time_and_tries_again(self):
         fetch = load("fetch_siren_set", "fetch-siren-set.py")
-        with mock.patch("urllib.request.urlopen", side_effect=[refused(429), io.BytesIO(b"sound")]), mock.patch("time.sleep") as slept:
+        with mock.patch.object(fetch.fsd50k, "fetch", side_effect=[refused(429), refused(429), b"sound"]) as inner, mock.patch("time.sleep") as slept:
             self.assertEqual(b"sound", fetch.download("https://example.invalid/a.ogg"))
-        self.assertEqual(1, slept.call_count)
+        self.assertEqual([mock.call(60), mock.call(120)], slept.call_args_list)
+        self.assertEqual(3, inner.call_count)
+
+    def test_a_download_throttled_every_time_gives_up_after_seven_tries(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        with mock.patch.object(fetch.fsd50k, "fetch", side_effect=refused(429)) as inner, mock.patch("time.sleep") as slept:
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.download("https://example.invalid/a.ogg")
+        self.assertEqual(7, inner.call_count)
+        self.assertEqual([mock.call(60 * n) for n in range(1, 7)], slept.call_args_list)
 
     def test_a_missing_file_is_not_retried(self):
         fetch = load("fetch_siren_set", "fetch-siren-set.py")
@@ -135,13 +144,25 @@ class RobotsTest(unittest.TestCase):
 
 
 class Site:
-    def __init__(self, robots, redirect=None):
+    def __init__(self, robots, redirect=None, robots_hops=0, a_to=None, robots_to=None):
         self.seen = []
         seen = self.seen
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 seen.append(self.path)
-                if self.path == "/robots.txt":
+                to = a_to if self.path == "/a.ogg" else robots_to if self.path == "/robots.txt" else None
+                if to:
+                    self.send_response(302)
+                    self.send_header("Location", to)
+                    self.end_headers()
+                    return
+                hop = 0 if self.path == "/robots.txt" else int(self.path[7:]) if self.path.startswith("/policy") else None
+                if hop is not None and hop < robots_hops:
+                    self.send_response(302)
+                    self.send_header("Location", "/policy%d" % (hop + 1))
+                    self.end_headers()
+                    return
+                if hop is not None:
                     body = robots.encode()
                 elif redirect and self.path == "/a.ogg":
                     self.send_response(302)
@@ -167,8 +188,8 @@ class Site:
 
 
 class RedirectTest(unittest.TestCase):
-    def start(self, robots, redirect=None):
-        site = Site(robots, redirect)
+    def start(self, robots, redirect=None, robots_hops=0, a_to=None, robots_to=None):
+        site = Site(robots, redirect, robots_hops, a_to, robots_to)
         self.addCleanup(site.close)
         return site
 
@@ -189,6 +210,38 @@ class RedirectTest(unittest.TestCase):
         origin = self.start("User-agent: *\nAllow: /\n", target.url)
         self.assertEqual(b"sound", fetch.download(origin.url + "/a.ogg"))
         self.assertIn("/b.ogg", target.seen)
+
+    def test_a_redirect_to_a_host_whose_robots_txt_is_itself_redirected_is_followed(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        target = self.start("User-agent: *\nAllow: /\n", robots_hops=1)
+        origin = self.start("User-agent: *\nAllow: /\n", target.url)
+        self.assertEqual(b"sound", fetch.download(origin.url + "/a.ogg"))
+        self.assertEqual(["/robots.txt", "/policy1", "/b.ogg"], target.seen)
+
+    def test_a_robots_txt_redirected_in_a_long_chain_counts_as_refusing_the_file(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        target = self.start("User-agent: *\nAllow: /\n", robots_hops=6)
+        origin = self.start("User-agent: *\nAllow: /\n", target.url)
+        with self.assertRaises(urllib.error.HTTPError):
+            fetch.download(origin.url + "/a.ogg")
+        self.assertNotIn("/b.ogg", target.seen)
+        self.assertLessEqual(len(target.seen), 5)
+
+    def test_a_recording_redirected_through_a_robots_txt_path_is_still_checked_where_it_lands(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        target = self.start("User-agent: *\nDisallow: /b.ogg\n")
+        origin = self.start("", a_to="/robots.txt", robots_to=target.url + "/b.ogg")
+        fetch.ROBOTS[origin.url] = fetch.urllib.robotparser.RobotFileParser()
+        fetch.ROBOTS[origin.url].allow_all = True
+        with self.assertRaises(urllib.error.HTTPError):
+            fetch.download(origin.url + "/a.ogg")
+        self.assertNotIn("/b.ogg", target.seen)
+
+    def test_a_robots_txt_redirect_is_checked_by_the_preflight_too(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        site = self.start("User-agent: *\nDisallow: /a.ogg\n", robots_hops=1)
+        self.assertFalse(fetch.allowed(site.url + "/a.ogg"))
+        self.assertTrue(fetch.allowed(site.url + "/other.ogg"))
 
 
 class MixTest(unittest.TestCase):
