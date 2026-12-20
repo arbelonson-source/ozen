@@ -293,7 +293,9 @@ struct ReplayHalfLineTests {
         #expect(await eventually { reads.taken == 160_000 })
         #expect(Double(reads.taken) > Self.graceSamples)
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "live words", isFinal: true, timestamp: 2_000))
-        try #require(await eventually { pipeline.segments.count == 3 })
+        let threeLines = await eventually { pipeline.segments.count == 3 }
+        if !threeLines { await reads.resume.open() }
+        try #require(threeLines)
         #expect(pipeline.segments.map(\.text).first == "line A is done")
         #expect(pipeline.segments[1].text.hasPrefix("line B starts"))
         #expect(pipeline.segments.last?.text == "live words")

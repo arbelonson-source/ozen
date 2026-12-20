@@ -108,6 +108,7 @@ struct QuietTickTests {
         clock.holdsIdleSleeps = true
         let pipeline = makeQuietPipeline(clock: clock, engine: engine, watchdog: .disabled)
         await pipeline.start(settings: .default)
+        defer { pipeline.stop() }
         try #require(await eventually { clock.sleeps.count >= 1 })
         let count = clock.sleeps.count
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "hello", isFinal: false, timestamp: clock.now))
