@@ -67,7 +67,7 @@ class ExportAllSkipsSharedCasesTest {
     }
 
     @Test
-    fun `no skip, no line; a count gives the line`() {
+    fun `no skip means no line and a count gives the line`() {
         assertNull(TranscriptHistoryStore.exportAllSkippedNotice(0))
         assertEquals("Conversations that could not be read: 5", TranscriptHistoryStore.exportAllSkippedNotice(5, UILanguage.English))
     }
