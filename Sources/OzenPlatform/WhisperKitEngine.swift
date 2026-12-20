@@ -144,7 +144,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     }
 
     public func cancelDownload() async {
-        await store.cancelDownload(variant: modelVariant)
+        await store.withdrawDownload(variant: modelVariant, owner: ObjectIdentifier(self))
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -193,11 +193,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
         let variant = modelVariant
         let allowCellular = cellularDownloadAllowed
+        let owner = ObjectIdentifier(self)
         let downloadAndReport: @Sendable () async throws -> URL = { [store] in
             progress(EnginePreparationProgress(stage: .downloadingModel, fraction: 0, detail: variant))
             return try await store.download(
                 variant: variant,
                 allowCellular: allowCellular,
+                owner: owner,
                 checking: { progress(EnginePreparationProgress(stage: .checkingModel, detail: variant)) }
             ) { fraction in
                 progress(EnginePreparationProgress(stage: .downloadingModel, fraction: fraction, detail: variant))

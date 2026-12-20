@@ -368,4 +368,31 @@ struct DownloadCoordinatorTests {
     func cancelNothing() async {
         await DownloadCoordinator().cancel(for: URL(fileURLWithPath: "/tmp/ozen-test/model-idle"))
     }
+    @Test("a caller already cancelled when it asks starts no download")
+    func cancelledCallerStartsNothing() async {
+        let coordinator = DownloadCoordinator()
+        let url = URL(fileURLWithPath: "/tmp/ozen-test/model-cancelled-caller")
+        let runs = Checks()
+        let go = Gate()
+
+        let caller = Task { () -> Bool in
+            await go.wait()
+            do {
+                _ = try await coordinator.run(for: url) {
+                    runs.add()
+                    return url
+                }
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                return false
+            }
+        }
+        caller.cancel()
+        await go.open()
+        #expect(await caller.value, "the cancelled caller was not refused")
+        #expect(runs.count == 0, "a download started for a caller that was already cancelled")
+        #expect(await coordinator.progress(for: url) == nil)
+    }
 }

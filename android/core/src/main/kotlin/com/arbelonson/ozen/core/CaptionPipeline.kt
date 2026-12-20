@@ -1142,7 +1142,7 @@ class CaptionPipeline(
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = null
-        val allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
         val megabytes = engine.pendingDownloadMegabytes()
         if (megabytes != null) {
             if (runID != run) return
@@ -1156,25 +1156,7 @@ class CaptionPipeline(
                 }
                 if (runID != run) return
             }
-            when (ModelDownloadGate.decide(network?.current, allowCellular)) {
-                ModelDownloadGate.Decision.Proceed -> Unit
-                ModelDownloadGate.Decision.WaitForWiFi -> {
-                    fail(
-                        PipelineFailure.Kind.EngineUnavailable,
-                        "$megabytes MB to download, waiting for Wi-Fi",
-                        EngineUnavailability(EngineUnavailability.Kind.WaitingForWiFi, "cellular or Low Data Mode", megabytes),
-                    )
-                    return
-                }
-                ModelDownloadGate.Decision.Offline -> {
-                    fail(
-                        PipelineFailure.Kind.EngineUnavailable,
-                        "$megabytes MB to download, no internet connection",
-                        EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes),
-                    )
-                    return
-                }
-            }
+            if (refuseDownload(megabytes, allowCellular)) return
             // The room it needs, not only the download: a model compiled on
             // the phone needs about twice its download for a while, and
             // checking the download alone let one start that couldn't finish.
@@ -1195,6 +1177,13 @@ class CaptionPipeline(
                 coverDownloadWithBuiltIn(settings, run)
             ) {
                 return
+            }
+            // The built-in recognition didn't take the first captions: the
+            // download goes on as without a cover, on the permission and
+            // connection as they are after the wait, not as they were.
+            if (builtInCoversFirstDownload && settings.engine == TranscriptionEngineKind.WhisperKit && !isCoveringForCloud) {
+                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                if (refuseDownload(megabytes, allowCellular)) return
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
@@ -4160,6 +4149,23 @@ class CaptionPipeline(
 
     private var coverRestartPending = false
 
+    private fun refuseDownload(megabytes: Int, allowCellular: Boolean): Boolean {
+        when (ModelDownloadGate.decide(network?.current, allowCellular)) {
+            ModelDownloadGate.Decision.Proceed -> return false
+            ModelDownloadGate.Decision.WaitForWiFi -> fail(
+                PipelineFailure.Kind.EngineUnavailable,
+                "$megabytes MB to download, waiting for Wi-Fi",
+                EngineUnavailability(EngineUnavailability.Kind.WaitingForWiFi, "cellular or Low Data Mode", megabytes),
+            )
+            ModelDownloadGate.Decision.Offline -> fail(
+                PipelineFailure.Kind.EngineUnavailable,
+                "$megabytes MB to download, no internet connection",
+                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes),
+            )
+        }
+        return true
+    }
+
     /** Starts the first captions on the built-in recognition while the chosen model's download goes on behind it; false where the recognizer can't run here. */
     private suspend fun coverDownloadWithBuiltIn(settings: AppSettings, run: UUID): Boolean {
         val builtIn = BuiltInWhileWaiting.captionSettings(settings)
@@ -4170,14 +4176,17 @@ class CaptionPipeline(
             return false
         }
         logEvent(PipelineEvent.Kind.Note("the built-in recognition captions while the model downloads"))
+        // Read again after the probe: a switch changed meanwhile (sound
+        // alerts, a word, the input) reached `settingsInUse`, not the copy
+        // this start was handed, and neither the cover nor the model it
+        // hands over to may go back to the old one.
+        val latest = (settingsInUse ?: settings).copy()
         tearDownSession()
         coverRestartPending = true
         nextStartCoversCloud = true
         coverReason = EngineUnavailability.Kind.WaitingForWiFi
-        // Read again after the probe: a switch changed meanwhile reached
-        // `settingsInUse`, not the copy this start was handed.
-        coveredSettings = (settingsInUse ?: settings).copy()
-        start(builtIn)
+        coveredSettings = latest
+        start(BuiltInWhileWaiting.captionSettings(latest))
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4272,7 +4281,24 @@ class CaptionPipeline(
                     }
                 }
                 if (availability == null) {
-                    engine.setCellularDownloadAllowed(allowCellular)
+                    // Asked again after the awaits above: a Stop, or cellular
+                    // downloads turned off, meanwhile reached the pipeline but
+                    // not the `allowCellular` this job was started with.
+                    ensureActive()
+                    val live = liveCellularPermission(allowCellular)
+                    if (ModelDownloadGate.decide(network?.current, live) != ModelDownloadGate.Decision.Proceed) {
+                        availability = EngineAvailability.unavailable(
+                            EngineUnavailability.Kind.WaitingForWiFi,
+                            "cellular downloads were turned off before the download began",
+                        )
+                    } else {
+                        engine.setCellularDownloadAllowed(live)
+                        val latest = liveCellularPermission(live)
+                        if (latest != live) engine.setCellularDownloadAllowed(latest)
+                        ensureActive()
+                    }
+                }
+                if (availability == null) {
                     availability = engine.prepare(chosen.languageCode) { progress -> scope.launch { showToWaitingStart(progress) } }
                 }
             } finally {
@@ -4291,6 +4317,11 @@ class CaptionPipeline(
             }
             waitingModelPrepared(availability ?: return@launch, engine, key)
         }
+    }
+
+    private fun liveCellularPermission(fallback: Boolean): Boolean {
+        val covered = coveredSettings ?: return fallback
+        return covered.allowCellularModelDownload || cellularDownloadApproved
     }
 
     private suspend fun waitingModelPrepared(availability: EngineAvailability, engine: TranscriptionEngine, key: String) {

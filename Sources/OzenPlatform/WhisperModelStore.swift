@@ -203,6 +203,12 @@ public struct WhisperModelStore: Sendable {
         await DownloadCoordinator.shared.cancel(for: folder(for: variant))
     }
 
+    /// Leaves a download of `variant` for `owner`, an engine that asked for
+    /// it: it goes on while anyone else, Settings say, still wants it.
+    public func withdrawDownload(variant: String, owner: AnyHashable) async {
+        await DownloadCoordinator.shared.withdraw(for: folder(for: variant), owner: owner)
+    }
+
     /// How far a download of `variant` running anywhere in the app has got,
     /// or nil when none is.
     public func downloadProgress(variant: String) async -> Double? {
@@ -235,10 +241,11 @@ public struct WhisperModelStore: Sendable {
     public func download(
         variant: String,
         allowCellular: Bool = true,
+        owner: AnyHashable? = nil,
         checking: @escaping @Sendable () -> Void = {},
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
-        try await DownloadCoordinator.shared.run(for: folder(for: variant), progress: progress, checking: checking) { [self] report, reportChecking in
+        try await DownloadCoordinator.shared.run(for: folder(for: variant), owner: owner, progress: progress, checking: checking) { [self] report, reportChecking in
             try await performDownload(variant: variant, allowCellular: allowCellular, checking: reportChecking, progress: report)
         }
     }

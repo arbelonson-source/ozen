@@ -296,14 +296,26 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     /// Runs on the main actor each time `pendingDownloadMegabytes` is asked.
     var duringPendingDownloadCheck: (@MainActor () -> Void)?
 
+    /// Holds every `pendingDownloadMegabytes` after the first `checksBeforePendingGate` at this gate.
+    var pendingCheckGate: PrepareGate?
+    var checksBeforePendingGate = 0
+    var heldChecks: Int { lock.withLock { heldPendingChecks } }
+    private var heldPendingChecks = 0
+
     func pendingDownloadMegabytes() async -> Int? {
         if let duringPendingDownloadCheck {
             await MainActor.run { duringPendingDownloadCheck() }
         }
-        return lock.withLock {
+        let (number, answer) = lock.withLock { () -> (Int, Int?) in
             pendingDownloadChecks += 1
-            return pendingDownload
+            return (pendingDownloadChecks, pendingDownload)
         }
+        if let pendingCheckGate, number > checksBeforePendingGate {
+            lock.withLock { heldPendingChecks += 1 }
+            await pendingCheckGate.wait()
+            lock.withLock { heldPendingChecks -= 1 }
+        }
+        return answer
     }
 
     func stream(languageCode: String, audio: AsyncStream<[Float]>) -> AsyncThrowingStream<TranscriptToken, Error> {
