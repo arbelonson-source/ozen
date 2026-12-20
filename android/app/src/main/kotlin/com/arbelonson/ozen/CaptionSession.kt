@@ -230,6 +230,7 @@ class CaptionSession(
     )
     init {
         pipeline.builtInCoversFirstDownload = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        pipeline.starterCoversFirstDownload = true
     }
 
     private val historyStore = TranscriptHistoryStore(historyFolder)
@@ -1326,6 +1327,7 @@ class CaptionSession(
             builtInOffered = builtInWhileWaitingOffer == BuiltInWhileWaiting.Offer.BuiltInOrCellularDownload,
             modelGettingReady = pipeline.waitingModelGettingReady,
             modelJustReady = SystemClock.elapsedRealtime() < modelReadyShownUntil,
+            coveredByStarterModel = pipeline.coversWithStarter,
             spokenLanguage = transcribing.spokenLanguage,
         )
         refreshSavingTrouble()

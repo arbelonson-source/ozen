@@ -89,8 +89,14 @@ class FakeAudioCapturer : AudioCapturing {
     val calls = ArrayList<String>()
     private var channel: Channel<FloatArray>? = null
 
+    var permissionGate: PrepareGate? = null
+    var permissionGateOnCalls: Set<Int> = emptySet()
+    private var permissionCalls = 0
+
     override suspend fun requestPermission(): AudioPermission {
         calls.add("requestPermission")
+        permissionCalls += 1
+        if (permissionCalls in permissionGateOnCalls) permissionGate?.wait()
         return permissionAnswer
     }
 
@@ -393,6 +399,10 @@ class FakeEngine(
     fun reportDecoded(position: Int, tokens: Int = 0) {
         decodeReport?.invoke(position, tokens)
     }
+
+    /** Whether speech the engine took in still waits to be decoded into a finished line. */
+    @Volatile var undecodedSpeech = false
+    override val hasUndecodedSpeech: Boolean get() = undecodedSpeech
 
     private val cellularHistory = ArrayList<Boolean>()
 
