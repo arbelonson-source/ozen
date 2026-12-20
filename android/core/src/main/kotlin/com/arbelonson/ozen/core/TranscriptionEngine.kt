@@ -366,6 +366,13 @@ interface TranscriptionEngine {
      */
     suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {}
 
+    /**
+     * Whether speech the stream has taken in is still waiting to be decoded
+     * into a finished line: heard, but not yet captioned. A model taking over
+     * at a pause waits for this to be false, or restarting cuts that speech off.
+     */
+    val hasUndecodedSpeech: Boolean get() = false
+
     /** Whether this engine says when its stream is connected ([setConnectionReport]). */
     val reportsConnection: Boolean get() = false
 

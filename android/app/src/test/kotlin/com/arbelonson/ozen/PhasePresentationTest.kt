@@ -51,11 +51,13 @@ class PhasePresentationTest {
         modelJustReady: Boolean = false,
         coverDetail: String? = null,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
+        coveredByStarterModel: Boolean = false,
     ) = PhasePresentation(
         phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining,
         pausedForSpeech, coveringForCloud, coveredEngine, coverReason, offerBackup, soundsOnly = soundsOnly,
         builtInOffered = builtInOffered, modelGettingReady = modelGettingReady, modelJustReady = modelJustReady,
         coverDetail = coverDetail, spokenLanguage = spokenLanguage, pausedForRecording = pausedForRecording, soundAlertsPaused = soundAlertsPaused,
+        coveredByStarterModel = coveredByStarterModel,
     )
 
     @Test
@@ -178,6 +180,24 @@ class PhasePresentationTest {
             assertTrue("Waiting for Wi" in CellularDownloadTexts.titleWithBuiltIn)
             assertTrue("built-in recognition" in CellularDownloadTexts.builtInButton)
             assertTrue("mobile data" in CellularDownloadTexts.downloadButtonWithBuiltIn)
+        }
+    }
+
+    @Test
+    fun `captions from the small starter model say so, not the built-in recognition`() {
+        Localization.withLanguage(UILanguage.English) {
+            fun covering(gettingReady: Boolean) = present(
+                PipelinePhase.Listening,
+                TranscriptionEngineKind.WhisperKit,
+                coveringForCloud = true,
+                coveredEngine = TranscriptionEngineKind.WhisperKit,
+                coverReason = EngineUnavailability.Kind.WaitingForWiFi,
+                modelGettingReady = gettingReady,
+                coveredByStarterModel = true,
+            )
+            assertEquals("With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause", covering(false).detail)
+            assertEquals("With a small starter model while the model you chose gets ready · Tap to pause", covering(true).detail)
+            assertEquals(Action.Pause, covering(true).action)
         }
     }
 

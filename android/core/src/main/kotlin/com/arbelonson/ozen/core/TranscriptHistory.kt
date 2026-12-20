@@ -708,14 +708,14 @@ class TranscriptHistoryStore(
      * language, so a result's preview was set in the first line's.)
      */
     private fun searchTextFile(recordFile: File): File =
-        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v7.txt")
+        File(summariesDirectory, recordFile.nameWithoutExtension + ".search-v8.txt")
 
     /**
      * Search files of earlier formats hold the conversation's words too,
      * so deleting it deletes them.
      */
     private fun olderSearchTextFiles(recordFile: File): List<File> =
-        listOf("v1", "v2", "v3", "v4", "v5", "v6").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
+        listOf("v1", "v2", "v3", "v4", "v5", "v6", "v7").map { File(summariesDirectory, recordFile.nameWithoutExtension + ".search-$it.txt") }
 
     /**
      * Saves a session, overwriting any earlier save with the same id -
@@ -1420,6 +1420,11 @@ class TranscriptHistoryStore(
                 collected.add(stem)
             }
             for (form in ArrayList(collected)) {
+                for (other in lastLetterForms(form)) {
+                    if (other !in collected) collected.add(other)
+                }
+            }
+            for (form in ArrayList(collected)) {
                 for (other in numberForms(form)) {
                     if (other !in collected) collected.add(other)
                 }
@@ -1440,6 +1445,25 @@ class TranscriptHistoryStore(
             )
 
             val finalForms: Map<String, String> = HebrewText.finalLetters.entries.associate { (final, ordinary) -> ordinary to final }
+
+            /**
+             * The word with its last letter in the other form: a name that
+             * ends in a final letter is looked for with the ordinary one, as
+             * it is written once a suffix follows ("shalom" finds "shlomi",
+             * "alon" finds "aloni"), and one typed with the ordinary letter is
+             * looked for with the final one. Not for a plural in -im, and not
+             * for a word of two letters, so a search for "dan" does not find
+             * "dani".
+             */
+            fun lastLetterForms(word: String): List<String> {
+                val characters = historyGraphemes(word)
+                if (characters.size < 3 || word.endsWith("ים")) return emptyList()
+                val last = characters.last()
+                val stem = characters.dropLast(1).joinToString("")
+                HebrewText.finalLetters[last]?.let { return listOf(stem + it) }
+                finalForms[last]?.let { return listOf(stem + it) }
+                return emptyList()
+            }
 
             fun numberForms(word: String): List<String> {
                 val characters = historyGraphemes(word)
@@ -1598,18 +1622,38 @@ class TranscriptHistoryStore(
             val separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replace("\n", " ")))
             val withoutNiqqud = foldingArabicSpelling(HebrewText.stripNiqqud(separated))
             val result = StringBuilder(withoutNiqqud.length)
-            withoutNiqqud.codePoints().forEach { scalar ->
-                if (isPunctuationOrSymbol(scalar)) result.append(' ') else result.appendCodePoint(scalar)
+            var index = 0
+            while (index < withoutNiqqud.length) {
+                val scalar = withoutNiqqud.codePointAt(index)
+                if (!isMarkInsideHebrewWord(withoutNiqqud, index)) {
+                    if (isPunctuationOrSymbol(scalar)) result.append(' ') else result.appendCodePoint(scalar)
+                }
+                index += Character.charCount(scalar)
             }
-            return result.toString().lowercase(Locale.ROOT)
+            return HebrewText.restoringFinalLetters(result.toString().lowercase(Locale.ROOT))
+        }
+
+        private fun isHebrewLetter(c: Char): Boolean = c in '\u05D0'..'\u05EA'
+
+        /**
+         * A geresh or gershayim, or the apostrophe or quote that stands for
+         * it, between two Hebrew letters ("ג'ון", "צה"ל") is part of the word,
+         * not a space: the line written with it and the search typed without
+         * it are then the same word, and the search typed with it is one word,
+         * not two single letters found apart.
+         */
+        private fun isMarkInsideHebrewWord(text: String, index: Int): Boolean {
+            val c = text[index]
+            if (c != '\u05F3' && c != '\u05F4' && c != '\'' && c != '"' && c != '\u2019') return false
+            return index > 0 && index + 1 < text.length && isHebrewLetter(text[index - 1]) && isHebrewLetter(text[index + 1])
         }
 
         /**
          * Arabic spelling variants that people type one way and engines
          * write another: harakat (U+064B..U+065F), the superscript alef
          * (U+0670) and the stretching tatweel (U+0640) are dropped; hamza
-         * and madda alefs and the wasla alef become a plain alef, alef
-         * maqsura becomes ya, and ta marbuta becomes ha. Every folded letter
+         * and madda alefs and the wasla alef become a plain alef, a hamza on
+         * waw or ya the plain letter, alef maqsura becomes ya, and ta marbuta becomes ha. Every folded letter
          * is one letter for one letter, so line numbers and word boundaries
          * are unchanged.
          */
@@ -1619,7 +1663,8 @@ class TranscriptHistoryStore(
                 when (scalar) {
                     in 0x064B..0x065F, 0x0670, 0x0640 -> Unit
                     0x0623, 0x0625, 0x0622, 0x0671 -> folded.append('\u0627')
-                    0x0649 -> folded.append('\u064A')
+                    0x0624 -> folded.append('\u0648')
+                    0x0626, 0x0649 -> folded.append('\u064A')
                     0x0629 -> folded.append('\u0647')
                     else -> folded.appendCodePoint(scalar)
                 }

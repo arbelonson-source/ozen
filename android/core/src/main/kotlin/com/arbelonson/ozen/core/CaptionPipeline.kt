@@ -1020,7 +1020,8 @@ class CaptionPipeline(
         // and waiting kept captions on "loading model" after the home
         // computer's address was entered during a load, until the app was
         // closed.
-        if (isPreparingEngine && settings.engine == TranscriptionEngineKind.WhisperKit) {
+        val startsStarterBesideModel = starterCover && nextStartCoversCloud && waitingModelJob != null
+        if (isPreparingEngine && settings.engine == TranscriptionEngineKind.WhisperKit && !startsStarterBesideModel) {
             val stops = stopCount
             val mine = UUID.randomUUID()
             newestWaitingStart = mine
@@ -1079,6 +1080,7 @@ class CaptionPipeline(
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
         if (!isCoveringForCloud) {
+            starterCover = false
             coverReason = null
             coverDetail = null
             coveredSettings = null
@@ -1173,6 +1175,11 @@ class CaptionPipeline(
                 )
                 return
             }
+            // The switch may have been turned off during the file and free-space
+            // checks above, which a start covering the chosen model (Base)
+            // doesn't refresh its settings for: asked again, as it is now.
+            allowCellular = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+            if (refuseDownload(megabytes, allowCellular)) return
             if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
                 coverDownloadWithBuiltIn(settings, run)
             ) {
@@ -1184,6 +1191,11 @@ class CaptionPipeline(
             if (builtInCoversFirstDownload && settings.engine == TranscriptionEngineKind.WhisperKit && !isCoveringForCloud) {
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
+            }
+            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
+                coverDownloadWithStarter(settings)
+            ) {
+                return
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
@@ -1198,7 +1210,7 @@ class CaptionPipeline(
         val earlyFan = if (earlySource == null) null else audioFanOut(earlySource, run)
         fanOut = earlyFan
         if (runID != run) return abandon(earlyFan)
-        val loadsModelOnPhone = settings.engine == TranscriptionEngineKind.WhisperKit
+        val loadsModelOnPhone = settings.engine == TranscriptionEngineKind.WhisperKit && !startsStarterBesideModel
         if (loadsModelOnPhone) {
             isPreparingEngine = true
             preparing = Preparing(settings.whisperModelVariant, engine)
@@ -1418,6 +1430,9 @@ class CaptionPipeline(
         stopCount += 1
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
+        starterGivenUp = false
+        if (starterCover && waitingModelJob == null) preparing?.engine?.let { starting -> scope.launch { starting.cancelDownload() } }
+        starterCover = false
         endWaitingModel()
         recentAudio.clear()
         pendingReplay = FloatArray(0)
@@ -1630,7 +1645,7 @@ class CaptionPipeline(
      * to start with in its place, or null to carry on as before.
      */
     private suspend fun insteadOfARefusingBuiltIn(): AppSettings? {
-        if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || waitingModelReady) return null
+        if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || waitingModelReady || starterCover) return null
         val chosen = coveredSettings?.copy() ?: return null
         val builtIn = BuiltInWhileWaiting.captionSettings(chosen)
         val why = probeEngine(builtIn).checkAvailability(builtIn.languageCode).unavailability ?: return null
@@ -1652,8 +1667,9 @@ class CaptionPipeline(
     private fun keepCovering(settings: AppSettings): AppSettings {
         if (!isCoveringForCloud) return settings
         if (coverReason == EngineUnavailability.Kind.WaitingForWiFi) {
-            val chosen = if (settings.engine == TranscriptionEngineKind.AppleSpeech) coveredSettings?.copy() ?: settings else settings
-            val resumed = BuiltInWhileWaiting.resumeSettings(chosen, waitingModelReady)
+            val starter = starterCover
+            val chosen = if (starter || settings.engine == TranscriptionEngineKind.AppleSpeech) coveredSettings?.copy() ?: settings else settings
+            val resumed = if (starter) StarterModel.resumeSettings(chosen, waitingModelReady) else BuiltInWhileWaiting.resumeSettings(chosen, waitingModelReady)
             nextStartCoversCloud = resumed.keepsBuiltIn
             return resumed.settings
         }
@@ -4062,6 +4078,7 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
+        if (starterCover && currentEngine?.hasUndecodedSpeech == true) return false
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -4115,6 +4132,19 @@ class CaptionPipeline(
 
     /** Whether a start that has to download the model first captions with the phone's built-in recognition meanwhile, not after the download. */
     var builtInCoversFirstDownload = false
+
+    /** Whether a start that has to download the model first captions with the small Base model while the chosen one downloads, where the built-in recognition can't. */
+    var starterCoversFirstDownload = false
+
+    private var starterCover = false
+    private var starterGivenUp = false
+    // Counts the Base starts running: a network change then must not begin the
+    // chosen model's download beside them, which a Base start would overwrite.
+    // A counter, so an obsolete start finishing can't clear a newer one's hold.
+    private var starterStarting = 0
+
+    /** Whether the captions now come from the Base starter model, with the chosen model downloading or loading behind it. */
+    val coversWithStarter: Boolean get() = isCoveringForCloud && starterCover
 
     /** How often a ready model looks for its moment to take over. */
     var handOverCheckSeconds = 1.0
@@ -4192,6 +4222,47 @@ class CaptionPipeline(
     }
 
     /**
+     * Where the built-in recognition can't caption, the small Base model
+     * downloads first and writes the first captions, through the same cover
+     * as the built-in recognition; the chosen model downloads behind it and
+     * takes over at a pause. Base that can't get ready leaves the chosen
+     * model's own download first, as before. False where there is no starter.
+     */
+    private suspend fun coverDownloadWithStarter(settings: AppSettings): Boolean {
+        // Kept as the covered settings themselves, so what is changed while
+        // Base gets ready also reaches the fallback to the chosen model.
+        val latest = (settingsInUse ?: settings).copy()
+        val starter = StarterModel.settingsFor(latest) ?: return false
+        logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
+        tearDownSession()
+        coverRestartPending = true
+        nextStartCoversCloud = true
+        coverReason = EngineUnavailability.Kind.WaitingForWiFi
+        coveredSettings = latest
+        starterCover = true
+        starterStarting += 1
+        try {
+            start(starter)
+        } finally {
+            starterStarting -= 1
+        }
+        if (!coversWithStarter) return true
+        val failure = (phase as? PipelinePhase.Failed)?.takeIf { it.reason.engineUnavailability != null }
+        if (failure != null) {
+            logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
+            cancelScheduledRetry()
+            starterGivenUp = true
+            starterCover = false
+            tearDownSession()
+            phase = PipelinePhase.Idle
+            start(latest)
+            return true
+        }
+        getWaitingModelReadyIfAllowed()
+        return true
+    }
+
+    /**
      * "Captions now with the phone's built-in recognition": while her
      * model waits for Wi-Fi, the phone's own recognizer captions on the
      * phone alone, through the same cover as for the cloud, as on the
@@ -4231,7 +4302,7 @@ class CaptionPipeline(
     private fun getWaitingModelReadyIfAllowed(conditions: NetworkConditions? = null) {
         val chosen = coveredSettings?.copy() ?: return
         if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || phase == PipelinePhase.Idle) return
-        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording) return
+        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting > 0) return
         val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
         val held = waitingModelHeldUntil

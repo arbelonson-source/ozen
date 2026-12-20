@@ -675,13 +675,13 @@ public struct TranscriptHistoryStore: Sendable {
     /// apart, which are folded together now; v6 did not keep each line's
     /// language, so a result's preview was set in the first line's.)
     private func searchTextURL(forRecordFile url: URL) -> URL {
-        summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-v7.txt")
+        summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-v8.txt")
     }
 
     /// Search files of earlier formats hold the conversation's words too,
     /// so deleting it deletes them.
     private func olderSearchTextURLs(forRecordFile url: URL) -> [URL] {
-        ["v1", "v2", "v3", "v4", "v5", "v6"].map { summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-\($0).txt") }
+        ["v1", "v2", "v3", "v4", "v5", "v6", "v7"].map { summariesURL.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".search-\($0).txt") }
     }
 
     /// Saves a session, overwriting any earlier save with the same id —
@@ -1069,11 +1069,25 @@ public struct TranscriptHistoryStore: Sendable {
     static func normalizedForSearch(_ text: String) -> String {
         normalizations?.add()
         let separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replacingOccurrences(of: "\n", with: " ")))
-        let withoutNiqqud = foldingArabicSpelling(strippingNiqqud(separated))
-        let withoutPunctuation = withoutNiqqud.unicodeScalars.map { scalar -> Unicode.Scalar in
-            (CharacterSet.punctuationCharacters.contains(scalar) || CharacterSet.symbols.contains(scalar)) ? " " : scalar
+        let withoutNiqqud = Array(foldingArabicSpelling(strippingNiqqud(separated)).unicodeScalars)
+        var withoutPunctuation = String.UnicodeScalarView()
+        for (index, scalar) in withoutNiqqud.enumerated() {
+            if isMarkInsideHebrewWord(at: index, in: withoutNiqqud) { continue }
+            withoutPunctuation.append((CharacterSet.punctuationCharacters.contains(scalar) || CharacterSet.symbols.contains(scalar)) ? " " : scalar)
         }
-        return String(String.UnicodeScalarView(withoutPunctuation)).lowercased()
+        return HebrewText.restoringFinalLetters(String(withoutPunctuation).lowercased())
+    }
+
+    private static let hebrewLetterMarks: Set<Unicode.Scalar> = ["\u{05F3}", "\u{05F4}", "'", "\"", "\u{2019}"]
+
+    /// A geresh or gershayim, or the apostrophe or quote that stands for it,
+    /// between two Hebrew letters ("ג'ון", "צה"ל") is part of the word, not
+    /// a space: the line written with it and the search typed without it are
+    /// then the same word, and the search typed with it is one word, not two
+    /// single letters found apart.
+    private static func isMarkInsideHebrewWord(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        guard hebrewLetterMarks.contains(scalars[index]), index > 0, index + 1 < scalars.count else { return false }
+        return HebrewText.isHebrewLetter(scalars[index - 1]) && HebrewText.isHebrewLetter(scalars[index + 1])
     }
 
     private static func joiningDigitGroups(_ text: String) -> String {
@@ -1138,11 +1152,30 @@ public struct TranscriptHistoryStore: Sendable {
                 forms.append(stem)
             }
             for form in forms {
+                for other in Self.lastLetterForms(of: form) where !forms.contains(other) {
+                    forms.append(other)
+                }
+            }
+            for form in forms {
                 for other in Self.numberForms(of: form) where !forms.contains(other) {
                     forms.append(other)
                 }
             }
             self.forms = forms
+        }
+
+        /// The word with its last letter in the other form: a name that ends
+        /// in a final letter is looked for with the ordinary one, as it is
+        /// written once a suffix follows ("shalom" finds "shlomi", "alon"
+        /// finds "aloni"), and one typed with the ordinary letter is looked
+        /// for with the final one. Not for a plural in -im, and not for a word
+        /// of two letters, so a search for "dan" does not find "dani".
+        static func lastLetterForms(of word: String) -> [String] {
+            guard word.count >= 3, let last = word.last, !word.hasSuffix("ים") else { return [] }
+            let stem = String(word.dropLast())
+            if let ordinary = HebrewText.finalLetters[last] { return [stem + String(ordinary)] }
+            if let final = finalForms[last] { return [stem + String(final)] }
+            return []
         }
 
         static let finalForms: [Character: Character] = Dictionary(uniqueKeysWithValues: HebrewText.finalLetters.map { ($1, $0) })
@@ -1719,8 +1752,8 @@ public struct TranscriptHistoryStore: Sendable {
     /// Arabic spelling variants that people type one way and engines write
     /// another: harakat (U+064B...U+065F), the superscript alef (U+0670)
     /// and the stretching tatweel (U+0640) are dropped; hamza and madda
-    /// alefs and the wasla alef become a plain alef, alef maqsura becomes
-    /// ya, and ta marbuta becomes ha. Every folded letter is one letter
+    /// alefs and the wasla alef become a plain alef, a hamza on waw or ya the
+    /// plain letter, alef maqsura becomes ya, and ta marbuta becomes ha. Every folded letter is one letter
     /// for one letter, so line numbers and word boundaries are unchanged.
     private static func foldingArabicSpelling(_ text: String) -> String {
         var folded = String.UnicodeScalarView()
@@ -1728,7 +1761,8 @@ public struct TranscriptHistoryStore: Sendable {
             switch scalar.value {
             case 0x064B...0x065F, 0x0670, 0x0640: continue
             case 0x0623, 0x0625, 0x0622, 0x0671: folded.append("\u{0627}")
-            case 0x0649: folded.append("\u{064A}")
+            case 0x0624: folded.append("\u{0648}")
+            case 0x0626, 0x0649: folded.append("\u{064A}")
             case 0x0629: folded.append("\u{0647}")
             default: folded.append(scalar)
             }

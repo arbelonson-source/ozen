@@ -181,8 +181,15 @@ class OnDeviceWhisperEngine(
     // MARK: - TranscriptionEngine
 
     override suspend fun setCellularDownloadAllowed(allowed: Boolean) {
-        synchronized(lock) { cellularDownloadAllowed = allowed }
+        synchronized(lock) {
+            cellularDownloadAllowed = allowed
+            loader.setCellularDownloadAllowed(allowed)
+        }
     }
+
+    @Volatile private var speechWaiting = false
+
+    override val hasUndecodedSpeech: Boolean get() = speechWaiting
 
     override suspend fun cancelDownload() {
         loader.cancelDownload()
@@ -369,6 +376,7 @@ class OnDeviceWhisperEngine(
             try {
                 streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens)
             } finally {
+                speechWaiting = false
                 intakeJob.cancel()
             }
         }
@@ -440,6 +448,7 @@ class OnDeviceWhisperEngine(
             val total = status.count
 
             val speechEnd = status.lastSpeechEnd
+            speechWaiting = speechEnd != null
             if (speechEnd == null) {
                 // Nothing but silence so far: don't run the model at all
                 // (that's where hallucinations come from), just keep a
