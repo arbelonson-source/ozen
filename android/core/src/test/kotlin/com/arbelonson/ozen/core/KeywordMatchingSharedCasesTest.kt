@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
@@ -38,6 +39,14 @@ class KeywordMatchingSharedCasesTest {
                 Triple(match.getValue("phrase").jsonPrimitive.content, match.getValue("matchedText").jsonPrimitive.content, match.getValue("wordIndex").jsonPrimitive.int)
             }
             assertEquals(expected, found.map { Triple(it.phrase, it.matchedText, it.wordIndex) }, "text: $line")
+            for (element in item["search"]?.jsonArray ?: emptyList()) {
+                val search = element.jsonObject
+                val query = search.getValue("query").jsonPrimitive.content
+                val saved = SavedSegment(id = UUID.randomUUID(), text = line, speakerName = null, speakerClusterID = null, startTimestamp = 0.0, isCommitted = true)
+                val record = TranscriptSessionRecord(id = UUID.randomUUID(), startedAt = 0.0, endedAt = null, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null, segments = listOf(saved))
+                val hit = TranscriptHistoryStore.matchingSegmentIDs(record, query).isNotEmpty()
+                assertEquals(search.getValue("found").jsonPrimitive.boolean, hit, "search $query in: $line")
+            }
         }
         assertTrue(checked > 50)
     }

@@ -375,6 +375,7 @@ public final class LiveCaptionViewModel {
             availableStorageBytes: { DeviceStorage.availableBytes() }
         )
         pipeline.builtInCoversFirstDownload = true
+        pipeline.starterCoversFirstDownload = true
         self.init(
             settingsStore: settingsStore,
             pipeline: pipeline,

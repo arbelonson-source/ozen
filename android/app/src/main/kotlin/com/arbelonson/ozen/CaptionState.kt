@@ -164,6 +164,8 @@ data class CaptionScreenState(
     val modelGettingReady: Boolean = false,
     /** For a few seconds after that model took over from the built-in recognition. */
     val modelJustReady: Boolean = false,
+    /** The captions come from the small Base starter model, standing in for the chosen model as the built-in recognition does. */
+    val coveredByStarterModel: Boolean = false,
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
 ) {
@@ -171,7 +173,7 @@ data class CaptionScreenState(
         get() = PhasePresentation(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
-            builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused,
+            builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
         )
 
     /**
@@ -281,6 +283,7 @@ object CaptionState {
         modelGettingReady: Boolean = false,
         modelJustReady: Boolean = false,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
+        coveredByStarterModel: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -329,6 +332,7 @@ object CaptionState {
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,
+            coveredByStarterModel = coveredByStarterModel,
             spokenLanguage = spokenLanguage,
             lineCount = segments.size,
             lines = lines,
