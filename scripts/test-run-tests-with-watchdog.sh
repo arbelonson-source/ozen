@@ -458,15 +458,29 @@ wait "$watchdog"
 sleep 1
 if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the test process was left running after the watchdog was told to stop"; fi
 
-: > "$tmp/runs"; : > "$tmp/udids"; : > "$tmp/raw.log"
-WATCHDOG_TEST_DIR="$tmp" WATCHDOG_LOG="$tmp/raw.log" WATCHDOG_POLL_SECONDS=1 WATCHDOG_PAUSE_SECONDS=2 \
-  WATCHDOG_SILENCE_SECONDS=60 WATCHDOG_PRETTY=cat bash "$here/run-tests-with-watchdog.sh" "$tmp/fake" slow > "$tmp/out" 2>&1 &
-watchdog=$!
-sleep 2
-kill -STOP "$watchdog"
-sleep 5
-kill -CONT "$watchdog"
-wait "$watchdog" || fail "a run the runner paused under failed"
-grep -q "the runner paused: a 1s wait took" "$tmp/raw.log" || fail "the runner's pause not noted in the raw log"
+real_sleep=$(command -v sleep)
+mkdir "$tmp/napbin"
+cat > "$tmp/napbin/sleep" <<N
+#!/bin/bash
+if [ "\$1" = 2 ]; then
+  n=\$((\$(<"$tmp/polls") + 1))
+  echo "\$n" > "$tmp/polls"
+  [ "\$n" -eq "\${FAKE_PAUSE_AT:-2}" ] && exec "$real_sleep" 7
+fi
+exec "$real_sleep" "\$@"
+N
+chmod +x "$tmp/napbin/sleep"
+
+echo 0 > "$tmp/polls"
+run slow PATH="$tmp/napbin:$PATH" WATCHDOG_POLL_SECONDS=2 WATCHDOG_PAUSE_SECONDS=2 WATCHDOG_SILENCE_SECONDS=60
+[ "$code" -eq 0 ] || fail "a run the runner paused under failed"
+grep -q "the runner paused: a 2s wait took [0-9]*s" "$tmp/raw.log" || fail "the runner's pause not noted in the raw log"
+[ "$(grep -c "the runner paused" "$tmp/raw.log")" -eq 1 ] || fail "the runner's pause was noted more than once"
+[ "$(grep -c "stalled" "$tmp/raw.log")" -eq 0 ] || fail "a paused run was called stalled"
+
+echo 0 > "$tmp/polls"
+run slow PATH="$tmp/napbin:$PATH" WATCHDOG_POLL_SECONDS=2 WATCHDOG_PAUSE_SECONDS=30 WATCHDOG_SILENCE_SECONDS=60
+[ "$code" -eq 0 ] || fail "a run with a short pause failed"
+if grep -q "the runner paused" "$tmp/raw.log"; then fail "a wait inside the allowed pause was noted as a pause"; fi
 
 echo "watchdog tests passed"
