@@ -114,4 +114,26 @@ class ConversationSaverAutosaveTest {
         assertEquals(1, askedOnCaller)
         assertEquals(listOf("Speaker 1"), store.load(store.listSummaries().single().id)!!.segments.map { it.speakerName })
     }
+
+    @Test
+    fun `one autosave that fails does not stop the ones after it, so later lines are still saved`() {
+        var failNext = false
+        val failures = mutableListOf<Throwable>()
+        val flaky = ConversationSaver(
+            writer = writer, lines = { if (failNext) { failNext = false; throw IllegalStateException("one bad tick") }; lines },
+            isListening = { true }, settings = { settings }, transcribing = { settings },
+            speakerName = { null }, inputName = { null }, startNewConversation = {}, setSaveHistory = {},
+            scope = scope, now = { clock }, io = EmptyCoroutineContext,
+            onAutosaveError = { failures += it },
+        )
+        say(3)
+        flaky.listeningChanged()
+        failNext = true
+        twentySeconds()
+        say(2)
+        twentySeconds()
+        writer.waitUntilIdle()
+        assertEquals(5, store.listSummaries().single().segmentCount)
+        assertEquals(1, failures.size)
+    }
 }

@@ -13,14 +13,17 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
+import android.util.Log
 import java.io.IOException
 import java.util.TreeMap
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +86,8 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** Told of an autosave that failed; the autosave goes on with the next one. */
+    private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed, the next one will try again", it) },
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -121,11 +126,17 @@ class ConversationSaver(
             end = null
             checkForConversationBreak()
             if (startedAt == null) startedAt = currentLines.firstOrNull()?.startTimestamp ?: now()
-            if (autosave == null) {
+            if (autosave?.isActive != true) {
                 autosave = scope.launch {
-                    while (true) {
+                    while (isActive) {
                         delay(AUTOSAVE_MILLIS)
-                        if (!checkForConversationBreak()) saveInBackground()
+                        try {
+                            if (!checkForConversationBreak()) saveInBackground()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            runCatching { onAutosaveError(error) }
+                        }
                     }
                 }
             }
