@@ -1175,6 +1175,11 @@ class CaptionPipeline(
                 )
                 return
             }
+            // The switch may have been turned off during the file and free-space
+            // checks above, which a start covering the chosen model (Base)
+            // doesn't refresh its settings for: asked again, as it is now.
+            allowCellular = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+            if (refuseDownload(megabytes, allowCellular)) return
             if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
                 coverDownloadWithBuiltIn(settings, run)
             ) {
@@ -4133,9 +4138,10 @@ class CaptionPipeline(
 
     private var starterCover = false
     private var starterGivenUp = false
-    // Set while Base's own start runs: a network change then must not begin the
-    // chosen model's download beside it, which Base's start would overwrite.
-    private var starterStarting = false
+    // Counts the Base starts running: a network change then must not begin the
+    // chosen model's download beside them, which a Base start would overwrite.
+    // A counter, so an obsolete start finishing can't clear a newer one's hold.
+    private var starterStarting = 0
 
     /** Whether the captions now come from the Base starter model, with the chosen model downloading or loading behind it. */
     val coversWithStarter: Boolean get() = isCoveringForCloud && starterCover
@@ -4234,11 +4240,11 @@ class CaptionPipeline(
         coverReason = EngineUnavailability.Kind.WaitingForWiFi
         coveredSettings = latest
         starterCover = true
-        starterStarting = true
+        starterStarting += 1
         try {
             start(starter)
         } finally {
-            starterStarting = false
+            starterStarting -= 1
         }
         if (!coversWithStarter) return true
         val failure = (phase as? PipelinePhase.Failed)?.takeIf { it.reason.engineUnavailability != null }
@@ -4296,7 +4302,7 @@ class CaptionPipeline(
     private fun getWaitingModelReadyIfAllowed(conditions: NetworkConditions? = null) {
         val chosen = coveredSettings?.copy() ?: return
         if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || phase == PipelinePhase.Idle) return
-        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting) return
+        if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting > 0) return
         val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
         val held = waitingModelHeldUntil

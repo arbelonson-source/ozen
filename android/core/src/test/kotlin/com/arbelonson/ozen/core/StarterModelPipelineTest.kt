@@ -15,7 +15,7 @@ import kotlinx.coroutines.test.runTest
 class StarterModelPipelineTest {
     private val baseFile = "ggml-base-q5_1.bin"
 
-    private class Rig(val base: FakeEngine, val model: FakeEngine, val builtIn: FakeEngine, val network: FakeNetworkMonitor) {
+    private class Rig(val base: FakeEngine, val model: FakeEngine, val builtIn: FakeEngine, val network: FakeNetworkMonitor, val audio: FakeAudioCapturer) {
         val made = ArrayList<String>()
     }
 
@@ -39,9 +39,10 @@ class StarterModelPipelineTest {
             duringPrepare = { pendingDownload = null }
             prepareGate = modelGate
         }
-        val rig = Rig(base, model, builtIn, FakeNetworkMonitor(network))
+        val audio = FakeAudioCapturer()
+        val rig = Rig(base, model, builtIn, FakeNetworkMonitor(network), audio)
         val pipeline = captionPipeline(
-            audio = FakeAudioCapturer(),
+            audio = audio,
             engineFactory = { settings ->
                 when {
                     settings.engine == TranscriptionEngineKind.AppleSpeech -> {
@@ -76,6 +77,8 @@ class StarterModelPipelineTest {
 
     private fun TestScope.line(text: String, id: UUID = UUID.randomUUID(), final: Boolean = true) =
         TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = virtualNow())
+
+    private fun FakeAudioCapturer.permissionAsks() = calls.count { it == "requestPermission" }
 
     private fun CaptionPipeline.runsTheChosenModel() =
         phase == PipelinePhase.Listening && activeSettings?.phoneModel?.file != baseFile && !coversWithStarter
@@ -466,6 +469,70 @@ class StarterModelPipelineTest {
         rig.model.emit(line("sentence C"))
         assertTrue(eventually { pipeline.segments.size == 3 })
         assertEquals(listOf("sentence A", "sentence B", "sentence C"), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `mobile data downloads turned off while Base checks its files start no download on mobile data`() = runTest {
+        val checkGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular)
+        rig.base.pendingCheckGate = checkGate
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldChecks == 1 }, "Base never reached its first checks: ${pipeline.phase}")
+            pipeline.setAllowCellularModelDownload(false)
+        } finally {
+            checkGate.open()
+        }
+        started.await()
+        delay(500.milliseconds)
+        assertEquals(0, rig.base.prepareCount, "Base downloaded on mobile data after it was turned off: ${rig.base.cellularAllowedSeen}")
+        assertEquals(0, rig.model.prepareCount, "the chosen model downloaded on mobile data after it was turned off: ${rig.model.cellularAllowedSeen}")
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+    }
+
+    @Test
+    fun `a download approved for this session while Base checks its files still downloads Base on mobile data`() = runTest {
+        val checkGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular)
+        rig.base.pendingCheckGate = checkGate
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldChecks == 1 })
+            pipeline.setAllowCellularModelDownload(false)
+            pipeline.approveCellularDownload()
+        } finally {
+            checkGate.open()
+        }
+        started.await()
+        assertEquals(1, rig.base.prepareCount)
+        assertEquals(listOf(true), rig.base.cellularAllowedSeen)
+    }
+
+    @Test
+    fun `an obsolete Base start finishing while a newer one runs does not let the chosen model start beside it`() = runTest {
+        val permissionGate = PrepareGate()
+        val baseGate = PrepareGate()
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate, baseGate = baseGate)
+        rig.audio.permissionGate = permissionGate
+        rig.audio.permissionGateOnCalls = setOf(2, 4)
+        val first = async { pipeline.start(chosen()) }
+        assertTrue(eventually { rig.audio.permissionAsks() == 2 }, "the first Base start never asked for the microphone")
+        pipeline.stop()
+        val second = async { pipeline.start(chosen()) }
+        assertTrue(eventually { rig.audio.permissionAsks() == 4 }, "the second Base start never asked for the microphone")
+        try {
+            permissionGate.open()
+            assertTrue(eventually { rig.base.heldPrepares == 1 }, "Base never downloaded: ${pipeline.phase}")
+            delay(500.milliseconds)
+            assertEquals(0, rig.model.prepareCount, "the chosen model started beside a Base start that was still running")
+        } finally {
+            baseGate.open()
+            modelGate.open()
+        }
+        first.await()
+        second.await()
+        assertTrue(eventually { pipeline.runsTheChosenModel() })
     }
 
     @Test

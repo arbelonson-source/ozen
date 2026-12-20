@@ -89,8 +89,14 @@ class FakeAudioCapturer : AudioCapturing {
     val calls = ArrayList<String>()
     private var channel: Channel<FloatArray>? = null
 
+    var permissionGate: PrepareGate? = null
+    var permissionGateOnCalls: Set<Int> = emptySet()
+    private var permissionCalls = 0
+
     override suspend fun requestPermission(): AudioPermission {
         calls.add("requestPermission")
+        permissionCalls += 1
+        if (permissionCalls in permissionGateOnCalls) permissionGate?.wait()
         return permissionAnswer
     }
 
