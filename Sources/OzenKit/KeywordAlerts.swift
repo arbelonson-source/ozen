@@ -369,6 +369,10 @@ public enum HebrewText {
         for prefix in attachedPrefixes where word == prefix + stem {
             return true
         }
+        if stem.unicodeScalars.count == 1 {
+            let ordinary = foldingFinalLetters(word)
+            if attachedPrefixes.contains(where: { ordinary == $0 + foldingFinalLetters(stem) }) { return true }
+        }
         return hasArabicPrefix(word, leaving: stem) || hasAmharicPrefix(word, leaving: stem)
     }
 
@@ -519,7 +523,7 @@ public enum HebrewText {
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
         let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
-        return [core, String(core.dropLast())]
+        return [core, normalize(String(core.dropLast()))]
     }
 
     /// A short, closed list of affectionate nicknames and alternate

@@ -4702,6 +4702,122 @@
      "found": false
     }
    ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "ומ בא",
+   "note": "Hebrew final letters: a one-letter alert still finds the letter behind an attached vav",
+   "matches": [
+    {
+     "phrase": "מ",
+     "matchedText": "ומ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "מ בא",
+   "note": "Hebrew final letters: a one-letter alert still finds the letter standing alone",
+   "matches": [
+    {
+     "phrase": "מ",
+     "matchedText": "מ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נועמ"
+    }
+   ],
+   "text": "נועמל'ה בא",
+   "note": "Hebrew final letters: a name typed with the ordinary mem is still found in its nickname with the lamed marked off",
+   "matches": [
+    {
+     "phrase": "נועמ",
+     "matchedText": "נועמל'ה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נועם"
+    }
+   ],
+   "text": "נועמל'ה בא",
+   "note": "Hebrew final letters: a name written properly is found in its nickname with the lamed marked off",
+   "matches": [
+    {
+     "phrase": "נועם",
+     "matchedText": "נועמל'ה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דנ בא",
+   "note": "Hebrew final letters: a search typed with the final nun finds the line written with the ordinary one",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דן בא",
+   "note": "Hebrew final letters: a search typed with the ordinary nun finds the line written with the final one",
+   "matches": [],
+   "search": [
+    {
+     "query": "דנ",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דני בא",
+   "note": "Hebrew final letters: a short search does not find a longer name",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": false
+    },
+    {
+     "query": "דנ",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "חיימ בא",
+   "note": "Hebrew final letters: a search for a plural finds the line written with the ordinary mem",
+   "matches": [],
+   "search": [
+    {
+     "query": "חיים",
+     "found": true
+    }
+   ]
   }
  ]
 }

@@ -542,6 +542,11 @@ object HebrewText {
         if (word == stem) return true
         if (everydayWordsNotNames[stem]?.contains(word) == true) return false
         if (attachedPrefixes.any { isGlued(word, it, stem) }) return true
+        if (stem.length == 1) {
+            val ordinary = foldingFinalLetters(word)
+            val ordinaryStem = foldingFinalLetters(stem)
+            if (attachedPrefixes.any { isGlued(ordinary, it, ordinaryStem) }) return true
+        }
         return hasArabicPrefix(word, stem) || hasAmharicPrefix(word, stem)
     }
 
@@ -705,7 +710,7 @@ object HebrewText {
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
-        return listOf(core, coreGraphemes.dropLast(1).joinToString(""))
+        return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
     }
 
     /**

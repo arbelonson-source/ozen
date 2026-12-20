@@ -1630,7 +1630,7 @@ class TranscriptHistoryStore(
                 }
                 index += Character.charCount(scalar)
             }
-            return result.toString().lowercase(Locale.ROOT)
+            return HebrewText.restoringFinalLetters(result.toString().lowercase(Locale.ROOT))
         }
 
         private fun isHebrewLetter(c: Char): Boolean = c in '\u05D0'..'\u05EA'

@@ -1075,7 +1075,7 @@ public struct TranscriptHistoryStore: Sendable {
             if isMarkInsideHebrewWord(at: index, in: withoutNiqqud) { continue }
             withoutPunctuation.append((CharacterSet.punctuationCharacters.contains(scalar) || CharacterSet.symbols.contains(scalar)) ? " " : scalar)
         }
-        return String(withoutPunctuation).lowercased()
+        return HebrewText.restoringFinalLetters(String(withoutPunctuation).lowercased())
     }
 
     private static let hebrewLetterMarks: Set<Unicode.Scalar> = ["\u{05F3}", "\u{05F4}", "'", "\"", "\u{2019}"]
