@@ -4,6 +4,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import com.arbelonson.ozen.colour
+import com.arbelonson.ozen.core.CaptionColours
 
 /**
  * The app's own blue colour schemes, tuned by hand so every text pair clears
@@ -26,9 +28,9 @@ object OzenColors {
     fun statusWarn(dark: Boolean): Color = if (dark) Color(0xFFFFB74D) else Color(0xFF8A5000)
 
     /** Amber notice card for trouble that is not an emergency: text on it passes AA. */
-    fun warningContainer(dark: Boolean): Color = if (dark) Color(0xFF5A3600) else Color(0xFFFFE2C2)
+    fun warningContainer(dark: Boolean): Color = CaptionColours.warningContainer(dark).colour()
 
-    fun onWarningContainer(dark: Boolean): Color = if (dark) Color(0xFFFFE2C2) else Color(0xFF3B1F00)
+    fun onWarningContainer(dark: Boolean): Color = CaptionColours.onWarningContainer(dark).colour()
 
     internal val Light = lightColorScheme(
         primary = Color(0xFF1A5BC4),
