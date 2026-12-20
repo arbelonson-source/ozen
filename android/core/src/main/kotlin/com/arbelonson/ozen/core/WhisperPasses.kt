@@ -67,4 +67,6 @@ interface WhisperModelLoader {
     suspend fun hasModelOnPhone(): Boolean = pendingDownloadMegabytes() == null
 
     suspend fun cancelDownload() {}
+
+    fun setCellularDownloadAllowed(allowed: Boolean) {}
 }

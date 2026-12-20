@@ -1217,6 +1217,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "ቅጂ ወደ ጽሑፍ ሲቀየር ካፕሽኖችና የድምጽ ማንቂያዎች ተቋርጠዋል",
   "They come back when it’s done": "ሲጨርስ ይመለሳሉ",
   "Emergency alerts are muted": "የአደጋ ጊዜ ማንቂያዎች ድምፅ አልባ ናቸው",
+  "Emergency alerts are off": "የአደጋ ጊዜ ማንቂያዎች ጠፍተዋል",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "የአደጋ ጊዜ ማንቂያዎች በስልኩ ቅንብሮች ውስጥ ጠፍተዋል፣ ስለዚህ የጭስ ማንቂያ አይደርሰዎትም። ለማብራት ይንኩ።",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "የአደጋ ጊዜ ማንቂያዎች በስልኩ ቅንብሮች ውስጥ ጸጥ ተብለዋል፣ ስለዚህ የጭስ ማንቂያ አይጮኽም ወይም አይንቀጠቀጥም። ለማስተካከል ይንኩ።",
   "Emergency alerts won’t buzz": "የአደጋ ጊዜ ማንቂያዎች አይንቀጠቀጡም",
@@ -1249,7 +1250,9 @@
   "How to update the computer": "ኮምፒዩተሩን እንዴት ማዘመን እንደሚቻል",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen በስልኩ ላይ በተቀመጠ የንግግር ሞዴል አማካኝነት ንግግርን ወደ ካፕሽን ይቀይራል።",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።"
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በመዘጋጀት ላይ እያለ · ለማቆም ይንኩ",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -1604,7 +1607,7 @@
   "Heard at %1%, a bit too faint": "سُمع بثقة %1%، أخفت قليلًا من اللازم",
   "Heard just now": "سُمع للتو",
   "Heard just now near the phone.": "سُمع للتو قرب الهاتف.",
-  "Hearing aid": "سماعة طبية",
+  "Hearing aid": "معينة سمعية",
   "Hebrew": "العبرية",
   "Hey Siri, say with Ozen (Siri then asks what to say)": "يا Siri، قل باستخدام Ozen (ثم تسأل Siri عمّا تريدون قوله)",
   "Hey Siri, start captions in Ozen": "يا Siri، ابدأ الترجمة النصية في Ozen",
@@ -2469,6 +2472,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "توقفت الترجمة النصية وتنبيهات الصوت مؤقتًا أثناء تحويل تسجيل إلى نص",
   "They come back when it’s done": "ستعود عند الانتهاء",
   "Emergency alerts are muted": "تنبيهات الطوارئ صامتة",
+  "Emergency alerts are off": "تنبيهات الطوارئ متوقفة",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "تنبيهات الطوارئ متوقفة في إعدادات الهاتف، لذا لن يصلكم تنبيه إنذار الدخان. المسوا لتشغيلها.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "تنبيهات الطوارئ مضبوطة على الصامت في إعدادات الهاتف، لذا لن يصدر إنذار الدخان صوتًا ولا اهتزازًا. المسوا للإصلاح.",
   "Emergency alerts won’t buzz": "تنبيهات الطوارئ لن تهتز",
@@ -2501,7 +2505,9 @@
   "How to update the computer": "كيفية تحديث الكمبيوتر",
   "Ozen turns speech into captions with a speech model kept on the phone.": "يحوّل Ozen الكلام إلى ترجمة نصية باستخدام نموذج كلام محفوظ على الهاتف.",
   "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "بنموذج بدء صغير ريثما يجهز النموذج الذي اخترتموه · المسوا للإيقاف المؤقت",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت"
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3721,6 +3727,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "录音转写为文字期间，字幕和声音提醒已暂停",
   "They come back when it’s done": "转写完成后会自动恢复",
   "Emergency alerts are muted": "紧急提醒已静音",
+  "Emergency alerts are off": "紧急提醒已关闭",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "紧急提醒在手机设置中已关闭，所以你收不到烟雾报警的提醒。点按即可打开。",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "紧急提醒在手机设置中被设为静音，所以烟雾报警既不会响铃也不会震动。点按即可修复。",
   "Emergency alerts won’t buzz": "紧急提醒不会震动",
@@ -3753,7 +3760,9 @@
   "How to update the computer": "如何更新电脑",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen 借助保存在手机上的语音模型，把说话内容变成字幕。",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。"
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "使用小型启动模型，您选择的模型正在准备中 · 点一下暂停",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4972,7 +4981,8 @@
   "Captions are paused while a recording is turned into text": "Les sous-titres sont en pause pendant la transcription d’un enregistrement",
   "Captions and sound alerts are paused while a recording is turned into text": "Les sous-titres et les alertes sonores sont en pause pendant la transcription d’un enregistrement",
   "They come back when it’s done": "Ils reviennent dès que c’est terminé",
-  "Emergency alerts are muted": "Les alertes d’urgence sont coupées",
+  "Emergency alerts are muted": "Les alertes d’urgence sont en mode silencieux",
+  "Emergency alerts are off": "Les alertes d’urgence sont désactivées",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Les alertes d’urgence sont désactivées dans les réglages du téléphone : une alarme incendie ne vous parviendra pas. Touchez pour les activer.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Les alertes d’urgence sont en mode silencieux dans les réglages du téléphone : une alarme incendie ne sonnera pas et ne fera pas vibrer. Touchez pour corriger.",
   "Emergency alerts won’t buzz": "Les alertes d’urgence ne feront pas vibrer",
@@ -5005,7 +5015,9 @@
   "How to update the computer": "Comment mettre à jour l’ordinateur",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen transforme la parole en sous-titres grâce à un modèle vocal conservé sur le téléphone.",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "Avec un petit modèle de départ, pendant que le modèle choisi se prépare · Touchez pour mettre en pause",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause"
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -6225,6 +6237,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "Die Untertitel und Geräuschhinweise pausieren, während eine Aufnahme in Text umgewandelt wird",
   "They come back when it’s done": "Sie kommen zurück, sobald das fertig ist",
   "Emergency alerts are muted": "Notfallhinweise sind stummgeschaltet",
+  "Emergency alerts are off": "Notfallhinweise sind ausgeschaltet",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Notfallhinweise sind in den Einstellungen des Telefons ausgeschaltet, deshalb erreicht Sie ein Rauchmelder nicht. Zum Einschalten tippen.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Notfallhinweise sind in den Einstellungen des Telefons auf lautlos gestellt, deshalb gibt ein Rauchmelder weder Ton noch Vibration ab. Zum Beheben tippen.",
   "Emergency alerts won’t buzz": "Notfallhinweise vibrieren nicht",
@@ -6257,7 +6270,9 @@
   "How to update the computer": "So aktualisieren Sie den Computer",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen wandelt Sprache mit einem Sprachmodell, das auf dem Telefon gespeichert ist, in Untertitel um.",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "Mit einem kleinen Startmodell, während das gewählte Modell vorbereitet wird · Zum Anhalten tippen",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen"
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7477,6 +7492,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "रिकॉर्डिंग को टेक्स्ट में बदलने के दौरान कैप्शन और आवाज़ के अलर्ट रुके हुए हैं",
   "They come back when it’s done": "काम पूरा होते ही वे अपने आप लौट आएँगे",
   "Emergency alerts are muted": "आपातकालीन अलर्ट म्यूट हैं",
+  "Emergency alerts are off": "आपातकालीन अलर्ट बंद हैं",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "फ़ोन की सेटिंग में आपातकालीन अलर्ट बंद हैं, इसलिए स्मोक अलार्म की सूचना आप तक नहीं पहुँचेगी। चालू करने के लिए टैप करें।",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "फ़ोन की सेटिंग में आपातकालीन अलर्ट साइलेंट पर हैं, इसलिए स्मोक अलार्म पर न आवाज़ होगी और न कंपन। ठीक करने के लिए टैप करें।",
   "Emergency alerts won’t buzz": "आपातकालीन अलर्ट पर कंपन नहीं होगा",
@@ -7509,7 +7525,9 @@
   "How to update the computer": "कंप्यूटर को कैसे अपडेट करें",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen फ़ोन में रखे एक स्पीच मॉडल की मदद से बोले गए शब्दों को कैप्शन में बदलता है।",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।"
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल तैयार हो रहा है · रोकने के लिए टैप करें",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8729,6 +8747,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "As legendas e os avisos de sons estão em pausa enquanto uma gravação é transcrita",
   "They come back when it’s done": "Elas voltam quando terminar",
   "Emergency alerts are muted": "Os alertas de emergência estão silenciados",
+  "Emergency alerts are off": "Os alertas de emergência estão desativados",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Os alertas de emergência estão desativados nas definições do telefone, por isso um alarme de fumo não lhe chegará. Toque para os ativar.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Os alertas de emergência estão em modo silencioso nas definições do telefone, por isso um alarme de fumo não vai tocar nem vibrar. Toque para corrigir.",
   "Emergency alerts won’t buzz": "Os alertas de emergência não vão vibrar",
@@ -8761,7 +8780,9 @@
   "How to update the computer": "Como atualizar o computador",
   "Ozen turns speech into captions with a speech model kept on the phone.": "O Ozen transforma a fala em legendas com um modelo de fala guardado no telemóvel.",
   "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "Com um pequeno modelo inicial enquanto o modelo escolhido é preparado · Toque para pausar",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar"
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9980,7 +10001,8 @@
   "Captions are paused while a recording is turned into text": "Субтитры приостановлены, пока запись преобразуется в текст",
   "Captions and sound alerts are paused while a recording is turned into text": "Субтитры и звуковые оповещения приостановлены, пока запись преобразуется в текст",
   "They come back when it’s done": "Они вернутся, когда это закончится",
-  "Emergency alerts are muted": "Экстренные оповещения отключены",
+  "Emergency alerts are muted": "Экстренные оповещения без звука",
+  "Emergency alerts are off": "Экстренные оповещения выключены",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Экстренные оповещения выключены в настройках телефона, поэтому сигнал дымовой тревоги до вас не дойдёт. Нажмите, чтобы включить.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Экстренные оповещения переведены в беззвучный режим в настройках телефона, поэтому дымовая тревога не прозвучит и не завибрирует. Нажмите, чтобы исправить.",
   "Emergency alerts won’t buzz": "Экстренные оповещения не будут вибрировать",
@@ -10013,7 +10035,9 @@
   "How to update the computer": "Как обновить компьютер",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen превращает речь в субтитры с помощью речевой модели, которая хранится на телефоне.",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "С небольшой начальной моделью, пока готовится выбранная модель · Нажмите для паузы",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы"
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -11233,6 +11257,7 @@
   "Captions and sound alerts are paused while a recording is turned into text": "Los subtítulos y las alertas de sonido están en pausa mientras se transcribe una grabación",
   "They come back when it’s done": "Vuelven cuando termine",
   "Emergency alerts are muted": "Las alertas de emergencia están silenciadas",
+  "Emergency alerts are off": "Las alertas de emergencia están desactivadas",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Las alertas de emergencia están desactivadas en los ajustes del teléfono, así que una alarma de humo no te llegará. Toca para activarlas.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Las alertas de emergencia están en silencio en los ajustes del teléfono, así que una alarma de humo no sonará ni vibrará. Toca para corregirlo.",
   "Emergency alerts won’t buzz": "Las alertas de emergencia no vibrarán",
@@ -11265,7 +11290,9 @@
   "How to update the computer": "Cómo actualizar el ordenador",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen convierte el habla en subtítulos con un modelo de voz guardado en el teléfono.",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "Con un modelo inicial pequeño mientras se prepara el modelo elegido · Toca para pausar",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar"
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12484,7 +12511,8 @@
   "Captions are paused while a recording is turned into text": "Субтитри призупинено, поки запис перетворюється на текст",
   "Captions and sound alerts are paused while a recording is turned into text": "Субтитри та звукові сповіщення призупинено, поки запис перетворюється на текст",
   "They come back when it’s done": "Вони повернуться, коли це завершиться",
-  "Emergency alerts are muted": "Екстрені сповіщення вимкнено",
+  "Emergency alerts are muted": "Екстрені сповіщення без звуку",
+  "Emergency alerts are off": "Екстрені сповіщення вимкнено",
   "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.": "Екстрені сповіщення вимкнено в налаштуваннях телефона, тому сигнал димової тривоги до вас не дійде. Торкніться, щоб увімкнути.",
   "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.": "Екстрені сповіщення переведено в беззвучний режим у налаштуваннях телефона, тому димова тривога не пролунає й не завібрує. Торкніться, щоб виправити.",
   "Emergency alerts won’t buzz": "Екстрені сповіщення не вібруватимуть",
@@ -12517,6 +12545,8 @@
   "How to update the computer": "Як оновити комп’ютер",
   "Ozen turns speech into captions with a speech model kept on the phone.": "Ozen перетворює мовлення на субтитри за допомогою мовної моделі, що зберігається на телефоні.",
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
-  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить."
+  "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить.",
+  "With a small starter model while the model you chose gets ready · Tap to pause": "З невеликою початковою моделлю, поки готується обрана модель · Натисніть для паузи",
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи"
  }
 }
