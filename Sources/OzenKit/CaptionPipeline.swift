@@ -155,6 +155,7 @@ public final class CaptionPipeline {
     public var homeServerReturnCheckSeconds: Double = 5
     public var homeServerReturnSeconds: Double = 60
     var homeClock: () -> ContinuousClock.Instant = { .now }
+    var homeServerCheckSleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// With no backup on the phone, captions stop when the home computer
     /// can't be reached, and once the quick retries run out it is asked
     /// this often. Shorter than the switch-back minute: here nothing is
@@ -3833,7 +3834,8 @@ public final class CaptionPipeline {
                 guard let wait = self?.homeServerCheckWait(
                     sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
                 ) else { return }
-                try? await Task.sleep(for: wait)
+                guard let sleep = self?.homeServerCheckSleep else { return }
+                await sleep(wait)
                 checkStarted = .now
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
