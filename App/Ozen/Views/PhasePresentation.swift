@@ -101,6 +101,7 @@ struct PhasePresentation {
         soundsOnly: Bool = false,
         builtInOffered: Bool = false,
         modelGettingReady: Bool = false,
+        starterCover: Bool = false,
         modelJustReady: Bool = false,
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
@@ -204,9 +205,17 @@ struct PhasePresentation {
         // The phone's built-in recognition writes the captions until the
         // chosen model, still to download, is ready (see `BuiltInWhileWaiting`).
         case .listening where coveringForCloud && coverReason == .waitingForWiFi:
-            let detail = modelGettingReady
-                ? tr("בזיהוי הדיבור המובנה בטלפון, בזמן שהמודל בהכנה · הקישו כדי להשהות", "With the phone’s built-in recognition while the model gets ready · Tap to pause")
-                : tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
+            let detail: String
+            switch (starterCover, modelGettingReady) {
+            case (true, true):
+                detail = tr("עם מודל התחלה קטן, בזמן שהמודל שבחרתם בהכנה · הקישו כדי להשהות", "With a small starter model while the model you chose gets ready · Tap to pause")
+            case (true, false):
+                detail = tr("עם מודל התחלה קטן, עד שהמודל שבחרתם יירד ב־Wi‑Fi · הקישו כדי להשהות", "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause")
+            case (false, true):
+                detail = tr("בזיהוי הדיבור המובנה בטלפון, בזמן שהמודל בהכנה · הקישו כדי להשהות", "With the phone’s built-in recognition while the model gets ready · Tap to pause")
+            case (false, false):
+                detail = tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
+            }
             self.init(title: tr("מאזינה", "Listening"), detail: detail, systemImage: "waveform", tint: .green, action: .pause)
 
         case .listening where coveringForCloud && engine == .homeServer && coveredEngine == .cloud:

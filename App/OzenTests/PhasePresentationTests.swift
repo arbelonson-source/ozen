@@ -91,6 +91,20 @@ struct PhasePresentationTests {
         #expect(plain.detail?.contains("לכתוביות כבר עכשיו") == false)
     }
 
+    @Test("captions from the starter model while the chosen model downloads say so, not that the built-in recognition writes them")
+    func coveringWithTheStarter() {
+        func covering(gettingReady: Bool) -> PhasePresentation {
+            PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false, coveringForCloud: true, coveredEngine: .whisperKit, coverReason: .waitingForWiFi, modelGettingReady: gettingReady, starterCover: true)
+        }
+        for status in [covering(gettingReady: false), covering(gettingReady: true)] {
+            #expect(status.tint == .green && status.action == .pause)
+            #expect(status.detail?.contains("מודל התחלה קטן") == true)
+            #expect(status.detail?.contains("המובנה בטלפון") == false)
+        }
+        #expect(covering(gettingReady: false).detail?.contains("Wi\u{2011}Fi") == true)
+        #expect(covering(gettingReady: true).detail?.contains("בהכנה") == true)
+    }
+
     @Test("captions from the built-in recognition while the model waits say so, not that the cloud is down")
     func coveringForTheWaitingModel() {
         func covering(gettingReady: Bool) -> PhasePresentation {
