@@ -144,12 +144,18 @@ class RobotsTest(unittest.TestCase):
 
 
 class Site:
-    def __init__(self, robots, redirect=None, robots_hops=0):
+    def __init__(self, robots, redirect=None, robots_hops=0, a_to=None, robots_to=None):
         self.seen = []
         seen = self.seen
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 seen.append(self.path)
+                to = a_to if self.path == "/a.ogg" else robots_to if self.path == "/robots.txt" else None
+                if to:
+                    self.send_response(302)
+                    self.send_header("Location", to)
+                    self.end_headers()
+                    return
                 hop = 0 if self.path == "/robots.txt" else int(self.path[7:]) if self.path.startswith("/policy") else None
                 if hop is not None and hop < robots_hops:
                     self.send_response(302)
@@ -182,8 +188,8 @@ class Site:
 
 
 class RedirectTest(unittest.TestCase):
-    def start(self, robots, redirect=None, robots_hops=0):
-        site = Site(robots, redirect, robots_hops)
+    def start(self, robots, redirect=None, robots_hops=0, a_to=None, robots_to=None):
+        site = Site(robots, redirect, robots_hops, a_to, robots_to)
         self.addCleanup(site.close)
         return site
 
@@ -220,6 +226,16 @@ class RedirectTest(unittest.TestCase):
             fetch.download(origin.url + "/a.ogg")
         self.assertNotIn("/b.ogg", target.seen)
         self.assertLessEqual(len(target.seen), 5)
+
+    def test_a_recording_redirected_through_a_robots_txt_path_is_still_checked_where_it_lands(self):
+        fetch = load("fetch_siren_set", "fetch-siren-set.py")
+        target = self.start("User-agent: *\nDisallow: /b.ogg\n")
+        origin = self.start("", a_to="/robots.txt", robots_to=target.url + "/b.ogg")
+        fetch.ROBOTS[origin.url] = fetch.urllib.robotparser.RobotFileParser()
+        fetch.ROBOTS[origin.url].allow_all = True
+        with self.assertRaises(urllib.error.HTTPError):
+            fetch.download(origin.url + "/a.ogg")
+        self.assertNotIn("/b.ogg", target.seen)
 
     def test_a_robots_txt_redirect_is_checked_by_the_preflight_too(self):
         fetch = load("fetch_siren_set", "fetch-siren-set.py")

@@ -22,8 +22,10 @@ ROBOTS = {}
 
 def read_rules(robots):
     parser = urllib.robotparser.RobotFileParser()
+    request = urllib.request.Request(robots, headers=fsd50k.AGENT)
+    request.robots = True
     try:
-        text = fsd50k.fetch(urllib.request.Request(robots, headers=fsd50k.AGENT), 30).decode("utf-8", "replace")
+        text = fsd50k.fetch(request, 30).decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         if 400 <= error.code < 500 and error.code not in (401, 403, 429):
             parser.allow_all = True
@@ -49,7 +51,7 @@ ROBOTS_HOPS = 3
 
 class Guard(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if getattr(req, "robots", False) or urlsplit(req.full_url).path == "/robots.txt":
+        if getattr(req, "robots", False):
             hops = getattr(req, "robots_hops", 0) + 1
             if hops > ROBOTS_HOPS:
                 raise urllib.error.HTTPError(newurl, 403, "too many redirects for robots.txt", headers, fp)
