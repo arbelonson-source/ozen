@@ -906,10 +906,11 @@ public final class CaptionPipeline {
                await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
-            // The built-in recognition didn't take the first captions: the
-            // download goes on as without a cover, on the permission and
-            // connection as they are after the wait, not as they were.
-            if builtInCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
+            // Neither the built-in recognition nor the starter took the first
+            // captions: the download goes on as without a cover, on the
+            // permission and connection as they are after the wait, not as
+            // they were.
+            if builtInCoversFirstDownload || starterCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
                 allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
                 if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
@@ -4121,9 +4122,11 @@ public final class CaptionPipeline {
         if let why = phase.failure, why.engineUnavailability != nil {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
-            starterGivenUp = true
-            starterCover = false
             let fallback = coveredSettings ?? latest
+            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
+                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
+            if !turnedAway { starterGivenUp = true }
+            starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)

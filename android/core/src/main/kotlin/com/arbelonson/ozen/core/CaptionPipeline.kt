@@ -1192,10 +1192,10 @@ class CaptionPipeline(
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
             }
-            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
-                coverDownloadWithStarter(settings, neededMegabytes, run)
-            ) {
-                return
+            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
+                if (coverDownloadWithStarter(settings, neededMegabytes, run)) return
+                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                if (refuseDownload(megabytes, allowCellular)) return
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
@@ -4232,15 +4232,16 @@ class CaptionPipeline(
         val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
         val starterNeeds = probeEngine(probed).pendingInstallMegabytes() ?: 0
         if (runID != run) return true
+        val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
+        if (runID != run) return true
+        if (noRoomForBoth) {
+            logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
+            return false
+        }
         // Kept as the covered settings themselves, so what is changed while
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
         val starter = StarterModel.settingsFor(latest) ?: return false
-        if (storageShortfall(starterNeeds + chosenNeedsMegabytes) != null) {
-            logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
-            return false
-        }
-        if (runID != run) return true
         logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
         tearDownSession()
         coverRestartPending = true
@@ -4259,7 +4260,9 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            starterGivenUp = true
+            val turnedAway = failure.reason.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi ||
+                ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) != ModelDownloadGate.Decision.Proceed
+            if (!turnedAway) starterGivenUp = true
             starterCover = false
             tearDownSession()
             phase = PipelinePhase.Idle

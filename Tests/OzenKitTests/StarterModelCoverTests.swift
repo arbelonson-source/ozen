@@ -264,6 +264,40 @@ struct StarterModelCoverTests {
         await started.value
     }
 
+    @Test("turning mobile data off while the starter's room is probed, then the starter standing aside for lack of room, starts no download on mobile data", .timeLimit(.minutes(1)))
+    func mobileDataOffDuringStarterRoomProbe() async {
+        let r = rig(network: .cellular, freeMegabytes: 950)
+        r.pipeline.builtInCoversFirstDownload = false
+        let probeGate = PrepareGate()
+        r.starter.pendingInstallGate = probeGate
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldInstalls == 1 }, "the starter's room was never probed: \(r.pipeline.phase)")
+        await r.pipeline.setAllowCellularModelDownload(false)
+        await probeGate.open()
+        await started.value
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(r.starter.prepareCount == 0, "the starter downloaded on mobile data after the switch went off")
+        #expect(r.model.prepareCount == 0, "the chosen model downloaded on mobile data after the switch went off")
+        #expect(r.pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+    }
+
+    @Test("a starter turned away for mobile data is tried again when Wi-Fi returns, not given up for the whole session", .timeLimit(.minutes(1)))
+    func starterTurnedAwayIsTriedAgain() async {
+        let r = rig(network: .cellular, holdStarter: true)
+        r.starter.duringPrepare = nil
+        r.starter.availability = .unavailable(.modelDownloadFailed, "cellular downloads were turned off")
+        let started = Task { await r.pipeline.start(settings: onCellular()) }
+        #expect(await eventually { r.starter.heldPrepares == 1 })
+        await r.pipeline.setAllowCellularModelDownload(false)
+        await r.starterGate.open()
+        #expect(await eventually { r.pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi }, "\(r.pipeline.phase)")
+        r.starter.availability = .available
+        r.monitor.change(to: .wifi)
+        #expect(await eventually { r.pipeline.phase == .listening && r.pipeline.coversWithStarter }, "no captions from the starter after Wi-Fi came back: \(r.pipeline.phase)")
+        await r.modelGate.open()
+        await started.value
+    }
+
     @Test("room for both downloads still gets the starter", .timeLimit(.minutes(1)))
     func roomForBoth() async {
         let r = rig(freeMegabytes: 4_000)
