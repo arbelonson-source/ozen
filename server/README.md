@@ -239,8 +239,8 @@ counts and errors, never caption text or audio. A second file, `server.err`,
 catches only what the program prints outside the log (a crash message). At
 5 MB it is kept as `server.err.1` and started again: on Windows each time the
 server starts, on Linux each time `run.sh` restarts it. When the graphics card
-keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
-minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
+keeps failing, or the server crashes, `run.sh` waits longer between restarts,
+from 5 seconds up to 5 minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
 left as it is. On Linux the log files are readable by your account only; on
 Windows they keep the install folder's permissions.
 The systemd service does not use `--log-file`: its log stays in the journal
@@ -264,6 +264,14 @@ Run `python pairing.py` again if the page looks out of date.
   of Ozen). Close it and start Ozen again. Ozen stops with exit code 5 and waits
   a minute before the launcher starts it again; `run.sh` waits longer each time,
   up to 5 minutes, and the Windows launcher waits a minute plus its 5 seconds.
+- **The server stopped and phones use their own model:** `run.sh` starts the server
+  again after every exit except these: 0 (stopped on purpose), 2 (a usage error, or
+  an empty `pairing-code`), 126 and 127 (the program could not be started), and 129,
+  130 and 143 (stopped by a hang-up, Ctrl+C or a stop request). A crash, such as 1,
+  134, 137 (out of memory) or 139, is logged in `server.err` as "stopped
+  unexpectedly (exit status N)" and the server starts again after the growing wait.
+  `run.cmd` on Windows starts the server again after every exit, a clean stop
+  included, because closing its window is how you stop it there.
 - **"The speech models could not be loaded":** the graphics card is out of
   memory or its driver is too old; see the log for the exact error.
 

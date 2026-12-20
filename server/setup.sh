@@ -475,21 +475,27 @@ ${cache_exports}if [[ $cpu == 0 ]]; then
     export LD_LIBRARY_PATH="\$(venv/bin/python -c 'import nvidia.cublas.lib, nvidia.cudnn.lib; print(list(nvidia.cublas.lib.__path__)[0] + ":" + list(nvidia.cudnn.lib.__path__)[0])'):\${LD_LIBRARY_PATH:-}"
 fi
 export OZEN_TOKEN="\$(cat pairing-code)"
+if ! grep -q '[^[:space:]]' pairing-code; then
+    echo "Ozen server not started: pairing-code is empty. Delete it and run setup again to make a new code." >&2
+    exit 2
+fi
 delay=5
 while true; do
     status=0
     started=\$(date +%s)
     venv/bin/python ozen_server.py $defaults "\$@" || status=\$?
-    [[ \$status == 3 || \$status == 4 || \$status == 5 ]] || exit \$status
+    case \$status in
+        0|2|126|127|129|130|143) exit \$status ;;
+    esac
     if (( \$(date +%s) - started >= 600 )); then delay=5; fi
     if [[ -f server.err ]] && (( \$(wc -c < server.err) > 5000000 )); then
         if cp server.err server.err.1; then : > server.err; fi
     fi
-    if [[ \$status == 5 ]]; then
-        echo "Ozen server stopped: another program is using its port; starting it again" >&2
-    else
-        echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2
-    fi
+    case \$status in
+        5) echo "Ozen server stopped: another program is using its port; starting it again" >&2 ;;
+        3|4) echo "Ozen server stopped: the graphics card failed or could not load the models; starting it again" >&2 ;;
+        *) echo "Ozen server stopped unexpectedly (exit status \$status); starting it again" >&2 ;;
+    esac
     sleep \$delay
     delay=\$(( delay < 150 ? delay * 2 : 300 ))
 done
