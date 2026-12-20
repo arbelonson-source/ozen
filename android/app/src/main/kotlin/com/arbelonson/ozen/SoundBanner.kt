@@ -86,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.AlertFlash
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.tr
@@ -270,12 +271,7 @@ internal fun alertFlash(heard: SoundAlert?): Pair<Color, Float> {
     return soundTint(tint) to strength
 }
 
-internal fun soundTint(importance: SoundEvent.Importance): Color = when (importance) {
-    SoundEvent.Importance.Critical -> Color(0xFFBF0000)
-    SoundEvent.Importance.High -> Color(0xFFB34D00)
-    SoundEvent.Importance.Medium -> Color(0xFF0052BF)
-    SoundEvent.Importance.Low -> Color(0xFF4D4D4D)
-}
+internal fun soundTint(importance: SoundEvent.Importance): Color = CaptionColours.flashTint(importance).colour()
 
 internal fun soundIcon(systemImage: String): ImageVector = when {
     systemImage == "drop.triangle.fill" -> Icons.Rounded.Whatshot

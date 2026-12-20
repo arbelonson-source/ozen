@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.tr
 
@@ -29,31 +30,17 @@ data class CaptionTheme(
 
         private fun chosen(theme: Theme, systemDark: Boolean): CaptionTheme = when (theme) {
             Theme.MatchPhone -> chosen(if (systemDark) Theme.Dark else Theme.Light, systemDark)
-            Theme.Dark -> CaptionTheme(
-                background = Color.Black,
-                text = Color.White,
-                pendingText = Color.White.copy(alpha = 0.78f),
-                numberText = NUMBER_YELLOW,
-                chrome = Color.White,
-                isLight = false,
-            )
-            Theme.HighContrast -> CaptionTheme(
-                background = Color.Black,
-                text = NUMBER_YELLOW,
-                pendingText = NUMBER_YELLOW.copy(alpha = 0.78f),
-                numberText = Color.White,
-                chrome = NUMBER_YELLOW,
-                isLight = false,
-                boxesNumbers = true,
-            )
-            Theme.Light -> CaptionTheme(
-                background = Color.White,
-                text = Color.Black,
-                pendingText = Color.Black.copy(alpha = 0.7f),
-                numberText = Color(red = 0f, green = 0.25f, blue = 0.7f),
-                chrome = Color.Black,
-                isLight = true,
-            )
+            else -> CaptionColours.look(theme).let { look ->
+                CaptionTheme(
+                    background = look.background.colour(),
+                    text = look.text.colour(),
+                    pendingText = look.pendingText.colour().copy(alpha = look.pendingAlpha.toFloat()),
+                    numberText = look.numberText.colour(),
+                    chrome = look.chrome.colour(),
+                    isLight = theme == Theme.Light,
+                    boxesNumbers = theme == Theme.HighContrast,
+                )
+            }
         }
 
         fun name(theme: Theme): String = when (theme) {

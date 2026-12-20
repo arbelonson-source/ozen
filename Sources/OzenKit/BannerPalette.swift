@@ -5,6 +5,11 @@ public enum BannerPalette {
 
     public static let orange: Components = (red: 0.66, green: 0.28, blue: 0)
     public static let red: Components = (red: 0.75, green: 0, blue: 0)
+    public static let yellow: Components = (red: 0.55, green: 0.38, blue: 0)
+    public static let green: Components = (red: 0, green: 0.45, blue: 0.15)
+    public static let purple: Components = (red: 0.45, green: 0.18, blue: 0.65)
+    public static let blue: Components = (red: 0, green: 0.32, blue: 0.75)
+    public static let grey: Components = (red: 0.3, green: 0.3, blue: 0.3)
     public static let fillAlpha: Double = 0.92
     public static let subtitleOpacity: Double = 1.0
     public static let white: Components = (red: 1, green: 1, blue: 1)
