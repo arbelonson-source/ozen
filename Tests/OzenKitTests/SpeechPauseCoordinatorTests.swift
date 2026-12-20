@@ -171,4 +171,14 @@ struct SpeechPauseCoordinatorTests {
         #expect(!coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle, duringCall: true))
         #expect(coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle))
     }
+
+    @Test("listening for sounds alone keeps the session, whatever the phase says")
+    func keepsItForSoundsOnly() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        #expect(!coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle, soundsOnly: true))
+        #expect(!coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .paused, soundsOnly: true))
+        #expect(coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle, soundsOnly: false))
+    }
 }

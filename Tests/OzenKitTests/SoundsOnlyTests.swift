@@ -67,6 +67,49 @@ struct SoundsOnlyTests {
         #expect(pipeline.soundAlerts.first?.event.identifier == "smoke_detector")
     }
 
+    @Test("the phone saying a phrase while sounds alone listen leaves the session and the capture running")
+    func speakingKeepsTheSessionForSoundsOnly() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.isListeningForSoundsOnly)
+        let before = audio.endSessionCalls
+
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before)
+        #expect(audio.isCapturing)
+        #expect(pipeline.isListeningForSoundsOnly)
+    }
+
+    @Test("the same from a start that never ran captions, and while the sounds-only run is still opening")
+    func speakingKeepsTheSessionFromIdleAndWhileOpening() async {
+        let idleAudio = FakeAudioCapturer()
+        let idle = makeSoundsPipeline(audio: idleAudio)
+        defer { idle.stop() }
+        await idle.listenForSoundsOnly()
+        #expect(idle.isListeningForSoundsOnly)
+        let before = idleAudio.endSessionCalls
+        idle.releaseSessionAfterSpeaking()
+        #expect(idleAudio.endSessionCalls == before)
+        #expect(idleAudio.isCapturing)
+
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.holdPrepare = true
+        let opening = makeSoundsPipeline(audio: audio)
+        defer { opening.stop() }
+        let starting = Task { await opening.listenForSoundsOnly() }
+        #expect(await eventually { audio.isHoldingPrepare })
+        let openingBefore = audio.endSessionCalls
+        opening.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == openingBefore)
+        audio.releasePrepare()
+        await starting.value
+        #expect(opening.isListeningForSoundsOnly)
+    }
+
     @Test("sound alerts alone say when the picked microphone drops, and clear when it returns")
     func pickedMicrophoneDropIsShown() async {
         let builtIn = AudioInputDescriptor(uid: "builtin", portName: "iPhone Microphone", portType: .builtInMic)

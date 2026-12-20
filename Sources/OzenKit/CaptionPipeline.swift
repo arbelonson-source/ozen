@@ -5018,8 +5018,11 @@ public final class CaptionPipeline {
     /// The phone finished saying a phrase while captions are stopped or
     /// paused by hand. Saying it took the audio session, and nothing else
     /// hands it back.
+    /// Not while sound alerts listen on their own, or are opening to: they
+    /// leave the phase idle or paused and need the session.
     public func releaseSessionAfterSpeaking() {
         guard phase == .idle || phase == .paused else { return }
+        guard !soundsOnlyChosen, !isListeningForSoundsOnly, soundsOnlyOpening.isEmpty else { return }
         releaseAudioSession()
     }
 

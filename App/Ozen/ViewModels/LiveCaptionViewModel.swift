@@ -2641,7 +2641,8 @@ public final class LiveCaptionViewModel {
                 generation: generation,
                 synthesizerBusy: self.synthesizer?.isBusy ?? false,
                 phase: self.pipeline.phase,
-                duringCall: self.isInterruptedBySystem
+                duringCall: self.isInterruptedBySystem,
+                soundsOnly: self.pipeline.soundsOnlyChosen || self.pipeline.isListeningForSoundsOnly
             ) else { return }
             self.pipeline.releaseSessionAfterSpeaking()
         }

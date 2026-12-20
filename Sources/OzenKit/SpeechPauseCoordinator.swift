@@ -110,9 +110,11 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
     /// music or podcast the person had playing stays silent. True means:
     /// give the session back now. Not while captions run or are held for the
     /// phrase, nor when another phrase was asked for or is still playing,
-    /// nor during a call (the system has the session then).
-    public func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false) -> Bool {
-        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !duringCall else { return false }
+    /// nor during a call (the system has the session then), nor while sound
+    /// alerts listen on their own (`soundsOnly`): they keep the phase idle or
+    /// paused and need the session.
+    public func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false, soundsOnly: Bool = false) -> Bool {
+        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !duringCall, !soundsOnly else { return false }
         return phase == .idle || phase == .paused
     }
 
