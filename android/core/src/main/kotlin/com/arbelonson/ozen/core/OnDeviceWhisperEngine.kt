@@ -188,9 +188,10 @@ class OnDeviceWhisperEngine(
         }
     }
 
-    @Volatile private var speechWaiting = false
+    @Volatile private var intakeProgress = AudioIntake.Progress()
 
-    override val hasUndecodedSpeech: Boolean get() = speechWaiting
+    override val intakeSamples: Long get() = intakeProgress.samples
+    override val hasUndecodedSpeech: Boolean get() = intakeProgress.waiting
 
     @Volatile private var yieldedFinals = AtomicInteger()
 
@@ -326,9 +327,17 @@ class OnDeviceWhisperEngine(
     override val isLoadingModel: Boolean get() = synchronized(lock) { preparing > 0 }
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        val progress = AudioIntake.Progress()
+        intakeProgress = progress
         val finals = AtomicInteger()
         yieldedFinals = finals
-        return tokenFlow { tokens -> streamLock.withLock { runStreaming(languageCode, audio, tokens, finals) } }
+        return tokenFlow { tokens ->
+            try {
+                streamLock.withLock { runStreaming(languageCode, audio, tokens, finals, progress) }
+            } finally {
+                progress.waiting = false
+            }
+        }
     }
 
     // MARK: - Streaming
@@ -361,13 +370,19 @@ class OnDeviceWhisperEngine(
         null
     }
 
-    private suspend fun runStreaming(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>, finals: AtomicInteger) {
+    private suspend fun runStreaming(
+        languageCode: String,
+        audio: Flow<FloatArray>,
+        tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
+        progress: AudioIntake.Progress,
+    ) {
         val pipe = synchronized(lock) { passes } ?: throw NotPrepared()
         val specialTokenBegin = pipe.specialTokenBegin
 
         // Made where the model runs too: its buffer holds 30 s of audio,
         // about 1.9 MB to clear at every start of captions.
-        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt()) }
+        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt(), progress) }
         coroutineScope {
             // Taken in where the model runs, not on the collector's thread:
             // the app collects the captions on its main thread, and the voice
@@ -384,7 +399,6 @@ class OnDeviceWhisperEngine(
             try {
                 streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens, finals)
             } finally {
-                speechWaiting = false
                 intakeJob.cancel()
             }
         }
@@ -457,7 +471,6 @@ class OnDeviceWhisperEngine(
             val total = status.count
 
             val speechEnd = status.lastSpeechEnd
-            speechWaiting = speechEnd != null
             if (speechEnd == null) {
                 // Nothing but silence so far: don't run the model at all
                 // (that's where hallucinations come from), just keep a

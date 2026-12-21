@@ -373,7 +373,9 @@ class FakeEngine(
         tokenChannel = created
         return channelFlow {
             val feeder = launch {
+                intakeGate?.wait()
                 audio.collect {
+                    intake?.append(it)
                     chunksSeen += 1
                     heardChunks.add(it)
                 }
@@ -404,8 +406,11 @@ class FakeEngine(
     }
 
     /** Whether speech the engine took in still waits to be decoded into a finished line. */
+    internal var intake: AudioIntake? = null
+    var intakeGate: PrepareGate? = null
     @Volatile var undecodedSpeech = false
-    override val hasUndecodedSpeech: Boolean get() = undecodedSpeech
+    override val intakeSamples: Long? get() = intake?.progress?.samples
+    override val hasUndecodedSpeech: Boolean get() = intake?.progress?.waiting ?: undecodedSpeech
 
     private val cellularHistory = ArrayList<Boolean>()
 

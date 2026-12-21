@@ -70,8 +70,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
     public nonisolated var reportsDecodeProgress: Bool { true }
     public nonisolated var reportsSpeechPositions: Bool { true }
-    private nonisolated let undecoded = UndecodedSpeechFlag()
-    public nonisolated var hasUndecodedSpeech: Bool { undecoded.isWaiting }
+    public nonisolated var intakeSamples: Int? { yieldedFinals.intake.samples }
+    public nonisolated var hasUndecodedSpeech: Bool { yieldedFinals.intake.isWaiting }
     private nonisolated let yieldedFinals = YieldedFinals()
     public nonisolated var finalsYielded: Int { yieldedFinals.count }
 
@@ -482,6 +482,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // (see `VoiceEvidence`).
         let silero = SileroVoiceScorer()
         let intake = SpeechIntake(
+            progress: finals.intake,
             detector: .forWhisperLines(),
             pauseSamples: pauseSamples,
             voiceScorer: silero.map { scorer in scorer.score },
@@ -496,7 +497,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         }
         defer {
             intakeTask.cancel()
-            undecoded.set(false)
+            finals.intake.finish()
         }
 
         // Reports how far the decoding has got in the audio this stream was
@@ -534,7 +535,6 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let status = intake.status()
             let total = status.count
 
-            undecoded.set(status.lastSpeechEnd != nil)
             guard let speechEnd = status.lastSpeechEnd else {
                 // Nothing but silence so far: don't run the model at all
                 // (that's where hallucinations come from), just keep a

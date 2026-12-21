@@ -155,6 +155,7 @@ public final class CaptionPipeline {
     public var homeServerReturnCheckSeconds: Double = 5
     public var homeServerReturnSeconds: Double = 60
     var homeClock: () -> ContinuousClock.Instant = { .now }
+    var homeServerCheckSleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// With no backup on the phone, captions stop when the home computer
     /// can't be reached, and once the quick retries run out it is asked
     /// this often. Shorter than the switch-back minute: here nothing is
@@ -894,6 +895,11 @@ public final class CaptionPipeline {
                 )
                 return
             }
+            // The switch may have been turned off during the file and free-space
+            // checks above, which a start covering the chosen model (the
+            // starter) doesn't refresh its settings for: asked again, as it is now.
+            allowCellular = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+            if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
                await coverDownloadWithBuiltIn(settings, run: run) {
                 return
@@ -902,10 +908,11 @@ public final class CaptionPipeline {
                await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
-            // The built-in recognition didn't take the first captions: the
-            // download goes on as without a cover, on the permission and
-            // connection as they are after the wait, not as they were.
-            if builtInCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
+            // Neither the built-in recognition nor the starter took the first
+            // captions: the download goes on as without a cover, on the
+            // permission and connection as they are after the wait, not as
+            // they were.
+            if builtInCoversFirstDownload || starterCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
                 allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
                 if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
@@ -1002,7 +1009,7 @@ public final class CaptionPipeline {
             await engine.setDecodeProgress(nil)
             guard runID == run else { return }
         } else {
-            let replayed = replaying(replay, then: fan.outputs[0], byDecoding: engine.reportsDecodeProgress)
+            let replayed = replaying(replay, then: fan.outputs[0], engineSamples: fan.engineSamples, byDecoding: engine.reportsDecodeProgress)
             engineAudio = replayed.audio
             crossing = replayed.report == nil ? nil : replayed.reader
             await engine.setDecodeProgress(replayed.report)
@@ -3698,7 +3705,7 @@ public final class CaptionPipeline {
     /// is counted by what it says it has decoded instead: `report` is for
     /// its `setDecodeProgress`, and the pulls then count nothing.
     private func replaying(
-        _ replay: [Float], then live: AsyncStream<[Float]>, byDecoding: Bool
+        _ replay: [Float], then live: AsyncStream<[Float]>, engineSamples: ArrivalCounter, byDecoding: Bool
     ) -> (audio: AsyncStream<[Float]>, reader: ReplayReader, report: (@Sendable (Int, Int) -> Void)?) {
         let step = Int(Self.sampleRate / 5)
         let (queue, continuation) = AsyncStream<ReplayChunk>.makeStream(
@@ -3713,7 +3720,9 @@ public final class CaptionPipeline {
             }
             for await chunk in live {
                 if Task.isCancelled { break }
-                continuation.yield(ReplayChunk(samples: chunk, isLive: true))
+                if case .dropped(let lost) = continuation.yield(ReplayChunk(samples: chunk, isLive: true)) {
+                    engineSamples.increment(by: -lost.samples.count)
+                }
             }
             continuation.finish()
         }
@@ -3829,7 +3838,8 @@ public final class CaptionPipeline {
                 guard let wait = self?.homeServerCheckWait(
                     sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
                 ) else { return }
-                try? await Task.sleep(for: wait)
+                guard let sleep = self?.homeServerCheckSleep else { return }
+                await sleep(wait)
                 checkStarted = .now
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
@@ -3955,7 +3965,12 @@ public final class CaptionPipeline {
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
         if isReadingVoice { return false }
-        if starterCover, let engine = currentEngine, engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled { return false }
+        if starterCover, let engine = currentEngine {
+            // Read downstream in order: queued audio can become speech,
+            // then a yielded final, while this check is running.
+            if let taken = engine.intakeSamples, let fanOut, taken < fanOut.engineSamples.value + replayedSamples { return false }
+            if engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled { return false }
+        }
         if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
@@ -4013,7 +4028,10 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
-    private var starterStarting = false
+    // Counts the starter starts running: a connection report then must not begin the
+    // chosen model's download beside them, which a starter start would overwrite.
+    // A counter, so an obsolete start finishing can't clear a newer one's hold.
+    private var starterStarting = 0
 
     public var coversWithStarter: Bool { isCoveringForCloud && starterCover }
 
@@ -4103,16 +4121,18 @@ public final class CaptionPipeline {
         coverReason = .waitingForWiFi
         coveredSettings = latest
         starterCover = true
-        starterStarting = true
+        starterStarting += 1
         await start(settings: starter)
-        starterStarting = false
+        starterStarting -= 1
         guard coversWithStarter else { return true }
         if let why = phase.failure, why.engineUnavailability != nil {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
-            starterGivenUp = true
-            starterCover = false
             let fallback = coveredSettings ?? latest
+            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
+                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
+            if !turnedAway { starterGivenUp = true }
+            starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)
@@ -4156,7 +4176,7 @@ public final class CaptionPipeline {
     /// engine twice, and a recording being transcribed stops its download.
     private func getWaitingModelReadyIfAllowed(on conditions: NetworkConditions? = nil) {
         guard isCoveringForCloud, coverReason == .waitingForWiFi, phase != .idle,
-              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, !starterStarting, !isTranscribingRecording,
+              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, starterStarting == 0, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
         let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
@@ -5056,7 +5076,7 @@ final class ArrivalCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var value: Int { lock.withLock { count } }
-    func increment() { lock.withLock { count += 1 } }
+    func increment(by amount: Int = 1) { lock.withLock { count += amount } }
 }
 
 private struct ReplayChunk: Sendable {

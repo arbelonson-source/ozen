@@ -199,8 +199,10 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var reportsDecoding = false
     var reportsDecodeProgress: Bool { reportsDecoding }
     var reportsSpeechPositions = false
+    var intakeProgress: UndecodedSpeechFlag?
+    var intakeSamples: Int? { intakeProgress?.samples }
     var hasUndecodedSpeech: Bool {
-        get { lock.withLock { undecoded } }
+        get { intakeProgress?.isWaiting ?? lock.withLock { undecoded } }
         set { lock.withLock { undecoded = newValue } }
     }
     private var undecoded = false

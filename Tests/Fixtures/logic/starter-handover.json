@@ -1,6 +1,38 @@
 {
   "cases": [
     {
+      "name": "speech arrives while the decoder sleeps: the starter writes it before handing over",
+      "steps": [
+        {"op": "sleepDecoder"},
+        {"op": "say", "seconds": 9, "level": 0.0009},
+        {"op": "say", "seconds": 0.1, "level": 0.00165},
+        {"op": "intakeHeardSpeech"},
+        {"op": "modelReady"},
+        {"op": "holdsTheStarter"},
+        {"op": "final", "text": "quiet words"},
+        {"op": "trimSpeech"},
+        {"op": "chosen"},
+        {"op": "chosenFinal", "text": "next"}
+      ],
+      "expect": {"lines": ["quiet words", "next"], "active": "chosen", "handOvers": 1, "chosenHeard": [0.5]}
+    },
+    {
+      "name": "audio queued before intake: wait even if the voice reader has caught up",
+      "steps": [
+        {"op": "holdIntake"},
+        {"op": "say", "seconds": 9, "level": 0.0009},
+        {"op": "say", "seconds": 0.1, "level": 0.00165},
+        {"op": "modelReady"},
+        {"op": "holdsTheStarter"},
+        {"op": "releaseIntake"},
+        {"op": "intakeHeardSpeech"},
+        {"op": "final", "text": "waiting words"},
+        {"op": "trimSpeech"},
+        {"op": "chosen"}
+      ],
+      "expect": {"lines": ["waiting words"], "active": "chosen", "handOvers": 1, "chosenHeard": [0.5]}
+    },
+    {
       "name": "nothing pending: the chosen model takes over at the first pause",
       "steps": [
         {"op": "say", "seconds": 2, "level": 0.1},

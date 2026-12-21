@@ -26,6 +26,7 @@ class StarterModelPipelineTest {
 
     private class Rig(val base: FakeEngine, val model: FakeEngine, val builtIn: FakeEngine, val network: FakeNetworkMonitor, val audio: FakeAudioCapturer) {
         val made = ArrayList<String>()
+        var storageChecks = 0
     }
 
     private fun TestScope.rig(
@@ -37,6 +38,10 @@ class StarterModelPipelineTest {
         builtInCovers: Boolean = false,
         modelGate: PrepareGate? = null,
         baseGate: PrepareGate? = null,
+        freeMegabytes: Long? = null,
+        storageGate: PrepareGate? = null,
+        gatedStorageCheck: Int = 2,
+        soundDetector: SoundEventDetecting? = null,
     ): Pair<Rig, CaptionPipeline> {
         val base = FakeEngine(TranscriptionEngineKind.WhisperKit).apply {
             pendingDownload = 60
@@ -70,6 +75,14 @@ class StarterModelPipelineTest {
             },
             recovery = AutoRecoveryPolicy.disabled(),
             network = rig.network,
+            soundDetector = soundDetector,
+            availableStorageBytes = freeMegabytes?.let { free ->
+                {
+                    rig.storageChecks += 1
+                    if (rig.storageChecks == gatedStorageCheck) storageGate?.wait()
+                    free * 1_000_000L
+                }
+            },
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
         pipeline.handOverCheckSeconds = 0.02
@@ -437,6 +450,29 @@ class StarterModelPipelineTest {
     }
 
     @Test
+    fun `a Base turned away for mobile data is tried again when Wi-Fi returns, not given up for the whole session`() = runTest {
+        val baseGate = PrepareGate()
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular, baseGate = baseGate, modelGate = modelGate)
+        rig.base.duringPrepare = null
+        rig.base.availability = EngineAvailability.Unavailable(EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "cellular downloads were turned off"))
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.base.heldPrepares == 1 })
+            pipeline.setAllowCellularModelDownload(false)
+            baseGate.open()
+            assertTrue(eventually { pipeline.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi }, "${pipeline.phase}")
+            rig.base.availability = EngineAvailability.Available
+            rig.network.change(NetworkConditions.wifi)
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter }, "no captions from Base after Wi-Fi came back: ${pipeline.phase}")
+        } finally {
+            baseGate.open()
+            modelGate.open()
+        }
+        started.await()
+    }
+
+    @Test
     fun `a Base that fails after an important word was added still starts the chosen model with that word`() = runTest {
         val baseGate = PrepareGate()
         val modelGate = PrepareGate()
@@ -545,6 +581,86 @@ class StarterModelPipelineTest {
     }
 
     @Test
+    fun `a phone too full for both downloads leaves the chosen model's own download first, not a silent stall`() = runTest {
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate, freeMegabytes = 850)
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { rig.model.heldPrepares == 1 }, "the chosen model never started downloading: ${pipeline.phase}")
+            assertEquals(0, rig.base.prepareCount, "Base downloaded and left no room for the chosen model")
+            assertFalse(pipeline.coversWithStarter)
+        } finally {
+            modelGate.open()
+        }
+        started.await()
+    }
+
+    @Test
+    fun `mobile data downloads turned off while the storage check for Base and the chosen model runs leave no download on mobile data`() = runTest {
+        val storageGate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular, freeMegabytes = 850, storageGate = storageGate)
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.storageChecks == 2 }, "the storage check for both models never ran: ${pipeline.phase}")
+            pipeline.setAllowCellularModelDownload(false)
+        } finally {
+            storageGate.open()
+        }
+        started.await()
+        delay(500.milliseconds)
+        assertEquals(0, rig.base.prepareCount, "Base downloaded on mobile data after it was turned off: ${rig.base.cellularAllowedSeen}")
+        assertEquals(0, rig.model.prepareCount, "the chosen model downloaded on mobile data after it was turned off: ${rig.model.cellularAllowedSeen}")
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+    }
+
+    @Test
+    fun `mobile data downloads turned off while the storage check runs reach Base, which has room`() = runTest {
+        val storageGate = PrepareGate()
+        val (rig, pipeline) = rig(freeMegabytes = 4_000, storageGate = storageGate)
+        val started = async { pipeline.start(chosen().apply { allowCellularModelDownload = true }) }
+        try {
+            assertTrue(eventually { rig.storageChecks == 2 }, "the storage check for both models never ran: ${pipeline.phase}")
+            pipeline.setAllowCellularModelDownload(false)
+        } finally {
+            storageGate.open()
+        }
+        started.await()
+        assertEquals(listOf(false), rig.base.cellularAllowedSeen)
+    }
+
+    @Test
+    fun `sounds only chosen while the storage check runs keeps its microphone watch when that check ends short of room`() = runTest {
+        val storageGate = PrepareGate()
+        val (rig, pipeline) = rig(freeMegabytes = 850, storageGate = storageGate, soundDetector = FakeSoundDetector())
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { rig.storageChecks == 2 }, "the storage check for both models never ran: ${pipeline.phase}")
+            pipeline.listenForSoundsOnly(chosen())
+            assertTrue(pipeline.isListeningForSoundsOnly)
+        } finally {
+            storageGate.open()
+        }
+        started.await()
+        delay(60.seconds)
+        assertTrue(pipeline.stats.audioStalls >= 1, "the silent microphone was never noticed, so it is never opened again")
+        pipeline.stop()
+    }
+
+    @Test
+    fun `room for both downloads still gets Base`() = runTest {
+        val modelGate = PrepareGate()
+        val (rig, pipeline) = rig(modelGate = modelGate, freeMegabytes = 4_000)
+        val started = async { pipeline.start(chosen()) }
+        try {
+            assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter }, "no captions from Base: ${pipeline.phase}")
+            assertEquals(1, rig.base.prepareCount)
+        } finally {
+            modelGate.open()
+        }
+        started.await()
+    }
+
+    @Test
     fun `a chosen model that is Base itself downloads as before`() = runTest {
         val (rig, pipeline) = rig()
         val settings = chosen().apply { phoneModelFile = baseFile }
@@ -571,11 +687,28 @@ class StarterModelPipelineTest {
         val modelGate = PrepareGate()
         val (rig, pipeline) = scope.rig(modelGate = modelGate)
         pipeline.homeServerSwitchBackQuietSeconds = 0.3
+        val steps = entry.getValue("steps").jsonArray.map { it.jsonObject }
+        val first = steps.first().getValue("op").jsonPrimitive.content
+        if (first == "holdIntake" || first == "sleepDecoder") {
+            if (first == "holdIntake") rig.base.intakeGate = PrepareGate()
+            rig.base.intake = AudioIntake(null)
+        }
         pipeline.start(chosen())
         assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && rig.model.heldPrepares == 1 }, "$name: the starter never captioned")
         fun shows(text: String) = pipeline.segments.any { it.text == text }
-        for (step in entry.getValue("steps").jsonArray.map { it.jsonObject }) {
+        for (step in steps) {
             when (val op = step.getValue("op").jsonPrimitive.content) {
+                "sleepDecoder", "holdIntake" -> assertFalse(rig.base.hasUndecodedSpeech)
+                "releaseIntake" -> rig.base.intakeGate!!.open()
+                "intakeHeardSpeech" -> {
+                    assertTrue(eventually { rig.base.intake!!.status().lastSpeechEnd != null })
+                    assertEquals(0, pipeline.stats.speechChunks, "only the starter heard the quiet speech")
+                    assertTrue(rig.base.hasUndecodedSpeech, "$name: missing speech before the decoder wakes")
+                }
+                "trimSpeech" -> {
+                    rig.base.intake!!.run { drop(status().count) }
+                    assertFalse(rig.base.hasUndecodedSpeech)
+                }
                 "say" -> {
                     val before = pipeline.stats.audioSecondsReceived
                     val seconds = step.getValue("seconds").jsonPrimitive.double
@@ -635,7 +768,7 @@ class StarterModelPipelineTest {
 
     @Test
     fun `the starter hands over to the chosen model the same way in every shared case`() = runTest {
-        assertTrue(handoverCases.size >= 7)
+        assertTrue(handoverCases.size >= 9)
         for (entry in handoverCases) runHandoverCase(entry, this)
     }
 }

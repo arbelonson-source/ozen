@@ -373,6 +373,9 @@ interface TranscriptionEngine {
      */
     val hasUndecodedSpeech: Boolean get() = false
 
+    /** Samples classified by this stream, including replay. */
+    val intakeSamples: Long? get() = null
+
     /**
      * How many final lines the current stream has yielded so far. The
      * pipeline handles them a moment after they are yielded, so a model
