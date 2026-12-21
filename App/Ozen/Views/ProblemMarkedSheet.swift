@@ -2,11 +2,6 @@ import SwiftUI
 import OzenKit
 import OzenPlatform
 
-/// "Problem marked": where the details went, and one large button that
-/// sends the report to whoever helps her through the share sheet, so the
-/// help doesn't wait for a trip to Settings → Diagnostics. The report is
-/// built as the sheet opens; until it is ready the button waits, so a tap
-/// never shares an empty text.
 struct ProblemMarkedSheet: View {
     let viewModel: LiveCaptionViewModel
     @State private var report: String?
@@ -50,19 +45,17 @@ struct ProblemMarkedSheet: View {
         .presentationDetents([.medium, .large])
         .task(id: viewModel.problemMarkedAt) {
             report = nil
-            // The journal waits for its file: read away from the main
-            // thread, so the sheet and its waiting button show at once.
             let kept = viewModel.journal
             let journal = await Task.detached(priority: .userInitiated) {
                 kept?.helperReportLines(utcOffsetAt: { DiagnosticsReport.utcOffset(at: $0) }) ?? []
             }.value
-            let notificationsAllowed = await AlertNotifier.shared.isAllowed()
+            let notificationReach = await AlertNotifier.shared.reach()
             let builtInRecognition = await AppleSpeechEngine.onDeviceReport(languageCodes: ["he", viewModel.settings.languageCode])
             let store = WhisperModelStore()
             report = DiagnosticsReport(
                 viewModel: viewModel,
                 journalLines: journal,
-                notificationsAllowed: notificationsAllowed,
+                notificationReach: notificationReach,
                 modelState: store.state(of: viewModel.settings.whisperModelVariant),
                 tokenizerCached: store.hasCachedTokenizer(),
                 builtInRecognition: builtInRecognition

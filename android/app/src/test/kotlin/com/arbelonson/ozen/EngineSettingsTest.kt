@@ -771,6 +771,30 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a delete waiting behind credential work leaves a newly paired computer alone`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val engine = EngineSettings(settings, keys, codes, { HomeServerCheck.Unreachable }, scope, io) { restarts++ }
+        assertTrue(codes.save(UUID.randomUUID().toString()))
+        val loading = launch(start = CoroutineStart.UNDISPATCHED) { engine.loadKeyState() }
+        var deleted = false
+        val deletion = launch(start = CoroutineStart.UNDISPATCHED) { deleted = engine.deletePairingCode() }
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(codes.pair(scanned))
+        engine.pairedWithAComputer()
+        val pairedRestarts = restarts
+        io.scheduler.runCurrent()
+        loading.join()
+        yield()
+        io.scheduler.runCurrent()
+        deletion.join()
+        assertTrue(codes.readFor(saved()) == scanned.code, "Queued delete removed the new computer's code")
+        assertFalse(deleted)
+        assertTrue(engine.hasPairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertEquals(pairedRestarts, restarts)
+    }
+
+    @Test
     fun `a delayed delete failure cannot flag a new pairing code`() = runBlocking<Unit> {
         val io = StandardTestDispatcher()
         val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { false })

@@ -122,6 +122,7 @@ import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.DisplayPreferences
+import com.arbelonson.ozen.core.ExportAllOutcome
 import com.arbelonson.ozen.core.HistoryDays
 import com.arbelonson.ozen.core.HistoryReadRetry
 import com.arbelonson.ozen.core.HistoryRereads
@@ -168,6 +169,8 @@ import kotlinx.coroutines.withContext
 /** What the History screen reads and changes: the saved conversations, and the one still being captioned. */
 interface SavedConversations {
     fun list(): List<TranscriptSessionSummary>
+
+    fun listForExport(): List<TranscriptSessionSummary?> = list()
 
     /** The conversations where every word of [query] was said, each previewed by the line that matched. */
     fun search(query: String): List<TranscriptSessionSummary>
@@ -248,6 +251,7 @@ fun HistoryScreen(
     // Kept while a conversation or the starred lines are open, so Back finds
     // the list as she left it, as on the iPhone, not reloading from the top.
     var loaded by remember { mutableStateOf<HistoryList?>(null) }
+    var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
     val place = rememberLazyListState()
     val open = openID
     if (open != null) {
@@ -268,10 +272,12 @@ fun HistoryScreen(
     LaunchedEffect(reloads, query) {
         if (searching) delay(250)
         val list = withContext(Dispatchers.IO) {
-            val summaries = if (searching) conversations.search(query) else conversations.list()
+            val listed = if (searching) conversations.search(query) else conversations.listForExport()
+            val summaries = listed.filterNotNull()
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
                 summaries = summaries,
+                unreadable = listed.size - summaries.size,
                 now = now,
                 size = ByteSize.text(conversations.sizeOnDisk()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
@@ -314,6 +320,14 @@ fun HistoryScreen(
             }
         },
     ) {
+        TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped)?.let { notice ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, modifier = Modifier.weight(1f))
+                TextButton(onClick = { exportSkipped = 0 }, modifier = Modifier.testTag("dismiss-export-notice")) {
+                    Text(tr("סגירה", "Close"))
+                }
+            }
+        }
         val shown = loaded
         if (shown == null) {
             LoadingNote()
@@ -335,6 +349,12 @@ fun HistoryScreen(
             ) {
                 item(key = "search") {
                     SearchField(query, onChange = { query = it })
+                }
+                val allUnreadable = !searching && shown.summaries.isEmpty() && shown.unreadable > 0
+                if (allUnreadable) item(key = "unreadable") {
+                    TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
+                        Text(notice, modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 if (onTranscribe != null && !searching) item(key = "transcribe") {
                     SettingsGroup(dividerInset = 56.dp, modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -366,7 +386,13 @@ fun HistoryScreen(
                             if (choice.expiringCount(shown.summaries, System.currentTimeMillis() / 1_000.0) != 0) pendingRetentionValue = choice.rawValue else keepFor(choice)
                         },
                         onShareAll = if (shown.summaries.isNotEmpty()) {
-                            { scope.launch { shareOrSayFull(context) { allConversationsShareSheet(context, conversations, marksUncertain, languageCode) } } }
+                            {
+                                scope.launch {
+                                    var skipped = 0
+                                    shareOrSayFull(context) { allConversationsShareSheet(context, conversations, marksUncertain, languageCode) { skipped = it } }
+                                    exportSkipped = skipped
+                                }
+                            }
                         } else {
                             null
                         },
@@ -384,7 +410,7 @@ fun HistoryScreen(
                         }
                     }
                 }
-                if (days.isEmpty()) {
+                if (days.isEmpty() && !allUnreadable) {
                     item(key = "empty") {
                         EmptyState(
                             icon = if (searching) Icons.Rounded.SearchOff else Icons.Rounded.History,
@@ -460,6 +486,7 @@ fun HistoryScreen(
 
 private class HistoryList(
     val summaries: List<TranscriptSessionSummary>,
+    val unreadable: Int,
     val now: Double,
     val size: String,
     val onThisDate: List<TranscriptSessionSummary>,
@@ -1454,32 +1481,44 @@ private fun subtitlesShareSheet(context: Context, record: TranscriptSessionRecor
 }
 
 /** Writes every saved conversation, oldest first, loading each one only when its turn comes. False when none could be written. */
-internal fun writeAllConversations(conversations: SavedConversations, marksUncertain: Boolean, languageCode: String, out: Appendable): Boolean {
-    val records = conversations.list().sortedBy { it.startedAt }.asSequence().mapNotNull {
+internal fun writeAllConversations(conversations: SavedConversations, marksUncertain: Boolean, languageCode: String, out: Appendable): Boolean =
+    writeAllConversationsCounting(conversations, marksUncertain, languageCode, out).wroteAny
+
+/** As [writeAllConversations], and says how many conversations could not be read and were left out of the text. */
+internal fun writeAllConversationsCounting(
+    conversations: SavedConversations,
+    marksUncertain: Boolean,
+    languageCode: String,
+    out: Appendable,
+    summaries: List<TranscriptSessionSummary?> = conversations.listForExport(),
+): ExportAllOutcome {
+    val records = summaries.sortedBy { it?.startedAt }.asSequence().map { summary ->
         try {
-            conversations.load(it.id)
+            summary?.let { conversations.load(it.id) }
         } catch (_: IOException) {
             null
         }
     }
-    return TranscriptHistoryStore.exportAll(records, ::localOffset, marksUncertain, usesDecimalComma(languageCode), out, languageCode)
+    return TranscriptHistoryStore.exportAllCounting(records, ::localOffset, marksUncertain, usesDecimalComma(languageCode), out, languageCode)
 }
 
 /**
  * Every saved conversation as one text file, sent through the share sheet:
  * the way to keep them all, as cloud backup is off. Null when none is saved.
  */
-internal fun allConversationsShareSheet(context: Context, conversations: SavedConversations, marksUncertain: Boolean, languageCode: String): Intent? {
-    if (conversations.list().isEmpty()) return null
+internal fun allConversationsShareSheet(context: Context, conversations: SavedConversations, marksUncertain: Boolean, languageCode: String, onSkipped: (Int) -> Unit = {}): Intent? {
+    val summaries = conversations.listForExport()
+    if (summaries.isEmpty()) return null
     val now = System.currentTimeMillis() / 1_000.0
     val file = SharedFile.create(context.cacheDir, TranscriptHistoryStore.exportAllFileName(now, localOffset(now)))
-    val written = try {
-        file.bufferedWriter(Charsets.UTF_8).use { writeAllConversations(conversations, marksUncertain, languageCode, it) }
+    val outcome = try {
+        file.bufferedWriter(Charsets.UTF_8).use { writeAllConversationsCounting(conversations, marksUncertain, languageCode, it, summaries) }
     } catch (error: IOException) {
         file.delete()
         throw error
     }
-    if (!written) {
+    onSkipped(outcome.skipped)
+    if (!outcome.wroteAny) {
         file.delete()
         return null
     }

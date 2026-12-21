@@ -374,26 +374,6 @@ struct StarterModelCoverTests {
         #expect(await eventually { r.pipeline.stats.audioSecondsReceived >= before + seconds - 0.01 })
     }
 
-    @Test("speech the starter heard but had not written yet goes to the chosen model at the handover", .timeLimit(.minutes(1)))
-    func handoverKeepsUndecodedSpeech() async {
-        let r = rig()
-        r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
-        let started = Task { await r.pipeline.start(settings: chosen()) }
-        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
-        await said(r, seconds: 3, level: 0.1)
-        r.starter.emit(line("line A is done"))
-        #expect(await eventually { r.pipeline.segments.count == 1 })
-        await said(r, seconds: 2, level: 0.2)
-        await r.modelGate.open()
-        #expect(await eventually { r.pipeline.activeSettings?.whisperModelVariant == chosen().whisperModelVariant && r.pipeline.phase == .listening })
-        r.audio.push([Float](repeating: 0.5, count: 1_600))
-        #expect(await eventually { r.model.samplesSeen.contains(0.5) })
-        let heard = r.model.samplesSeen
-        let live = heard.firstIndex(of: 0.5) ?? 0
-        #expect(heard[..<live].filter { abs($0) == 0.2 }.count == 32_000, "the speech the starter had not written was lost at the handover")
-        await started.value
-    }
-
     @Test("Stop while the starter's room is checked leaves captions stopped and the microphone closed", .timeLimit(.minutes(1)))
     func stopDuringRoomCheck() async {
         let r = rig()
@@ -428,29 +408,6 @@ struct StarterModelCoverTests {
         await r.modelGate.open()
         await started.value
         #expect(r.pipeline.activeSettings?.allowCellularModelDownload == false)
-    }
-
-    @Test("a first final line that arrives after later speech still has that speech replayed to the chosen model", .timeLimit(.minutes(1)))
-    func delayedFinalKeepsLaterSpeech() async {
-        let r = rig()
-        r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
-        let started = Task { await r.pipeline.start(settings: chosen()) }
-        #expect(await eventually { r.pipeline.phase == .listening && r.model.heldPrepares == 1 })
-        await said(r, seconds: 3, level: 0.1)
-        await said(r, seconds: 3, level: 0.2)
-        r.starter.emit(TranscriptToken(
-            utteranceID: UUID(), text: "line A is done", isFinal: true, timestamp: Date().timeIntervalSince1970,
-            speechStartSample: 0, speechEndSample: 48_000
-        ))
-        #expect(await eventually { r.pipeline.segments.count == 1 })
-        await r.modelGate.open()
-        #expect(await eventually { r.pipeline.activeSettings?.whisperModelVariant == chosen().whisperModelVariant && r.pipeline.phase == .listening })
-        r.audio.push([Float](repeating: 0.5, count: 1_600))
-        #expect(await eventually { r.model.samplesSeen.contains(0.5) })
-        let heard = r.model.samplesSeen
-        let live = heard.firstIndex(of: 0.5) ?? 0
-        #expect(heard[..<live].filter { abs($0) == 0.2 }.count == 48_000, "speech the starter had not decoded was lost at the handover")
-        await started.value
     }
 
     @Test("turning mobile data off, then losing Wi-Fi, stops the starter's download", .timeLimit(.minutes(1)))
@@ -492,5 +449,104 @@ struct StarterModelCoverTests {
         await r.starterGate.open()
         await r.modelGate.open()
         await started.value
+    }
+    private static let handoverFile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/starter-handover.json")
+
+    private func handoverCases() throws -> [[String: Any]] {
+        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.handoverFile)) as! [String: Any]
+        return table["cases"] as! [[String: Any]]
+    }
+
+    private func handoverToken(_ step: [String: Any], final: Bool) -> TranscriptToken {
+        TranscriptToken(
+            utteranceID: UUID(), text: step["text"] as! String, isFinal: final, timestamp: Date().timeIntervalSince1970,
+            speechStartSample: step["start"] as? Int, speechEndSample: step["end"] as? Int
+        )
+    }
+
+    private func handedOver(_ r: Rig) -> Bool {
+        r.pipeline.activeSettings?.whisperModelVariant == chosen().whisperModelVariant && r.pipeline.phase == .listening && !r.pipeline.coversWithStarter
+    }
+
+    private func runHandoverCase(_ entry: [String: Any]) async {
+        let name = entry["name"] as! String
+        let r = rig()
+        r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
+        let steps = entry["steps"] as! [[String: Any]]
+        let progress = UndecodedSpeechFlag()
+        let intake = SpeechIntake(progress: progress, detector: .forWhisperLines())
+        let intakeGate = PrepareGate()
+        if let first = steps.first?["op"] as? String, first == "sleepDecoder" || first == "holdIntake" {
+            if first == "holdIntake" { r.starter.streamGate = intakeGate }
+            r.starter.intakeProgress = progress
+            r.starter.afterChunk = { intake.append($0) }
+        }
+        await r.pipeline.start(settings: chosen())
+        #expect(await eventually(within: .seconds(10)) { r.pipeline.phase == .listening && r.model.heldPrepares == 1 }, "\(name): the starter never captioned")
+        for step in steps {
+            switch step["op"] as! String {
+            case "sleepDecoder", "holdIntake":
+                #expect(!r.starter.hasUndecodedSpeech)
+            case "releaseIntake":
+                await intakeGate.open()
+            case "intakeHeardSpeech":
+                #expect(await eventually(within: .seconds(10)) { intake.status().lastSpeechEnd != nil })
+                #expect(r.pipeline.stats.speechChunks == 0, "only the starter heard the quiet speech")
+                #expect(r.starter.hasUndecodedSpeech, "\(name): missing speech before the decoder wakes")
+            case "trimSpeech":
+                intake.drop(prefix: intake.status().count)
+                #expect(!r.starter.hasUndecodedSpeech)
+            case "say":
+                await said(r, seconds: step["seconds"] as! Double, level: Float(step["level"] as! Double))
+            case "final", "preview":
+                let text = step["text"] as! String
+                r.starter.emit(handoverToken(step, final: step["op"] as! String == "final"))
+                #expect(await eventually(within: .seconds(10)) { r.pipeline.segments.contains { $0.text == text } }, "\(name): \(text) never showed")
+            case "finalQueued":
+                r.starter.countFinalWithoutDelivering()
+            case "deliverQueued":
+                let text = step["text"] as! String
+                r.starter.emit(handoverToken(step, final: true), counted: false)
+                #expect(await eventually(within: .seconds(10)) { r.pipeline.segments.contains { $0.text == text } }, "\(name): \(text) never showed")
+            case "pending":
+                r.starter.hasUndecodedSpeech = step["on"] as! Bool
+            case "modelReady":
+                await r.modelGate.open()
+            case "holdsTheStarter":
+                try? await Task.sleep(for: .milliseconds(600))
+                #expect(r.pipeline.coversWithStarter && r.model.streamsStarted == 0, "\(name): handed over with speech still in flight")
+            case "chosen":
+                #expect(await eventually(within: .seconds(10)) { handedOver(r) }, "\(name): never handed over: \(r.pipeline.phase)")
+                r.audio.push([Float](repeating: 0.5, count: 1_600))
+                #expect(await eventually(within: .seconds(10)) { r.model.samplesSeen.contains(0.5) }, "\(name): the chosen model heard nothing")
+            case "chosenFinal":
+                let text = step["text"] as! String
+                r.model.emit(handoverToken(step, final: true))
+                #expect(await eventually(within: .seconds(10)) { r.pipeline.segments.contains { $0.text == text } }, "\(name): \(text) never showed")
+            case "stop":
+                r.pipeline.stop()
+            case "holdsStopped":
+                try? await Task.sleep(for: .milliseconds(600))
+                #expect(r.pipeline.phase == .idle && r.model.streamsStarted == 0 && !r.audio.isCapturing, "\(name): captions came back after Stop: \(r.pipeline.phase)")
+            default:
+                Issue.record("\(name): unknown step \(step)")
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        let expected = entry["expect"] as! [String: Any]
+        #expect(r.pipeline.segments.map(\.text) == expected["lines"] as! [String], "\(name): lines")
+        let active = r.pipeline.phase == .idle ? "idle" : (handedOver(r) ? "chosen" : "starter")
+        #expect(active == expected["active"] as! String, "\(name): active")
+        #expect(r.pipeline.builtInHandOvers == expected["handOvers"] as! Int, "\(name): hand-overs")
+        let heard = Set(r.model.samplesSeen.filter { $0 != 0 }.map { (abs($0) * 10).rounded() / 10 }).sorted().map(Double.init)
+        #expect(heard == (expected["chosenHeard"] as! [NSNumber]).map(\.doubleValue), "\(name): the chosen model heard audio the starter had already taken")
+        await r.modelGate.open()
+    }
+
+    @Test("the starter hands over to the chosen model the same way in every shared case", .timeLimit(.minutes(3)))
+    func sharedHandoverCases() async throws {
+        let cases = try handoverCases()
+        #expect(cases.count >= 9)
+        for entry in cases { await runHandoverCase(entry) }
     }
 }

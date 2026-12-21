@@ -77,6 +77,12 @@ case "$1" in
     sleep 10
     exit 65
     ;;
+  slow-start)
+    echo "Resolve Package Graph"
+    sleep 6
+    echo '◇ Test run started.'
+    echo '✔ Test run with 1 test passed after 0.1 seconds.'
+    ;;
   slow)
     echo '◇ Test "slow" started.'
     sleep 8
@@ -99,20 +105,21 @@ case "$1" in
     echo "$!" > "$d/child.pid"
     wait
     ;;
-  pass-hang|pass-exit|issue-hang|fail-hang|partial-hang)
+  pass-hang|known-hang|known-failure|pass-exit|issue-hang|fail-hang|partial-hang)
     echo "Test Suite 'Selected tests' started at 2026-12-18 10:01:28.344."
     echo "Test Suite 'Selected tests' passed at 2026-12-18 10:01:28.347."
     echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds"
     echo '◇ Test run started.'
     echo '✔ Test "fine" passed after 0.1 seconds.'
     case "$1" in
-      issue-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom' ;;
+      issue-hang|known-failure) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom' ;;
       fail-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom'
                  echo '✘ Test run with 5 tests in 2 suites failed after 0.2 seconds with 1 issue.' ;;
       partial-hang) echo "Test Suite 'Second.xctest' started at 2026-12-18 10:01:29.000." ;;
     esac
     case "$1" in
       fail-hang) ;;
+      known-hang|known-failure) echo '━ Test run with 3484 tests in 455 suites passed after 272.504 seconds with 2 known issues.' ;;
       *) echo '✔ Test run with 5 tests in 2 suites passed after 0.2 seconds.' ;;
     esac
     if [ "$1" = pass-exit ]; then sleep 1; exit 0; fi
@@ -285,6 +292,13 @@ run late-fail WATCHDOG_POLL_SECONDS=8 WATCHDOG_SILENCE_SECONDS=8
 if grep -q "stalled" "$tmp/raw.log"; then fail "a command that had already finished was called stalled"; fi
 if grep -q "the stopped test run's processes" "$tmp/raw.log"; then fail "a command that had already finished was stopped as if it had stalled"; fi
 
+run slow-start WATCHDOG_STARTUP_SILENCE_SECONDS=12 WATCHDOG_ATTEMPTS=1
+[ "$code" -eq 0 ] || fail "a slow simulator launch was stopped before the tests started"
+
+run stall-same WATCHDOG_STARTUP_SILENCE_SECONDS=20 WATCHDOG_TOTAL_SECONDS=10 WATCHDOG_ATTEMPTS=1
+[ "$code" -ne 0 ] || fail "a test stuck after launch passed"
+grep -q "attempt 1 stalled: no output for 2s" "$tmp/raw.log" || fail "the startup allowance leaked into a running test"
+
 run chatty WATCHDOG_TOTAL_SECONDS=5 WATCHDOG_SILENCE_SECONDS=60
 [ "$code" -ne 0 ] || fail "a run past its time budget passed"
 [ "$runs" -eq 1 ] || fail "run past its budget was started again ($runs runs)"
@@ -306,6 +320,13 @@ if kill -0 "$(cat "$tmp/child.pid")" 2>/dev/null; then fail "the hung run's chil
 run pass-hang WATCHDOG_GRACE_SECONDS=4 WATCHDOG_TOTAL_SECONDS=2
 [ "$code" -eq 0 ] || fail "the time budget ended a run that had already passed (exit $code)"
 if grep -q "cut off" "$tmp/raw.log"; then fail "a run that had passed was called cut off"; fi
+
+run known-hang WATCHDOG_GRACE_SECONDS=3 WATCHDOG_TOTAL_SECONDS=6
+[ "$code" -eq 0 ] || fail "a passed run with known issues hung after its summary and exited $code"
+grep -q "all tests passed; xcodebuild did not exit" "$tmp/raw.log" || fail "missed the summary with known issues"
+
+run known-failure WATCHDOG_GRACE_SECONDS=3 WATCHDOG_TOTAL_SECONDS=6
+[ "$code" -eq 65 ] || fail "a summary with known issues hid a new failure (exit $code)"
 
 run pass-exit WATCHDOG_GRACE_SECONDS=10
 [ "$code" -eq 0 ] || fail "a run that passed and exited by itself exited $code"
@@ -482,5 +503,12 @@ echo 0 > "$tmp/polls"
 run slow PATH="$tmp/napbin:$PATH" WATCHDOG_POLL_SECONDS=2 WATCHDOG_PAUSE_SECONDS=30 WATCHDOG_SILENCE_SECONDS=60
 [ "$code" -eq 0 ] || fail "a run with a short pause failed"
 if grep -q "the runner paused" "$tmp/raw.log"; then fail "a wait inside the allowed pause was noted as a pause"; fi
+
+echo 0 > "$tmp/polls"
+run stall-same PATH="$tmp/napbin:$PATH" WATCHDOG_POLL_SECONDS=2 WATCHDOG_PAUSE_SECONDS=2 \
+  WATCHDOG_SILENCE_SECONDS=6 WATCHDOG_ATTEMPTS=1 WATCHDOG_TOTAL_SECONDS=14
+[ "$code" -ne 0 ] || fail "a stuck test passed after a runner pause"
+grep -q "the runner paused" "$tmp/raw.log" || fail "the stuck test saw no pause"
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "the watchdog counted its own pause notice as test output"
 
 echo "watchdog tests passed"

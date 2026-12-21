@@ -193,8 +193,7 @@ class EngineSettings(
      * Off the main thread: it waits for the disk, as do the writes still on their way.
      * One at a time, in the order asked, so a second press can't be overtaken by the first.
      */
-    suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
-        val id = settings.current.value.homeServerCodeId
+    suspend fun saveHomeComputerAddress(draft: String, id: UUID? = settings.current.value.homeServerCodeId): Boolean = withContext(NonCancellable) {
         val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft, id) } }
         if (stored.changed && homeComputerIsTheEngine) restart()
         stored.written
@@ -234,15 +233,15 @@ class EngineSettings(
 
     fun hasPairingCode(): Boolean = pairingCodeHeld.value
 
-    suspend fun savePairingCode(draft: String): Boolean {
+    suspend fun savePairingCode(draft: String, target: AppSettings = settings.current.value): Boolean {
         return withContext(NonCancellable) {
-            val stored = storePairingCode(draft)
+            val stored = storePairingCode(draft, target)
             if (stored && homeComputerIsTheEngine) restart()
             stored
         }
     }
 
-    private suspend fun storePairingCode(draft: String, target: AppSettings = settings.current.value, address: String? = null): Boolean {
+    private suspend fun storePairingCode(draft: String, target: AppSettings, address: String? = null): Boolean {
         val code = draft.trim()
         if (code.isEmpty()) return false
         credentialWork.withLock {
@@ -253,12 +252,12 @@ class EngineSettings(
         return true
     }
 
-    /** False when the code could not be removed from the phone: it then stays marked as held, so Settings can say so. */
-    suspend fun deletePairingCode(): Boolean {
+    /** A replacement code belongs to a different request. Leave its saved and failure indicators alone. */
+    suspend fun deletePairingCode(id: UUID? = settings.current.value.homeServerCodeId): Boolean {
         return withContext(NonCancellable) {
             val removed = credentialWork.withLock {
                 withContext(io) {
-                    homeServerCode.remove { deleted ->
+                    homeServerCode.remove(id) { deleted ->
                         if (deleted) pairingCodeHeld.value = false
                         pairingCodeDeleteFailed.value = !deleted
                     }
@@ -314,9 +313,12 @@ class EngineSettings(
      */
     class EntriesStored(val codeStored: Boolean, val restarted: Boolean, val addressKept: Boolean = true)
 
-    private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String): EntriesStored =
+    // A link can commit after the last frame was drawn but before the close or test action runs.
+    private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String, target: AppSettings): EntriesStored =
         withContext(NonCancellable) {
-            val target = settings.current.value
+            if (target.homeServerCodeId != settings.current.value.homeServerCodeId) {
+                return@withContext EntriesStored(codeStored = false, restarted = false)
+            }
             val address = HomeServer.unsavedAddress(addressDraft, target.homeServerAddress)
             val typedCode = pairingCodeDraft.isNotBlank()
             val stored = addressSaves.withLock {
@@ -335,8 +337,13 @@ class EngineSettings(
         }
 
     /** Stores a typed code and address, restarts captions once for them, then tries the connection. */
-    suspend fun testConnection(addressDraft: String, pairingCodeDraft: String = "", onStored: (EntriesStored) -> Unit = {}): HomeServerCheck {
-        onStored(storeHomeComputerEntries(addressDraft, pairingCodeDraft))
+    suspend fun testConnection(
+        addressDraft: String,
+        pairingCodeDraft: String = "",
+        target: AppSettings = settings.current.value,
+        onStored: (EntriesStored) -> Unit = {},
+    ): HomeServerCheck {
+        onStored(storeHomeComputerEntries(addressDraft, pairingCodeDraft, target))
         return checkHomeComputer()
     }
 
@@ -345,10 +352,11 @@ class EngineSettings(
         cloudKeyDraft: String,
         addressDraft: String,
         pairingCodeDraft: String,
+        target: AppSettings = settings.current.value,
         onStored: (EntriesStored) -> Unit = {},
         onKeyKept: (Boolean) -> Unit = {},
     ): Boolean {
-        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft)
+        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
         val keyKept = cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
         onKeyKept(keyKept)

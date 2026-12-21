@@ -125,6 +125,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -236,10 +237,13 @@ fun SettingsScreen(
     onScrolledToBackup: () -> Unit = {},
     phoneModels: PhoneModels? = null,
 ) {
-    val current by settings.current.collectAsStateWithLifecycle()
+    val current = settings.current.collectAsStateWithLifecycle().value
     val cloudKeyDraft = rememberSaveable(current.cloudProvider) { mutableStateOf("") }
-    val addressDraft = rememberSaveable(current.homeServerAddress) { mutableStateOf(current.homeServerAddress) }
-    val codeDraft = rememberSaveable { mutableStateOf("") }
+    val pairings by engineSettings.computerPairings.collectAsStateWithLifecycle()
+    val addressDraft = key(pairings) {
+        rememberSaveable(current.homeServerAddress) { mutableStateOf(current.homeServerAddress) }
+    }
+    val codeDraft = key(pairings) { rememberSaveable { mutableStateOf("") } }
     // As on the iPhone, what was typed but never saved with Done or its
     // button is kept as Settings closes instead of silently dropped.
     val closing = rememberCoroutineScope()
@@ -258,6 +262,7 @@ fun SettingsScreen(
                 if (withKey) cloudKeyDraft.value else "",
                 addressDraft.value,
                 typedCode,
+                target = current,
                 onStored = {
                     addressKept = it.addressKept
                     // A code that is saved is not sent again on a retry, which would restart captions again.
@@ -808,7 +813,7 @@ private fun HomeComputerSection(
     var check by remember { mutableStateOf<HomeServerCheck?>(null) }
     var checkGeneration by remember { mutableIntStateOf(0) }
     var addressNotKept by remember { mutableStateOf(false) }
-    var confirmingCodeDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmingCodeDelete by key(current.homeServerCodeId) { rememberSaveable { mutableStateOf(false) } }
     val forgetCheck = {
         check = null
         checkGeneration += 1
@@ -843,7 +848,7 @@ private fun HomeComputerSection(
         forgetCheck()
         addressNotKept = false
         scope.launch {
-            val written = engineSettings.saveHomeComputerAddress(typed)
+            val written = engineSettings.saveHomeComputerAddress(typed, current.homeServerCodeId)
             focusThenSay(addressFocus, HomeServer.addressSaveOutcome(typed, HomeServer.announcementPin(typed, savedBefore, pinBefore), writeFailed = !written))
         }
         Unit
@@ -852,7 +857,7 @@ private fun HomeComputerSection(
         var stored = false
         if (code.isNotBlank()) {
             val typed = code
-            stored = engineSettings.savePairingCode(typed)
+            stored = engineSettings.savePairingCode(typed, current)
             codeSaveFailed = !stored
             if (stored) {
                 if (code == typed) code = ""
@@ -877,7 +882,7 @@ private fun HomeComputerSection(
             forgetCheck()
             addressNotKept = false
             var generation = checkGeneration
-            val result = engineSettings.testConnection(typed, typedCode) { stored ->
+            val result = engineSettings.testConnection(typed, typedCode, current) { stored ->
                 if (!stored.addressKept) {
                     addressNotKept = true
                     ScreenReader.said(context, SavingTroubleNotice.title)
@@ -1012,7 +1017,7 @@ private fun HomeComputerSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { if (engineSettings.deletePairingCode()) forgetCheck() }
+                        scope.launch { if (engineSettings.deletePairingCode(current.homeServerCodeId)) forgetCheck() }
                         confirmingCodeDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }
