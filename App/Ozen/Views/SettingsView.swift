@@ -32,6 +32,7 @@ struct SettingsView: View {
     /// iOS has notifications for Ozen switched off, so the "notify when the
     /// screen is off" switch can't do anything until they're allowed.
     @State private var notificationsBlocked = false
+    @State private var notificationReach: NotificationReach?
     @State private var testNotificationSent = false
     /// iOS has Live Activities for Ozen switched off, so the lock screen
     /// captions switch can't show anything until they're allowed.
@@ -1297,7 +1298,8 @@ struct SettingsView: View {
                     if enabled {
                         Task {
                             let allowed = await AlertNotifier.shared.requestAuthorization()
-                            notificationsBlocked = !allowed
+                            await refreshNotificationReach()
+                            notificationsBlocked = !allowed || notificationReach?.allowed == false
                             viewModel.refreshNotificationsAllowed()
                         }
                     }
@@ -1310,17 +1312,18 @@ struct SettingsView: View {
             }
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."), systemImage: "bell.slash.fill")
+                    Label(blockedText, systemImage: "bell.slash.fill")
                         .foregroundStyle(.readable(.red))
-                        .announcing(
-                            tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."),
-                            whenTurningTrue: notificationsBlocked
-                        )
-                    Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            openURL(url)
-                        }
-                    }
+                        .announcingEachChange(of: blockedText, alsoWhenFirstShown: true)
+                    openNotificationSettingsButton
+                }
+            }
+            if viewModel.notifyWhenInBackground && !notificationsBlocked && notificationReach == .quiet {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
+                        .foregroundStyle(.readable(.orange))
+                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
+                    openNotificationSettingsButton
                 }
             }
             if viewModel.notifyWhenInBackground {
@@ -1378,8 +1381,29 @@ struct SettingsView: View {
             // Checked on opening and again on coming back from the
             // Settings app, where she may just have switched them on.
             guard scenePhase == .active else { return }
-            notificationsBlocked = await AlertNotifier.shared.isAllowed() == false
+            await refreshNotificationReach()
+            notificationsBlocked = notificationReach?.allowed == false
         }
+    }
+
+    private var blockedText: String {
+        switch notificationReach {
+        case .hidden?: NotificationReachText.hidden
+        case .provisional?: NotificationReachText.provisional
+        default: NotificationReachText.off
+        }
+    }
+
+    private var openNotificationSettingsButton: some View {
+        Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                openURL(url)
+            }
+        }
+    }
+
+    private func refreshNotificationReach() async {
+        notificationReach = await AlertNotifier.shared.reach()
     }
 
     // MARK: - Speech

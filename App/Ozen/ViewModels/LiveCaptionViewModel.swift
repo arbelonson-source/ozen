@@ -171,17 +171,15 @@ public final class LiveCaptionViewModel {
     /// Removes every delivered sound and word alert, also ones a previous
     /// run of the app posted.
     private let withdrawDeliveredAlerts: (() -> Void)?
-    /// Whether iOS shows Ozen's notifications (nil: never asked), looked
-    /// at as the app leaves the screen.
-    private let notificationsAllowed: (@MainActor () async -> Bool?)?
-    /// Ozen's notifications were off at the last look (on opening, on coming
-    /// back and on leaving the screen): a word's notification then reaches
-    /// nobody, and the caption screen says so.
-    public private(set) var notificationsBlocked = false
+    private let readNotificationReach: (@MainActor () async -> NotificationReach)?
+    public private(set) var notificationReach: NotificationReach?
+    private var notificationsBlocked: Bool {
+        notificationReach.map { $0.allowed != true } ?? false
+    }
     /// Only the newest look at the permission may set the answer.
     @ObservationIgnored private var notificationsRefreshGeneration = 0
 
-    /// Away alerts are on, yet the phone's notifications for Ozen are off.
+    /// Away alerts are on, but they cannot appear on the lock screen or as banners.
     public var awayAlertsBlocked: Bool {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
     }
@@ -229,13 +227,13 @@ public final class LiveCaptionViewModel {
 
     /// Looks again at whether iOS shows Ozen's notifications.
     public func refreshNotificationsAllowed() {
-        guard let notificationsAllowed else { return }
+        guard let readNotificationReach else { return }
         notificationsRefreshGeneration += 1
         let generation = notificationsRefreshGeneration
         Task {
-            let blocked = await notificationsAllowed() != true
+            let reach = await readNotificationReach()
             guard generation == notificationsRefreshGeneration else { return }
-            notificationsBlocked = blocked
+            notificationReach = reach
             observeWarnings()
         }
     }
@@ -393,7 +391,7 @@ public final class LiveCaptionViewModel {
                 AlertNotifier.shared.withdraw(identifier: $0)
             },
             withdrawDeliveredAlerts: { AlertNotifier.shared.withdrawDeliveredAlerts() },
-            notificationsAllowed: { await AlertNotifier.shared.isAllowed() },
+            readNotificationReach: { await AlertNotifier.shared.reach() },
             phoneCalls: PhoneCallMonitor(),
             lockScreen: LockScreenCaptionsActivity(),
             journal: journal,
@@ -426,7 +424,7 @@ public final class LiveCaptionViewModel {
         scheduleNotification: ((AlertNotificationContent, TimeInterval) -> Void)? = nil,
         cancelScheduledNotification: ((String) -> Void)? = nil,
         withdrawDeliveredAlerts: (() -> Void)? = nil,
-        notificationsAllowed: (@MainActor () async -> Bool?)? = nil,
+        readNotificationReach: (@MainActor () async -> NotificationReach)? = nil,
         phoneCalls: PhoneCallMonitor? = nil,
         reclaimAudioSession: (@MainActor () async -> Bool)? = nil,
         lockScreen: (any LockScreenCaptionsDisplaying)? = nil,
@@ -462,7 +460,7 @@ public final class LiveCaptionViewModel {
         self.scheduleNotification = scheduleNotification
         self.cancelScheduledNotification = cancelScheduledNotification
         self.withdrawDeliveredAlerts = withdrawDeliveredAlerts
-        self.notificationsAllowed = notificationsAllowed
+        self.readNotificationReach = readNotificationReach
         self.phoneCalls = phoneCalls
         if let reclaimAudioSession {
             self.reclaimAudioSession = reclaimAudioSession
