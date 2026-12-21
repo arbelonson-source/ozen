@@ -251,10 +251,12 @@ class EngineSettings(
     suspend fun deletePairingCode(): Boolean {
         return withContext(NonCancellable) {
             val removed = credentialWork.withLock {
-                val removed = withContext(io) { homeServerCode.remove() }
-                if (removed) pairingCodeHeld.value = false
-                pairingCodeDeleteFailed.value = !removed
-                removed
+                withContext(io) {
+                    homeServerCode.remove { deleted ->
+                        if (deleted) pairingCodeHeld.value = false
+                        pairingCodeDeleteFailed.value = !deleted
+                    }
+                }
             }
             if (removed && homeComputerIsTheEngine) restart()
             removed

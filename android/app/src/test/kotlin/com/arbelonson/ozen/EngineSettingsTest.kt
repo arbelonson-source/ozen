@@ -35,6 +35,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -667,6 +668,75 @@ class EngineSettingsTest {
         engineSettings.deletePairingCode()
         assertNull(codes.read())
         assertEquals(2, restarts)
+    }
+
+    @Test
+    fun `a failed code delete still shows the warning and retry after reloading Settings`() = runBlocking<Unit> {
+        var stuck = true
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope) {}
+        fun row() = CredentialRowState(engine.pairingCodeHeld.value, engine.pairingCodeDeleteFailed.value)
+
+        assertTrue(engine.savePairingCode("code-one"))
+        assertTrue(row().showSaved)
+        assertFalse(engine.deletePairingCode())
+        val afterDelete = row()
+        engine.loadKeyState()
+        assertFalse(engine.hasPairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertTrue(row().showDelete, "Delete code disappeared after reload")
+        assertTrue(row().showWarning)
+        assertFalse(afterDelete.showSaved)
+        stuck = false
+        assertTrue(engine.deletePairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(row().showDelete)
+        assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a failed key delete still shows the warning and retry after reloading Settings`() = runBlocking<Unit> {
+        var stuck = true
+        val store = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, store, codes, { HomeServerCheck.Unreachable }, scope) {}
+        val service = settings.current.value.cloudProvider
+        fun row() = CredentialRowState(service in engine.cloudKeysHeld.value, service in engine.cloudKeyDeleteFailed.value)
+
+        assertTrue(store.save("fake-key-one", service))
+        engine.loadKeyState()
+        assertTrue(row().showSaved)
+        assertFalse(engine.deleteCloudKey())
+        val afterDelete = row()
+        engine.loadKeyState()
+        assertFalse(engine.hasCloudKey())
+        assertTrue(service in engine.cloudKeyDeleteFailed.value)
+        assertTrue(row().showDelete, "Delete key disappeared after reload")
+        assertTrue(row().showWarning)
+        assertFalse(afterDelete.showSaved)
+        stuck = false
+        assertTrue(engine.deleteCloudKey())
+        assertFalse(service in engine.cloudKeyDeleteFailed.value)
+        assertFalse(row().showDelete)
+        assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a delayed delete failure cannot flag a new pairing code`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        assertTrue(store.save("code-one"))
+        val deletion = launch(start = CoroutineStart.UNDISPATCHED) { assertFalse(engine.deletePairingCode()) }
+        io.scheduler.runCurrent()
+        assertNull(store.read())
+        assertTrue(deletion.isActive)
+
+        assertTrue(store.save("code-two"))
+        engine.pairedWithAComputer()
+        deletion.join()
+        assertEquals("code-two", store.read())
+        assertTrue(engine.hasPairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value, "Old delete failure flagged the new pairing")
     }
 
     @Test

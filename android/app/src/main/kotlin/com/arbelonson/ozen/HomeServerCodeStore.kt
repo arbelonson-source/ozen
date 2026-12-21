@@ -44,11 +44,16 @@ class HomeServerCodeStore(
         write(code)
     }
 
-    fun remove(): Boolean = synchronized(oneAtATime) {
+    /** Publish the result before a pairing can replace the code. */
+    fun remove(onResult: (Boolean) -> Unit = {}): Boolean = synchronized(oneAtATime) {
+        removeLocked().also(onResult)
+    }
+
+    private fun removeLocked(): Boolean {
         held = null
         if (!file.exists() || delete(file)) return true
         scrub()
-        !file.exists()
+        return !file.exists()
     }
 
     private fun scrub() {
