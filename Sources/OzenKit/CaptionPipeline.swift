@@ -470,6 +470,9 @@ public final class CaptionPipeline {
     /// What the screen and the notices say: chosen, and not switched off
     /// between two tries.
     public var soundsOnlyShown: Bool { soundsOnlyChosen && soundPolicy.preferences.isEnabled }
+    public var soundsOnlyNeedsSession: Bool {
+        soundsOnlyShown || isListeningForSoundsOnly || !soundsOnlyOpening.isEmpty
+    }
     private var soundsOnlyOpening: [UUID] = []
     /// Sounds-only ended by itself: the microphone stopped and did not come
     /// back through every retry (`soundsOnlyRetrySeconds`). The screen and
@@ -655,6 +658,8 @@ public final class CaptionPipeline {
     public var isTranscribingRecording: Bool { recordingTranscriptions > 0 }
     private var retryAfterTranscription: HeldRetry?
     private var restartAfterRecording: AppSettings?
+    /// A new phrase may already be playing or queued when enrollment ends.
+    @ObservationIgnored public var isSpeechBusy: () -> Bool = { false }
     /// The audio session was to be handed back while a voice sample was
     /// recording; it is, when the recording ends, unless captions came back.
     private var releaseAfterRecording = false
@@ -2170,11 +2175,11 @@ public final class CaptionPipeline {
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
         }
-        // A Stop that came during the recording could not hand the session
-        // back then. Done now, unless captions came back meanwhile.
+        // A stop or a phrase ending during enrollment had to wait for
+        // the recording. Captions or sound alerts may have resumed since.
         if releaseAfterRecording {
             releaseAfterRecording = false
-            if phase == .idle { releaseAudioSession() }
+            if !isSpeechBusy() { releaseSessionIfUnused() }
         }
         return collected
     }
@@ -5105,6 +5110,21 @@ public final class CaptionPipeline {
             return
         }
         audio.endSession()
+    }
+
+    /// The phone finished saying a phrase while captions are stopped or
+    /// paused by hand. Saying it took the audio session, and nothing else
+    /// hands it back.
+    /// Not while sound alerts listen on their own, or are opening to: they
+    /// leave the phase idle or paused and need the session.
+    public func releaseSessionAfterSpeaking() {
+        releaseSessionIfUnused()
+    }
+
+    private func releaseSessionIfUnused() {
+        guard phase == .idle || phase == .paused else { return }
+        guard !soundsOnlyNeedsSession else { return }
+        releaseAudioSession()
     }
 
     /// A start stopped while its audio session was being set up. The setup

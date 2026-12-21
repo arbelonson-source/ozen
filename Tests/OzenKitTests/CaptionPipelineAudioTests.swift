@@ -852,3 +852,75 @@ struct CaptionPipelineEmbeddingThreadTests {
         #expect(await eventually { pipeline.speakerClusters.count == 1 })
     }
 }
+
+@Suite("CaptionPipeline after the phone has spoken")
+@MainActor
+struct CaptionPipelineSpeakingSessionTests {
+    @Test("with captions stopped, the session is handed back once")
+    func stoppedHandsItBack() {
+        let (pipeline, audio, _) = makePipeline()
+        #expect(pipeline.phase == .idle)
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("captions paused by hand have it handed back too")
+    func pausedHandsItBack() async {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.pause(releasingAudio: true)
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
+    @Test("a phrase that ends during voice enrollment hands the session back after recording with captions paused")
+    func pausedReleaseWaitsForVoiceRecording() async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        pipeline.pause(releasingAudio: true)
+        let before = audio.endSessionCalls
+        let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
+        try #require(await eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before)
+        audio.push([Float](repeating: 0.1, count: 16_000))
+        _ = await recording.value
+        #expect(pipeline.phase == .paused)
+        #expect(audio.endSessionCalls == before + 1)
+        #expect(audio.endSessionWhileCapturing == 0)
+    }
+
+    @Test("ending voice enrollment waits for a second phrase to finish")
+    func enrollmentEndsDuringAnotherPhrase() async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
+        try #require(await eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before)
+
+        pipeline.isSpeechBusy = { true }
+        audio.push([Float](repeating: 0.1, count: 16_000))
+        _ = await recording.value
+        #expect(!pipeline.isRecordingVoice)
+        #expect(audio.endSessionCalls == before)
+
+        pipeline.isSpeechBusy = { false }
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
+    @Test("while captions are listening, the session stays")
+    func listeningKeepsIt() async {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        #expect(pipeline.phase == .listening)
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == 0)
+    }
+}

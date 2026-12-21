@@ -481,8 +481,9 @@ public final class LiveCaptionViewModel {
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
         }
-        synthesizer?.onSpeakingChanged = { [weak self] speaking in
-            self?.speakingDidChange(speaking)
+        pipeline.isSpeechBusy = { [weak self] in self?.synthesizer?.isBusy ?? false }
+        synthesizer?.onSpeakingChanged = { [weak self] speaking, generation in
+            self?.speakingDidChange(speaking, generation: generation)
         }
         pipeline.onEvent = { [weak self] event in
             self?.journal?.append(event.description, at: event.at)
@@ -765,11 +766,22 @@ public final class LiveCaptionViewModel {
         // Captions held for a phrase the call cut short waited it out
         // (resuming mid-call asked for the microphone the call held), and
         // come back now, as the phrase's end would have brought them.
-        if !began, speechPause.callEnded(captionsPaused: pipeline.phase == .paused) {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.pipeline.resume(settings: self.settings)
-                self.historySessionDidChangePhase()
+        if !began {
+            switch speechPause.actionAfterCall(
+                phase: pipeline.phase,
+                synthesizerBusy: synthesizer?.isBusy ?? false,
+                soundsOnly: pipeline.soundsOnlyNeedsSession
+            ) {
+            case .resumeCaptions:
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.pipeline.resume(settings: self.settings)
+                    self.historySessionDidChangePhase()
+                }
+            case .releaseSession:
+                pipeline.releaseSessionAfterSpeaking()
+            case .none:
+                break
             }
         }
         checkCaptionsStillRunning()
@@ -2626,7 +2638,7 @@ public final class LiveCaptionViewModel {
         if speechPause.willSpeak(captionsListening: pipeline.phase.isListening) {
             pipeline.pause()
         }
-        synthesizer.speak(trimmed, rate: settings.speechRate)
+        synthesizer.speak(trimmed, rate: settings.speechRate, generation: speechPause.generation)
         return true
     }
 
@@ -2673,8 +2685,12 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    private func speakingDidChange(_ speaking: Bool) {
-        guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
+    private func speakingDidChange(_ speaking: Bool, generation: Int) {
+        guard !speaking, generation == speechPause.generation else { return }
+        guard speechPause.speechWentQuiet() != nil else {
+            releaseSessionAfterSpeaking(generation: generation)
+            return
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
@@ -2687,6 +2703,20 @@ public final class LiveCaptionViewModel {
             guard resume else { return }
             await self.pipeline.resume(settings: self.settings)
             self.historySessionDidChangePhase()
+        }
+    }
+
+    private func releaseSessionAfterSpeaking(generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
+            guard let self, self.speechPause.shouldReleaseSession(
+                generation: generation,
+                synthesizerBusy: self.synthesizer?.isBusy ?? false,
+                phase: self.pipeline.phase,
+                duringCall: self.isInterruptedBySystem,
+                soundsOnly: self.pipeline.soundsOnlyNeedsSession
+            ) else { return }
+            self.pipeline.releaseSessionAfterSpeaking()
         }
     }
 

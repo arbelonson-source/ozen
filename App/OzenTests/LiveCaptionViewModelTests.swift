@@ -1532,6 +1532,54 @@ struct LiveCaptionViewModelSpeechTests {
         #expect(audio.endSessionCalls == 1)
     }
 
+    @Test("a phrase said with captions stopped hands the audio session back once the phone is quiet")
+    func speakingWithCaptionsStoppedHandsTheSessionBack() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        #expect(viewModel.phase == .idle)
+
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("a second phrase tapped while the first plays keeps the session until the last one ends")
+    func secondPhraseKeepsTheSessionWithCaptionsStopped() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        viewModel.speak("Thanks")
+        synthesizer.deliverCallbacks()
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.startNext()
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+    }
+
+    @Test("a short replacement gets its full settling time after the previous phrase is cancelled")
+    func shortReplacementSettlesBeforeRelease() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Please wait a moment")
+        synthesizer.startNext()
+        viewModel.speak("Yes")
+        synthesizer.deliverCallbacks()
+        synthesizer.startNext()
+        try await Task.sleep(for: .milliseconds(200))
+        let finished = ContinuousClock.now
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls > 0 })
+        let released = try #require(audio.firstSessionEnd)
+        #expect(finished.duration(to: released) >= .seconds(SpeechPauseCoordinator.settleSeconds))
+        #expect(audio.endSessionCalls == 1)
+    }
+
     @Test("stopping the phone mid-phrase from the status line brings captions back by themselves")
     func stopSpeakingResumes() async {
         let (viewModel, synthesizer) = makeViewModel()
