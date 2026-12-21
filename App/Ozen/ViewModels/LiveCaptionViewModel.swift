@@ -472,12 +472,7 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
-        // A check saved before the memory was kept would otherwise go on
-        // recommending a model a 3 GB iPad can't hold until it is redone.
-        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
-            settings.deviceModelCheck = filled
-            persist()
-        }
+        preparePhone()
         refreshPreviewDemand()
         refreshSavingTrouble()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
@@ -1130,11 +1125,26 @@ public final class LiveCaptionViewModel {
         applyAppLanguage()
     }
 
+    private func preparePhone() {
+        // A temporary choice made on the stand-in would be merged into
+        // the person's saved settings when the file becomes readable.
+        guard !settingsStore.isUnreadable else { return }
+        let previous = settings.deviceModelCheck
+        let device = DeviceModelTable.currentDeviceName
+        settings = settings.preparedForLaunch(on: device) { DeviceModelTable.check(measurement: nil) }
+        // A check saved before the memory was kept would otherwise go on
+        // recommending a model a 3 GB iPad can't hold until it is redone.
+        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: device, memoryBytes: DeviceModelTable.memoryBytes) {
+            settings.deviceModelCheck = filled
+        }
+        if previous != settings.deviceModelCheck { persist() }
+    }
+
     /// The walkthrough's model page checks the phone; Skip jumps past it,
     /// so ending the walkthrough checks a phone nobody checked first, and a
     /// model nobody picked then still follows the phone's own list.
     public func checkPhoneIfNeverChecked(modelPicked: Bool = false) async {
-        guard settings.deviceModelCheck == nil else { return }
+        guard !walkthroughRanBefore else { return }
         let before = settings.whisperModelVariant
         await testThisPhone()
         guard settings.whisperModelVariant == before, let check = settings.deviceModelCheck,
@@ -3300,6 +3310,7 @@ public final class LiveCaptionViewModel {
     private func takeUp(_ held: AppSettings) {
         let before = settings
         settings = held
+        preparePhone()
         refreshPreviewDemand()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
         backgroundAlerts.quietHours = settings.quietHours
