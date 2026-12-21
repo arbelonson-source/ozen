@@ -305,6 +305,7 @@ struct ModelManagerView: View {
 
     private func refresh() {
         installed = Set(store.installedVariants())
+        viewModel.modelsInstalled(installed)
         // Skip the variant being downloaded right now: mid-download is
         // expected to be incomplete and already shows its progress.
         let downloading = viewModel.phase.preparationProgress.flatMap { $0.stage == .downloadingModel || $0.stage == .checkingModel ? $0.detail : nil }
@@ -342,6 +343,7 @@ struct ModelManagerView: View {
     private func delete(_ option: WhisperModelOption) {
         Task {
             do {
+                viewModel.modelBeingDeleted(option.variant)
                 try await store.delete(variant: option.variant)
                 viewModel.clearModelDownloadFailure(option.variant)
             } catch {

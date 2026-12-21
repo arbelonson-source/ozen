@@ -512,6 +512,7 @@ public final class LiveCaptionViewModel {
         }
         pipeline.onPhaseChange = { [weak self] phase in
             self?.stepReached(phase)
+            self?.noteDownloadRunning(in: phase)
             // A failure's automatic retry is lined up right after its phase
             // is set, so look once the pipeline has finished reacting.
             Task { @MainActor [weak self] in
@@ -1315,11 +1316,17 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(variant, byHand: true)
         if changes {
             if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
-        } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
-                  kind == .modelDownloadFailed || kind == .waitingForWiFi {
-            await retry()
-        } else if pipeline.phase == .idle {
-            await start()
+        } else {
+            switch ModelRowTap.onSelectedModel(
+                failure: pipeline.phase.failure?.engineUnavailability?.kind,
+                captionsIdle: pipeline.phase == .idle,
+                installed: modelStore.isInstalled(variant)
+            ) {
+            case .retryCaptions: await retry()
+            case .startCaptions: await start()
+            case .downloadModel: downloadPickedModel(variant)
+            case .nothing: break
+            }
         }
     }
 
@@ -1354,17 +1361,33 @@ public final class LiveCaptionViewModel {
     public private(set) var failedModelDownloads = FailedModelDownloads()
 
     public func clearModelDownloadFailure(_ variant: String) {
-        failedModelDownloads.started(variant)
+        failedModelDownloads.forget(variant)
+    }
+
+    public func modelBeingDeleted(_ variant: String) {
+        failedModelDownloads.appStopping(variant)
+    }
+
+    public func modelsInstalled(_ installed: Set<String>) {
+        guard !failedModelDownloads.variants.isDisjoint(with: installed) else { return }
+        failedModelDownloads.forget(installed: installed)
+    }
+
+    private func noteDownloadRunning(in phase: PipelinePhase) {
+        guard let progress = phase.preparationProgress, progress.stage == .downloadingModel,
+              let variant = progress.detail, failedModelDownloads.hasFailed(variant)
+        else { return }
+        failedModelDownloads.forget(variant)
     }
 
     private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
-        failedModelDownloads.started(variant)
+        let run = failedModelDownloads.started(variant)
         do {
             _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
-            failedModelDownloads.ended(variant, error: nil)
+            failedModelDownloads.ended(variant, run: run, error: nil)
             return true
         } catch {
-            failedModelDownloads.ended(variant, error: Task.isCancelled ? CancellationError() : error)
+            failedModelDownloads.ended(variant, run: run, error: Task.isCancelled ? CancellationError() : error)
             return false
         }
     }
@@ -1598,6 +1621,7 @@ public final class LiveCaptionViewModel {
     private func stopDownload(of abandoned: String?, besides fetch: String?) async {
         let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
         guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
+        failedModelDownloads.appStopping(variant)
         await modelStore.cancelDownload(variant: variant)
     }
 
