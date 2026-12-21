@@ -11,7 +11,7 @@ struct OnboardingView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     @State private var page = 0
     @State private var microphone: AudioPermission?
-    @State private var notificationsAllowed: Bool?
+    @State private var notificationReach: NotificationReach?
     @State private var requesting = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -35,7 +35,7 @@ struct OnboardingView: View {
 
     init(viewModel: LiveCaptionViewModel) {
         self.viewModel = viewModel
-        _pickedModel = State(initialValue: viewModel.walkthroughRanBefore)
+        _pickedModel = State(initialValue: viewModel.settings.walkthroughModelPicked)
     }
 
     /// UI test walkthroughs can't answer iOS's own prompts; there, Next on
@@ -74,7 +74,7 @@ struct OnboardingView: View {
         .task {
             if Self.forcesNotificationDenial {
                 microphone = .granted
-                notificationsAllowed = false
+                notificationReach = .off
             }
         }
         #endif
@@ -307,7 +307,7 @@ struct OnboardingView: View {
     /// at the largest text sizes, or with the phone held sideways, both
     /// landed below the screen's edge after iOS's question closed.
     private var permissionAnswers: String? {
-        microphone.map { "\($0)-\(String(describing: notificationsAllowed))" }
+        microphone.map { "\($0)-\(String(describing: notificationReach))" }
     }
 
     private var microphonePage: some View {
@@ -323,11 +323,11 @@ struct OnboardingView: View {
                     .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("onboardingMicrophoneApproved")
                 Text(tr("ועוד דבר אחד: כשהטלפון בכיס או נעול, אוזן יכולה להודיע לכם על צלצול בדלת, על אזעקה או על קריאה בשמכם.", "One more thing: when the phone is in a pocket or locked, Ozen can notify you about a doorbell, an alarm, or your name."))
-                if let notificationsAllowed {
-                    Label(notificationsAllowed ? tr("ההתראות מאושרות", "Notifications approved") : tr("ההתראות לא אושרו. אפשר לשנות את זה בהגדרות.", "No notifications. This can be changed in Settings."), systemImage: notificationsAllowed ? "checkmark.circle.fill" : "bell.slash")
-                        .foregroundStyle(.readable(notificationsAllowed ? .green : .secondary))
+                if let notificationReach {
+                    Label(OnboardingNotificationAdvice.message(notificationReach), systemImage: notificationReach == .full ? "checkmark.circle.fill" : "bell.slash")
+                        .foregroundStyle(.readable(notificationReach == .full ? .green : .secondary))
                         .accessibilityIdentifier("onboardingNotificationsAnswered")
-                    if OnboardingNotificationAdvice.showsSettingsButton(allowed: notificationsAllowed) {
+                    if OnboardingNotificationAdvice.showsSettingsButton(allowed: notificationReach == .full) {
                         Button {
                             if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                                 openURL(url)
@@ -368,8 +368,7 @@ struct OnboardingView: View {
         // and the reason for the notification question was never heard.
         .announcing(tr("המיקרופון מאושר", "Microphone approved") + ". " + tr("ועוד דבר אחד: כשהטלפון בכיס או נעול, אוזן יכולה להודיע לכם על צלצול בדלת, על אזעקה או על קריאה בשמכם.", "One more thing: when the phone is in a pocket or locked, Ozen can notify you about a doorbell, an alarm, or your name."), whenTurningTrue: microphone == .granted)
         .announcing(tr("המיקרופון חסום", "Microphone blocked") + ". " + tr("בלי מיקרופון אין כתוביות. אפשר לאשר גישה למיקרופון בהגדרות הטלפון.", "Without a microphone there are no captions. You can allow microphone access in the phone’s Settings."), whenTurningTrue: microphone == .denied)
-        .announcing(tr("ההתראות מאושרות", "Notifications approved"), whenTurningTrue: notificationsAllowed == true)
-        .announcing(tr("ההתראות לא אושרו. אפשר לשנות את זה בהגדרות.", "No notifications. This can be changed in Settings."), whenTurningTrue: notificationsAllowed == false)
+        .announcingEachChange(of: notificationReach.map(OnboardingNotificationAdvice.message))
         // Coming back from "Open phone settings" below: re-check rather
         // than leave this page stuck showing "blocked" after she just
         // fixed it. Asking again is safe once denied -- iOS answers with
@@ -382,10 +381,10 @@ struct OnboardingView: View {
             guard microphone == .granted else { return }
             // A check still waiting when Next got her answer reads "never
             // asked" and would erase it, bringing the question back.
-            let current = await AlertNotifier.shared.isAllowed()
-            notificationsAllowed = OnboardingNotificationAdvice.statusOnReturn(
+            let current = await AlertNotifier.shared.reach()
+            notificationReach = OnboardingNotificationAdvice.statusOnReturn(
                 current: current,
-                known: notificationsAllowed,
+                known: notificationReach,
                 fixtureForcesDenial: Self.forcesNotificationDenial
             )
         }
@@ -526,7 +525,7 @@ struct OnboardingView: View {
     private func pendingPermission(on index: Int) -> Permission? {
         guard steps.indices.contains(index), steps[index] == .microphone else { return nil }
         if microphone == nil { return .microphone }
-        if microphone == .granted && notificationsAllowed == nil { return .notifications }
+        if microphone == .granted && notificationReach == nil { return .notifications }
         return nil
     }
 
@@ -535,7 +534,7 @@ struct OnboardingView: View {
         if Self.answersPermissionsForScreenshots {
             switch permission {
             case .microphone: microphone = .granted
-            case .notifications: notificationsAllowed = true
+            case .notifications: notificationReach = .full
             }
             return
         }
@@ -543,7 +542,10 @@ struct OnboardingView: View {
         Task {
             switch permission {
             case .microphone: microphone = await viewModel.requestMicrophonePermission()
-            case .notifications: notificationsAllowed = await AlertNotifier.shared.requestAuthorization()
+            case .notifications:
+                _ = await AlertNotifier.shared.requestAuthorization()
+                let current = await AlertNotifier.shared.reach()
+                notificationReach = current == .notAsked ? .off : current
             }
             requesting = false
         }

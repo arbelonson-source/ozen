@@ -351,6 +351,22 @@ struct StoppedCaptionsNoticeTests {
         return delay
     }
 
+    @Test("a retained sound warning changes its advice when the microphone goes silent")
+    func retainedWarningChanges() {
+        var notice = StoppedCaptionsNotice()
+        func update(_ cause: StoppedCaptionsNotice.Cause?, at now: TimeInterval) -> StoppedCaptionsNotice.Update? {
+            notice.update(for: cause, appIsActive: false, isEnabled: true, now: now)
+        }
+        #expect(update(.soundAlertsNotWorking, at: 0) != nil)
+        #expect(update(nil, at: 61) == nil)
+        #expect(update(.soundAlertsNotWorking, at: 65) == nil)
+        #expect(update(nil, at: 66) == nil)
+        #expect(update(.soundAlertsMicrophoneSilent, at: 70) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsMicrophoneSilent)))
+        #expect(update(.soundAlertsMicrophoneSilent, at: 71) == nil)
+        #expect(update(nil, at: 72) == nil)
+        #expect(update(.soundAlertsNotWorking, at: 73) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsNotWorking)))
+    }
+
     @Test("sound alerts that fail 50 seconds, work 20, and fail again are still told: the minute counts across the gaps")
     func soundAlertsFlappingIsStillTold() {
         var notice = StoppedCaptionsNotice()

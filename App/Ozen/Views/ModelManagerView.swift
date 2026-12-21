@@ -103,7 +103,7 @@ struct ModelManagerView: View {
                    let option = WhisperModelCatalog.option(for: recommended) {
                     Button {
                         Task {
-                            if await viewModel.modelRowTapped(recommended, isInstalled: installed.contains(recommended)) { pendingSwitch = option }
+                            if await viewModel.acceptBetterModelOffer() { pendingSwitch = option }
                         }
                     } label: {
                         Label(tr("המודל הזה לא עומד בקצב הדיבור בטלפון הזה. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model falls behind the speech on this phone. Tap to switch to %1, %2", args: ["\(option.displayName)", "\(option.sizeLabel)"]), systemImage: "arrow.triangle.swap")
@@ -155,8 +155,11 @@ struct ModelManagerView: View {
         let isChecking = isChecking(option)
         // Picking it would stop captions that work for a download with no
         // room to land; the row says why instead.
-        let wontFit = !isInstalled && !isPartial && !isSelected
-            && StorageSpaceGate.shortfallMegabytes(downloadMegabytes: option.installMegabytes, availableBytes: freeBytes) != nil
+        let storage = viewModel.failedModelDownloads.rowStorage(
+            option, installed: isInstalled, selected: isSelected, partial: isPartial,
+            onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
+        )
+        let disabled = storage == .block || WhisperModelCatalog.isOffLimits(option, for: viewModel.settings.spokenLanguage, isSelected: isSelected)
         let hebrewOnly = option.isHebrewOnly && viewModel.settings.spokenLanguage != .hebrew
 
         return Button {
@@ -222,6 +225,14 @@ struct ModelManagerView: View {
                         if let size = sizesOnDisk[option.variant] {
                             Text(tr("· %1 בפועל", "· %1 actual", args: ["\(Self.format(bytes: size))"]))
                         }
+                    } else if storage != .available {
+                        Image(systemName: "externaldrive.badge.exclamationmark")
+                            .accessibilityHidden(true)
+                        Text(tr("אין מספיק מקום בטלפון", "Not enough room on the phone"))
+                    } else if viewModel.failedModelDownloads.showsRetry(option.variant, disabled: disabled) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .accessibilityHidden(true)
+                        Text(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"))
                     } else if isPartial {
                         Image(systemName: "exclamationmark.arrow.circlepath")
                             .accessibilityHidden(true)
@@ -229,10 +240,6 @@ struct ModelManagerView: View {
                         if let size = sizesOnDisk[option.variant] {
                             Text(tr("· %1 כבר הורדו", "· %1 already downloaded", args: ["\(Self.format(bytes: size))"]))
                         }
-                    } else if StorageSpaceGate.shortfallMegabytes(downloadMegabytes: option.installMegabytes, availableBytes: freeBytes) != nil {
-                        Image(systemName: "externaldrive.badge.exclamationmark")
-                            .accessibilityHidden(true)
-                        Text(tr("אין מספיק מקום בטלפון", "Not enough room on the phone"))
                     } else if isSelected {
                         Image(systemName: "clock")
                             .accessibilityHidden(true)
@@ -260,7 +267,7 @@ struct ModelManagerView: View {
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
-        .disabled(wontFit || WhisperModelCatalog.isOffLimits(option, for: viewModel.settings.spokenLanguage, isSelected: isSelected))
+        .disabled(disabled)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if (isInstalled || isPartial) && downloadProgress == nil && !isChecking && !(isSelected && (viewModel.isListening || viewModel.phase == .paused || viewModel.phase.isTransitioning)) {
                 Button(role: .destructive) {
@@ -301,6 +308,7 @@ struct ModelManagerView: View {
 
     private func refresh() {
         installed = Set(store.installedVariants())
+        viewModel.modelsInstalled(installed)
         // Skip the variant being downloaded right now: mid-download is
         // expected to be incomplete and already shows its progress.
         let downloading = viewModel.phase.preparationProgress.flatMap { $0.stage == .downloadingModel || $0.stage == .checkingModel ? $0.detail : nil }
@@ -338,7 +346,9 @@ struct ModelManagerView: View {
     private func delete(_ option: WhisperModelOption) {
         Task {
             do {
+                viewModel.modelBeingDeleted(option.variant)
                 try await store.delete(variant: option.variant)
+                viewModel.clearModelDownloadFailure(option.variant)
             } catch {
                 viewModel.noteDeleteFailure(error)
                 deleteFailed = true

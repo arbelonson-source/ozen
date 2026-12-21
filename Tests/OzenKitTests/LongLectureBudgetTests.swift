@@ -51,8 +51,9 @@ struct LongLectureBudgetTests {
         return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
     }
 
-    private func best(_ times: Int, _ work: () -> Void) -> Double {
-        (1...times).map { _ in milliseconds(work) }.min() ?? 0
+    private func medianMilliseconds(_ work: () -> Void) -> Double {
+        for _ in 0..<2 { work() }
+        return (0..<7).map { _ in milliseconds(work) }.sorted()[3]
     }
 
     private func medianTimes(_ work: (TranscriptSessionRecord) -> Void) -> (Double, Double) {
@@ -98,10 +99,10 @@ struct LongLectureBudgetTests {
             #expect(store.search(lecture.absentWord).isEmpty)
             #expect(store.recordFileReads == readsBefore, "listing and searching read the lecture file \(store.recordFileReads - readsBefore) times")
             for word in [lecture.nearEndWord, lecture.absentWord] {
-                let took = best(5) { _ = store.search(word) }
+                let took = medianMilliseconds { _ = store.search(word) }
                 #expect(took < Self.listMilliseconds, "searching for \(word) took \(took) ms")
             }
-            #expect(best(5) { _ = store.listSummaries() } < Self.listMilliseconds)
+            #expect(medianMilliseconds { _ = store.listSummaries() } < Self.listMilliseconds)
             #expect(store.recordFileReads == readsBefore, "the timed runs read the lecture file \(store.recordFileReads - readsBefore) times")
         }
     }
@@ -112,8 +113,8 @@ struct LongLectureBudgetTests {
             _ = try store.save(record)
             var loaded: TranscriptSessionRecord?
             let readsBefore = store.recordFileReads
-            let took = best(5) { loaded = try? store.loadThrowing(id: record.id) }
-            #expect(store.recordFileReads - readsBefore == 5, "five openings read the file \(store.recordFileReads - readsBefore) times")
+            let took = medianMilliseconds { loaded = try? store.loadThrowing(id: record.id) }
+            #expect(store.recordFileReads - readsBefore == 9, "nine openings read the file \(store.recordFileReads - readsBefore) times")
             #expect(loaded?.segments == record.segments)
             #expect(took < Self.openMilliseconds, "opening took \(took) ms")
         }

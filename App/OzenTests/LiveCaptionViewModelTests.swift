@@ -1258,6 +1258,26 @@ struct LiveCaptionViewModelOnboardingTests {
         #expect(SettingsStore(fileURL: file).load().deviceModelCheck != nil)
     }
 
+    @Test("a check restored from another phone is ignored: the phone is tested, and the walkthrough has not run here")
+    func checkFromAnotherPhoneIsRetested() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-onboarding-\(UUID()).json")
+        let store = SettingsStore(fileURL: file)
+        var restored = AppSettings.default
+        restored.deviceModelCheck = DeviceModelCheck(deviceName: "another phone", supported: ["openai_whisper-base"], checkedAt: 5)
+        try store.save(restored)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in FakeEngine(kind: settings.engine) },
+            embedder: FakeEmbedder()
+        )
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline)
+        #expect(viewModel.settings.deviceModelCheck == nil)
+        #expect(!viewModel.walkthroughRanBefore)
+        await viewModel.checkPhoneIfNeverChecked()
+        #expect(viewModel.settings.deviceModelCheck?.deviceName == DeviceModelTable.currentDeviceName)
+        #expect(viewModel.walkthroughRanBefore)
+    }
+
     @Test("skipping the walkthrough checks the phone and settles on the model recommended for it")
     func skipChecksPhone() async {
         let (viewModel, _) = makeViewModel()
@@ -1958,7 +1978,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         var posted: [AlertNotificationContent] = []
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-away-blocked-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
-            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, notificationsAllowed: { false }
+            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, readNotificationReach: { .off }
         )
         viewModel.addKeywordAlert(phrase: "Doctor")
         await viewModel.start()
@@ -1975,15 +1995,15 @@ struct LiveCaptionViewModelBackgroundAlertTests {
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0
-        var release: CheckedContinuation<Bool?, Never>?
+        var release: CheckedContinuation<NotificationReach, Never>?
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stale-permission-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
             settingsStore: store,
             pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
-            notificationsAllowed: {
+            readNotificationReach: {
                 asked += 1
                 if asked == 1 { return await withCheckedContinuation { release = $0 } }
-                return false
+                return .off
             }
         )
         viewModel.notifyWhenInBackground = true
@@ -1991,7 +2011,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(await eventually { release != nil })
         viewModel.refreshNotificationsAllowed()
         #expect(await eventually { viewModel.awayAlertsBlocked })
-        release?.resume(returning: true)
+        release?.resume(returning: .full)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(viewModel.awayAlertsBlocked)
     }
@@ -2399,7 +2419,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         func add() { lock.withLock { value += 1 } }
     }
 
-    private func modelViewModel(failing: Bool, builds: BuildCount) -> LiveCaptionViewModel {
+    private func modelViewModel(failing: Bool, builds: BuildCount, modelStore: WhisperModelStore? = nil) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-choose-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
@@ -2414,8 +2434,27 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         return LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: directory.appendingPathExtension("json")),
             pipeline: pipeline,
-            historyStore: TranscriptHistoryStore(directoryURL: directory)
+            historyStore: TranscriptHistoryStore(directoryURL: directory),
+            modelStore: modelStore
         )
+    }
+
+    @Test("a download that fails after hand-picking a model shows on that model's row, and trying again clears it")
+    func pickedModelDownloadFailureIsShown() async {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        let store = WhisperModelStore(downloadBase: blocker.appendingPathComponent("models", isDirectory: true))
+        let viewModel = modelViewModel(failing: false, builds: BuildCount(), modelStore: store)
+        let before = viewModel.settings.whisperModelVariant
+        let other = WhisperModelCatalog.options.map(\.variant).first { $0 != before }!
+
+        _ = await viewModel.modelRowTapped(other, isInstalled: false)
+        #expect(viewModel.settings.whisperModelVariant == other)
+        #expect(await eventually { viewModel.failedModelDownloads.hasFailed(other) })
+        #expect(!viewModel.failedModelDownloads.hasFailed(before))
+
+        viewModel.clearModelDownloadFailure(other)
+        #expect(!viewModel.failedModelDownloads.hasFailed(other))
     }
 
     @Test("tapping the selected model whose download failed tries the download again")

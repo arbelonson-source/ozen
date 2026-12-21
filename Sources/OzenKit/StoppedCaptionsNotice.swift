@@ -30,8 +30,13 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         case otherAppHasMicrophone
         /// Sound alerts are on, but the classifier keeps failing.
         case soundAlertsNotWorking
+        case soundAlertsMicrophoneSilent
         /// Sounds alone were listened for, and the microphone stopped and did not come back.
         case soundAlertsStopped
+
+        var isSoundWarning: Bool {
+            self == .soundAlertsNotWorking || self == .soundAlertsMicrophoneSilent
+        }
     }
 
     /// What the notice needs to name a failure the way the caption screen does.
@@ -138,6 +143,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         callEndedDuringInterruption: Bool,
         soundsOnlyChosen: Bool = false,
         soundAlertsNotWorking: Bool = false,
+        soundAlertsMicrophoneSilent: Bool = false,
         soundsOnlyStopped: Bool = false,
         engine: TranscriptionEngineKind? = nil,
         spokenLanguage: UILanguage = .hebrew,
@@ -151,9 +157,10 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             return interruptedByCall ? nil : .otherAppHasMicrophone
         }
         if soundsOnlyStopped { return .soundAlertsStopped }
-        guard let failure = phase.failure, !retryScheduled else { return soundAlertsNotWorking ? .soundAlertsNotWorking : nil }
+        let warning: Cause = soundAlertsMicrophoneSilent ? .soundAlertsMicrophoneSilent : .soundAlertsNotWorking
+        guard let failure = phase.failure, !retryScheduled else { return soundAlertsNotWorking ? warning : nil }
         // Starts by itself as soon as the phone is on Wi-Fi.
-        if failure.engineUnavailability?.kind == .waitingForWiFi { return soundAlertsNotWorking ? .soundAlertsNotWorking : nil }
+        if failure.engineUnavailability?.kind == .waitingForWiFi { return soundAlertsNotWorking ? warning : nil }
         let address = failure.engineUnavailability?.kind == .homeServerUnreachable ? homeServerAddress : nil
         return .failed(failure, FailureContext(engine: engine, spokenLanguage: spokenLanguage, homeServerAddress: address))
     }
@@ -185,10 +192,13 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             toldCause = nil
             if !isEnabled { return withdrawIfPosted(now: now) }
         }
-        if isEnabled, cause == .soundAlertsNotWorking, soundAlertsDelivered, soundAlertsRecoveredAt.map({ now - $0 <= Self.soundAlertsWindow }) ?? true {
+        if isEnabled, cause.isSoundWarning, soundAlertsDelivered, soundAlertsRecoveredAt.map({ now - $0 <= Self.soundAlertsWindow }) ?? true {
             soundAlertsRecoveredAt = nil
             toldCause = cause
-            return nil
+            let action = Self.action(for: cause)
+            guard shownAction != action else { return nil }
+            shownAction = action
+            return .revise(Self.content(for: cause))
         }
         if isEnabled, posted, !postedAsSchedule, !Self.isDelayed(cause), let shown = postedContent {
             let content = Self.content(for: cause)
@@ -209,11 +219,11 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         shownAction = Self.action(for: cause)
         realerted = false
         let new: Update
-        if cause == .otherAppHasMicrophone || cause == .soundAlertsNotWorking {
+        if cause == .otherAppHasMicrophone || cause.isSoundWarning {
             postedAsSchedule = true
             postedContent = nil
-            let delay = cause == .soundAlertsNotWorking ? soundAlertsDelayLeft(now: now) : Self.otherAppDelay
-            soundAlertsScheduledAt = cause == .soundAlertsNotWorking ? now : nil
+            let delay = cause.isSoundWarning ? soundAlertsDelayLeft(now: now) : Self.otherAppDelay
+            soundAlertsScheduledAt = cause.isSoundWarning ? now : nil
             soundAlertsScheduledDelay = delay
             new = .schedule(Self.content(for: cause), after: delay)
         } else {
@@ -234,7 +244,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         isDelayed(a) || isDelayed(b) ? a == b : true
     }
 
-    private static func isDelayed(_ cause: Cause) -> Bool { cause == .otherAppHasMicrophone || cause == .soundAlertsNotWorking }
+    private static func isDelayed(_ cause: Cause) -> Bool { cause == .otherAppHasMicrophone || cause.isSoundWarning }
 
     /// The minute of sound alerts not working is counted over the last
     /// `soundAlertsWindow` seconds, not from the latest failure: failing for
@@ -312,9 +322,16 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         )
     }
 
+    public static var soundAlertsMicrophoneSilentDetail: String {
+        tr(
+            "המיקרופון שולח רק שקט, ולכן ייתכן שלא תקבלו התראה על צלצול בדלת, אזעקה או בכי של תינוק. בדקו שהמיקרופון מחובר ושאפליקציה אחרת או הגדרות הטלפון לא חוסמות אותו. אוזן ממשיכה להאזין.",
+            "The microphone is sending only silence, so you may miss a doorbell, an alarm or a baby crying. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps listening."
+        )
+    }
+
     private static func title(for cause: Cause) -> String {
         switch cause {
-        case .soundAlertsNotWorking: return soundAlertsNotWorkingTitle
+        case .soundAlertsNotWorking, .soundAlertsMicrophoneSilent: return soundAlertsNotWorkingTitle
         case .soundAlertsStopped: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
         case .otherAppHasMicrophone: return tr("הכתוביות מושהות", "Captions paused")
         default: return tr("הכתוביות נעצרו", "Captions stopped")
@@ -323,6 +340,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
 
     private static func body(for cause: Cause) -> String {
         switch cause {
+        case .soundAlertsMicrophoneSilent: return soundAlertsMicrophoneSilentDetail
         case .soundAlertsNotWorking:
             return soundAlertsNotWorkingDetail
         case .soundAlertsStopped:
