@@ -31,7 +31,8 @@ struct AlertNotifierInterruptionTests {
         var policy = BackgroundAlertPolicy()
         let event = try #require(SoundEventCatalog.event(for: id))
         let alert = SoundAlert(event: event, confidence: 0.9, timestamp: 0)
-        let content = try #require(policy.notification(for: alert, appIsActive: false, now: 43_200))
+        let made = policy.notification(for: alert, appIsActive: false, now: 43_200)
+        let content = try #require(made)
         let service = RecordingNotificationService()
         AlertNotifier(center: service).post(content)
         for _ in 0..<200 where service.requests.isEmpty {
