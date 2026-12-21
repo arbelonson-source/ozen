@@ -4,6 +4,7 @@ extension StoppedCaptionsNotice {
     public enum Action: Sendable, Equatable {
         case openToContinue
         case allowMicrophone
+        case allowSpeechRecognition
         case freeSpace
         case checkMicrophone
         case checkConnection
@@ -27,7 +28,8 @@ extension StoppedCaptionsNotice {
     private static func action(for failure: PipelineFailure) -> Action {
         let unavailability = failure.engineUnavailability
         switch (failure.kind, unavailability?.kind) {
-        case (.microphonePermissionDenied, _), (_, .permissionDenied?): return .allowMicrophone
+        case (.microphonePermissionDenied, _): return .allowMicrophone
+        case (_, .permissionDenied?): return .allowSpeechRecognition
         case (_, .notEnoughStorage?): return .freeSpace
         case (.noAudioInputs, _): return .checkMicrophone
         case (_, .cloudKeyNeeded?), (_, .cloudLanguageNotCovered?), (_, .cloudOutOfCredit?): return .fixCloudService

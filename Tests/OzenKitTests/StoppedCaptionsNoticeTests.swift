@@ -284,7 +284,8 @@ struct StoppedCaptionsNoticeTests {
         let computer = StoppedCaptionsNotice.content(for: .failed(engineFailure(.homeServerUnreachable))).body
 
         #expect(callEnded.contains("אחרי שיחת הטלפון"))
-        #expect(permission == speechPermission)
+        #expect(permission != speechPermission)
+        #expect(speechPermission.contains("דיבור"))
         #expect(permission.contains("הרשאה"))
         #expect(storage.contains("מקום"))
         #expect(noMic.contains("מיקרופון"))
