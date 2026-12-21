@@ -32,9 +32,11 @@ public enum HistoryRetention: String, Sendable, Codable, CaseIterable, Equatable
     /// delete right away; nil while that list isn't known yet, as when
     /// History has only just opened, so the choice asks first instead of
     /// counting nothing and deleting without a word.
-    public func expiringCount(in conversations: [TranscriptSessionSummary]?, now: TimeInterval) -> Int? {
+    public func expiringCount(in conversations: [TranscriptSessionSummary]?, damagedDates: [TimeInterval] = [], now: TimeInterval) -> Int? {
         guard let cutoff = cutoff(now: now) else { return 0 }
-        return conversations?.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+        guard let conversations else { return nil }
+        return conversations.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+            + damagedDates.filter { $0 < cutoff }.count
     }
 
     /// A settings file from a newer build may name a choice this one
@@ -60,11 +62,8 @@ extension TranscriptHistoryStore {
     /// Deletes conversations last active before `cutoff`, except ones kept
     /// by choice (see `isKeptByChoice`) and the ones in `protected` (the
     /// conversation still on screen), and the files too damaged to be listed
-    /// that were last written before it. Returns how many were deleted. The
-    /// caption lines marked problems kept of a deleted conversation leave
-    /// `journal` with it, as when the person deletes it by hand, all in one
-    /// pass over the journal. A delete the phone refuses is told to `log`, by
-    /// name only.
+    /// that were last written before it. Returns how many were deleted. A
+    /// delete the phone refuses is told to `log`, by name only.
     @discardableResult
     public func deleteConversations(
         inactiveBefore cutoff: TimeInterval,
@@ -72,21 +71,6 @@ extension TranscriptHistoryStore {
         journal: SessionJournal? = nil,
         log: (String) -> Void = { _ in }
     ) -> Int {
-        var deleted = 0
-        let all = listSummaries()
-        var gone: [(summary: TranscriptSessionSummary, running: Bool, nextStartedAt: TimeInterval?)] = []
-        for summary in all
-        where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
-            do {
-                try delete(id: summary.id)
-                deleted += 1
-                let next = all.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
-                gone.append((summary, false, next))
-            } catch {
-                log("delete failed: \(summary.id.uuidString).json")
-            }
-        }
-        journal?.removeCaptionLines(ofAll: gone)
-        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, journal: journal, log: log)
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log)
     }
 }

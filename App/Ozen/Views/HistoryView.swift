@@ -12,6 +12,7 @@ struct HistoryView: View {
     /// Whether `sessions` holds every saved conversation: not before the
     /// first load, nor while it holds a search's results.
     @State private var sessionsAreEveryConversation = false
+    @State private var damagedDates: [TimeInterval] = []
     @State private var totalSize: Int64 = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
@@ -373,7 +374,7 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted."))
+            Text(retentionMessage)
         }
         .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: $deleteFailed) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
@@ -424,8 +425,15 @@ struct HistoryView: View {
         )
     }
 
+    private var retentionMessage: String {
+        let kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+        guard let cutoff = pendingRetention?.cutoff(now: Date().timeIntervalSince1970),
+              damagedDates.contains(where: { $0 < cutoff }) else { return kept }
+        return tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
+    }
+
     private func expiredCount(under retention: HistoryRetention) -> Int? {
-        retention.expiringCount(in: sessionsAreEveryConversation ? sessions : nil, now: Date().timeIntervalSince1970)
+        retention.expiringCount(in: sessionsAreEveryConversation ? sessions : nil, damagedDates: damagedDates, now: Date().timeIntervalSince1970)
     }
 
     private func apply(_ retention: HistoryRetention) {
@@ -461,12 +469,14 @@ struct HistoryView: View {
     private func reloadInBackground() async {
         let store = viewModel.historyStore
         let text = query
-        let (found, size) = await Task.detached(priority: .userInitiated) {
-            (text.isEmpty ? store.listSummaries() : store.search(text), store.totalSizeOnDisk())
+        let (found, damaged, size) = await Task.detached(priority: .userInitiated) {
+            let (summaries, dates) = text.isEmpty ? store.listForRetention() : (store.search(text), [TimeInterval]())
+            return (summaries, dates, store.totalSizeOnDisk())
         }.value
         // A newer search may have finished first; only the current one wins.
         guard text == query else { return }
         sessions = found
+        damagedDates = damaged
         sessionsAreEveryConversation = text.isEmpty
         totalSize = size
         speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: found, everyConversation: text.isEmpty)

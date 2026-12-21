@@ -2189,7 +2189,6 @@ public final class LiveCaptionViewModel {
     public func deleteExpiredHistory(now: TimeInterval = Date().timeIntervalSince1970) async -> Int {
         lastRetentionCheck = now
         let retention = settings.historyRetention
-        guard retention != .forever else { return 0 }
         let onScreen = Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
         let writer = historyWriter
         let clips = problemAudio

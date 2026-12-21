@@ -46,6 +46,7 @@ public final class SessionJournal: @unchecked Sendable {
     nonisolated(unsafe) private static var flushScheduled: Set<URL> = []
 
     private let flushAfter: TimeInterval
+    private let rewrite: (Data, URL) throws -> Void
 
     public convenience init(fileURL: URL) {
         self.init(fileURL: fileURL, flushAfter: Self.flushDelay)
@@ -53,7 +54,8 @@ public final class SessionJournal: @unchecked Sendable {
 
     /// `flushAfter` is how long a first buffered line waits before the timed
     /// write; tests pass a very long one so that write never races them.
-    init(fileURL: URL, flushAfter: TimeInterval) {
+    init(fileURL: URL, flushAfter: TimeInterval, rewrite: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .privateFile) }) {
+        self.rewrite = rewrite
         self.fileURL = fileURL
         self.flushAfter = flushAfter
     }
@@ -131,40 +133,55 @@ public final class SessionJournal: @unchecked Sendable {
         guard !removed.isEmpty else { return }
         let ids = Set(removed.map(\.summary.id))
         let windows = removed.map { $0.summary.journalWindow(running: $0.running, nextStartedAt: $0.nextStartedAt) }
+        _ = removeCaptionLines(ids: ids, windows: windows)
+    }
+
+    public func removeCaptionLines(conversationIDs: Set<UUID>) {
+        _ = removeCaptionLines(ids: conversationIDs, windows: [])
+    }
+
+    func removeCaptionLines(ids: Set<UUID>, windows: [(start: TimeInterval, end: TimeInterval?)]) -> Bool {
+        guard !ids.isEmpty || !windows.isEmpty else { return true }
+        var ranges: [Range<TimeInterval>] = []
+        for window in windows.sorted(by: { $0.start < $1.start }) {
+            let end = window.end ?? .infinity
+            guard end > window.start else { continue }
+            if let last = ranges.last, window.start <= last.upperBound {
+                ranges[ranges.count - 1] = last.lowerBound..<max(end, last.upperBound)
+            } else {
+                ranges.append(window.start..<end)
+            }
+        }
         var blockConversation: UUID?
-        remove { at, text in
+        return remove { at, text in
             if ProblemSnapshot.isHeader(text) {
                 blockConversation = ProblemSnapshot.conversationID(inHeader: text)
                 return false
             }
             guard ProblemSnapshot.isCaptionLine(text) else { return false }
             if let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation { return ids.contains(owner) }
-            return windows.contains { at >= $0.start && $0.end.map { at < $0 } ?? true }
-        }
-    }
-
-    /// Conversations whose files were deleted for being unreadable have no
-    /// saved start or end to tie older blocks by: the caption lines of a
-    /// block whose header, or line, names one of them go, nothing else.
-    public func removeCaptionLines(conversationIDs: Set<UUID>) {
-        guard !conversationIDs.isEmpty else { return }
-        var blockConversation: UUID?
-        remove { _, text in
-            if ProblemSnapshot.isHeader(text) {
-                blockConversation = ProblemSnapshot.conversationID(inHeader: text)
-                return false
+            var low = 0
+            var high = ranges.count
+            while low < high {
+                let middle = (low + high) / 2
+                if ranges[middle].upperBound <= at { low = middle + 1 } else { high = middle }
             }
-            guard ProblemSnapshot.isCaptionLine(text),
-                  let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation
-            else { return false }
-            return conversationIDs.contains(owner)
+            return low < ranges.count && ranges[low].contains(at)
         }
     }
 
-    private func remove(where shouldRemove: (TimeInterval, String) -> Bool) {
+    @discardableResult
+    private func remove(where shouldRemove: (TimeInterval, String) -> Bool) -> Bool {
         Self.queue.sync {
             Self.flush(fileURL)
-            let entries = Self.read(fileURL)
+            let entries: [Entry]
+            do {
+                entries = Self.parse(String(decoding: try Data(contentsOf: fileURL), as: UTF8.self))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                entries = []
+            } catch {
+                return false
+            }
             let kept = entries.filter { !shouldRemove($0.at, $0.text) }
             if let pending = Self.pendingLines[fileURL] {
                 Self.pendingLines[fileURL] = pending.filter { line in
@@ -172,10 +189,15 @@ public final class SessionJournal: @unchecked Sendable {
                     return !shouldRemove(at, String(line[line.index(after: tab)...].dropLast()))
                 }
             }
-            guard kept.count < entries.count else { return }
+            guard kept.count < entries.count else { return true }
             let text = kept.map { "\(String(format: "%.2f", $0.at))\t\($0.text)\n" }.joined()
-            try? Data(text.utf8).write(to: fileURL, options: .privateFile)
-            Self.excludeFromBackup(fileURL)
+            do {
+                try rewrite(Data(text.utf8), fileURL)
+                Self.excludeFromBackup(fileURL)
+                return true
+            } catch {
+                return false
+            }
         }
     }
 

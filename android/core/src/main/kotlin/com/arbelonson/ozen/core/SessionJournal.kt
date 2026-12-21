@@ -30,7 +30,11 @@ data class RemovedConversation(val summary: TranscriptSessionSummary, val runnin
  * [flushDelay] bounds what a crash could lose; [entries] always flushes
  * first, so it never misses a line that was already asked to be appended.
  */
-class SessionJournal(private val file: File, private val flushAfterMillis: Long = flushDelayMillis) {
+class SessionJournal(
+    private val file: File,
+    private val flushAfterMillis: Long = flushDelayMillis,
+    private val rewrite: (File, ByteArray) -> Unit = PrivateFileWrites::write,
+) {
     data class Entry(val at: Double, val text: String)
 
     fun append(text: String, at: Double) {
@@ -64,7 +68,9 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
      * Takes out every kept line [shouldRemove] picks, whether still
      * buffered or on disk; the rest stay, in order.
      */
-    fun removeEntries(shouldRemove: (String) -> Boolean) = remove { _, text -> shouldRemove(text) }
+    fun removeEntries(shouldRemove: (String) -> Boolean) {
+        remove { _, text -> shouldRemove(text) }
+    }
 
     /**
      * A deleted conversation takes the caption lines marked problems kept
@@ -89,8 +95,28 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
         if (removed.isEmpty()) return
         val ids = removed.map { it.summary.id }.toSet()
         val windows = removed.map { it.summary.journalWindow(it.running, it.nextStartedAt) }
+        removeCaptionLines(ids, windows)
+    }
+
+    fun removeCaptionLines(conversationIds: Set<UUID>) {
+        removeCaptionLines(conversationIds, emptyList())
+    }
+
+    internal fun removeCaptionLines(ids: Set<UUID>, windows: List<TranscriptSessionSummary.JournalWindow>): Boolean {
+        if (ids.isEmpty() && windows.isEmpty()) return true
+        val ranges = mutableListOf<TranscriptSessionSummary.JournalWindow>()
+        for (window in windows.sortedBy { it.start }) {
+            val end = window.end ?: Double.POSITIVE_INFINITY
+            if (end <= window.start) continue
+            val last = ranges.lastOrNull()
+            if (last != null && window.start <= (last.end ?: Double.POSITIVE_INFINITY)) {
+                ranges[ranges.lastIndex] = last.copy(end = maxOf(last.end ?: Double.POSITIVE_INFINITY, end))
+            } else {
+                ranges += window
+            }
+        }
         var blockConversation: UUID? = null
-        remove { at, text ->
+        return remove { at, text ->
             if (ProblemSnapshot.isHeader(text)) {
                 blockConversation = ProblemSnapshot.conversationId(text)
                 false
@@ -98,35 +124,24 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
                 false
             } else {
                 (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it in ids }
-                    ?: windows.any { at >= it.start && (it.end?.let { end -> at < end } ?: true) }
+                    ?: run {
+                        val index = ranges.binarySearch { if ((it.end ?: Double.POSITIVE_INFINITY) <= at) -1 else 1 }.inv()
+                        index < ranges.size && at >= ranges[index].start
+                    }
             }
         }
     }
 
-    /**
-     * Conversations whose files were deleted for being unreadable have no
-     * saved start or end to tie older blocks by: the caption lines of a
-     * block whose header, or line, names one of them go, nothing else.
-     */
-    fun removeCaptionLines(conversationIds: Set<UUID>) {
-        if (conversationIds.isEmpty()) return
-        var blockConversation: UUID? = null
-        remove { _, text ->
-            if (ProblemSnapshot.isHeader(text)) {
-                blockConversation = ProblemSnapshot.conversationId(text)
-                false
-            } else if (!ProblemSnapshot.isCaptionLine(text)) {
-                false
-            } else {
-                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it in conversationIds } ?: false
-            }
-        }
-    }
-
-    private fun remove(shouldRemove: (Double, String) -> Boolean) {
+    private fun remove(shouldRemove: (Double, String) -> Boolean): Boolean =
         synchronized(lock) {
             flush(file)
-            val entries = read(file)
+            val entries = try {
+                parse(String(java.nio.file.Files.readAllBytes(file.toPath()), Charsets.UTF_8))
+            } catch (_: java.nio.file.NoSuchFileException) {
+                emptyList()
+            } catch (_: Exception) {
+                return@synchronized false
+            }
             val kept = entries.filter { !shouldRemove(it.at, it.text) }
             pendingLines[file]?.let { pending ->
                 pendingLines[file] = pending.filter { line ->
@@ -135,14 +150,15 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
                     at == null || !shouldRemove(at, line.substring(tab + 1).dropLast(1))
                 }.toMutableList()
             }
-            if (kept.size >= entries.size) return
+            if (kept.size >= entries.size) return@synchronized true
             val text = kept.joinToString("") { "${formatted(it.at)}\t${it.text}\n" }
             try {
-                PrivateFileWrites.write(file, text.toByteArray(Charsets.UTF_8))
+                rewrite(file, text.toByteArray(Charsets.UTF_8))
+                true
             } catch (_: Exception) {
+                false
             }
         }
-    }
 
     /** "2026-09-18 14:02:07 listening", oldest first. */
     fun reportLines(utcOffsetSeconds: Int): List<String> = reportLines { utcOffsetSeconds }

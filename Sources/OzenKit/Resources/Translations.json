@@ -820,6 +820,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "ድምጹ ከስልኩ አይወጣም፤ ችግር ምልክት ካላደረጉ በስተቀር አይቀመጥም።",
   "There is nothing to say. Write a sentence.": "የሚነገር ነገር የለም። አንድ ዓረፍተ ነገር ይጻፉ።",
   "There’s no internet, so the backup can’t be downloaded now.": "ኢንተርኔት የለም፣ ስለዚህ ምትኬው አሁን ሊወርድ አይችልም።",
+  "This includes damaged conversation files that don\u2019t appear in History.": "ይህ በታሪክ ውስጥ የማይታዩ የተበላሹ የውይይት ፋይሎችንም ያካትታል።",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "ይህ የተመረጠው ሞዴል ነው። በሚቀጥለው ጊዜ ሲጫን፣ ለምሳሌ መተግበሪያው እንደገና ሲከፈት፣ ካፕሽን ከመታየቱ በፊት እንደገና ይወርዳል (%1)።",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "ይህ ስልኩ በኪስ ወይም ተቆልፎ ሳለ ከOzen የሚመጣ ማሳወቂያ ምን እንደሚመስል ነው።",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "ይህ ሞዴል በዕብራይስጥ ብዙ ቃላት ስህተት ይሠራል። ወደ %1፣ %2 ለመቀየር ይንኩ",
@@ -1252,7 +1253,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።",
   "With a small starter model while the model you chose gets ready · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በመዘጋጀት ላይ እያለ · ለማቆም ይንኩ",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ",
+  "Not spoken.": "አልተነገረም።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2075,6 +2077,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "الصوت لا يغادر الهاتف، ولا يُحفظ إلا إذا سجّلتم مشكلة.",
   "There is nothing to say. Write a sentence.": "لا يوجد ما يُقال. اكتبوا جملة.",
   "There’s no internet, so the backup can’t be downloaded now.": "لا يوجد إنترنت، لذلك لا يمكن تنزيل النسخة الاحتياطية الآن.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "يشمل هذا العدد ملفات المحادثات التالفة التي لا تظهر في السجل.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "هذا هو النموذج المختار. في المرة القادمة التي يحتاج فيها إلى التحميل، مثلًا عند إعادة فتح التطبيق، سيُنزَّل مجددًا (%1) قبل ظهور الترجمة النصية.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "هكذا يبدو إشعار من Ozen عندما يكون الهاتف في الجيب أو مقفلًا.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "يخطئ هذا النموذج في كلمات عبرية كثيرة. المسوا للتبديل إلى النموذج ‏“%1”‏، %2",
@@ -2507,7 +2510,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "بنموذج بدء صغير ريثما يجهز النموذج الذي اخترتموه · المسوا للإيقاف المؤقت",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت",
+  "Not spoken.": "لم يُنطق."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3330,6 +3334,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "声音不会离开手机；除非你标记问题，否则也不会保存。",
   "There is nothing to say. Write a sentence.": "没有要说的内容。请写一句话。",
   "There’s no internet, so the backup can’t be downloaded now.": "没有网络，现在无法下载备用模型。",
+  "This includes damaged conversation files that don\u2019t appear in History.": "其中包括未显示在历史记录中的损坏对话文件。",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "这是当前选中的模型。下次需要加载时，例如应用重新打开时，它会在出现字幕之前再次下载（%1）。",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "手机放在口袋里或锁屏时，Ozen 的通知就是这个样子。",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "这个模型在希伯来语上错得很多。点按即可切换到 %1（%2）",
@@ -3762,7 +3767,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。",
   "With a small starter model while the model you chose gets ready · Tap to pause": "使用小型启动模型，您选择的模型正在准备中 · 点一下暂停",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停",
+  "Not spoken.": "未能朗读。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4585,6 +4591,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "Le son ne quitte pas le téléphone et n’est conservé que si vous signalez un problème.",
   "There is nothing to say. Write a sentence.": "Il n’y a rien à dire. Écrivez une phrase.",
   "There’s no internet, so the backup can’t be downloaded now.": "Pas d’Internet : la copie de secours ne peut pas être téléchargée maintenant.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "Ce nombre inclut les fichiers de conversation endommagés qui n’apparaissent pas dans l’historique.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "C’est le modèle sélectionné. La prochaine fois qu’il devra se charger, par exemple à la réouverture de l’application, il sera téléchargé à nouveau (%1) avant qu’il y ait des sous-titres.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "Voici à quoi ressemble une notification d’Ozen quand le téléphone est dans une poche ou verrouillé.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Ce modèle se trompe sur beaucoup de mots en hébreu. Touchez pour passer au modèle « %1 », %2",
@@ -5017,7 +5024,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Avec un petit modèle de départ, pendant que le modèle choisi se prépare · Touchez pour mettre en pause",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause",
+  "Not spoken.": "Non prononcé."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -5840,6 +5848,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "Der Ton verlässt das Telefon nicht und wird nur gespeichert, wenn Sie ein Problem markieren.",
   "There is nothing to say. Write a sentence.": "Es gibt nichts zu sagen. Schreiben Sie einen Satz.",
   "There’s no internet, so the backup can’t be downloaded now.": "Kein Internet, daher kann die Reserve jetzt nicht geladen werden.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "Dazu gehören auch beschädigte Gesprächsdateien, die im Verlauf nicht angezeigt werden.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "Dies ist das ausgewählte Modell. Muss es das nächste Mal geladen werden, zum Beispiel wenn die App neu geöffnet wird, wird es noch einmal heruntergeladen (%1), bevor Untertitel erscheinen.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "So sieht eine Benachrichtigung von Ozen aus, wenn das Telefon in einer Tasche oder gesperrt ist.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Dieses Modell macht viele Fehler auf Hebräisch. Tippen, um zum Modell „%1“ zu wechseln, %2",
@@ -6272,7 +6281,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Mit einem kleinen Startmodell, während das gewählte Modell vorbereitet wird · Zum Anhalten tippen",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen",
+  "Not spoken.": "Nicht gesprochen."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7095,6 +7105,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "आवाज़ फ़ोन से बाहर नहीं जाती, और जब तक आप समस्या दर्ज न करें, सहेजी नहीं जाती।",
   "There is nothing to say. Write a sentence.": "बोलने के लिए कुछ नहीं है। एक वाक्य लिखें।",
   "There’s no internet, so the backup can’t be downloaded now.": "इंटरनेट नहीं है, इसलिए बैकअप अभी डाउनलोड नहीं हो सकता।",
+  "This includes damaged conversation files that don\u2019t appear in History.": "इस गिनती में बातचीत की वे खराब फ़ाइलें भी शामिल हैं जो इतिहास में नहीं दिखतीं।",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "यह चुना गया मॉडल है। अगली बार जब इसे लोड होना होगा, जैसे ऐप के फिर से खुलने पर, कैप्शन आने से पहले यह फिर से (%1) डाउनलोड होगा।",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "जब फ़ोन जेब में हो या लॉक हो, तो Ozen की सूचना ऐसी दिखती है।",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "यह मॉडल हिब्रू के कई शब्दों में ग़लती करता है। %1, %2 पर जाने के लिए टैप करें",
@@ -7527,7 +7538,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।",
   "With a small starter model while the model you chose gets ready · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल तैयार हो रहा है · रोकने के लिए टैप करें",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें",
+  "Not spoken.": "बोला नहीं जा सका।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8350,6 +8362,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "O som não sai do telemóvel e só é guardado se assinalar um problema.",
   "There is nothing to say. Write a sentence.": "Não há nada para dizer. Escreva uma frase.",
   "There’s no internet, so the backup can’t be downloaded now.": "Não há internet, por isso a cópia de segurança não pode ser transferida agora.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "Este número inclui ficheiros de conversas danificados que não aparecem no histórico.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "Este é o modelo selecionado. Da próxima vez que precisar de ser carregado, por exemplo quando a aplicação reabrir, vai ser transferido outra vez (%1) antes de haver legendas.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "Este é o aspeto de uma notificação do Ozen quando o telemóvel está no bolso ou bloqueado.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Este modelo erra muitas palavras em hebraico. Toque para mudar para o modelo “%1”, %2",
@@ -8782,7 +8795,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Com um pequeno modelo inicial enquanto o modelo escolhido é preparado · Toque para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar",
+  "Not spoken.": "Não foi falado."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9605,6 +9619,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "Звук не покидает телефон и сохраняется, только если вы отметите проблему.",
   "There is nothing to say. Write a sentence.": "Нечего произнести. Напишите фразу.",
   "There’s no internet, so the backup can’t be downloaded now.": "Нет интернета, поэтому резервную модель сейчас загрузить нельзя.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "В это число входят повреждённые файлы разговоров, которые не видны в истории.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "Это выбранная модель. В следующий раз, когда её нужно будет загрузить, например при повторном открытии приложения, она загрузится снова (%1), прежде чем появятся субтитры.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "Так выглядит уведомление от Ozen, когда телефон в кармане или заблокирован.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Эта модель ошибается во многих словах на иврите. Нажмите, чтобы переключиться на модель «%1», %2",
@@ -10037,7 +10052,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "С небольшой начальной моделью, пока готовится выбранная модель · Нажмите для паузы",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы",
+  "Not spoken.": "Не произнесено."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -10860,6 +10876,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "El sonido no sale del teléfono y solo se guarda si marcas un problema.",
   "There is nothing to say. Write a sentence.": "No hay nada que decir. Escribe una frase.",
   "There’s no internet, so the backup can’t be downloaded now.": "No hay internet, así que ahora no se puede descargar la copia de seguridad.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "Esta cifra incluye los archivos de conversaciones dañados que no aparecen en el historial.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "Este es el modelo seleccionado. La próxima vez que tenga que cargarse, por ejemplo al reabrir la aplicación, se volverá a descargar (%1) antes de que haya subtítulos.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "Así se ve una notificación de Ozen cuando el teléfono está en un bolsillo o bloqueado.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Este modelo se equivoca en muchas palabras en hebreo. Toca para cambiar al modelo “%1”, %2",
@@ -11292,7 +11309,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Con un modelo inicial pequeño mientras se prepara el modelo elegido · Toca para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar",
+  "Not spoken.": "No se dijo en voz alta."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12115,6 +12133,7 @@
   "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem.": "Звук не покидає телефон і зберігається, лише якщо ви позначите проблему.",
   "There is nothing to say. Write a sentence.": "Немає тексту для озвучення. Напишіть фразу.",
   "There’s no internet, so the backup can’t be downloaded now.": "Немає інтернету, тож резервну модель зараз не можна завантажити.",
+  "This includes damaged conversation files that don\u2019t appear in History.": "До цієї кількості входять пошкоджені файли розмов, які не відображаються в історії.",
   "This is the selected model. Next time it needs to load, for example when the app reopens, it will download again (%1) before there are captions.": "Це вибрана модель. Наступного разу, коли її потрібно буде завантажити, наприклад під час повторного відкриття застосунку, вона завантажиться знову (%1), перш ніж з’являться субтитри.",
   "This is what a notification from Ozen looks like when the phone is in a pocket or locked.": "Так виглядає сповіщення від Ozen, коли телефон у кишені або заблокований.",
   "This model gets many Hebrew words wrong. Tap to switch to %1, %2": "Ця модель помиляється в багатьох словах на івриті. Натисніть, щоб перемкнутися на модель «%1», %2",
@@ -12547,6 +12566,7 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "З невеликою початковою моделлю, поки готується обрана модель · Натисніть для паузи",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи",
+  "Not spoken.": "Не вимовлено."
  }
 }

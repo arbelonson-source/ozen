@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,7 +30,9 @@ class RetentionJournalSharedCasesTest {
             val directory = Files.createTempDirectory("ozen-retention-journal").toFile()
             try {
                 val store = TranscriptHistoryStore(File(directory, "history"))
-                val journal = SessionJournal(File(directory, "journal.log"))
+                val file = File(directory, "journal.log")
+                val sweeps = case["retrySweeps"]?.jsonPrimitive?.int ?: 0
+                val journal = if (sweeps > 0) SessionJournal(file, 60_000) { _, _ -> throw java.io.IOException("disk full") } else SessionJournal(file)
                 val protected = mutableSetOf<UUID>()
                 for (item in case.getValue("conversations").jsonArray.map { it.jsonObject }) {
                     val started = now - item.getValue("startedDaysAgo").jsonPrimitive.double * day
@@ -51,6 +54,20 @@ class RetentionJournalSharedCasesTest {
                     journal.append(entry.getValue("text").jsonPrimitive.content, now - entry.getValue("daysAgo").jsonPrimitive.double * day)
                 }
                 store.deleteConversations(now - retentionDays * day, protected, journal)
+                if (sweeps > 0) {
+                    assertEquals(1, store.listSummaries().size)
+                    assertTrue(journal.entries().any { "old words" in it.text })
+                    for (index in 1..sweeps) {
+                        if (index == sweeps) {
+                            val reopened = TranscriptHistoryStore(File(directory, "history"))
+                            val writer = TranscriptHistoryWriter(reopened)
+                            writer.deleteExpiredNow(HistoryRetention.Forever, now, emptySet(), SessionJournal(file))
+                        } else {
+                            store.deleteConversations(now - retentionDays * day, journal = journal)
+                            assertTrue(journal.entries().any { "old words" in it.text })
+                        }
+                    }
+                }
                 val actual = journal.entries().map { it.text }
                 val expected = case.getValue("left").jsonArray.map { it.jsonPrimitive.content }
                 if (actual != expected) failures += "${case.getValue("note").jsonPrimitive.content}: table $expected, Kotlin $actual"
@@ -67,7 +84,13 @@ class RetentionJournalSharedCasesTest {
         try {
             val history = File(directory, "history")
             val store = TranscriptHistoryStore(history)
-            val journal = SessionJournal(File(directory, "journal.log"))
+            val text = File(System.getProperty("ozen.fixtures"), "logic/retention-journal-lines.json").readText()
+            val batch = Json.parseToJsonElement(text).jsonObject.getValue("mixedBatch").jsonObject
+            var rewrites = 0
+            val journal = SessionJournal(File(directory, "journal.log"), 60_000) { file, bytes ->
+                rewrites++
+                PrivateFileWrites.write(file, bytes)
+            }
             val ids = mutableMapOf<String, UUID>()
             for ((name, endedDaysAgo) in listOf("old" to 40.0, "recent" to 2.0)) {
                 val ended = now - endedDaysAgo * day
@@ -78,13 +101,22 @@ class RetentionJournalSharedCasesTest {
                 assertTrue(store.save(record))
                 ids[name] = record.id
             }
+            val copy = UUID.randomUUID()
+            val recent = ids.getValue("recent")
+            val ended = now - batch.getValue("expiredCopyOfRecentDaysAgo").jsonPrimitive.double * day
+            val copied = TranscriptSessionRecord(
+                id = recent, startedAt = ended - 60, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+                segments = listOf(SavedSegment(UUID.randomUUID(), "Copy", null, null, ended - 60, true)),
+            )
+            File(history, "${copy.toString().uppercase()}.json").writeText(copied.toJson())
             val damaged = UUID.randomUUID()
             File(history, "${damaged.toString().uppercase()}.json").also { it.writeText("not a conversation") }.setLastModified(((now - 40 * day) * 1_000).toLong())
             fun header(id: UUID) = "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${id.toString().uppercase()}"
-            val lines = listOf(header(ids.getValue("old")), "  line (1): old words", header(damaged), "  line (1): damaged words", header(ids.getValue("recent")), "  line (1): recent words")
+            val lines = listOf(header(ids.getValue("old")), "  line (1): old words", header(damaged), "  line (1): damaged words", header(copy), "  line (1): copy words", header(recent), "  line (1): recent words")
             lines.forEachIndexed { index, text -> journal.append(text, now - 40 * day + index) }
-            assertEquals(2, store.deleteConversations(now - 30 * day, journal = journal))
-            assertEquals(listOf(header(ids.getValue("old")), header(damaged), header(ids.getValue("recent")), "  line (1): recent words"), journal.entries().map { it.text })
+            assertEquals(batch.getValue("deleted").jsonPrimitive.int, store.deleteConversations(now - 30 * day, journal = journal))
+            assertEquals(batch.getValue("rewrites").jsonPrimitive.int, rewrites)
+            assertEquals(listOf(header(ids.getValue("old")), header(damaged), header(copy), header(recent), "  line (1): recent words"), journal.entries().map { it.text })
         } finally {
             directory.deleteRecursively()
         }

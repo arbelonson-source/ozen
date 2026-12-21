@@ -634,6 +634,8 @@ public struct TranscriptHistoryStore: Sendable {
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
     var linesEncoded: Int { encodedLines.encodes }
+    /// Times a load, a listing or a search read a whole conversation file.
+    var recordFileReads: Int { memory.recordReads }
 
     /// Bumped whenever `TranscriptSessionSummary` changes meaning, so
     /// summaries written by an older build are rebuilt instead of trusted.
@@ -861,6 +863,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
         return Self.decodeRecord(from: data)
     }
@@ -872,6 +875,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// screen. Nil when there is no such file, or it is damaged for good.
     public func loadThrowing(id: UUID) throws -> TranscriptSessionRecord? {
         let data: Data
+        memory.countRecordRead()
         do {
             data = try Data(contentsOf: fileURL(for: id))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -894,9 +898,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// A file that fails to decode (truncated write, a future format the
     /// current build doesn't understand) comes back nil and is skipped by
     /// the list and search — one bad session must never hide every other.
-    private static func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+    private func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return decodeRecord(from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// A file cut off mid-write still gives every whole line before the cut
@@ -998,6 +1003,21 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     static let saidMark = "§"
+
+    /// Each voice's name in the form searches compare, worked out once for
+    /// a whole conversation: a lecture has two names and two thousand lines.
+    private struct NormalizedNames {
+        private var seen: [[UInt8]: String] = [:]
+
+        mutating func normalized(_ name: String?) -> String {
+            guard let name else { return "" }
+            let key = Array(name.utf8)
+            if let known = seen[key] { return known }
+            let made = TranscriptHistoryStore.normalizedForSearch(name)
+            seen[key] = made
+            return made
+        }
+    }
 
     /// A conversation's prepared search text, split back into its two
     /// halves. The as-said half stays one string until a result's preview
@@ -1223,9 +1243,10 @@ public struct TranscriptHistoryStore: Sendable {
         guard !words.isEmpty else { return [] }
         var holdingAll: [UUID] = []
         var holdingAny: [UUID] = []
+        var names = NormalizedNames()
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) {
                 holdingAll.append(segment.id)
             } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
@@ -1241,8 +1262,9 @@ public struct TranscriptHistoryStore: Sendable {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
         var firstHoldingAny: UUID?
+        var names = NormalizedNames()
         for segment in record.segments {
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
             if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
         }
@@ -1266,16 +1288,21 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     private func summaries(of files: [URL]) -> [TranscriptSessionSummary] {
-        files
-            .compactMap { url -> TranscriptSessionSummary? in
-                if let cached = cachedSummary(forRecordFile: url) { return cached }
-                let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
-                let summary = TranscriptSessionSummary(summarizing: record)
-                writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
-                return summary
-            }
-            .sorted { $0.startedAt > $1.startedAt }
+        files.compactMap { summaryForListing($0) }.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    private func summaryForListing(_ url: URL, unreadable: (Data, Date?) -> Void = { _, _ in }) -> TranscriptSessionSummary? {
+        if let cached = cachedSummary(forRecordFile: url) { return cached }
+        let read = Self.modificationDate(of: url)
+        memory.countRecordRead()
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let record = Self.decodeRecord(from: data) else {
+            unreadable(data, read)
+            return nil
+        }
+        let summary = TranscriptSessionSummary(summarizing: record)
+        writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
+        return summary
     }
 
     /// Case-insensitive substring search over segment text and speaker
@@ -1312,7 +1339,7 @@ public struct TranscriptHistoryStore: Sendable {
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
                 let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
+                guard let record = decodeRecord(at: url) else { return nil }
                 var summary = TranscriptSessionSummary(summarizing: record)
                 let text = Self.searchableText(of: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
@@ -1505,44 +1532,108 @@ public struct TranscriptHistoryStore: Sendable {
     /// The marked caption lines of a deleted file's conversation leave
     /// `journal`. Returns how many went.
     public func deleteUnreadable(modifiedBefore cutoff: TimeInterval, protecting protected: Set<UUID> = [], journal: SessionJournal? = nil, log: (String) -> Void = { _ in }) -> Int {
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: true, journal: journal, log: log)
+    }
+
+    private struct HistoryFile {
+        let url: URL
+        let id: UUID?
+        let summary: TranscriptSessionSummary?
+        let modified: TimeInterval?
+
+        func expires(before cutoff: TimeInterval, onlyDamaged: Bool) -> Bool {
+            if let summary { return !onlyDamaged && !summary.isKeptByChoice && summary.lastActiveAt < cutoff }
+            return modified.map { $0 < cutoff } ?? false
+        }
+    }
+
+    private func retentionFiles(protecting protected: Set<UUID>, cutoff: TimeInterval, log: (String) -> Void) -> [HistoryFile] {
+        recordFiles().compactMap { url in
+            let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
+            var damaged: TimeInterval?
+            let summary = summaryForListing(url) { data, date in
+                guard let modified = date?.timeIntervalSince1970, modified < cutoff else { return }
+                if let id, protected.contains(id) { return }
+                if (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) != nil {
+                    log("kept, valid JSON this version cannot read: \(url.lastPathComponent)")
+                } else {
+                    damaged = modified
+                }
+            }
+            guard summary != nil || damaged != nil else { return nil }
+            return HistoryFile(url: url, id: id, summary: summary, modified: damaged)
+        }
+    }
+
+    public func listForRetention(protecting protected: Set<UUID> = []) -> ([TranscriptSessionSummary], [TimeInterval]) {
+        let files = retentionFiles(protecting: protected, cutoff: .infinity, log: { _ in })
+        return (files.compactMap(\.summary).sorted { $0.startedAt > $1.startedAt }, files.compactMap(\.modified))
+    }
+
+    func deleteExpiredFiles(before cutoff: TimeInterval, protecting protected: Set<UUID>, onlyDamaged: Bool, journal: SessionJournal?, log: (String) -> Void) -> Int {
         lock.lock()
         defer { lock.unlock() }
         var deleted = 0
-        var removedIDs: Set<UUID> = []
-        defer { journal?.removeCaptionLines(conversationIDs: removedIDs) }
-        for url in recordFiles() {
-            guard let modified = Self.modificationDate(of: url), modified.timeIntervalSince1970 < cutoff else { continue }
-            let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
-            if let id, protected.contains(id) { continue }
-            if cachedSummary(forRecordFile: url) != nil { continue }
-            guard let data = try? Data(contentsOf: url), Self.decodeRecord(from: data) == nil else { continue }
-            if Self.isJSONContainer(data) {
-                log("kept, valid JSON this version cannot read: \(url.lastPathComponent)")
-                continue
+        let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
+        let expired = files.filter { file in
+            if let id = file.id, protected.contains(id) { return false }
+            return file.expires(before: cutoff, onlyDamaged: onlyDamaged)
+        }
+        var pending: PendingCaptionRemovals?
+        var targets: [URL: PendingCaptionRemovals.Target] = [:]
+        if let journal {
+            let starts = Set(files.compactMap { $0.summary?.startedAt }).sorted()
+            let next = Dictionary(uniqueKeysWithValues: zip(starts, starts.dropFirst()))
+            for file in expired {
+                guard let id = file.id else { continue }
+                let summary = file.summary?.id == id ? file.summary : nil
+                targets[file.url] = PendingCaptionRemovals.Target(
+                    stem: file.url.deletingPathExtension().lastPathComponent,
+                    summary: summary, next: summary.flatMap { next[$0.startedAt] }
+                )
             }
-            if let id {
-                memory.forget(url)
-                encodedLines.forget(id)
-                searchLines.forget(id)
+            // Reserve the retry record before deleting anything, even when
+            // there may not be room for a second copy of the journal.
+            do {
+                pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: Array(targets.values))
+            } catch {
+                log("could not prepare journal cleanup")
+                return 0
             }
-            try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
-            try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
-            for older in olderSearchTextURLs(forRecordFile: url) {
-                try? FileManager.default.removeItem(at: older)
-            }
+        }
+        var removed: [PendingCaptionRemovals.Target] = []
+        for file in expired {
+            let url = file.url
             do {
                 try FileManager.default.removeItem(at: url)
                 deleted += 1
-                if let id { removedIDs.insert(id) }
+                if let id = file.id {
+                    if let target = targets[url] { removed.append(target) }
+                    encodedLines.forget(id)
+                    searchLines.forget(id)
+                }
+                memory.forget(url)
+                try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
+                try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
+                for older in olderSearchTextURLs(forRecordFile: url) {
+                    try? FileManager.default.removeItem(at: older)
+                }
             } catch {
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
+        pending?.finish(deleted: removed, log: log)
         return deleted
     }
 
-    private static func isJSONContainer(_ data: Data) -> Bool {
-        (try? JSONSerialization.jsonObject(with: data)) != nil
+    func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: []).finish(deleted: [], log: log)
+        } catch {
+            log("could not read pending journal cleanup")
+        }
     }
 
     public func deleteAll() throws {

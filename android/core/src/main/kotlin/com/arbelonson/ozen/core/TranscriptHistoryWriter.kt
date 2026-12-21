@@ -626,7 +626,10 @@ class TranscriptHistoryWriter(
      * a marked problem kept of a deleted conversation leave [journal] too.
      */
     fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
-        val cutoff = retention.cutoff(now) ?: return 0
+        val cutoff = retention.cutoff(now) ?: run {
+            if (journal != null) store.retryJournalCleanup(journal, log)
+            return 0
+        }
         return queue.sync {
             lastWritten.record = null
             store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)

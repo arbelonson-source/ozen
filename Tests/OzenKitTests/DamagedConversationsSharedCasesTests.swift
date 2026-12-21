@@ -19,6 +19,7 @@ struct DamagedConversationsSharedCasesTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var files: [URL] = []
         var protected: Set<UUID> = []
+        let recent = UUID()
         for item in cases {
             let id = UUID()
             let ageDays = (item["ageDays"] as! NSNumber).doubleValue
@@ -30,16 +31,25 @@ struct DamagedConversationsSharedCasesTests {
             } else {
                 let ended = now - ageDays * day
                 let record = TranscriptSessionRecord(
-                    id: id, startedAt: ended - 60, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
+                    id: name == "copied" || name == "recent" ? recent : id, startedAt: ended - 60, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
                     segments: [SavedSegment(id: UUID(), text: "Gone soon", speakerName: nil, speakerClusterID: nil, startTimestamp: ended - 60, isCommitted: true)]
                 )
-                _ = try store.save(record)
-                url = directory.appendingPathComponent("\(id.uuidString).json")
+                url = directory.appendingPathComponent("\(name == "copied" ? id : record.id).json")
+                if name == "copied" {
+                    try JSONEncoder().encode(record).write(to: url)
+                } else {
+                    _ = try store.save(record)
+                }
             }
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: now - ageDays * day)], ofItemAtPath: url.path)
             files.append(url)
             if item["protected"] as! Bool { protected.insert(id) }
         }
+        let (summaries, dates) = store.listForRetention(protecting: protected)
+        let count = HistoryRetention.month.expiringCount(in: summaries, damagedDates: dates, now: now)
+        #expect(count == cases.filter { $0["gone"] as! Bool }.count)
+        let damagedOnly = HistoryRetention.month.expiringCount(in: [], damagedDates: dates, now: now)
+        #expect(damagedOnly == cases.filter { $0["content"] is String && ($0["gone"] as! Bool) }.count)
         store.deleteConversations(inactiveBefore: now - retentionDays * day, protecting: protected)
         for (item, url) in zip(cases, files) {
             let gone = item["gone"] as! Bool

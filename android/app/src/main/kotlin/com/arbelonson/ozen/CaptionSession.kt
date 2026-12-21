@@ -646,6 +646,7 @@ class CaptionSession(
         saveDone = ::refreshSavingTrouble,
         journal = journal,
         journalChanged = { lastRead = null },
+        sharedCopies = File(context.cacheDir, SHARED_FOLDER),
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
@@ -659,6 +660,11 @@ class CaptionSession(
         override fun list(): List<TranscriptSessionSummary> {
             historyWriter.waitUntilIdle()
             return historyStore.listSummaries()
+        }
+
+        override fun listForRetention(): Pair<List<TranscriptSessionSummary>, List<Double>> {
+            historyWriter.waitUntilIdle()
+            return historyStore.listForRetention()
         }
 
         override fun search(query: String): List<TranscriptSessionSummary> {
@@ -1055,6 +1061,12 @@ class CaptionSession(
     fun speak(text: String) = replies.speak(text, settings.current.value.speechRate)
 
     fun stopSpeaking() = replies.stop()
+
+    val replyNotSpoken get() = replies.notSpoken
+
+    fun speakReplyAgain() = replies.speakAgain()
+
+    fun dismissReplyNotSpoken() = replies.dismissNotSpoken()
 
     fun addQuickPhrase(phrase: String) {
         settings.change { it.quickPhrases = QuickPhrases.adding(phrase, it.quickPhrases, Localization.language) }

@@ -1,7 +1,14 @@
 {
- "about": "Cases for deleting expired conversations when some files cannot be read, read by OzenKitTests (DamagedConversationsSharedCasesTests, Swift) and core DamagedConversationsSharedCasesTest (Kotlin). Valid JSON this build cannot decode is never deleted (it may be a kept conversation from a newer build); text that is not JSON, and empty files, are. Each case is one file in the history folder: content is what the file holds (null makes a real, readable conversation that ended ageDays ago); ageDays is how long ago the file was last written; name is uuid for a name like the app writes or other for a name it does not; protected puts a uuid-named file's id in the set of conversations still on screen; gone says whether the file must be deleted when everything older than retentionDays goes. Both platforms keep the same expectations.",
+ "about": "Cases for deleting expired conversations when some files cannot be read, read by OzenKitTests (DamagedConversationsSharedCasesTests, Swift) and core DamagedConversationsSharedCasesTest (Kotlin). Valid JSON this build cannot decode is never deleted (it may be a kept conversation from a newer build); text that is not JSON, and empty files, are. Each case is one file in the history folder: content is what the file holds (null makes a real, readable conversation that ended ageDays ago); ageDays is how long ago the file was last written; name is uuid for a name like the app writes or other for a name it does not; copied means an expired file containing the ID of the file named recent; protected puts a uuid-named file's id in the set of conversations still on screen; gone says whether the file must be deleted when everything older than retentionDays goes. Both platforms keep the same expectations.",
  "retentionDays": 30,
  "cases": [
+  {"note": "valid JSON scalar stays: \"text\"", "content": "\"text\"", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
+  {"note": "valid JSON scalar stays: 42", "content": "42", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
+  {"note": "valid JSON scalar stays: true", "content": "true", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
+  {"note": "valid JSON scalar stays: false", "content": "false", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
+  {"note": "valid JSON scalar stays: null", "content": "null", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
+  {"note": "a bare word is not JSON", "content": "damaged", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
+  {"note": "an expired copy must not delete the recent file named inside it", "content": null, "ageDays": 40, "name": "copied", "protected": false, "gone": true},
   {"note": "text that is not a conversation, long ago", "content": "this is not a conversation", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
   {"note": "an empty file, long ago", "content": "", "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
   {"note": "valid JSON of a shape this build does not know stays: it may be a conversation kept by choice, written by a newer build", "content": "{\"segments\": 5, \"startedAt\": \"yesterday\"}", "ageDays": 40, "name": "uuid", "protected": false, "gone": false},
@@ -11,6 +18,6 @@
   {"note": "a damaged file written a few days ago stays: it may be one being written", "content": "this is not a conversation", "ageDays": 3, "name": "uuid", "protected": false, "gone": false},
   {"note": "a damaged file of the conversation on screen stays", "content": "this is not a conversation", "ageDays": 40, "name": "uuid", "protected": true, "gone": false},
   {"note": "a readable conversation long ago goes as before", "content": null, "ageDays": 40, "name": "uuid", "protected": false, "gone": true},
-  {"note": "a readable conversation a few days ago stays as before", "content": null, "ageDays": 3, "name": "uuid", "protected": false, "gone": false}
+  {"note": "a readable conversation a few days ago stays as before", "content": null, "ageDays": 3, "name": "recent", "protected": false, "gone": false}
  ]
 }

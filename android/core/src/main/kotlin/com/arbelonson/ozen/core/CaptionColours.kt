@@ -45,8 +45,12 @@ object CaptionColours {
         Rgb(0.42, 0.25, 0.70),
     )
 
-    val unnamedSpeakerOnDark = Rgb(0.56, 0.56, 0.56)
+    val unnamedSpeakerOnDark = Rgb(0.64, 0.64, 0.64)
     val unnamedSpeakerOnLight = Rgb(0.4, 0.4, 0.4)
+
+    val keywordHighlight = Rgb(1.0, 1.0, 0.0)
+    const val KEYWORD_HIGHLIGHT_ALPHA_ON_DARK = 0.22
+    const val KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT = 0.35
 
     fun flashTint(importance: SoundEvent.Importance): Rgb = hex(
         when (importance) {

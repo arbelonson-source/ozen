@@ -20,9 +20,10 @@ enum class HistoryRetention(val rawValue: String) {
 
     fun cutoff(now: Double): Double? = days?.let { now - it.toDouble() * 86_400 }
 
-    fun expiringCount(conversations: List<TranscriptSessionSummary>?, now: Double): Int? {
+    fun expiringCount(conversations: List<TranscriptSessionSummary>?, now: Double, damagedDates: List<Double> = emptyList()): Int? {
         val cutoff = cutoff(now) ?: return 0
-        return conversations?.count { it.lastActiveAt < cutoff && !it.isKeptByChoice }
+        if (conversations == null) return null
+        return conversations.count { it.lastActiveAt < cutoff && !it.isKeptByChoice } + damagedDates.count { it < cutoff }
     }
 
     companion object {
@@ -42,21 +43,5 @@ fun TranscriptHistoryStore.deleteConversations(
     log: (String) -> Unit = {},
 ): Int {
     sweepStrayTemporaries()
-    val all = listSummaries()
-    var deleted = 0
-    val gone = mutableListOf<RemovedConversation>()
-    for (summary in all) {
-        if (summary.lastActiveAt < inactiveBefore && !summary.isKeptByChoice && summary.id !in protecting) {
-            try {
-                delete(summary.id)
-                deleted += 1
-                val next = all.filter { it.startedAt > summary.startedAt }.minOfOrNull { it.startedAt }
-                gone += RemovedConversation(summary, running = false, nextStartedAt = next)
-            } catch (_: Exception) {
-                log("delete failed: ${summary.id.toString().uppercase()}.json")
-            }
-        }
-    }
-    journal?.removeCaptionLines(gone)
-    return deleted + deleteUnreadable(inactiveBefore, protecting, journal, log)
+    return deleteExpiredFiles(inactiveBefore, protecting, onlyDamaged = false, journal, log)
 }

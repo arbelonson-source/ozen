@@ -30,6 +30,7 @@ class DamagedConversationsSharedCasesTest {
             val store = TranscriptHistoryStore(directory)
             val files = mutableListOf<File>()
             val protected = mutableSetOf<UUID>()
+            val recent = UUID.randomUUID()
             for (case in cases) {
                 val id = UUID.randomUUID()
                 val ageDays = case.getValue("ageDays").jsonPrimitive.double
@@ -38,12 +39,15 @@ class DamagedConversationsSharedCasesTest {
                 val file = if (content == null) {
                     val ended = now - ageDays * day
                     val record = TranscriptSessionRecord(
-                        id = id, startedAt = ended - 60, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit,
+                        id = if (named == "copied" || named == "recent") recent else id, startedAt = ended - 60, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit,
                         modelVariant = null, inputName = null,
                         segments = listOf(SavedSegment(UUID.randomUUID(), "Gone soon", null, null, ended - 60, true)),
                     )
                     assertTrue(store.save(record))
-                    File(directory, "${id.toString().uppercase()}.json")
+                    val saved = File(directory, "${record.id.toString().uppercase()}.json")
+                    if (named == "copied") File(directory, "${id.toString().uppercase()}.json").also {
+                        Files.move(saved.toPath(), it.toPath())
+                    } else saved
                 } else {
                     File(directory, if (named == "uuid") "${id.toString().uppercase()}.json" else "damaged-$id.json").also { it.writeText(content) }
                 }
@@ -52,6 +56,13 @@ class DamagedConversationsSharedCasesTest {
                 if (case.getValue("protected").jsonPrimitive.boolean) protected += id
             }
             val failures = mutableListOf<String>()
+            val (summaries, dates) = store.listForRetention(protected)
+            val count = HistoryRetention.Month.expiringCount(summaries, now, dates)
+            if (count != cases.count { it.getValue("gone").jsonPrimitive.boolean }) failures += "warning count: $count"
+            val damagedOnly = HistoryRetention.Month.expiringCount(emptyList(), now, dates)
+            if (damagedOnly != cases.count { it.getValue("content") !is JsonNull && it.getValue("gone").jsonPrimitive.boolean }) {
+                failures += "warning with only damaged files: $damagedOnly"
+            }
             store.deleteConversations(now - retentionDays * day, protected)
             for ((case, file) in cases.zip(files)) {
                 val gone = case.getValue("gone").jsonPrimitive.boolean
