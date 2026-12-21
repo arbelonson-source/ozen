@@ -320,6 +320,12 @@ public protocol TranscriptionEngine: Sendable {
     /// a pause waits for this to be false, or restarting cuts that speech off.
     var hasUndecodedSpeech: Bool { get }
 
+    /// How many final lines the current stream has yielded so far. The
+    /// pipeline handles them on its own actor, a moment after they are
+    /// yielded, so a model taking over also waits until it has handled this
+    /// many, or the restart drops the last line.
+    var finalsYielded: Int { get }
+
     /// Whether this engine says when its stream is connected (`setConnectionReport`).
     var reportsConnection: Bool { get }
 
@@ -353,6 +359,7 @@ public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
     var reportsSpeechPositions: Bool { false }
     var hasUndecodedSpeech: Bool { false }
+    var finalsYielded: Int { 0 }
 
     func forgetApproval() async {}
 

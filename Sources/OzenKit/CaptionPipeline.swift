@@ -544,6 +544,7 @@ public final class CaptionPipeline {
     /// Chunks of this capture the voice reader has taken. Fewer than the
     /// capture delivered means talk may be waiting unheard.
     private var voiceChunksRead = 0
+    private var finalsHandled = 0
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -1023,6 +1024,7 @@ public final class CaptionPipeline {
             guard runID == run else { return }
         }
         lastCloudNetworkReturn = nil
+        finalsHandled = 0
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -1058,6 +1060,7 @@ public final class CaptionPipeline {
                     self.confirmConnection(run: run)
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
+                    if token.isFinal { self.finalsHandled += 1 }
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
             } catch let error as CloudSpeechError {
@@ -3952,7 +3955,7 @@ public final class CaptionPipeline {
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
         if isReadingVoice { return false }
-        if starterCover, currentEngine?.hasUndecodedSpeech == true { return false }
+        if starterCover, let engine = currentEngine, engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled { return false }
         if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }

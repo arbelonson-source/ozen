@@ -159,6 +159,8 @@ class FakeAudioCapturer : AudioCapturing {
         selectedInputUID = uid
     }
 
+    val isCapturing: Boolean get() = channel != null
+
     fun push(samples: FloatArray) {
         channel?.trySend(samples)
     }
@@ -366,6 +368,7 @@ class FakeEngine(
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
         streamsStarted += 1
+        finals = 0
         val created = Channel<TranscriptToken>(Channel.UNLIMITED)
         tokenChannel = created
         return channelFlow {
@@ -431,7 +434,15 @@ class FakeEngine(
         fitSaveCount++
     }
 
-    fun emit(token: TranscriptToken) {
+    @Volatile private var finals = 0
+    override val finalsYielded: Int get() = finals
+
+    fun countFinalWithoutDelivering() {
+        finals += 1
+    }
+
+    fun emit(token: TranscriptToken, counted: Boolean = true) {
+        if (counted && token.isFinal) finals += 1
         tokenChannel?.trySend(token)
     }
 

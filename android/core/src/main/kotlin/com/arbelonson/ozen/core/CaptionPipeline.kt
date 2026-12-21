@@ -1336,6 +1336,7 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        finalsHandled = 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -1368,6 +1369,7 @@ class CaptionPipeline(
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
+                    if (token.isFinal) finalsHandled += 1
                     if (crossing?.tokenHandled() == true) endReplayOverlap(run)
                 }
             } catch (error: CancellationException) {
@@ -4078,7 +4080,7 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
-        if (starterCover && currentEngine?.hasUndecodedSpeech == true) return false
+        if (starterCover && currentEngine?.let { it.hasUndecodedSpeech || it.finalsYielded > finalsHandled } == true) return false
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -4137,6 +4139,7 @@ class CaptionPipeline(
     var starterCoversFirstDownload = false
 
     private var starterCover = false
+    private var finalsHandled = 0
     private var starterGivenUp = false
     // Counts the Base starts running: a network change then must not begin the
     // chosen model's download beside them, which a Base start would overwrite.

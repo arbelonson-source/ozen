@@ -61,6 +61,21 @@
       "expect": {"lines": ["line A", "line B", "line C"], "active": "chosen", "handOvers": 1, "chosenHeard": [0.5]}
     },
     {
+      "name": "a final yielded but not yet handled at the check: the starter keeps the line, then hands over",
+      "steps": [
+        {"op": "say", "seconds": 3, "level": 0.1},
+        {"op": "final", "text": "line A"},
+        {"op": "say", "seconds": 2, "level": 0.2},
+        {"op": "finalQueued"},
+        {"op": "modelReady"},
+        {"op": "holdsTheStarter"},
+        {"op": "deliverQueued", "text": "line B"},
+        {"op": "chosen"},
+        {"op": "chosenFinal", "text": "line C"}
+      ],
+      "expect": {"lines": ["line A", "line B", "line C"], "active": "chosen", "handOvers": 1, "chosenHeard": [0.5]}
+    },
+    {
       "name": "Stop while the switch waits for speech in flight: captions stay stopped, the line stays once",
       "steps": [
         {"op": "say", "seconds": 3, "level": 0.1},

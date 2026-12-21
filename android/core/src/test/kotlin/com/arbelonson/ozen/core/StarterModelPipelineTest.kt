@@ -588,6 +588,12 @@ class StarterModelPipelineTest {
                     with(scope) { rig.base.emit(handoverToken(step, op == "final")) }
                     assertTrue(eventually { shows(text) }, "$name: $text never showed")
                 }
+                "finalQueued" -> rig.base.countFinalWithoutDelivering()
+                "deliverQueued" -> {
+                    val text = step.getValue("text").jsonPrimitive.content
+                    with(scope) { rig.base.emit(handoverToken(step, true), counted = false) }
+                    assertTrue(eventually { shows(text) }, "$name: $text never showed")
+                }
                 "pending" -> rig.base.undecodedSpeech = step.getValue("on").jsonPrimitive.content.toBoolean()
                 "modelReady" -> modelGate.open()
                 "holdsTheStarter" -> {
@@ -607,7 +613,7 @@ class StarterModelPipelineTest {
                 "stop" -> pipeline.stop()
                 "holdsStopped" -> {
                     delay(600.milliseconds)
-                    assertTrue(pipeline.phase == PipelinePhase.Idle && rig.model.streamsStarted == 0, "$name: captions came back after Stop: ${pipeline.phase}")
+                    assertTrue(pipeline.phase == PipelinePhase.Idle && rig.model.streamsStarted == 0 && !rig.audio.isCapturing, "$name: captions came back after Stop: ${pipeline.phase}")
                 }
                 else -> throw AssertionError("$name: unknown step $step")
             }
@@ -629,7 +635,7 @@ class StarterModelPipelineTest {
 
     @Test
     fun `the starter hands over to the chosen model the same way in every shared case`() = runTest {
-        assertTrue(handoverCases.size >= 6)
+        assertTrue(handoverCases.size >= 7)
         for (entry in handoverCases) runHandoverCase(entry, this)
     }
 }

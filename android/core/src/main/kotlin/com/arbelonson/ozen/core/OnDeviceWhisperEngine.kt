@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
@@ -191,6 +192,10 @@ class OnDeviceWhisperEngine(
 
     override val hasUndecodedSpeech: Boolean get() = speechWaiting
 
+    @Volatile private var yieldedFinals = AtomicInteger()
+
+    override val finalsYielded: Int get() = yieldedFinals.get()
+
     override suspend fun cancelDownload() {
         loader.cancelDownload()
     }
@@ -320,8 +325,11 @@ class OnDeviceWhisperEngine(
 
     override val isLoadingModel: Boolean get() = synchronized(lock) { preparing > 0 }
 
-    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> =
-        tokenFlow { tokens -> streamLock.withLock { runStreaming(languageCode, audio, tokens) } }
+    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        val finals = AtomicInteger()
+        yieldedFinals = finals
+        return tokenFlow { tokens -> streamLock.withLock { runStreaming(languageCode, audio, tokens, finals) } }
+    }
 
     // MARK: - Streaming
 
@@ -353,7 +361,7 @@ class OnDeviceWhisperEngine(
         null
     }
 
-    private suspend fun runStreaming(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
+    private suspend fun runStreaming(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>, finals: AtomicInteger) {
         val pipe = synchronized(lock) { passes } ?: throw NotPrepared()
         val specialTokenBegin = pipe.specialTokenBegin
 
@@ -374,7 +382,7 @@ class OnDeviceWhisperEngine(
                 }
             }
             try {
-                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens)
+                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens, finals)
             } finally {
                 speechWaiting = false
                 intakeJob.cancel()
@@ -388,6 +396,7 @@ class OnDeviceWhisperEngine(
         languageCode: String,
         intake: AudioIntake,
         tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
     ) {
         val livePass = WhisperPassOptions.live(languageCode)
         val finalPass = WhisperPassOptions.final(languageCode)
@@ -685,6 +694,7 @@ class OnDeviceWhisperEngine(
             val shown = if (text.isEmpty()) lastShownText else text
             val shownConfidence = if (text.isEmpty()) lastShownConfidence else outcome.confidence
             if (shown.isNotEmpty()) {
+                if (isFinal) finals.incrementAndGet()
                 tokens.trySend(
                     TranscriptToken(
                         utteranceID = utteranceID,

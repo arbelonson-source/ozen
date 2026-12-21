@@ -373,6 +373,14 @@ interface TranscriptionEngine {
      */
     val hasUndecodedSpeech: Boolean get() = false
 
+    /**
+     * How many final lines the current stream has yielded so far. The
+     * pipeline handles them a moment after they are yielded, so a model
+     * taking over also waits until it has handled this many, or the restart
+     * drops the last line.
+     */
+    val finalsYielded: Int get() = 0
+
     /** Whether this engine says when its stream is connected ([setConnectionReport]). */
     val reportsConnection: Boolean get() = false
 

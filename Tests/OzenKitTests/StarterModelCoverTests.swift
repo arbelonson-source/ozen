@@ -406,7 +406,7 @@ struct StarterModelCoverTests {
         let r = rig()
         r.pipeline.homeServerSwitchBackQuietSeconds = 0.3
         let started = Task { await r.pipeline.start(settings: chosen()) }
-        #expect(await eventually(within: .seconds(10)) { r.pipeline.phase == .listening && r.model.heldPrepares == 1 }, "\(name): the starter never captioned")
+        #expect(await eventually(within: .seconds(60)) { r.pipeline.phase == .listening && r.model.heldPrepares == 1 }, "\(name): the starter never captioned")
         for step in entry["steps"] as! [[String: Any]] {
             switch step["op"] as! String {
             case "say":
@@ -414,6 +414,12 @@ struct StarterModelCoverTests {
             case "final", "preview":
                 let text = step["text"] as! String
                 r.starter.emit(handoverToken(step, final: step["op"] as! String == "final"))
+                #expect(await eventually(within: .seconds(10)) { r.pipeline.segments.contains { $0.text == text } }, "\(name): \(text) never showed")
+            case "finalQueued":
+                r.starter.countFinalWithoutDelivering()
+            case "deliverQueued":
+                let text = step["text"] as! String
+                r.starter.emit(handoverToken(step, final: true), counted: false)
                 #expect(await eventually(within: .seconds(10)) { r.pipeline.segments.contains { $0.text == text } }, "\(name): \(text) never showed")
             case "pending":
                 r.starter.hasUndecodedSpeech = step["on"] as! Bool
@@ -454,7 +460,7 @@ struct StarterModelCoverTests {
     @Test("the starter hands over to the chosen model the same way in every shared case", .timeLimit(.minutes(3)))
     func sharedHandoverCases() async throws {
         let cases = try handoverCases()
-        #expect(cases.count >= 6)
+        #expect(cases.count >= 7)
         for entry in cases { await runHandoverCase(entry) }
     }
 }

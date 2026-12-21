@@ -72,6 +72,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
     public nonisolated var reportsSpeechPositions: Bool { true }
     private nonisolated let undecoded = UndecodedSpeechFlag()
     public nonisolated var hasUndecodedSpeech: Bool { undecoded.isWaiting }
+    private nonisolated let yieldedFinals = YieldedFinals()
+    public nonisolated var finalsYielded: Int { yieldedFinals.count }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report
@@ -391,11 +393,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
         languageCode: String,
         audio: AsyncStream<[Float]>
     ) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { continuation in
+        let finals = yieldedFinals.begin()
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 await self.beginStreaming()
                 do {
-                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation)
+                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation, finals: finals)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -467,7 +470,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private func runStreaming(
         languageCode: String,
         audio: AsyncStream<[Float]>,
-        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
+        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation,
+        finals: YieldedFinals.Stream
     ) async throws {
         guard var pipe else { throw EngineError.notPrepared }
 
@@ -767,6 +771,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let shown = text.isEmpty ? lastShownText : text
             let shownConfidence = text.isEmpty ? lastShownConfidence : confidence
             if !shown.isEmpty {
+                if isFinal { finals.add() }
                 continuation.yield(TranscriptToken(
                     utteranceID: utteranceID,
                     text: shown,

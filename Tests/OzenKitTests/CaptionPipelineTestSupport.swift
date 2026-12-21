@@ -204,6 +204,9 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         set { lock.withLock { undecoded = newValue } }
     }
     private var undecoded = false
+    private var finals = 0
+    var finalsYielded: Int { lock.withLock { finals } }
+    func countFinalWithoutDelivering() { lock.withLock { finals += 1 } }
     private var decodeReport: (@Sendable (Int, Int) -> Void)?
 
     /// Parks `setDecodeProgress` until the test opens it.
@@ -356,7 +359,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     }
 
     func stream(languageCode: String, audio: AsyncStream<[Float]>) -> AsyncThrowingStream<TranscriptToken, Error> {
-        lock.withLock { streamsStarted += 1 }
+        lock.withLock { streamsStarted += 1; finals = 0 }
         return AsyncThrowingStream { continuation in
             lock.withLock { tokenContinuation = continuation }
             Task {
@@ -402,7 +405,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { cellularHistory.append(allowed) }
     }
 
-    func emit(_ token: TranscriptToken) {
+    func emit(_ token: TranscriptToken, counted: Bool = true) {
+        if counted && token.isFinal { lock.withLock { finals += 1 } }
         lock.withLock { tokenContinuation }?.yield(token)
     }
 
