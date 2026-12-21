@@ -1360,6 +1360,55 @@ class TranscriptHistoryStore(
         Files.delete(file.toPath())
     }
 
+    /**
+     * Deletes the conversation files that cannot be read (damaged for good,
+     * or empty) and were last written before [modifiedBefore]: the list
+     * skips them, so nothing else would ever remove the words they may
+     * still hold. A file in [protecting], or one that cannot be read at this
+     * moment (not the same as damaged), stays. So does a file that is valid
+     * JSON this build cannot decode: a newer build may have written it, and
+     * it may be a conversation kept by choice. Both that and a file that
+     * cannot be deleted are reported to [log] by name, never by content. The
+     * marked caption lines of a deleted file's conversation leave [journal].
+     * Returns how many went.
+     */
+    fun deleteUnreadable(modifiedBefore: Double, protecting: Set<UUID> = emptySet(), journal: SessionJournal? = null, log: (String) -> Unit = {}): Int = synchronized(lock) {
+        var deleted = 0
+        val removedIds = mutableSetOf<UUID>()
+        for (file in recordFiles()) {
+            val modified = modificationDate(file) ?: continue
+            if (modified.toMillis() / 1_000.0 >= modifiedBefore) continue
+            val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }
+            if (id != null && id in protecting) continue
+            if (cachedSummary(file) != null) continue
+            val data = readBytes(file) ?: continue
+            if (decodeRecord(data) != null) continue
+            if (isJsonContainer(data)) {
+                log("kept, valid JSON this version cannot read: ${file.name}")
+                continue
+            }
+            try {
+                if (id != null) {
+                    forget(id)
+                    encodedLines.forget(id)
+                }
+                summaryFile(file).delete()
+                searchTextFile(file).delete()
+                for (older in olderSearchTextFiles(file)) older.delete()
+                Files.deleteIfExists(file.toPath())
+                deleted += 1
+                if (id != null) removedIds += id
+            } catch (_: Exception) {
+                log("delete failed: ${file.name}")
+            }
+        }
+        journal?.removeCaptionLines(removedIds)
+        deleted
+    }
+
+    private fun isJsonContainer(data: ByteArray): Boolean =
+        lenientHistory { parseHistoryBytes(data).takeIf { it is JsonObject || it is JsonArray } } != null
+
     fun deleteAll(): Unit = synchronized(lock) {
         shared.bumpAll()
         synchronized(memory) { memory.clear() }

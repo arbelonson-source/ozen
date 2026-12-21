@@ -34,9 +34,17 @@ public final class TranscriptHistoryWriter: Sendable {
     /// being saved with nothing on screen saying so.
     public var lastFailure: String? { failure.value }
 
-    public init(store: TranscriptHistoryStore, queue: DispatchQueue = DispatchQueue(label: "ozen.history-writer", qos: .utility)) {
+    private let log: @Sendable (String) -> Void
+
+    /// `log` hears of a delete the phone refused, in words that name the file and never what the conversation said.
+    public init(
+        store: TranscriptHistoryStore,
+        queue: DispatchQueue = DispatchQueue(label: "ozen.history-writer", qos: .utility),
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
         self.store = store
         self.queue = queue
+        self.log = log
     }
 
     /// Queues a save and returns immediately. `finished` runs on the
@@ -411,9 +419,9 @@ public final class TranscriptHistoryWriter: Sendable {
     @discardableResult
     public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Int {
         guard let cutoff = retention.cutoff(now: now) else { return 0 }
-        return queue.sync { [store, lastWritten] in
+        return queue.sync { [store, lastWritten, log] in
             lastWritten.record = nil
-            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected, journal: journal)
+            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected, journal: journal, log: log)
         }
     }
 

@@ -59,25 +59,34 @@ extension TranscriptSessionSummary {
 extension TranscriptHistoryStore {
     /// Deletes conversations last active before `cutoff`, except ones kept
     /// by choice (see `isKeptByChoice`) and the ones in `protected` (the
-    /// conversation still on screen). Returns how many were deleted. The
+    /// conversation still on screen), and the files too damaged to be listed
+    /// that were last written before it. Returns how many were deleted. The
     /// caption lines marked problems kept of a deleted conversation leave
-    /// `journal` with it, as when the person deletes it by hand.
+    /// `journal` with it, as when the person deletes it by hand, all in one
+    /// pass over the journal. A delete the phone refuses is told to `log`, by
+    /// name only.
     @discardableResult
     public func deleteConversations(
         inactiveBefore cutoff: TimeInterval,
         protecting protected: Set<UUID> = [],
-        journal: SessionJournal? = nil
+        journal: SessionJournal? = nil,
+        log: (String) -> Void = { _ in }
     ) -> Int {
         var deleted = 0
         let all = listSummaries()
+        var gone: [(summary: TranscriptSessionSummary, running: Bool, nextStartedAt: TimeInterval?)] = []
         for summary in all
         where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
-            if (try? delete(id: summary.id)) != nil {
+            do {
+                try delete(id: summary.id)
                 deleted += 1
                 let next = all.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
-                journal?.removeCaptionLines(of: summary, running: false, nextStartedAt: next)
+                gone.append((summary, false, next))
+            } catch {
+                log("delete failed: \(summary.id.uuidString).json")
             }
         }
-        return deleted
+        journal?.removeCaptionLines(ofAll: gone)
+        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, journal: journal, log: log)
     }
 }

@@ -85,6 +85,8 @@ class SerialQueue(name: String = "ozen.serial-queue") {
 class TranscriptHistoryWriter(
     private val store: TranscriptHistoryStore,
     private val queue: SerialQueue = SerialQueue("ozen.history-writer"),
+    /** Hears of a delete the phone refused, in words that name the file and never what the conversation said. */
+    private val log: (String) -> Unit = {},
 ) {
     private val failure = FailureBox()
     private val lastWritten = WrittenRecord()
@@ -627,7 +629,7 @@ class TranscriptHistoryWriter(
         val cutoff = retention.cutoff(now) ?: return 0
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal)
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
         }
     }
 

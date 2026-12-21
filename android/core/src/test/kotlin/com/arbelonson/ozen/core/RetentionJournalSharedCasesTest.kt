@@ -60,4 +60,33 @@ class RetentionJournalSharedCasesTest {
         }
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
     }
+
+    @Test
+    fun `an expired conversation and an expired damaged file both take their marked lines in one deletion, and a recent one keeps them`() {
+        val directory = Files.createTempDirectory("ozen-retention-both").toFile()
+        try {
+            val history = File(directory, "history")
+            val store = TranscriptHistoryStore(history)
+            val journal = SessionJournal(File(directory, "journal.log"))
+            val ids = mutableMapOf<String, UUID>()
+            for ((name, endedDaysAgo) in listOf("old" to 40.0, "recent" to 2.0)) {
+                val ended = now - endedDaysAgo * day
+                val record = TranscriptSessionRecord(
+                    startedAt = ended - 60, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+                    segments = listOf(SavedSegment(UUID.randomUUID(), "Words", null, null, ended - 60, true)),
+                )
+                assertTrue(store.save(record))
+                ids[name] = record.id
+            }
+            val damaged = UUID.randomUUID()
+            File(history, "${damaged.toString().uppercase()}.json").also { it.writeText("not a conversation") }.setLastModified(((now - 40 * day) * 1_000).toLong())
+            fun header(id: UUID) = "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${id.toString().uppercase()}"
+            val lines = listOf(header(ids.getValue("old")), "  line (1): old words", header(damaged), "  line (1): damaged words", header(ids.getValue("recent")), "  line (1): recent words")
+            lines.forEachIndexed { index, text -> journal.append(text, now - 40 * day + index) }
+            assertEquals(2, store.deleteConversations(now - 30 * day, journal = journal))
+            assertEquals(listOf(header(ids.getValue("old")), header(damaged), header(ids.getValue("recent")), "  line (1): recent words"), journal.entries().map { it.text })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

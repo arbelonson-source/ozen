@@ -626,7 +626,7 @@ class CaptionSession(
         }
     }
 
-    private val historyWriter = TranscriptHistoryWriter(historyStore)
+    private val historyWriter = TranscriptHistoryWriter(historyStore, log = ::note)
 
     private val conversations = ConversationSaver(
         writer = historyWriter,

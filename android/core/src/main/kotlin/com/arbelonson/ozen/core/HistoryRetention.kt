@@ -39,24 +39,24 @@ fun TranscriptHistoryStore.deleteConversations(
     inactiveBefore: Double,
     protecting: Set<UUID> = emptySet(),
     journal: SessionJournal? = null,
+    log: (String) -> Unit = {},
 ): Int {
     sweepStrayTemporaries()
     val all = listSummaries()
     var deleted = 0
+    val gone = mutableListOf<RemovedConversation>()
     for (summary in all) {
         if (summary.lastActiveAt < inactiveBefore && !summary.isKeptByChoice && summary.id !in protecting) {
-            val ok = try {
+            try {
                 delete(summary.id)
-                true
-            } catch (_: Exception) {
-                false
-            }
-            if (ok) {
                 deleted += 1
                 val next = all.filter { it.startedAt > summary.startedAt }.minOfOrNull { it.startedAt }
-                journal?.removeCaptionLines(summary, running = false, nextStartedAt = next)
+                gone += RemovedConversation(summary, running = false, nextStartedAt = next)
+            } catch (_: Exception) {
+                log("delete failed: ${summary.id.toString().uppercase()}.json")
             }
         }
     }
-    return deleted
+    journal?.removeCaptionLines(gone)
+    return deleted + deleteUnreadable(inactiveBefore, protecting, journal, log)
 }

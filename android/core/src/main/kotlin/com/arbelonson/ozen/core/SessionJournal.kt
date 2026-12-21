@@ -8,6 +8,9 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+/** A conversation just deleted, as the journal needs to know it to take its marked caption lines. */
+data class RemovedConversation(val summary: TranscriptSessionSummary, val running: Boolean, val nextStartedAt: Double?)
+
 /**
  * What happened to the captions, kept on disk.
  *
@@ -75,7 +78,17 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
      * still this conversation's. Events, headers and stats stay.
      */
     fun removeCaptionLines(summary: TranscriptSessionSummary, running: Boolean, nextStartedAt: Double? = null) {
-        val window = summary.journalWindow(running, nextStartedAt)
+        removeCaptionLines(listOf(RemovedConversation(summary, running, nextStartedAt)))
+    }
+
+    /**
+     * Several deleted conversations at once, the journal read and written
+     * once for all of them: each line goes by the same rules as above.
+     */
+    fun removeCaptionLines(removed: List<RemovedConversation>) {
+        if (removed.isEmpty()) return
+        val ids = removed.map { it.summary.id }.toSet()
+        val windows = removed.map { it.summary.journalWindow(it.running, it.nextStartedAt) }
         var blockConversation: UUID? = null
         remove { at, text ->
             if (ProblemSnapshot.isHeader(text)) {
@@ -84,7 +97,28 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
             } else if (!ProblemSnapshot.isCaptionLine(text)) {
                 false
             } else {
-                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it == summary.id } ?: (at >= window.start && (window.end?.let { at < it } ?: true))
+                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it in ids }
+                    ?: windows.any { at >= it.start && (it.end?.let { end -> at < end } ?: true) }
+            }
+        }
+    }
+
+    /**
+     * Conversations whose files were deleted for being unreadable have no
+     * saved start or end to tie older blocks by: the caption lines of a
+     * block whose header, or line, names one of them go, nothing else.
+     */
+    fun removeCaptionLines(conversationIds: Set<UUID>) {
+        if (conversationIds.isEmpty()) return
+        var blockConversation: UUID? = null
+        remove { _, text ->
+            if (ProblemSnapshot.isHeader(text)) {
+                blockConversation = ProblemSnapshot.conversationId(text)
+                false
+            } else if (!ProblemSnapshot.isCaptionLine(text)) {
+                false
+            } else {
+                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it in conversationIds } ?: false
             }
         }
     }

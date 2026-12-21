@@ -122,7 +122,15 @@ public final class SessionJournal: @unchecked Sendable {
     /// end time may be only the newest caption's, and a mark in the quiet
     /// after it is still this conversation's. Events, headers and stats stay.
     public func removeCaptionLines(of summary: TranscriptSessionSummary, running: Bool, nextStartedAt: TimeInterval? = nil) {
-        let window = summary.journalWindow(running: running, nextStartedAt: nextStartedAt)
+        removeCaptionLines(ofAll: [(summary, running, nextStartedAt)])
+    }
+
+    /// Several deleted conversations at once, the journal read and written
+    /// once for all of them: each line goes by the same rules as above.
+    public func removeCaptionLines(ofAll removed: [(summary: TranscriptSessionSummary, running: Bool, nextStartedAt: TimeInterval?)]) {
+        guard !removed.isEmpty else { return }
+        let ids = Set(removed.map(\.summary.id))
+        let windows = removed.map { $0.summary.journalWindow(running: $0.running, nextStartedAt: $0.nextStartedAt) }
         var blockConversation: UUID?
         remove { at, text in
             if ProblemSnapshot.isHeader(text) {
@@ -130,8 +138,26 @@ public final class SessionJournal: @unchecked Sendable {
                 return false
             }
             guard ProblemSnapshot.isCaptionLine(text) else { return false }
-            if let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation { return owner == summary.id }
-            return at >= window.start && window.end.map { at < $0 } ?? true
+            if let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation { return ids.contains(owner) }
+            return windows.contains { at >= $0.start && $0.end.map { at < $0 } ?? true }
+        }
+    }
+
+    /// Conversations whose files were deleted for being unreadable have no
+    /// saved start or end to tie older blocks by: the caption lines of a
+    /// block whose header, or line, names one of them go, nothing else.
+    public func removeCaptionLines(conversationIDs: Set<UUID>) {
+        guard !conversationIDs.isEmpty else { return }
+        var blockConversation: UUID?
+        remove { _, text in
+            if ProblemSnapshot.isHeader(text) {
+                blockConversation = ProblemSnapshot.conversationID(inHeader: text)
+                return false
+            }
+            guard ProblemSnapshot.isCaptionLine(text),
+                  let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation
+            else { return false }
+            return conversationIDs.contains(owner)
         }
     }
 
