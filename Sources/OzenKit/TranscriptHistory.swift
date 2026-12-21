@@ -652,6 +652,7 @@ public struct TranscriptHistoryStore: Sendable {
         self.now = now
         self.lock = TranscriptStoreLocks.lock(forFolder: directoryURL)
         self.memory = TranscriptAutosaveMemory(edits: TranscriptStoreLocks.edits(forFolder: directoryURL))
+        retryCacheDeletes()
     }
 
     private var summariesURL: URL {
@@ -952,7 +953,7 @@ public struct TranscriptHistoryStore: Sendable {
     private func removeCacheIfConversationChanged(_ cacheURL: URL, forRecordFile url: URL, since recordModifiedAt: Date?) {
         let now = Self.modificationDate(of: url)
         if now == nil || now != recordModifiedAt {
-            try? FileManager.default.removeItem(at: cacheURL)
+            removeCache(cacheURL)
         }
     }
 
@@ -973,7 +974,7 @@ public struct TranscriptHistoryStore: Sendable {
         // Done per conversation as it is rebuilt, so no folder scan is needed.
         guard written, FileManager.default.fileExists(atPath: searchTextURL(forRecordFile: url).path) else { return }
         for older in olderSearchTextURLs(forRecordFile: url) {
-            try? FileManager.default.removeItem(at: older)
+            removeCache(older)
         }
     }
 
@@ -1272,7 +1273,8 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func listSummaries() -> [TranscriptSessionSummary] {
-        summaries(of: recordFiles())
+        retryCacheDeletes()
+        return summaries(of: recordFiles())
     }
 
     /// Summaries of the conversations whose file was written at or after
@@ -1500,6 +1502,43 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
+    @discardableResult
+    private func removeCache(_ url: URL) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch CocoaError.fileNoSuchFile {
+            return true
+        } catch {
+            NSLog("History cache delete failed: %@", url.lastPathComponent)
+            return false
+        }
+    }
+
+    private func removeCaches(forRecordFile url: URL) {
+        removeCache(summaryURL(forRecordFile: url))
+        removeCache(searchTextURL(forRecordFile: url))
+        for older in olderSearchTextURLs(forRecordFile: url) { removeCache(older) }
+    }
+
+    // An orphan is its own persistent retry request. Only a successful listing
+    // can tell us which records are gone. Hold the save lock until removal.
+    private func retryCacheDeletes() {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        guard let caches = try? fm.contentsOfDirectory(atPath: summariesURL.path),
+              let files = try? fm.contentsOfDirectory(atPath: directoryURL.path) else { return }
+        let records = Set(files)
+        for name in caches {
+            let stem = String(name.prefix { $0 != "." })
+            guard !records.contains(stem + ".json"), UUID(uuidString: stem) != nil else { continue }
+            if name == stem + ".json" || (name.hasPrefix(stem + ".search-v") && name.hasSuffix(".txt")) {
+                removeCache(summariesURL.appendingPathComponent(name))
+            }
+        }
+    }
+
     public func delete(id: UUID) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -1507,11 +1546,7 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forget(url)
         encodedLines.forget(id)
         searchLines.forget(id)
-        try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
-        try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
-        for older in olderSearchTextURLs(forRecordFile: url) {
-            try? FileManager.default.removeItem(at: older)
-        }
+        removeCaches(forRecordFile: url)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
     }
@@ -1529,9 +1564,9 @@ public struct TranscriptHistoryStore: Sendable {
         // go at once (a listing writing into it at that moment) must not make
         // deleting fail after the conversations themselves are gone; what
         // can be removed of it is.
-        if (try? FileManager.default.removeItem(at: summariesURL)) == nil {
+        if !removeCache(summariesURL) {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: summariesURL.path)) ?? [] {
-                try? FileManager.default.removeItem(at: summariesURL.appendingPathComponent(name))
+                removeCache(summariesURL.appendingPathComponent(name))
             }
         }
     }

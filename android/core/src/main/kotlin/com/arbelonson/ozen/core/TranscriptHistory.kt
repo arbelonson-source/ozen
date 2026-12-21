@@ -691,6 +691,10 @@ class TranscriptHistoryStore(
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
+    init {
+        retryCacheDeletes()
+    }
+
     private fun fileFor(id: UUID): File = File(directory, "${historyUuidText(id)}.json")
 
     private fun summaryFile(recordFile: File): File = File(summariesDirectory, recordFile.name)
@@ -1086,7 +1090,7 @@ class TranscriptHistoryStore(
      */
     private fun removeCacheIfConversationChanged(cache: File, recordFile: File, recordModifiedAt: FileTime?) {
         val now = modificationDate(recordFile)
-        if (now == null || now != recordModifiedAt) cache.delete()
+        if (now == null || now != recordModifiedAt) removeCache(cache)
     }
 
     private fun cachedSearchText(recordFile: File): String? {
@@ -1109,7 +1113,7 @@ class TranscriptHistoryStore(
         // rebuild keeps the old file, so search never loses a conversation.
         // Done per conversation as it is rebuilt, so no folder scan is needed.
         if (written && searchTextFile(recordFile).exists()) {
-            for (older in olderSearchTextFiles(recordFile)) older.delete()
+            for (older in olderSearchTextFiles(recordFile)) removeCache(older)
         }
     }
 
@@ -1336,12 +1340,46 @@ class TranscriptHistoryStore(
         }
     }
 
+    private fun removeCache(cache: File) {
+        try {
+            Files.deleteIfExists(cache.toPath())
+        } catch (_: IOException) {
+            System.err.println("History cache delete failed: ${cache.name}")
+        }
+    }
+
+    private fun removeCaches(file: File) {
+        removeCache(summaryFile(file))
+        removeCache(searchTextFile(file))
+        for (older in olderSearchTextFiles(file)) removeCache(older)
+    }
+
+    // An orphan is its own persistent retry request. Only a successful listing
+    // can tell us which records are gone. Hold the save lock until removal.
+    private fun retryCacheDeletes() = synchronized(lock) {
+        val caches = summariesDirectory.list() ?: return@synchronized
+        val records = directory.list()?.toHashSet() ?: return@synchronized
+        for (name in caches) {
+            val stem = name.substringBefore('.')
+            if ("$stem.json" in records || stem.length != 36) continue
+            if (runCatching { UUID.fromString(stem) }.isFailure) continue
+            if (name == "$stem.json" || (name.startsWith("$stem.search-v") && name.endsWith(".txt"))) {
+                removeCache(File(summariesDirectory, name))
+            }
+        }
+    }
+
     fun sweepStrayTemporaries(olderThanMillis: Long = 60_000) {
+        retryCacheDeletes()
+        removeOldTemporaries(olderThanMillis)
+    }
+
+    private fun removeOldTemporaries(olderThanMillis: Long = 60_000) {
         val cutoff = System.currentTimeMillis() - olderThanMillis
         for (folder in listOf(directory, summariesDirectory)) {
             for (stray in PrivateFileWrites.leftovers(folder)) {
                 try {
-                    if (stray.lastModified() < cutoff) stray.delete()
+                    if (stray.lastModified() < cutoff) removeCache(stray)
                 } catch (_: Exception) {
                 }
             }
@@ -1349,13 +1387,11 @@ class TranscriptHistoryStore(
     }
 
     fun delete(id: UUID): Unit = synchronized(lock) {
-        sweepStrayTemporaries()
+        removeOldTemporaries()
         forget(id)
         encodedLines.forget(id)
         val file = fileFor(id)
-        summaryFile(file).delete()
-        searchTextFile(file).delete()
-        for (older in olderSearchTextFiles(file)) older.delete()
+        removeCaches(file)
         if (!file.exists()) return
         Files.delete(file.toPath())
     }
@@ -1367,13 +1403,14 @@ class TranscriptHistoryStore(
         for (file in recordFiles()) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
-        for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
+        for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)
         // The caches are rebuilt from the conversations. A folder that can't
         // go at once (a listing writing into it at that moment) must not make
         // deleting fail after the conversations themselves are gone; what
         // can be removed of it is.
         if (summariesDirectory.exists() && !summariesDirectory.deleteRecursively()) {
-            for (entry in summariesDirectory.listFiles() ?: emptyArray()) entry.deleteRecursively()
+            System.err.println("History cache delete failed: ${summariesDirectory.name}")
+            for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
     }
 
