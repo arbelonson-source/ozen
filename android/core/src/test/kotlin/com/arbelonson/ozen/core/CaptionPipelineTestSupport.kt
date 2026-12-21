@@ -160,6 +160,8 @@ class FakeAudioCapturer : AudioCapturing {
         selectedInputUID = uid
     }
 
+    val isCapturing: Boolean get() = channel != null
+
     fun push(samples: FloatArray) {
         channel?.trySend(samples)
     }
@@ -367,11 +369,14 @@ class FakeEngine(
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
         streamsStarted += 1
+        finals = 0
         val created = Channel<TranscriptToken>(Channel.UNLIMITED)
         tokenChannel = created
         return channelFlow {
             val feeder = launch {
+                intakeGate?.wait()
                 audio.collect {
+                    intake?.append(it)
                     chunksSeen += 1
                     heardChunks.add(it)
                 }
@@ -402,8 +407,11 @@ class FakeEngine(
     }
 
     /** Whether speech the engine took in still waits to be decoded into a finished line. */
+    internal var intake: AudioIntake? = null
+    var intakeGate: PrepareGate? = null
     @Volatile var undecodedSpeech = false
-    override val hasUndecodedSpeech: Boolean get() = undecodedSpeech
+    override val intakeSamples: Long? get() = intake?.progress?.samples
+    override val hasUndecodedSpeech: Boolean get() = intake?.progress?.waiting ?: undecodedSpeech
 
     private val cellularHistory = ArrayList<Boolean>()
 
@@ -432,7 +440,15 @@ class FakeEngine(
         fitSaveCount++
     }
 
-    fun emit(token: TranscriptToken) {
+    @Volatile private var finals = 0
+    override val finalsYielded: Int get() = finals
+
+    fun countFinalWithoutDelivering() {
+        finals += 1
+    }
+
+    fun emit(token: TranscriptToken, counted: Boolean = true) {
+        if (counted && token.isFinal) finals += 1
         tokenChannel?.trySend(token)
     }
 

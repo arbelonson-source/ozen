@@ -10,6 +10,7 @@ public final class SpeechIntake: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private let progress: UndecodedSpeechFlag?
     private var samples: [Float] = []
     private var speechStarts: [Int] = []
     private var lastSpeechEnd: Int?
@@ -21,7 +22,8 @@ public final class SpeechIntake: @unchecked Sendable {
     private let pauseSamples: Int?
     private var evidence: VoiceEvidence?
 
-    public init(detector: EnergyVoiceDetector = EnergyVoiceDetector(), pauseSamples: Int? = nil, voiceScorer: VoiceEvidence.Scorer? = nil, forgetVoice: @escaping () -> Void = {}) {
+    public init(progress: UndecodedSpeechFlag? = nil, detector: EnergyVoiceDetector = EnergyVoiceDetector(), pauseSamples: Int? = nil, voiceScorer: VoiceEvidence.Scorer? = nil, forgetVoice: @escaping () -> Void = {}) {
+        self.progress = progress
         self.detector = detector
         self.pauseSamples = pauseSamples
         evidence = voiceScorer.map { VoiceEvidence(score: $0, forget: forgetVoice) }
@@ -44,6 +46,7 @@ public final class SpeechIntake: @unchecked Sendable {
                 lastSpeechEnd = samples.count
                 lastLoudEnd = samples.count
             }
+            progress?.update(waiting: lastSpeechEnd != nil, adding: chunk.count)
             evidence?.append(chunk)
         }
     }
@@ -76,6 +79,7 @@ public final class SpeechIntake: @unchecked Sendable {
             pauses.removeAll { $0.end <= end }
             if let resume, voice <= resume { pauses.insert((end, resume), at: 0) }
             lastSpeechEnd = max(lastSpeechEnd ?? end, end)
+            progress?.update(waiting: true)
             held = (loudEnd, end)
             return true
         }
@@ -108,6 +112,7 @@ public final class SpeechIntake: @unchecked Sendable {
             if let end = lastSpeechEnd {
                 lastSpeechEnd = end > dropped ? end - dropped : nil
             }
+            progress?.update(waiting: lastSpeechEnd != nil)
             if let end = lastLoudEnd {
                 lastLoudEnd = end > dropped ? end - dropped : nil
             }
