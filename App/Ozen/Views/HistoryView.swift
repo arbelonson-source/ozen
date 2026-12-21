@@ -29,6 +29,8 @@ struct HistoryView: View {
     @State private var openingRecording = false
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
+    @State private var exportSkipped = 0
+    @State private var unreadable = 0
 
     private var transcribeSection: some View {
         Section {
@@ -200,7 +202,10 @@ struct HistoryView: View {
     }
 
     private var emptyConversationsMessage: String {
-        Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
+        if query.isEmpty, sessions.isEmpty, let notice = TranscriptHistoryStore.exportAllSkippedNotice(unreadable) {
+            return notice
+        }
+        return Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
     }
 
     /// With saving off, "yet" promised conversations that won't come.
@@ -295,6 +300,18 @@ struct HistoryView: View {
         reload()
     }
 
+    @ViewBuilder private var exportNotice: some View {
+        if let notice = TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped) {
+            HStack {
+                Text(notice).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(tr("סגירה", "Close")) { exportSkipped = 0 }
+            }
+            .padding()
+            .background(.regularMaterial)
+        }
+    }
+
     var body: some View {
         List {
             if query.isEmpty {
@@ -325,6 +342,7 @@ struct HistoryView: View {
                 TranscribeRecordingView(model: transcribing)
             }
         }
+        .safeAreaInset(edge: .top) { exportNotice }
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
@@ -345,7 +363,12 @@ struct HistoryView: View {
             if !sessions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(
-                        item: AllConversationsExport(store: viewModel.historyStore, marksUncertain: viewModel.display.markUncertainLines, currentLanguageCode: viewModel.settings.languageCode),
+                        item: AllConversationsExport(
+                            store: viewModel.historyStore,
+                            marksUncertain: viewModel.display.markUncertainLines,
+                            currentLanguageCode: viewModel.settings.languageCode,
+                            onSkipped: { exportSkipped = $0 }
+                        ),
                         preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
                     ) {
                         Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")
@@ -461,12 +484,14 @@ struct HistoryView: View {
     private func reloadInBackground() async {
         let store = viewModel.historyStore
         let text = query
-        let (found, size) = await Task.detached(priority: .userInitiated) {
-            (text.isEmpty ? store.listSummaries() : store.search(text), store.totalSizeOnDisk())
+        let (found, missing, size) = await Task.detached(priority: .userInitiated) {
+            let (summaries, unreadable) = text.isEmpty ? store.listForExport() : (store.search(text), 0)
+            return (summaries, unreadable, store.totalSizeOnDisk())
         }.value
         // A newer search may have finished first; only the current one wins.
         guard text == query else { return }
         sessions = found
+        unreadable = missing
         sessionsAreEveryConversation = text.isEmpty
         totalSize = size
         speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: found, everyConversation: text.isEmpty)

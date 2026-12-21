@@ -653,6 +653,27 @@ struct CaptionPipelineSpeakingSessionTests {
         #expect(audio.endSessionWhileCapturing == 0)
     }
 
+    @Test("ending voice enrollment waits for a second phrase to finish")
+    func enrollmentEndsDuringAnotherPhrase() async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 1) }
+        try #require(await eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before)
+
+        pipeline.isSpeechBusy = { true }
+        audio.push([Float](repeating: 0.1, count: 16_000))
+        _ = await recording.value
+        #expect(!pipeline.isRecordingVoice)
+        #expect(audio.endSessionCalls == before)
+
+        pipeline.isSpeechBusy = { false }
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
     @Test("while captions are listening, the session stays")
     func listeningKeepsIt() async {
         let (pipeline, audio, _) = makePipeline()

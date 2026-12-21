@@ -83,6 +83,21 @@ struct SoundsOnlyTests {
         #expect(pipeline.isListeningForSoundsOnly)
     }
 
+    @Test("a phrase gives audio back after sound alerts are switched off")
+    func speakingAfterSoundsOnlyDisabled() async throws {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly()
+        try #require(pipeline.isListeningForSoundsOnly)
+        pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        #expect(pipeline.soundsOnlyChosen)
+        #expect(!audio.isCapturing)
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
     @Test("the same from a start that never ran captions, and while the sounds-only run is still opening")
     func speakingKeepsTheSessionFromIdleAndWhileOpening() async {
         let idleAudio = FakeAudioCapturer()

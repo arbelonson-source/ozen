@@ -1014,11 +1014,13 @@ class HistoryScreenDeviceTest {
         val now = System.currentTimeMillis() / 1_000.0
         seed("Share all test newer conversation" to "Dana", startedAt = now - 60)
         seed("Share all test older conversation" to null, startedAt = now - 7_200)
+        val scratch = File(File(app.filesDir, CaptionSession.HISTORY_FOLDER), "scratch.json")
         val started = CopyOnWriteArrayList<Intent>()
         val sheet = startsHeldBack(started)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.addMonitor(sheet)
         try {
+            scratch.writeText("{}")
             app.settings.change { it.display = it.display.copy(markUncertainLines = true) }
             compose.onNodeWithText("History").performClick()
             waitFor("Share all test newer conversation")
@@ -1042,6 +1044,51 @@ class HistoryScreenDeviceTest {
             assertTrue(expected, expected.startsWith("All conversations from Ozen\n\n"))
             assertTrue(expected, expected.indexOf("Share all test older conversation") < expected.indexOf("Share all test newer conversation"))
             assertTrue(expected, expected.contains("Dana: Share all test newer conversation"))
+        } finally {
+            scratch.delete()
+            instrumentation.removeMonitor(sheet)
+        }
+    }
+
+    private fun seedDamagedConversation() {
+        val folder = File(app.filesDir, CaptionSession.HISTORY_FOLDER)
+        folder.mkdirs()
+        val id = UUID.randomUUID()
+        seeded += id
+        File(folder, id.toString().uppercase() + ".json").writeText("{}")
+    }
+
+    @Test
+    fun historyReportsWhenEveryConversationIsDamaged() {
+        store.listSummaries().forEach { store.delete(it.id) }
+        seedDamagedConversation()
+        seedDamagedConversation()
+        compose.onNodeWithText("History").performClick()
+        waitFor("2 conversations could not be read")
+        compose.onNodeWithText("2 conversations could not be read").assertIsDisplayed()
+        compose.onNodeWithText("Share all conversations").assertDoesNotExist()
+    }
+
+    @Test
+    fun partialShareLeavesADismissibleCountInHistory() {
+        seed("Readable conversation" to null)
+        seedDamagedConversation()
+        val started = CopyOnWriteArrayList<Intent>()
+        val sheet = startsHeldBack(started)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.addMonitor(sheet)
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Readable conversation")
+            val warning = "1 conversation could not be read"
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText("Share all conversations").performClick()
+            compose.waitUntil(5_000) { started.isNotEmpty() }
+            assertEquals(Intent.ACTION_CHOOSER, started.single().action)
+            compose.onNodeWithText(warning).assertIsDisplayed()
+            compose.onNodeWithTag("dismiss-export-notice").performClick()
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText("Share all conversations").assertIsDisplayed()
         } finally {
             instrumentation.removeMonitor(sheet)
         }

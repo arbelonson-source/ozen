@@ -616,6 +616,20 @@ struct TranscriptHistoryTests {
         #expect(try Data(contentsOf: file) == Data(expected.utf8))
     }
 
+    @Test("the export counts a damaged conversation even when History cannot list it")
+    func exportCountsDamagedFile() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        try store.save(threeConversationsNewestFirst()[0])
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("\(UUID().uuidString).json"))
+        let file = dir.appendingPathComponent("everything.txt")
+        let result = try store.writeExportAllCounting(to: file, utcOffsetAt: { _ in 0 }, marksUncertain: false)
+        #expect(result.skipped == 1)
+        let notice = try #require(TranscriptHistoryStore.exportAllSkippedNotice(1))
+        #expect(try String(contentsOf: file, encoding: .utf8).hasSuffix(notice))
+    }
+
     @Test("the file of everything takes one conversation at a time: each is written before the next is loaded")
     func exportAllWritesOneConversationAtATime() throws {
         let records = threeConversationsNewestFirst()
