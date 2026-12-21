@@ -611,6 +611,29 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun `launch retries refused temporary deletes without a retention sweep`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val (oldRecord, oldSummary, fresh) = strays(dir)
+            val summaries = oldSummary.parentFile!!
+            try {
+                assertTrue(dir.setWritable(false, false))
+                assertTrue(summaries.setWritable(false, false))
+                store.deleteAll()
+                assertTrue(oldRecord.exists() && oldSummary.exists())
+            } finally {
+                summaries.setWritable(true)
+                dir.setWritable(true)
+            }
+
+            TranscriptHistoryStore(dir)
+            assertFalse(oldRecord.exists(), "launch left a temporary conversation copy")
+            assertFalse(oldSummary.exists(), "launch left a temporary cache copy")
+            assertTrue(fresh.exists(), "a write in flight must survive")
+        }
+    }
+
+    @Test
     fun `retention sweep removes old stray temporaries but keeps a fresh one`() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)

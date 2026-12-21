@@ -1258,6 +1258,26 @@ struct LiveCaptionViewModelOnboardingTests {
         #expect(SettingsStore(fileURL: file).load().deviceModelCheck != nil)
     }
 
+    @Test("a check restored from another phone is ignored: the phone is tested, and the walkthrough has not run here")
+    func checkFromAnotherPhoneIsRetested() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-onboarding-\(UUID()).json")
+        let store = SettingsStore(fileURL: file)
+        var restored = AppSettings.default
+        restored.deviceModelCheck = DeviceModelCheck(deviceName: "another phone", supported: ["openai_whisper-base"], checkedAt: 5)
+        try store.save(restored)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in FakeEngine(kind: settings.engine) },
+            embedder: FakeEmbedder()
+        )
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline)
+        #expect(viewModel.settings.deviceModelCheck == nil)
+        #expect(!viewModel.walkthroughRanBefore)
+        await viewModel.checkPhoneIfNeverChecked()
+        #expect(viewModel.settings.deviceModelCheck?.deviceName == DeviceModelTable.currentDeviceName)
+        #expect(viewModel.walkthroughRanBefore)
+    }
+
     @Test("skipping the walkthrough checks the phone and settles on the model recommended for it")
     func skipChecksPhone() async {
         let (viewModel, _) = makeViewModel()
