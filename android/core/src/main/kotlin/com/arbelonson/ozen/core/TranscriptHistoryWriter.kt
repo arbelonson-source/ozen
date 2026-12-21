@@ -111,10 +111,20 @@ class TranscriptHistoryWriter(
     /**
      * [saveInBackground] of a record [make] makes on the writer's queue, in
      * turn with the rest, so a long conversation's record is not made on the
-     * thread that asks. [make] reads only what can't change meanwhile.
+     * thread that asks. [make] reads only what can't change meanwhile. If
+     * [make] throws, only the kind of error is kept in [lastFailure] (the
+     * message could hold what was said) and the next save goes on.
      */
     fun saveInBackground(make: () -> TranscriptSessionRecord) {
-        queue.async { saveOnQueue(make(), finished = null) }
+        queue.async {
+            val record = try {
+                make()
+            } catch (error: Exception) {
+                failure.record(error.javaClass.name)
+                return@async
+            }
+            saveOnQueue(record, finished = null)
+        }
     }
 
     private fun saveOnQueue(record: TranscriptSessionRecord, finished: (() -> Unit)?) {

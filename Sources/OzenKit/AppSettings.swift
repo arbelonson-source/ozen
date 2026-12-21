@@ -406,7 +406,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public var walkthroughModelPicked: Bool {
-        deviceModelCheck != nil || keepsHandPick(in: spokenLanguage)
+        if deviceModelCheck != nil || keepsHandPick(in: spokenLanguage) { return true }
+        // Older settings have no hand-pick marker. Only fit the language's untouched default.
+        return handPickedWhisperVariant == nil && whisperModelVariant != WhisperModelCatalog.recommendedVariant(for: spokenLanguage)
     }
 
     /// The Whisper model recommended for the spoken language.

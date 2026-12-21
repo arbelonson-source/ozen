@@ -210,6 +210,24 @@ struct DeviceModelAdvisorTests {
         #expect(firstRun == AppSettings.default)
     }
 
+    @Test("a restored walkthrough keeps an older model choice but still fits the spoken language's default")
+    func restoredLegacyChoice() {
+        var saved = AppSettings.default
+        saved.deviceModelCheck = DeviceModelCheck(deviceName: "old", supported: Self.a15, checkedAt: 1)
+        saved.whisperModelVariant = "medium"
+        let reopened = saved.preparedForLaunch(on: "test") { Self.check(Self.a14) }
+        #expect(reopened.deviceModelCheck == nil)
+        #expect(reopened.handPickedWhisperVariant == nil)
+        #expect(!WhisperModelCatalog.walkthroughReplaces(
+            reopened.whisperModelVariant, for: reopened.spokenLanguage, chosen: reopened.walkthroughModelPicked
+        ))
+
+        saved.spokenLanguage = .english
+        saved.whisperModelVariant = WhisperModelCatalog.recommendedVariant(for: .english)
+        let untouched = saved.preparedForLaunch(on: "test") { Self.check(Self.a14) }
+        #expect(!untouched.walkthroughModelPicked)
+    }
+
     @Test("a saved manual choice survives both a restored walkthrough and the automatic check, even for the default")
     func restoredManualPick() {
         var saved = AppSettings.default

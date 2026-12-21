@@ -59,6 +59,34 @@ class HomeServerCodeStoreTest {
     }
 
     @Test
+    fun `a removal that cannot delete the file says so, and the old code can no longer be read from it`() {
+        val store = HomeServerCodeStore(file, ReversingCipher(), delete = { false })
+        store.save("testcode123")
+        assertFalse(store.remove())
+        assertNull(store.read())
+        assertNull(HomeServerCodeStore(file, ReversingCipher()).read())
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("testcode123".reversed()))
+    }
+
+    @Test
+    fun `a removal that deletes the file, or finds none, says it is done`() {
+        val store = HomeServerCodeStore(file, ReversingCipher())
+        assertTrue(store.remove())
+        store.save("testcode123")
+        assertTrue(store.remove())
+        assertFalse(file.exists())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun `saving an empty code over a file that cannot be deleted says the old code was not removed`() {
+        val store = HomeServerCodeStore(file, ReversingCipher(), delete = { false })
+        store.save("testcode123")
+        assertFalse(store.save(" "))
+        assertNull(store.read())
+    }
+
+    @Test
     fun `a code the phone's key can't open reads as no code`() {
         file.writeBytes("testcode123".toByteArray())
         assertNull(HomeServerCodeStore(file, ReversingCipher()).read())
