@@ -389,6 +389,26 @@ public struct AppSettings: Codable, Sendable, Equatable {
         return here
     }
 
+    /// A completed walkthrough won't run its first check again after a
+    /// restore. Fit the untouched default before captions can start.
+    public func preparedForLaunch(on deviceName: String, check: () -> DeviceModelCheck) -> AppSettings {
+        var here = forgettingCheckFromAnotherPhone(on: deviceName)
+        guard hasCompletedOnboarding, here.deviceModelCheck == nil else { return here }
+        let result = check()
+        here.deviceModelCheck = result
+        if let fitted = DeviceModelAdvisor.variantAfterFirstCheck(
+            current: whisperModelVariant, language: spokenLanguage, check: result, picked: keepsHandPick(in: spokenLanguage)
+        ) {
+            here.whisperModelVariant = fitted
+            here.handPickedWhisperVariant = nil
+        }
+        return here
+    }
+
+    public var walkthroughModelPicked: Bool {
+        deviceModelCheck != nil || keepsHandPick(in: spokenLanguage)
+    }
+
     /// The Whisper model recommended for the spoken language.
     public var recommendedWhisperVariant: String {
         DeviceModelAdvisor.recommendedVariant(for: spokenLanguage, on: deviceModelCheck)

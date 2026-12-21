@@ -185,6 +185,48 @@ struct DeviceModelAdvisorTests {
         #expect(AppSettings.default.forgettingCheckFromAnotherPhone(on: "iPhone10,1") == AppSettings.default)
     }
 
+    @Test("a restored phone checks itself before captions without repeating setup or a valid check")
+    func restoredPhoneChecksOnce() {
+        var saved = AppSettings.default
+        saved.hasCompletedOnboarding = true
+        saved.deviceModelCheck = DeviceModelCheck(deviceName: "old", supported: Self.a15, checkedAt: 1)
+        let here = saved.preparedForLaunch(on: "test") { Self.check(Self.a14) }
+        #expect(here.hasCompletedOnboarding)
+        #expect(here.deviceModelCheck == Self.check(Self.a14))
+        #expect(here.recommendedWhisperVariant == "small")
+        #expect(here.whisperModelVariant == "small")
+        let again = here.preparedForLaunch(on: "test") {
+            Issue.record("Repeated a valid check")
+            return Self.check(Self.base)
+        }
+        #expect(again == here)
+
+        saved.deviceModelCheck = nil
+        #expect(saved.preparedForLaunch(on: "test") { Self.check(Self.base) }.whisperModelVariant == "base")
+        let firstRun = AppSettings.default.preparedForLaunch(on: "test") {
+            Issue.record("Checked before the first walkthrough")
+            return Self.check(Self.base)
+        }
+        #expect(firstRun == AppSettings.default)
+    }
+
+    @Test("a saved manual choice survives both a restored walkthrough and the automatic check, even for the default")
+    func restoredManualPick() {
+        var saved = AppSettings.default
+        saved.deviceModelCheck = DeviceModelCheck(deviceName: "old", supported: Self.a15, checkedAt: 1)
+        saved.handPickedWhisperVariant = saved.whisperModelVariant
+        let reopened = saved.preparedForLaunch(on: "test") { Self.check(Self.a14) }
+        #expect(reopened.deviceModelCheck == nil)
+        #expect(reopened.walkthroughModelPicked)
+        #expect(!AppSettings.default.walkthroughModelPicked)
+
+        saved.hasCompletedOnboarding = true
+        let here = saved.preparedForLaunch(on: "test") { Self.check(Self.a14) }
+        #expect(here.recommendedWhisperVariant == "small")
+        #expect(here.whisperModelVariant == saved.whisperModelVariant)
+        #expect(here.keepsHandPick(in: .hebrew))
+    }
+
     @Test("a first check that leaves out the default Hebrew model moves a model nobody picked to the lighter one")
     func firstCheckLightensDefault() {
         let untouched = WhisperModelCatalog.recommendedVariant(for: .hebrew)

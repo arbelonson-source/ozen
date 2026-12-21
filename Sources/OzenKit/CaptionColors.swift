@@ -54,6 +54,10 @@ public enum CaptionColors {
         (red: 0.42, green: 0.25, blue: 0.70),
     ]
 
-    public static let unnamedSpeakerOnDark: RGB = (red: 0.56, green: 0.56, blue: 0.56)
+    public static let unnamedSpeakerOnDark: RGB = (red: 0.64, green: 0.64, blue: 0.64)
     public static let unnamedSpeakerOnLight: RGB = (red: 0.4, green: 0.4, blue: 0.4)
+
+    public static let keywordHighlight: RGB = (red: 1, green: 1, blue: 0)
+    public static let keywordHighlightAlphaOnDark: Double = 0.22
+    public static let keywordHighlightAlphaOnLight: Double = 0.35
 }

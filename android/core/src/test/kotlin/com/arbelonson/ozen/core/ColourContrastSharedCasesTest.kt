@@ -17,7 +17,13 @@ class ColourContrastSharedCasesTest {
     private val table: JsonObject =
         Json.parseToJsonElement(File(System.getProperty("ozen.fixtures"), "logic/colour-contrast.json").readText(Charsets.UTF_8)).jsonObject
 
-    private class Sample(val fg: Rgb, val alpha: Double, val bg: Rgb)
+    private class Sample(val fg: Rgb, val alpha: Double, val bg: Rgb, val bgAlpha: Double? = null, val bgOver: Rgb? = null) {
+        fun fill(): Rgb {
+            val over = bgOver ?: return bg
+            val a = bgAlpha ?: return bg
+            return Rgb(bg.first * a + over.first * (1 - a), bg.second * a + over.second * (1 - a), bg.third * a + over.third * (1 - a))
+        }
+    }
 
     private fun rgb(value: JsonArray): Rgb = Rgb(value[0].jsonPrimitive.double, value[1].jsonPrimitive.double, value[2].jsonPrimitive.double)
 
@@ -41,6 +47,17 @@ class ColourContrastSharedCasesTest {
         CaptionColours.speakerOnLight.forEachIndexed { slot, colour -> pairs["speaker.onLight.$slot"] = Sample(colour, 1.0, CaptionColours.white) }
         pairs["speaker.unnamed.onDark"] = Sample(CaptionColours.unnamedSpeakerOnDark, 1.0, CaptionColours.black)
         pairs["speaker.unnamed.onLight"] = Sample(CaptionColours.unnamedSpeakerOnLight, 1.0, CaptionColours.white)
+        val highlight = CaptionColours.keywordHighlight
+        val onDark = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_DARK
+        val onLight = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT
+        CaptionColours.speakerOnDark.forEachIndexed { slot, colour ->
+            pairs["speaker.onDark.$slot.onHighlight"] = Sample(colour, 1.0, highlight, onDark, CaptionColours.black)
+        }
+        CaptionColours.speakerOnLight.forEachIndexed { slot, colour ->
+            pairs["speaker.onLight.$slot.onHighlight"] = Sample(colour, 1.0, highlight, onLight, CaptionColours.white)
+        }
+        pairs["speaker.unnamed.onDark.onHighlight"] = Sample(CaptionColours.unnamedSpeakerOnDark, 1.0, highlight, onDark, CaptionColours.black)
+        pairs["speaker.unnamed.onLight.onHighlight"] = Sample(CaptionColours.unnamedSpeakerOnLight, 1.0, highlight, onLight, CaptionColours.white)
         for (dark in listOf(false, true)) {
             pairs["notice.warning.${if (dark) "dark" else "light"}"] =
                 Sample(CaptionColours.onWarningContainer(dark), 1.0, CaptionColours.warningContainer(dark))
@@ -75,9 +92,13 @@ class ColourContrastSharedCasesTest {
             if (!same(pair.fg, rgb(row.getValue("fg").jsonArray))) problems += "$id foreground differs from the table"
             if (abs(pair.alpha - row.getValue("alpha").jsonPrimitive.double) > 0.001) problems += "$id alpha differs from the table"
             if (!same(pair.bg, rgb(row.getValue("bg").jsonArray))) problems += "$id background differs from the table"
+            val rowAlpha = row["bgAlpha"]?.jsonPrimitive?.double
+            if (rowAlpha != pair.bgAlpha && (rowAlpha == null || pair.bgAlpha == null || abs(rowAlpha - pair.bgAlpha) > 0.001)) problems += "$id background alpha differs from the table"
+            val rowOver = row["bgOver"]?.jsonArray?.let { rgb(it) }
+            if ((rowOver == null) != (pair.bgOver == null) || (rowOver != null && !same(rowOver, pair.bgOver!!))) problems += "$id screen differs from the table"
             val minimum = row.getValue("min").jsonPrimitive.double
             if (minimum < 3.0) problems += "$id asks for less than 3:1"
-            val ratio = ContrastRatio.ratio(pair.fg, pair.alpha, pair.bg)
+            val ratio = ContrastRatio.ratio(pair.fg, pair.alpha, pair.fill())
             if (ratio < minimum) problems += "$id is only %.2f:1, the row needs %.1f:1".format(ratio, minimum)
         }
         assertTrue(problems.isEmpty(), problems.joinToString("; "))
