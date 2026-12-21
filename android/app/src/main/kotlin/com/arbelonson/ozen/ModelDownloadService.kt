@@ -29,13 +29,7 @@ import kotlinx.coroutines.launch
  */
 class ModelDownloadService : Service() {
     private val models get() = (application as OzenApplication).captions.phoneModels
-    private val scope = errorGuardedScope {
-        try {
-            (application as OzenApplication).captions.noteUnrelatedError(it)
-        } finally {
-            finish()
-        }
-    }
+    private val scope = errorGuardedScope { giveUp(it) }
     private var watching: Job? = null
     private var renewing: Job? = null
     private var wake: DownloadWakeLock? = null
@@ -49,16 +43,18 @@ class ModelDownloadService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RETRY) intent.getStringExtra(EXTRA_FILE)?.let { models.retryDownload(it) }
-        running = true
-        getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
-        if (wake == null) wake = DownloadWakeLock.of(this)
-        val shown = notification(this, models.switching.value)
+        val shown = try {
+            running = true
+            getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
+            if (wake == null) wake = DownloadWakeLock.of(this)
+            progressNotification(this, models.switching.value)
+        } catch (error: Exception) {
+            runCatching { enterForeground(plainNotification(this)) }
+            runCatching { giveUp(error) }
+            return START_NOT_STICKY
+        }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, shown)
-            }
+            enterForeground(shown)
         } catch (_: SecurityException) {
             return foregroundRefused()
         } catch (_: IllegalStateException) {
@@ -69,6 +65,22 @@ class ModelDownloadService : Service() {
         // stay on one for longer than the lock's time limit, this renews it.
         if (renewing == null) renewing = scope.launch { wake?.keepUp { models.switching.value } }
         return START_NOT_STICKY
+    }
+
+    private fun enterForeground(shown: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, shown)
+        }
+    }
+
+    private fun giveUp(error: Throwable) {
+        try {
+            (application as OzenApplication).captions.noteUnrelatedError(error)
+        } finally {
+            finish()
+        }
     }
 
     private fun foregroundRefused(): Int {
@@ -174,6 +186,11 @@ class ModelDownloadService : Service() {
         private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null, title, intent).build()
 
         @Volatile internal var progressNotification: (Context, PhoneModelSwitch) -> Notification = { context, state -> notification(context, state) }
+
+        private fun plainNotification(context: Context): Notification {
+            channel(context)
+            return Notification.Builder(context, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Ozen").build()
+        }
 
         internal fun notification(context: Context, state: PhoneModelSwitch): Notification {
             channel(context)

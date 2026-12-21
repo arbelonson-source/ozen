@@ -286,6 +286,53 @@ class ModelDownloadServiceDeviceTest {
         }
     }
 
+    @Test
+    fun anErrorBuildingTheFirstNotificationEndsTheServiceButNotTheAppOrTheDownload() {
+        val attempts = AtomicInteger()
+        ModelDownloadService.progressNotification = { context, state ->
+            if (attempts.incrementAndGet() == 1) throw IllegalStateException("fake first notification failure")
+            ModelDownloadService.notification(context, state)
+        }
+        try {
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Speech model on the phone").performScrollTo()
+            compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+            assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+            compose.waitUntil("the service did not end after its error", 15_000) { attempts.get() > 0 && !ModelDownloadService.running && !runningInTheForeground() }
+            release.countDown()
+            compose.waitUntil("the download did not finish after the service's error", 15_000) { app.settings.current.value.phoneModelFile == target.file }
+        } finally {
+            ModelDownloadService.progressNotification = { context, state -> ModelDownloadService.notification(context, state) }
+        }
+    }
+
+    @Test
+    fun aDownloadThatFailsAfterTheServiceHadAnErrorIsStillShownAsFailedInSettings() {
+        app.captions.modelFetcher = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                started.countDown()
+                assertTrue("the test never released the download", release.await(60, TimeUnit.SECONDS))
+                RandomAccessFile(appendingTo, "rw").use { it.setLength(target.bytes) }
+                received(target.bytes - from)
+            }
+
+            override fun sha256(file: File): String = "0".repeat(64)
+        }
+        ModelDownloadService.progressNotification = { _, _ -> throw IllegalStateException("fake notification failure") }
+        try {
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Speech model on the phone").performScrollTo()
+            compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+            assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+            compose.waitUntil("the service did not end after its error", 15_000) { !ModelDownloadService.running && !runningInTheForeground() }
+            release.countDown()
+            compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
+            compose.onNodeWithText("The download failed. Choose the model again to try again.").performScrollTo().assertExists()
+        } finally {
+            ModelDownloadService.progressNotification = { context, state -> ModelDownloadService.notification(context, state) }
+        }
+    }
+
     /** The wake locks held now; the report's log further down keeps released ones too. */
     private fun heldWakeLocks(): String {
         val output = instrumentation.uiAutomation.executeShellCommand("dumpsys power")
