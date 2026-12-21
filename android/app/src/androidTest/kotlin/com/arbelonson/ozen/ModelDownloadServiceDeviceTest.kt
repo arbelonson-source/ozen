@@ -221,8 +221,11 @@ class ModelDownloadServiceDeviceTest {
         app.captions.modelFetcher = held
         again!!.actionIntent.send()
         assertTrue("trying again never fetched the model", started.await(15, TimeUnit.SECONDS))
+        compose.waitUntil(15_000) { ModelDownloadService.running && runningInTheForeground() }
         release.countDown()
         compose.waitUntil(15_000) { app.settings.current.value.phoneModelFile == target.file }
+        // A new download reuses a running service and skips its startup path.
+        compose.waitUntil(10_000) { !ModelDownloadService.running && shown() == null && !runningInTheForeground() }
     }
 
     @Test
@@ -366,12 +369,17 @@ class ModelDownloadServiceDeviceTest {
 
             override fun sha256(file: File): String = "0".repeat(64)
         }
-        ModelDownloadService.progressNotification = { _, _ -> throw IllegalStateException("fake notification failure") }
+        val attempted = CountDownLatch(1)
+        ModelDownloadService.progressNotification = { _, _ ->
+            attempted.countDown()
+            throw IllegalStateException("fake notification failure")
+        }
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+            assertTrue("the notification failure never ran", attempted.await(10, TimeUnit.SECONDS))
             compose.waitUntil("the service did not end after its error", 15_000) { !ModelDownloadService.running && !runningInTheForeground() }
             release.countDown()
             compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
