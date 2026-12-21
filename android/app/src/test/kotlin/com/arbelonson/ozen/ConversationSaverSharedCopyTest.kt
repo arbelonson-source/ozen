@@ -62,9 +62,37 @@ class ConversationSaverSharedCopyTest {
         return record.id
     }
 
-    private fun sharedCopy(): File {
-        val own = File(shared, UUID.randomUUID().toString()).also { it.mkdirs() }
-        return File(own, "Conversation 2026-12-20.txt").also { it.writeText("Long gone") }
+    private fun sharedCopy(ageSeconds: Long = 360): File {
+        val copy = SharedFile.create(folder, "Conversation 2026-12-20.txt")
+        copy.writeText("Long gone")
+        assertTrue(copy.parentFile!!.setLastModified(System.currentTimeMillis() - ageSeconds * 1_000))
+        return copy
+    }
+
+    @Test
+    fun `automatic deletion removes an old share but keeps a recent one readable`() {
+        settings.historyRetention = HistoryRetention.Week
+        conversation(clock - 30 * 86_400)
+        val old = sharedCopy()
+        val recent = sharedCopy(ageSeconds = 5)
+
+        saver.deleteExpiredIfDue()
+        scope.runCurrent()
+
+        assertFalse(old.exists())
+        assertEquals("Long gone", recent.readText())
+    }
+
+    @Test
+    fun `a share can finish writing after expired conversations are deleted`() {
+        settings.historyRetention = HistoryRetention.Week
+        conversation(clock - 30 * 86_400)
+        val pending = SharedFile.create(folder, "Lecture.srt")
+
+        assertEquals(1, runBlocking { saver.deleteExpired(clock) })
+
+        pending.writeText("Lecture")
+        assertEquals("Lecture", pending.readText())
     }
 
     @Test

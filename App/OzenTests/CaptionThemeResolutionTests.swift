@@ -53,4 +53,14 @@ struct CaptionThemeResolutionTests {
             #expect(ReadableColor(color: color).resolve(in: dark) == color)
         }
     }
+
+    @Test("the flash, the sound list and the banners take each sound level's colour from one place")
+    func flashTintHasOneSource() {
+        for importance in SoundEvent.Importance.allCases {
+            let hue = AlertFlash.hue(for: importance)
+            #expect(SoundAlertsView.tint(importance) == Color.systemTint(hue))
+            #expect(SoundAlertsView.tint(importance).deepShade == Color(rgb: AlertFlash.lightScreenTint(for: importance)))
+        }
+        #expect(Color.systemTint(AlertFlash.standInHue).deepShade == Color(rgb: AlertFlash.standInLightScreenTint))
+    }
 }
