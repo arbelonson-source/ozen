@@ -508,6 +508,90 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.stats.audioStalls == 0)
     }
 
+    private func sendSecond(_ level: Float, to pipeline: CaptionPipeline, audio: FakeAudioCapturer, ticks: ManualTicks) async throws {
+        let before = pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: level, count: 16_000))
+        try #require(await eventually { pipeline.stats.audioChunksReceived == before + 1 && ticks.sleepers == 1 })
+        ticks.releaseOldest()
+        try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
+    }
+
+    @Test("eight seconds of exact zeros stop capture and use the normal microphone retry limit", .timeLimit(.minutes(1)))
+    func zerosFail() async throws {
+        let policy = AutoRecoveryPolicy(glitchDelays: [1], downloadDelays: [], microphoneTailDelays: [])
+        let (pipeline, audio, _) = makePipeline(recovery: policy, audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        let retries = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        pipeline.retrySleep = { await retries.sleep($0) }
+        await pipeline.start(settings: .default)
+        for attempt in 1...2 {
+            for _ in 1...7 {
+                try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+                try #require(pipeline.phase.isListening)
+            }
+            try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+            #expect(pipeline.stats.audioStalls == attempt)
+            #expect(audio.calls.last == "stopCapture")
+            try #require(pipeline.phase.failure?.kind == .audioSessionFailed)
+            if attempt == 1 {
+                try #require(await eventually { retries.sleepers == 1 })
+                retries.releaseOldest()
+                try #require(await eventually { pipeline.phase.isListening })
+            }
+        }
+        #expect(pipeline.scheduledRetry == nil)
+        #expect(retries.asked == [1])
+    }
+
+    @Test("zeros that give way to real audio before eight seconds do not fail", .timeLimit(.minutes(1)))
+    func zerosThenAudio() async throws {
+        let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        for sent in 1...20 {
+            try await sendSecond(sent % 7 == 0 ? 0.01 : 0, to: pipeline, audio: audio, ticks: ticks)
+            try #require(pipeline.phase.isListening)
+        }
+        #expect(pipeline.stats.audioStalls == 0)
+    }
+
+    @Test("zeros during a call or session recovery do not count toward a failure", .timeLimit(.minutes(1)), arguments: [true, false])
+    func zerosDuringCall(phoneCall: Bool) async throws {
+        let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        func listen(_ seconds: Int) async throws {
+            for _ in 0..<seconds {
+                try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+                try #require(pipeline.phase.isListening)
+                #expect(pipeline.stats.audioStalls == 0)
+            }
+        }
+        try await listen(7)
+        if phoneCall {
+            pipeline.systemInterruptionChanged(active: true)
+            pipeline.systemInterruptionChanged(active: false)
+            try await listen(7)
+            pipeline.systemInterruptionChanged(active: true)
+            try await listen(12)
+            pipeline.systemInterruptionChanged(active: false)
+        } else {
+            audio.isRecoveringSession = true
+            try await listen(12)
+            audio.isRecoveringSession = false
+        }
+        try await listen(7)
+        try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+        #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
+        #expect(pipeline.stats.audioStalls == 1)
+    }
+
     @Test("no failure while a phone call holds the microphone, and the watch resumes after it")
     func phoneCallIsNotAStall() async throws {
         let (pipeline, _, _) = makePipeline(audioWatchdog: quickWatchdog)

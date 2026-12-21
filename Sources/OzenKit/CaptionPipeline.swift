@@ -1012,6 +1012,7 @@ public final class CaptionPipeline {
         forgetHeardVoices()
         let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if awaitsConnection {
+            audioWatchdog.reset()
             connectionPendingRun = run
             await engine.setConnectionReport { [weak self] in
                 Task { @MainActor [weak self] in self?.confirmConnection(run: run) }
@@ -2780,6 +2781,7 @@ public final class CaptionPipeline {
         for await chunk in audioStream {
             guard runID == run else { return }
             stats.audioChunksReceived += 1
+            audioWatchdog.heard(chunk, systemInterrupted: systemInterrupted || audio.isRecoveringSession)
             stats.audioSecondsReceived += Double(chunk.count) / Self.sampleRate
             stats.lastAudioAt = now()
 
@@ -3393,10 +3395,17 @@ public final class CaptionPipeline {
     /// audio engine: the same thing a manual stop and start would do.
     private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
-        guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession, elapsedTicks: ticks) else { return }
+        let interrupted = systemInterrupted || audio.isRecoveringSession
+        let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
+        // An unrouted Bluetooth or USB microphone can keep sending zeros.
+        // Use the same retry limit as a microphone that stopped sending.
+        guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
-        fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
+        let detail = stalled
+            ? "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s"
+            : "the microphone delivered only silence for \(Int(audioWatchdog.silenceSeconds)) s"
+        fail(.audioSessionFailed, detail: detail, inputName: countPickFailure())
     }
 
     /// The failure the audio watchdog would report, as soon as the phone
@@ -4450,6 +4459,8 @@ public final class CaptionPipeline {
     /// released a failed pipeline gets a fresh set of attempts.
     public func systemInterruptionChanged(active: Bool) {
         if active != systemInterrupted {
+            // Even a call that ends between two ticks breaks a run of zeros.
+            if active { audioWatchdog.reset() }
             logEvent(.phoneCall(began: active))
         }
         systemInterrupted = active
