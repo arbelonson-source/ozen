@@ -195,7 +195,10 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         if isEnabled, cause.isSoundWarning, soundAlertsDelivered, soundAlertsRecoveredAt.map({ now - $0 <= Self.soundAlertsWindow }) ?? true {
             soundAlertsRecoveredAt = nil
             toldCause = cause
-            return nil
+            let action = Self.action(for: cause)
+            guard shownAction != action else { return nil }
+            shownAction = action
+            return .revise(Self.content(for: cause))
         }
         if isEnabled, posted, !postedAsSchedule, !Self.isDelayed(cause), let shown = postedContent {
             let content = Self.content(for: cause)

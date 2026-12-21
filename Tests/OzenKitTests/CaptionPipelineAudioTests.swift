@@ -540,6 +540,64 @@ struct CaptionPipelineAudioStallTests {
         try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
     }
 
+    @Test("eight seconds of zeros stop captions even while a voice embedding is held", .timeLimit(.minutes(1)))
+    func zerosDuringEmbedding() async throws {
+        let audio = FakeAudioCapturer()
+        let embedder = GatedEmbedder()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder,
+            recovery: .disabled, audioWatchdog: AudioStallWatchdog(), now: { 1_000 }
+        )
+        defer {
+            embedder.release()
+            pipeline.stop()
+            embedder.expectNoHoldTimedOut()
+        }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        try #require(await eventually { embedder.callsStarted == 1 })
+        for second in 1...8 {
+            audio.push([Float](repeating: 0, count: 16_000))
+            try #require(await eventually { pipeline.chunksArrived == second + 1 && ticks.sleepers == 1 })
+            ticks.releaseOldest()
+            try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
+            if second < 8 { try #require(pipeline.phase.isListening) }
+        }
+        #expect(pipeline.phase.failure?.silentInput == .builtIn)
+        #expect(!audio.isCapturing)
+    }
+
+    @Test("a call postpones the last built-in microphone retry without granting another", .timeLimit(.minutes(1)))
+    func builtInRetryAcrossCall() async throws {
+        let policy = AutoRecoveryPolicy(glitchDelays: [1], downloadDelays: [], microphoneTailDelays: [])
+        let (pipeline, audio, _) = makePipeline(recovery: policy, audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        let retries = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        pipeline.retrySleep = { await retries.sleep($0) }
+        await pipeline.start(settings: .default)
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        try #require(pipeline.phase.failure?.silentInput == .builtIn)
+        try #require(await eventually { retries.sleepers == 1 })
+        pipeline.systemInterruptionChanged(active: true)
+        try #require(await eventually { retries.sleepers == 0 })
+        #expect(!audio.isCapturing)
+        pipeline.systemInterruptionChanged(active: false)
+        try #require(pipeline.scheduledRetry?.attempt == 1)
+        try #require(await eventually { retries.sleepers == 1 })
+        retries.releaseOldest()
+        try #require(await eventually { pipeline.phase.isListening })
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        try #require(pipeline.phase.failure?.silentInput == .builtIn)
+        #expect(pipeline.scheduledRetry == nil)
+        pipeline.systemInterruptionChanged(active: true)
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(pipeline.scheduledRetry == nil)
+    }
+
     @Test("eight seconds of exact zeros stop capture and use the normal microphone retry limit", .timeLimit(.minutes(1)))
     func zerosFail() async throws {
         let policy = AutoRecoveryPolicy(glitchDelays: [1], downloadDelays: [], microphoneTailDelays: [])

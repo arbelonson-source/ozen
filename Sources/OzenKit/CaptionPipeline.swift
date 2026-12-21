@@ -1043,7 +1043,7 @@ public final class CaptionPipeline {
         }
         lastCloudNetworkReturn = nil
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
-        let embedderAudio = fan.outputs[1]
+        let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
         if !awaitsConnection { publishListening() }
@@ -1161,6 +1161,22 @@ public final class CaptionPipeline {
             counter.increment()
             recentAudio.append(chunk, writer: writer)
         }
+    }
+
+    /// Keep checking the microphone while an embedding is in flight. Forward
+    /// chunks in order without waiting for the voice model to finish.
+    private func watchingForSilence(_ audio: AsyncStream<[Float]>, run: UUID) -> AsyncStream<[Float]> {
+        let (samples, continuation) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
+        let task = Task { [weak self] in
+            for await chunk in audio {
+                guard let self, self.runID == run, !Task.isCancelled else { break }
+                self.audioWatchdog.heard(chunk, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession)
+                continuation.yield(chunk)
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return samples
     }
 
     /// A start overtaken while its model loaded stops keeping the audio
@@ -2812,7 +2828,6 @@ public final class CaptionPipeline {
         for await chunk in audioStream {
             guard runID == run else { return }
             stats.audioChunksReceived += 1
-            audioWatchdog.heard(chunk, systemInterrupted: systemInterrupted || audio.isRecoveringSession)
             stats.audioSecondsReceived += Double(chunk.count) / Self.sampleRate
             stats.lastAudioAt = now()
 
@@ -4500,7 +4515,8 @@ public final class CaptionPipeline {
 
     /// Tells the pipeline a phone call (or another app) took or released
     /// the audio session. While it's held no retry runs; when it's
-    /// released a failed pipeline gets a fresh set of attempts.
+    /// released a failed pipeline gets a fresh set of attempts, except
+    /// that a silent built-in mic can only resume an already booked retry.
     public func systemInterruptionChanged(active: Bool) {
         if active != systemInterrupted {
             // Even a call that ends between two ticks breaks a run of zeros.
@@ -4509,7 +4525,7 @@ public final class CaptionPipeline {
         }
         systemInterrupted = active
         if active {
-            cancelScheduledRetry()
+            cancelScheduledRetry(keepAttempt: phase.failure?.silentInput == .builtIn)
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
             Task { [weak self] in
@@ -4517,6 +4533,8 @@ public final class CaptionPipeline {
                 soundsOnlyAskedDuringCall = false
                 await listenForSoundsOnly(retrying: true)
             }
+        } else if phase.failure?.silentInput == .builtIn, let pending = scheduledRetry, retryTask == nil {
+            startRetryTimer(after: max(0, pending.at - now()))
         } else if let failure = phase.failure, failure.silentInput == nil {
             recovery.reset()
             scheduleAutoRecovery(for: failure)
@@ -4549,10 +4567,15 @@ public final class CaptionPipeline {
             return
         }
 
-        let token = UUID()
-        retryToken = token
         scheduledRetry = ScheduledRetry(at: now() + delay, attempt: recovery.attempts)
         logEvent(.retryScheduled(attempt: recovery.attempts, afterSeconds: delay))
+        startRetryTimer(after: delay)
+        listenForSoundsMeanwhile(after: failure)
+    }
+
+    private func startRetryTimer(after delay: TimeInterval) {
+        let token = UUID()
+        retryToken = token
         let sleep = retrySleep
         retryTask = Task { [weak self] in
             await sleep(delay)
@@ -4565,7 +4588,6 @@ public final class CaptionPipeline {
             self.scheduledRetry = nil
             await self.retry()
         }
-        listenForSoundsMeanwhile(after: failure)
     }
 
     /// Sound alerts switched off give the classifier nothing to hear: it
@@ -5019,11 +5041,11 @@ public final class CaptionPipeline {
         return true
     }
 
-    private func cancelScheduledRetry() {
+    private func cancelScheduledRetry(keepAttempt: Bool = false) {
         retryTask?.cancel()
         retryTask = nil
         retryToken = nil
-        scheduledRetry = nil
+        if !keepAttempt { scheduledRetry = nil }
     }
 
     private func tearDownSession() {

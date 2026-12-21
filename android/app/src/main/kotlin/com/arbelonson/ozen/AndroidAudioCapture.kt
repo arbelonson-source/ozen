@@ -123,8 +123,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
+    private class Source(val record: AudioRecord, val playback: Boolean)
+
+    // A failed switch leaves the previous recorder running until a retry succeeds.
     @Volatile
-    private var record: AudioRecord? = null
+    private var source: Source? = null
+    private val record: AudioRecord? get() = source?.record
+    override val capturingPlayback: Boolean get() = source?.playback == true
 
     @Volatile
     private var running = false
@@ -210,20 +215,19 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             close(IllegalStateException("the microphone could not be opened"))
             return@callbackFlow
         }
-        val made: AudioRecord = first
-        record = made
+        source = first
         main.post { routingChanged() }
         running = true
         worker = thread(name = "ozen-microphone") {
             val loop = CaptureLoop(
-                first = made,
+                first = first,
                 seen = seen,
                 version = { sourceVersion },
                 open = { openSource() },
-                read = { record, buffer -> readChunk(record, buffer) },
-                retire = { retire(it) },
+                read = { input, buffer -> readChunk(input.record, buffer) },
+                retire = { retire(it.record) },
                 adopted = {
-                    record = it
+                    source = it
                     main.post { routingChanged() }
                 },
                 heard = { buffer, read ->
@@ -237,7 +241,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             try {
                 lost = loop.run()
             } finally {
-                retire(loop.current)
+                retire(loop.current.record)
                 inputLevel = 0f
                 if (lost && running) main.post { onCaptureLost?.invoke() }
                 channel.close()
@@ -251,7 +255,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         val current = worker
         worker = null
         if (current != null && current != Thread.currentThread()) current.join(1_000)
-        record = null
+        source = null
         inputInUse = null
         if (silenced) {
             main.removeCallbacks(callEndCheck)
@@ -334,14 +338,14 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         runCatching { ended.stop() }
     }
 
-    private fun openSource(): AudioRecord? {
+    private fun openSource(): Source? {
         val generation = sourceVersion
         val minimum = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) return openFailed(generation)
         val size = maxOf(minimum, CHUNK * 2 * 4)
-        val shared = projection
+        val shared = projection.takeIf { phoneSound.active }
         val made = try {
-            if (phoneSound.active && shared != null) phoneRecord(shared, size) else microphoneRecord(size)
+            if (shared != null) phoneRecord(shared, size) else microphoneRecord(size)
         } catch (error: SecurityException) {
             null
         } catch (error: IllegalArgumentException) {
@@ -356,14 +360,14 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             return openFailed(generation)
         }
         try {
-            if (!phoneSound.active) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
+            if (shared == null) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
             made.startRecording()
             made.addOnRoutingChangedListener(routingListener, main)
         } catch (error: RuntimeException) {
             retire(made)
             return openFailed(generation)
         }
-        return made
+        return Source(made, playback = shared != null)
     }
 
     /**
@@ -371,7 +375,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
      * "back to the microphone" notice, so captions keep running: a projection that fails to
      * open is rarely transient. Only the session that failed ([generation]) is ended.
      */
-    private fun openFailed(generation: Int): AudioRecord? {
+    private fun openFailed(generation: Int): Source? {
         if (phoneSound.active) main.post { if (generation == sourceVersion) projectionEnded() }
         return null
     }
