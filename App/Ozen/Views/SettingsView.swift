@@ -1314,7 +1314,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(blockedText, systemImage: "bell.slash.fill")
                         .foregroundStyle(.readable(.red))
-                        .announcing(blockedText, whenTurningTrue: notificationsBlocked)
+                        .announcingEachChange(of: blockedText, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
                 }
             }
@@ -1387,7 +1387,11 @@ struct SettingsView: View {
     }
 
     private var blockedText: String {
-        notificationReach == .hidden ? NotificationReachText.hidden : NotificationReachText.off
+        switch notificationReach {
+        case .hidden?: NotificationReachText.hidden
+        case .provisional?: NotificationReachText.provisional
+        default: NotificationReachText.off
+        }
     }
 
     private var openNotificationSettingsButton: some View {

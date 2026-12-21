@@ -15,6 +15,13 @@ public enum NotificationReachText {
         )
     }
 
+    public static var provisional: String {
+        tr(
+            "ההתראות של אוזן מופיעות בשקט במרכז העדכונים בלבד. הן לא יופיעו במסך הנעילה או כבאנרים.",
+            "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners."
+        )
+    }
+
     public static var quiet: String {
         tr(
             "ההתראות של אוזן מגיעות בשקט, בלי צליל ורטט, ולכן קל לפספס התראה כשהמסך כבוי.",
@@ -23,12 +30,15 @@ public enum NotificationReachText {
     }
 
     public static func summary(_ reach: NotificationReach?, working: Bool) -> String {
+        let failed = tr("השליחה האחרונה נכשלה", "Last one failed to send")
         switch reach {
         case .off?: return tr("כבויות בהגדרות של iOS", "Turned off in iOS Settings")
         case .hidden?: return tr("מאושרות, אבל לא מוצגות במסך הנעילה ובבאנרים", "Allowed, but not shown on the lock screen or as banners")
-        case .quiet?: return tr("מאושרות, אבל מגיעות בשקט", "Allowed, but arrive quietly")
+        case .provisional?, .quiet?:
+            let status = reach == .provisional ? provisional : tr("מאושרות, אבל מגיעות בשקט", "Allowed, but arrive quietly")
+            return working ? status : status + " · " + failed
         case nil, .notAsked?: return tr("עוד לא נשאל", "Not asked yet")
-        case .full?: return working ? tr("תקינות", "Working") : tr("השליחה האחרונה נכשלה", "Last one failed to send")
+        case .full?: return working ? tr("תקינות", "Working") : failed
         }
     }
 }

@@ -1,11 +1,23 @@
 import Foundation
 
 public enum AwayAlertsNotice {
-    /// With the phone's notifications for Ozen off, every alert meant for
-    /// when Ozen isn't on the screen (a doorbell, an alarm, a word, captions
-    /// that stopped) goes nowhere, so the caption screen has to say so.
     public static func blocked(awayAlertsOn: Bool, notificationsAllowed: Bool) -> Bool {
         awayAlertsOn && !notificationsAllowed
+    }
+
+    public static func title(for reach: NotificationReach) -> String {
+        reach == .off ? title : tr("התראות", "Notifications")
+    }
+
+    public static func detail(for reach: NotificationReach) -> String {
+        switch reach {
+        case .hidden: NotificationReachText.hidden
+        case .provisional: NotificationReachText.provisional
+        case .quiet: NotificationReachText.quiet
+        case .notAsked: tr("אוזן עוד לא קיבלה אישור להציג התראות, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen hasn’t been allowed to show notifications yet, so no alert will arrive when the screen is off.")
+        case .off: detail
+        case .full: ""
+        }
     }
 
     public static var title: String {

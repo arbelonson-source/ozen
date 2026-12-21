@@ -26,7 +26,6 @@ struct DiagnosticsView: View {
     /// own result can't say: with permission denied iOS drops every
     /// notification without reporting an error, so it read "OK" while no
     /// background alert was ever shown.
-    @State private var notificationsAllowed: Bool?
     @State private var notificationReach: NotificationReach?
     @State private var builtInRecognition: String?
 
@@ -235,7 +234,6 @@ struct DiagnosticsView: View {
             reloadJournal()
             problemClips = viewModel.problemAudio?.clips() ?? []
             notificationReach = await AlertNotifier.shared.reach()
-            notificationsAllowed = notificationReach?.allowed
             builtInRecognition = await AppleSpeechEngine.onDeviceReport(languageCodes: ["he", viewModel.settings.languageCode])
             reportText = report
             // "Send report" shares this text as it stands: kept current
@@ -249,7 +247,6 @@ struct DiagnosticsView: View {
                 if ticks % 5 == 0 {
                     reloadJournal()
                     notificationReach = await AlertNotifier.shared.reach()
-                    notificationsAllowed = notificationReach?.allowed
                 }
                 reportText = report
             }
@@ -334,7 +331,7 @@ struct DiagnosticsView: View {
     }
 
     private var report: String {
-        DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationsAllowed: notificationsAllowed, modelState: modelState, tokenizerCached: store.hasCachedTokenizer(), builtInRecognition: builtInRecognition).text
+        DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: modelState, tokenizerCached: store.hasCachedTokenizer(), builtInRecognition: builtInRecognition).text
     }
 
     /// Alert sounds the classifier heard, but not surely enough to alert:

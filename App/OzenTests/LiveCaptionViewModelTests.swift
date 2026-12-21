@@ -1958,7 +1958,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         var posted: [AlertNotificationContent] = []
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-away-blocked-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
-            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, notificationsAllowed: { false }
+            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, readNotificationReach: { .off }
         )
         viewModel.addKeywordAlert(phrase: "Doctor")
         await viewModel.start()
@@ -1975,15 +1975,15 @@ struct LiveCaptionViewModelBackgroundAlertTests {
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0
-        var release: CheckedContinuation<Bool?, Never>?
+        var release: CheckedContinuation<NotificationReach, Never>?
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stale-permission-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
             settingsStore: store,
             pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
-            notificationsAllowed: {
+            readNotificationReach: {
                 asked += 1
                 if asked == 1 { return await withCheckedContinuation { release = $0 } }
-                return false
+                return .off
             }
         )
         viewModel.notifyWhenInBackground = true
@@ -1991,7 +1991,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(await eventually { release != nil })
         viewModel.refreshNotificationsAllowed()
         #expect(await eventually { viewModel.awayAlertsBlocked })
-        release?.resume(returning: true)
+        release?.resume(returning: .full)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(viewModel.awayAlertsBlocked)
     }

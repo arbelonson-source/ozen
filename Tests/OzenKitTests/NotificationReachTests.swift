@@ -8,7 +8,7 @@ struct NotificationReachTests {
         _ authorization: NotificationSetup.Authorization,
         banners: Bool = true, lockScreen: Bool = true, center: Bool = true, sound: Bool = true
     ) -> NotificationSetup {
-        NotificationSetup(authorization: authorization, banners: banners, lockScreen: lockScreen, notificationCenter: center, sound: sound)
+        NotificationSetup(authorization: authorization, banners: banners, lockScreen: lockScreen, notificationCenter: center, sound: sound, styleVisible: true)
     }
 
     @Test("each combination of permission and display switches maps to one reach")
@@ -23,14 +23,31 @@ struct NotificationReachTests {
             ("banners on, lock screen off", setup(.authorized, lockScreen: false), .full, true),
             ("lock screen on, banners off", setup(.authorized, banners: false), .full, true),
             ("shown, but no sound", setup(.authorized, sound: false), .quiet, true),
-            ("provisional, delivered quietly", setup(.provisional, banners: false, lockScreen: false, sound: false), .quiet, true),
-            ("provisional with sound and banners reported", setup(.provisional), .quiet, true),
+            ("provisional, delivered quietly", setup(.provisional, banners: false, lockScreen: false, sound: false), .provisional, false),
+            ("provisional with sound and banners reported", setup(.provisional), .provisional, false),
             ("short-lived permission, all on", setup(.ephemeral), .full, true),
             ("short-lived permission, nothing shown", setup(.ephemeral, banners: false, lockScreen: false), .hidden, false),
         ]
         for (label, input, reach, allowed) in rows {
             #expect(NotificationReach(input) == reach, "\(label)")
             #expect(NotificationReach(input).allowed == allowed, "\(label) allowed")
+        }
+    }
+
+    @Test("limited delivery gives specific guidance and keeps the last failure visible")
+    func guidance() {
+        Localization.$override.withValue(.english) {
+            let provisional = NotificationReach(setup(.provisional))
+            #expect(NotificationReachText.summary(provisional, working: true).contains("Notification Center"))
+            #expect(OnboardingNotificationAdvice.message(provisional).contains("Notification Center"))
+            #expect(OnboardingNotificationAdvice.message(.hidden).contains("lock screen"))
+            #expect(AwayAlertsNotice.detail(for: .hidden).contains("lock screen"))
+            #expect(AwayAlertsNotice.detail(for: provisional).contains("Notification Center"))
+            for reach in [NotificationReach.quiet, provisional] {
+                let summary = NotificationReachText.summary(reach, working: false)
+                #expect(summary.contains("failed to send"))
+                #expect(summary.contains(NotificationReachText.summary(reach, working: true)))
+            }
         }
     }
 

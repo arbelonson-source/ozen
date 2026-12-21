@@ -100,6 +100,10 @@ public enum HebrewText {
 
     static func isHebrewLetter(_ scalar: Unicode.Scalar) -> Bool { (0x05D0...0x05EA).contains(scalar.value) }
 
+    static func hasFinalLetterCandidate(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x05DA...0x05E6).contains($0.value) }
+    }
+
     /// Each Hebrew word with its letters in the form the spelling rule gives:
     /// the final kaf, mem, nun, pe and tsadi only at the end of a word, the
     /// ordinary ones everywhere else. A name typed with an ordinary letter at
@@ -163,7 +167,13 @@ public enum HebrewText {
     /// "احمد" or "Алена", and the captions spell "José", "أحمد" and
     /// "Алёна", so the alert stayed silent all conversation.
     public static func normalize(_ text: String) -> String {
-        restoringFinalLetters(foldingAccents(normalizeKeepingAccents(text)))
+        restoringFinalLetters(typedSpelling(text))
+    }
+
+    /// `normalize` as the word was typed: the same folding, but each letter
+    /// keeps the form it was written in, so "ומ" is still a vav and a mem.
+    static func typedSpelling(_ text: String) -> String {
+        foldingAccents(normalizeKeepingAccents(text))
     }
 
     /// `normalize` without the accent folding: "si" and "sí" stay two
@@ -368,10 +378,6 @@ public enum HebrewText {
         if everydayWordsNotNames[stem]?.contains(word) == true { return false }
         for prefix in attachedPrefixes where word == prefix + stem {
             return true
-        }
-        if stem.unicodeScalars.count == 1 {
-            let ordinary = foldingFinalLetters(word)
-            if attachedPrefixes.contains(where: { ordinary == $0 + foldingFinalLetters(stem) }) { return true }
         }
         return hasArabicPrefix(word, leaving: stem) || hasAmharicPrefix(word, leaving: stem)
     }
@@ -658,6 +664,10 @@ public enum HebrewText {
     /// one of the attached prepositions ("le-savta'le", "to grandma'le").
     public static func stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, leaving stem: String) -> Bool {
         if stripAttachedPrefix(from: normalizedWord, leaving: stem) { return true }
+        if hasFinalLetterCandidate(rawWord) {
+            let typed = typedSpelling(rawWord)
+            if typed != normalizedWord, stripAttachedPrefix(from: typed, leaving: stem) { return true }
+        }
         // A word with a mark in it can still be a listed nickname: the
         // closing quote of a quoted 'savtush' stopped it being looked up.
         if diminutiveCores(rawWord).contains(where: { stripAttachedPrefix(from: $0, leaving: stem) }) { return true }

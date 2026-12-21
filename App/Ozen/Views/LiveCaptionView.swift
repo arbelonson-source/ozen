@@ -419,8 +419,8 @@ struct LiveCaptionView: View {
                 SoundAlertsNotWorkingBanner(claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
-            if viewModel.awayAlertsBlocked {
-                AwayAlertsBlockedBanner(claim: viewModel.claimAwayAlertsWarningAnnouncement)
+            if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
+                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {

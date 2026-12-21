@@ -279,7 +279,13 @@ object HebrewText {
      * The result is composed (NFC), so two spellings that Swift's string
      * comparison treats as equal compare equal here too.
      */
-    fun normalize(text: String): String = restoringFinalLetters(foldAccents(normalizeKeepingAccents(text)))
+    fun normalize(text: String): String = restoringFinalLetters(typedSpelling(text))
+
+    /**
+     * [normalize] as the word was typed: the same folding, but each letter
+     * keeps the form it was written in, so "ומ" is still a vav and a mem.
+     */
+    internal fun typedSpelling(text: String): String = foldAccents(normalizeKeepingAccents(text))
 
     /**
      * [normalize] without the accent folding: "si" and "sí" stay two strings,
@@ -542,11 +548,6 @@ object HebrewText {
         if (word == stem) return true
         if (everydayWordsNotNames[stem]?.contains(word) == true) return false
         if (attachedPrefixes.any { isGlued(word, it, stem) }) return true
-        if (stem.length == 1) {
-            val ordinary = foldingFinalLetters(word)
-            val ordinaryStem = foldingFinalLetters(stem)
-            if (attachedPrefixes.any { isGlued(ordinary, it, ordinaryStem) }) return true
-        }
         return hasArabicPrefix(word, stem) || hasAmharicPrefix(word, stem)
     }
 
@@ -886,6 +887,10 @@ object HebrewText {
      */
     fun stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, stem: String): Boolean {
         if (stripAttachedPrefix(normalizedWord, stem)) return true
+        if (rawWord.any { it in '\u05DA'..'\u05E6' }) {
+            val typed = typedSpelling(rawWord)
+            if (typed != normalizedWord && stripAttachedPrefix(typed, stem)) return true
+        }
         // A word with a mark in it can still be a listed nickname: the closing
         // quote of a quoted 'savtush' stopped it being looked up.
         if (diminutiveCores(rawWord).any { stripAttachedPrefix(it, stem) }) return true

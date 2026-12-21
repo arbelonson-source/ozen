@@ -38,7 +38,7 @@ nonisolated final class AlertNotifier: Sendable {
 
     /// Whether iOS will actually show the app's notifications: false when
     /// they were turned off for Ozen or have nowhere to appear (no lock
-    /// screen, no banners), nil when nobody has been asked yet.
+    /// screen, no banners), including provisional delivery. Returns nil when nobody has been asked yet.
     func isAllowed() async -> Bool? {
         await reach().allowed
     }
@@ -63,7 +63,8 @@ nonisolated final class AlertNotifier: Sendable {
             banners: settings.alertSetting == .enabled,
             lockScreen: settings.lockScreenSetting == .enabled,
             notificationCenter: settings.notificationCenterSetting == .enabled,
-            sound: settings.soundSetting == .enabled
+            sound: settings.soundSetting == .enabled,
+            styleVisible: settings.alertStyle != .none
         )
     }
 
