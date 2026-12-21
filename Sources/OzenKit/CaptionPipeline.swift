@@ -893,6 +893,11 @@ public final class CaptionPipeline {
                 )
                 return
             }
+            // The switch may have been turned off during the file and free-space
+            // checks above, which a start covering the chosen model (the
+            // starter) doesn't refresh its settings for: asked again, as it is now.
+            allowCellular = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+            if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
                await coverDownloadWithBuiltIn(settings, run: run) {
                 return
@@ -901,10 +906,11 @@ public final class CaptionPipeline {
                await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
-            // The built-in recognition didn't take the first captions: the
-            // download goes on as without a cover, on the permission and
-            // connection as they are after the wait, not as they were.
-            if builtInCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
+            // Neither the built-in recognition nor the starter took the first
+            // captions: the download goes on as without a cover, on the
+            // permission and connection as they are after the wait, not as
+            // they were.
+            if builtInCoversFirstDownload || starterCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
                 allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
                 if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
@@ -2119,11 +2125,11 @@ public final class CaptionPipeline {
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
         }
-        // A Stop that came during the recording could not hand the session
-        // back then. Done now, unless captions came back meanwhile.
+        // A stop or a phrase ending during enrollment had to wait for
+        // the recording. Captions or sound alerts may have resumed since.
         if releaseAfterRecording {
             releaseAfterRecording = false
-            if phase == .idle { releaseAudioSession() }
+            releaseSessionIfUnused()
         }
         return collected
     }
@@ -4016,7 +4022,10 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
-    private var starterStarting = false
+    // Counts the starter starts running: a connection report then must not begin the
+    // chosen model's download beside them, which a starter start would overwrite.
+    // A counter, so an obsolete start finishing can't clear a newer one's hold.
+    private var starterStarting = 0
 
     public var coversWithStarter: Bool { isCoveringForCloud && starterCover }
 
@@ -4106,16 +4115,18 @@ public final class CaptionPipeline {
         coverReason = .waitingForWiFi
         coveredSettings = latest
         starterCover = true
-        starterStarting = true
+        starterStarting += 1
         await start(settings: starter)
-        starterStarting = false
+        starterStarting -= 1
         guard coversWithStarter else { return true }
         if let why = phase.failure, why.engineUnavailability != nil {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
-            starterGivenUp = true
-            starterCover = false
             let fallback = coveredSettings ?? latest
+            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
+                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
+            if !turnedAway { starterGivenUp = true }
+            starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)
@@ -4159,7 +4170,7 @@ public final class CaptionPipeline {
     /// engine twice, and a recording being transcribed stops its download.
     private func getWaitingModelReadyIfAllowed(on conditions: NetworkConditions? = nil) {
         guard isCoveringForCloud, coverReason == .waitingForWiFi, phase != .idle,
-              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, !starterStarting, !isTranscribingRecording,
+              waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, starterStarting == 0, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
         let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
@@ -5021,6 +5032,10 @@ public final class CaptionPipeline {
     /// Not while sound alerts listen on their own, or are opening to: they
     /// leave the phase idle or paused and need the session.
     public func releaseSessionAfterSpeaking() {
+        releaseSessionIfUnused()
+    }
+
+    private func releaseSessionIfUnused() {
         guard phase == .idle || phase == .paused else { return }
         guard !soundsOnlyChosen, !isListeningForSoundsOnly, soundsOnlyOpening.isEmpty else { return }
         releaseAudioSession()

@@ -16,12 +16,16 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.NumberEmphasis
 import com.arbelonson.ozen.core.PhoneNumbers
+import com.arbelonson.ozen.core.Rgb
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UncertainWords
 
-val NUMBER_YELLOW = Color(red = 1.0f, green = 0.88f, blue = 0.2f)
+val NUMBER_YELLOW = CaptionColours.yellow.colour()
+
+internal fun Rgb.colour() = Color(red = first.toFloat(), green = second.toFloat(), blue = third.toFloat())
 
 fun usesDecimalComma(language: UILanguage): Boolean = when (language) {
     UILanguage.French, UILanguage.Spanish, UILanguage.German, UILanguage.Portuguese,

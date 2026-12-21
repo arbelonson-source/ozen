@@ -57,6 +57,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     private var lastRefresh: [String: Date] = [:]
     private var readCount = 0
     private var refreshCount = 0
+    private var recordReadCount = 0
 
     init(edits: TranscriptFolderEdits = TranscriptFolderEdits()) {
         self.edits = edits
@@ -64,9 +65,11 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 
     var reads: Int { locked { readCount } }
     var refreshes: Int { locked { refreshCount } }
+    var recordReads: Int { locked { recordReadCount } }
 
     func countRead() { locked { readCount += 1 } }
     func countRefresh() { locked { refreshCount += 1 } }
+    func countRecordRead() { locked { recordReadCount += 1 } }
 
     func remembered(_ url: URL) -> Remembered? {
         let key = url.lastPathComponent

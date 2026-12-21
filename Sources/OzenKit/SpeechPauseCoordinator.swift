@@ -11,7 +11,8 @@ public protocol SpeechSynthesizing: AnyObject {
     /// queued, and only this tells the two apart.
     var isBusy: Bool { get }
     var hasHebrewVoice: Bool { get }
-    var onSpeakingChanged: (@MainActor (Bool) -> Void)? { get set }
+    /// The speaking state and the generation supplied for that utterance.
+    var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)? { get set }
     /// Re-checks which Hebrew voice is installed. `hasHebrewVoice` is only
     /// ever set once at launch otherwise, so installing or removing a
     /// voice in iOS Settings and coming straight back would go unnoticed
@@ -20,7 +21,7 @@ public protocol SpeechSynthesizing: AnyObject {
     /// Whether the phone has a voice for `language`; without one iOS reads
     /// the text with another language's voice, which nobody understands.
     func hasVoice(for language: UILanguage) -> Bool
-    func speak(_ text: String, rate: Float)
+    func speak(_ text: String, rate: Float, generation: Int)
     func stop()
 }
 

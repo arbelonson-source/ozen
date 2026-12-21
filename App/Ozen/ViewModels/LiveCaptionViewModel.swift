@@ -488,8 +488,8 @@ public final class LiveCaptionViewModel {
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
         }
-        synthesizer?.onSpeakingChanged = { [weak self] speaking in
-            self?.speakingDidChange(speaking)
+        synthesizer?.onSpeakingChanged = { [weak self] speaking, generation in
+            self?.speakingDidChange(speaking, generation: generation)
         }
         pipeline.onEvent = { [weak self] event in
             self?.journal?.append(event.description, at: event.at)
@@ -2566,7 +2566,7 @@ public final class LiveCaptionViewModel {
         if speechPause.willSpeak(captionsListening: pipeline.phase.isListening) {
             pipeline.pause()
         }
-        synthesizer.speak(trimmed, rate: settings.speechRate)
+        synthesizer.speak(trimmed, rate: settings.speechRate, generation: speechPause.generation)
         return true
     }
 
@@ -2613,10 +2613,10 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    private func speakingDidChange(_ speaking: Bool) {
-        guard !speaking else { return }
-        guard let generation = speechPause.speechWentQuiet() else {
-            releaseSessionAfterSpeaking(generation: speechPause.generation)
+    private func speakingDidChange(_ speaking: Bool, generation: Int) {
+        guard !speaking, generation == speechPause.generation else { return }
+        guard speechPause.speechWentQuiet() != nil else {
+            releaseSessionAfterSpeaking(generation: generation)
             return
         }
         Task { [weak self] in
