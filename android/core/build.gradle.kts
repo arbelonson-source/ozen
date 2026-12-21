@@ -48,6 +48,12 @@ sourceSets {
     }
 }
 
+sourceSets {
+    test {
+        kotlin.srcDir("src/testSupport/kotlin")
+    }
+}
+
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
