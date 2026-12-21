@@ -1,0 +1,50 @@
+import Foundation
+import Testing
+@testable import OzenKit
+
+@Suite("Whether a phone notification can actually be noticed")
+struct NotificationReachTests {
+    private func setup(
+        _ authorization: NotificationSetup.Authorization,
+        banners: Bool = true, lockScreen: Bool = true, center: Bool = true, sound: Bool = true
+    ) -> NotificationSetup {
+        NotificationSetup(authorization: authorization, banners: banners, lockScreen: lockScreen, notificationCenter: center, sound: sound)
+    }
+
+    @Test("each combination of permission and display switches maps to one reach")
+    func table() {
+        let rows: [(String, NotificationSetup, NotificationReach, Bool?)] = [
+            ("not asked yet", setup(.notDetermined, banners: false, lockScreen: false, center: false, sound: false), .notAsked, nil),
+            ("turned off for Ozen", setup(.denied), .off, false),
+            ("everything on", setup(.authorized), .full, true),
+            ("allowed, but no banners and no lock screen", setup(.authorized, banners: false, lockScreen: false), .hidden, false),
+            ("allowed, only Notification Center", setup(.authorized, banners: false, lockScreen: false, center: true, sound: true), .hidden, false),
+            ("allowed, nothing shown at all", setup(.authorized, banners: false, lockScreen: false, center: false, sound: false), .hidden, false),
+            ("banners on, lock screen off", setup(.authorized, lockScreen: false), .full, true),
+            ("lock screen on, banners off", setup(.authorized, banners: false), .full, true),
+            ("shown, but no sound", setup(.authorized, sound: false), .quiet, true),
+            ("provisional, delivered quietly", setup(.provisional, banners: false, lockScreen: false, sound: false), .quiet, true),
+            ("provisional with sound and banners reported", setup(.provisional), .quiet, true),
+            ("short-lived permission, all on", setup(.ephemeral), .full, true),
+            ("short-lived permission, nothing shown", setup(.ephemeral, banners: false, lockScreen: false), .hidden, false),
+        ]
+        for (label, input, reach, allowed) in rows {
+            #expect(NotificationReach(input) == reach, "\(label)")
+            #expect(NotificationReach(input).allowed == allowed, "\(label) allowed")
+        }
+    }
+
+    @Test("the three warnings and the diagnostics line say different things in English")
+    func words() {
+        Localization.$override.withValue(.english) {
+            let warnings = [NotificationReachText.off, NotificationReachText.hidden, NotificationReachText.quiet]
+            #expect(Set(warnings).count == 3)
+            #expect(NotificationReachText.hidden.contains("lock screen"))
+            #expect(NotificationReachText.quiet.contains("quietly"))
+            let lines = [NotificationReach.off, .hidden, .quiet, .notAsked, .full].map { NotificationReachText.summary($0, working: true) }
+            #expect(Set(lines).count == 5)
+            #expect(NotificationReachText.summary(.full, working: false) == "Last one failed to send")
+            #expect(NotificationReachText.summary(nil, working: true) == "Not asked yet")
+        }
+    }
+}

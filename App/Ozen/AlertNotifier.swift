@@ -37,14 +37,34 @@ nonisolated final class AlertNotifier: Sendable {
     }
 
     /// Whether iOS will actually show the app's notifications: false when
-    /// they were turned off for Ozen, nil when nobody has been asked yet.
+    /// they were turned off for Ozen or have nowhere to appear (no lock
+    /// screen, no banners), nil when nobody has been asked yet.
     func isAllowed() async -> Bool? {
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-        case .notDetermined: return nil
-        case .denied: return false
-        case .authorized, .provisional, .ephemeral: return true
-        @unknown default: return true
+        await reach().allowed
+    }
+
+    /// What the person's notification settings let an alert do.
+    func reach() async -> NotificationReach {
+        NotificationReach(Self.setup(from: await UNUserNotificationCenter.current().notificationSettings()))
+    }
+
+    private static func setup(from settings: UNNotificationSettings) -> NotificationSetup {
+        let authorization: NotificationSetup.Authorization
+        switch settings.authorizationStatus {
+        case .notDetermined: authorization = .notDetermined
+        case .denied: authorization = .denied
+        case .provisional: authorization = .provisional
+        case .ephemeral: authorization = .ephemeral
+        case .authorized: authorization = .authorized
+        @unknown default: authorization = .authorized
         }
+        return NotificationSetup(
+            authorization: authorization,
+            banners: settings.alertSetting == .enabled,
+            lockScreen: settings.lockScreenSetting == .enabled,
+            notificationCenter: settings.notificationCenterSetting == .enabled,
+            sound: settings.soundSetting == .enabled
+        )
     }
 
     func post(_ content: AlertNotificationContent) {
