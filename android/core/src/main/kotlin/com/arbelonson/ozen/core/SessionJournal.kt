@@ -89,6 +89,26 @@ class SessionJournal(private val file: File, private val flushAfterMillis: Long 
         }
     }
 
+    /**
+     * Conversations whose files were deleted for being unreadable have no
+     * saved start or end to tie older blocks by: the caption lines of a
+     * block whose header, or line, names one of them go, nothing else.
+     */
+    fun removeCaptionLines(conversationIds: Set<UUID>) {
+        if (conversationIds.isEmpty()) return
+        var blockConversation: UUID? = null
+        remove { _, text ->
+            if (ProblemSnapshot.isHeader(text)) {
+                blockConversation = ProblemSnapshot.conversationId(text)
+                false
+            } else if (!ProblemSnapshot.isCaptionLine(text)) {
+                false
+            } else {
+                (ProblemSnapshot.conversationIdOfLine(text) ?: blockConversation)?.let { it in conversationIds } ?: false
+            }
+        }
+    }
+
     private fun remove(shouldRemove: (Double, String) -> Boolean) {
         synchronized(lock) {
             flush(file)

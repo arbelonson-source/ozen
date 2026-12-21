@@ -66,6 +66,7 @@ extension TranscriptHistoryStore {
     public func deleteConversations(
         inactiveBefore cutoff: TimeInterval,
         protecting protected: Set<UUID> = [],
+        journal: SessionJournal? = nil,
         log: (String) -> Void = { _ in }
     ) -> Int {
         var deleted = 0
@@ -78,6 +79,6 @@ extension TranscriptHistoryStore {
                 log("delete failed: \(summary.id.uuidString).json")
             }
         }
-        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, log: log)
+        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, journal: journal, log: log)
     }
 }

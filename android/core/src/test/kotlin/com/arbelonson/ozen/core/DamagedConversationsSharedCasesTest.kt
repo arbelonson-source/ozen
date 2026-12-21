@@ -110,4 +110,75 @@ class DamagedConversationsSharedCasesTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun `a deleted damaged file takes the marked caption lines of its conversation from the journal, and a kept file keeps them`() {
+        val root = Files.createTempDirectory("ozen-damaged-journal").toFile()
+        try {
+            val directory = File(root, "history").also { it.mkdirs() }
+            val store = TranscriptHistoryStore(directory)
+            val journal = SessionJournal(File(root, "journal.log"))
+            val damaged = UUID.randomUUID()
+            val newer = UUID.randomUUID()
+            fun write(text: String, id: UUID) {
+                File(directory, "${id.toString().uppercase()}.json").also { it.writeText(text) }.setLastModified(((now - 40 * day) * 1_000).toLong())
+            }
+            write("not a conversation", damaged)
+            write("{\"version\": 99}", newer)
+            fun header(id: UUID) = "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${id.toString().uppercase()}"
+            val lines = listOf(
+                "listening", header(damaged), "  line (1): the damaged one's words",
+                header(newer), "  line (1): the newer one's words", "stopped",
+            )
+            lines.forEachIndexed { index, text -> journal.append(text, now - 40 * day + index) }
+            store.deleteConversations(now - 30 * day, journal = journal)
+            assertEquals(listOf("listening", header(damaged), header(newer), "  line (1): the newer one's words", "stopped"), journal.entries().map { it.text })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a file kept because this build cannot tell what it is gets one log line with its name only`() {
+        val directory = Files.createTempDirectory("ozen-damaged-kept").toFile()
+        try {
+            val store = TranscriptHistoryStore(directory)
+            val file = File(directory, "${UUID.randomUUID().toString().uppercase()}.json")
+            file.writeText("{\"version\": 99, \"title\": \"secret dinner\"}")
+            file.setLastModified(((now - 40 * day) * 1_000).toLong())
+            val logged = mutableListOf<String>()
+            assertEquals(0, store.deleteConversations(now - 30 * day, log = logged::add))
+            assertTrue(file.exists())
+            assertEquals(1, logged.size, logged.toString())
+            assertTrue(file.name in logged.single(), logged.single())
+            assertTrue("secret" !in logged.single() && "dinner" !in logged.single(), logged.single())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a delete the phone refuses names the file in the log, as on the iPhone`() {
+        val directory = Files.createTempDirectory("ozen-damaged-name").toFile()
+        try {
+            val store = TranscriptHistoryStore(directory)
+            val id = UUID.randomUUID()
+            val record = TranscriptSessionRecord(
+                id = id, startedAt = now - 40 * day - 60, endedAt = now - 40 * day, engine = TranscriptionEngineKind.WhisperKit,
+                modelVariant = null, inputName = null,
+                segments = listOf(SavedSegment(UUID.randomUUID(), "Gone soon", null, null, now - 40 * day - 60, true)),
+            )
+            assertTrue(store.save(record))
+            val logged = mutableListOf<String>()
+            Files.setPosixFilePermissions(directory.toPath(), PosixFilePermissions.fromString("r-xr-xr-x"))
+            try {
+                store.deleteConversations(now - 30 * day, log = logged::add)
+            } finally {
+                Files.setPosixFilePermissions(directory.toPath(), PosixFilePermissions.fromString("rwx------"))
+            }
+            assertEquals(listOf("delete failed: ${id.toString().uppercase()}.json"), logged)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

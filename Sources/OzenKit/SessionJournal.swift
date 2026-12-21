@@ -135,6 +135,24 @@ public final class SessionJournal: @unchecked Sendable {
         }
     }
 
+    /// Conversations whose files were deleted for being unreadable have no
+    /// saved start or end to tie older blocks by: the caption lines of a
+    /// block whose header, or line, names one of them go, nothing else.
+    public func removeCaptionLines(conversationIDs: Set<UUID>) {
+        guard !conversationIDs.isEmpty else { return }
+        var blockConversation: UUID?
+        remove { _, text in
+            if ProblemSnapshot.isHeader(text) {
+                blockConversation = ProblemSnapshot.conversationID(inHeader: text)
+                return false
+            }
+            guard ProblemSnapshot.isCaptionLine(text),
+                  let owner = ProblemSnapshot.conversationID(inCaptionLine: text) ?? blockConversation
+            else { return false }
+            return conversationIDs.contains(owner)
+        }
+    }
+
     private func remove(where shouldRemove: (TimeInterval, String) -> Bool) {
         Self.queue.sync {
             Self.flush(fileURL)

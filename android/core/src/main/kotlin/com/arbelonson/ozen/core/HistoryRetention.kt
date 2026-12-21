@@ -38,6 +38,7 @@ val TranscriptSessionSummary.isKeptByChoice: Boolean get() = starredCount > 0 ||
 fun TranscriptHistoryStore.deleteConversations(
     inactiveBefore: Double,
     protecting: Set<UUID> = emptySet(),
+    journal: SessionJournal? = null,
     log: (String) -> Unit = {},
 ): Int {
     sweepStrayTemporaries()
@@ -48,9 +49,9 @@ fun TranscriptHistoryStore.deleteConversations(
                 delete(summary.id)
                 deleted += 1
             } catch (error: Exception) {
-                log("delete failed: ${error::class.java.simpleName}")
+                log("delete failed: ${summary.id.toString().uppercase()}.json")
             }
         }
     }
-    return deleted + deleteUnreadable(inactiveBefore, protecting, log)
+    return deleted + deleteUnreadable(inactiveBefore, protecting, journal, log)
 }

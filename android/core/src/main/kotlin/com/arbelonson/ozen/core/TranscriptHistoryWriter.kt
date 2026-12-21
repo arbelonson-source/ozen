@@ -624,11 +624,11 @@ class TranscriptHistoryWriter(
      * with a star still waiting for room is kept: its file had no star yet,
      * and the conversation was deleted as old, star and all.
      */
-    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>): Int {
+    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
         val cutoff = retention.cutoff(now) ?: return 0
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, log)
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
         }
     }
 

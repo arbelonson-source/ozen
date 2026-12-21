@@ -644,6 +644,8 @@ class CaptionSession(
         onMainThread = ::onMainThread,
         speakerNames = pipeline::speakerNames,
         saveDone = ::refreshSavingTrouble,
+        journal = journal,
+        journalChanged = { lastRead = null },
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */

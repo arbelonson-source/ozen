@@ -88,6 +88,50 @@ struct DamagedConversationsSharedCasesTests {
         #expect(logged.all.count == 1)
         #expect(logged.all.first?.contains("secret") == false)
     }
+
+    @Test("a deleted damaged file takes the marked caption lines of its conversation from the journal, and a kept file keeps them")
+    func damagedFileTakesItsJournalLines() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-damaged-journal-\(UUID())", isDirectory: true)
+        let directory = root.appendingPathComponent("history", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let journal = SessionJournal(fileURL: root.appendingPathComponent("journal.log"))
+        let damaged = UUID()
+        let newer = UUID()
+        func write(_ text: String, named name: String) throws {
+            let url = directory.appendingPathComponent(name)
+            try Data(text.utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: now - 40 * day)], ofItemAtPath: url.path)
+        }
+        try write("not a conversation", named: "\(damaged.uuidString).json")
+        try write("{\"version\": 99}", named: "\(newer.uuidString).json")
+        func header(_ id: UUID) -> String { "PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation \(id.uuidString)" }
+        let lines = [
+            "listening", header(damaged), "  line (1): the damaged one's words",
+            header(newer), "  line (1): the newer one's words", "stopped",
+        ]
+        for (index, text) in lines.enumerated() { journal.append(text, at: now - 40 * day + TimeInterval(index)) }
+        store.deleteConversations(inactiveBefore: now - 30 * day, journal: journal)
+        #expect(journal.entries().map(\.text) == ["listening", header(damaged), header(newer), "  line (1): the newer one's words", "stopped"])
+    }
+
+    @Test("a file kept because this build cannot tell what it is gets one log line with its name only")
+    func keptFileIsLoggedByName() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-damaged-kept-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("\(UUID().uuidString).json")
+        try Data("{\"version\": 99, \"title\": \"secret dinner\"}".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: now - 40 * day)], ofItemAtPath: url.path)
+        var logged: [String] = []
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, log: { logged.append($0) }) == 0)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(logged.count == 1)
+        #expect(logged.first?.contains(url.lastPathComponent) == true)
+        #expect(logged.first?.contains("secret") == false && logged.first?.contains("dinner") == false)
+    }
 }
 
 private final class LockedLines: @unchecked Sendable {

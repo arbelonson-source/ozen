@@ -1498,18 +1498,28 @@ public struct TranscriptHistoryStore: Sendable {
     /// or empty) and were last written before `cutoff`: the list skips them,
     /// so nothing else would ever remove the words they may still hold. A
     /// file named in `protected`, or one that cannot be read at this moment
-    /// (not the same as damaged), stays. A file that cannot be deleted is
-    /// reported to `log` by name, never by content. Returns how many went.
-    public func deleteUnreadable(modifiedBefore cutoff: TimeInterval, protecting protected: Set<UUID> = [], log: (String) -> Void = { _ in }) -> Int {
+    /// (not the same as damaged), stays. So does a file that is valid JSON
+    /// this build cannot decode: a newer build may have written it, and it
+    /// may be a conversation kept by choice. Both that and a file that
+    /// cannot be deleted are reported to `log` by name, never by content.
+    /// The marked caption lines of a deleted file's conversation leave
+    /// `journal`. Returns how many went.
+    public func deleteUnreadable(modifiedBefore cutoff: TimeInterval, protecting protected: Set<UUID> = [], journal: SessionJournal? = nil, log: (String) -> Void = { _ in }) -> Int {
         lock.lock()
         defer { lock.unlock() }
         var deleted = 0
+        var removedIDs: Set<UUID> = []
+        defer { journal?.removeCaptionLines(conversationIDs: removedIDs) }
         for url in recordFiles() {
             guard let modified = Self.modificationDate(of: url), modified.timeIntervalSince1970 < cutoff else { continue }
             let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
             if let id, protected.contains(id) { continue }
             if cachedSummary(forRecordFile: url) != nil { continue }
             guard let data = try? Data(contentsOf: url), Self.decodeRecord(from: data) == nil else { continue }
+            if Self.isJSONContainer(data) {
+                log("kept, valid JSON this version cannot read: \(url.lastPathComponent)")
+                continue
+            }
             if let id {
                 memory.forget(url)
                 encodedLines.forget(id)
@@ -1523,11 +1533,16 @@ public struct TranscriptHistoryStore: Sendable {
             do {
                 try FileManager.default.removeItem(at: url)
                 deleted += 1
+                if let id { removedIDs.insert(id) }
             } catch {
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
         return deleted
+    }
+
+    private static func isJSONContainer(_ data: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: data)) != nil
     }
 
     public func deleteAll() throws {
