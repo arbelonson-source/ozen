@@ -16,6 +16,10 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
     /// old sentence as if it were just said.
     static let staleAfterSeconds: TimeInterval = 120
 
+    /// The app's last moments: the end is waited for this long at most, so
+    /// closing never hangs on ActivityKit.
+    private static let terminationWaitSeconds: TimeInterval = 2
+
     private var activityID: String?
     private(set) var lastStartFailure: String?
     /// The last update or end handed to ActivityKit. Each one waits for the
@@ -90,6 +94,19 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
             await previous?.value
             await Self.end(ids: [activityID])
         }
+    }
+
+    func endForTermination() {
+        guard let activityID else { return }
+        self.activityID = nil
+        let previous = lastSent
+        let finished = DispatchSemaphore(value: 0)
+        Task.detached {
+            await previous?.value
+            await Self.end(ids: [activityID])
+            finished.signal()
+        }
+        _ = finished.wait(timeout: .now() + Self.terminationWaitSeconds)
     }
 
     private nonisolated static func isRunning(id: String) -> Bool {
