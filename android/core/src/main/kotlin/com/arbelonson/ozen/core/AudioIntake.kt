@@ -3,7 +3,16 @@ package com.arbelonson.ozen.core
 import kotlin.math.max
 import kotlin.math.min
 
-internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val pauseSamples: Int? = null) {
+internal class AudioIntake(
+    voiceScorer: ((FloatArray) -> Float?)?,
+    private val pauseSamples: Int? = null,
+    val progress: Progress = Progress(),
+) {
+    class Progress {
+        @Volatile var waiting = false
+        @Volatile var samples = 0L
+    }
+
     class Status(
         val count: Int,
         val lastSpeechEnd: Int?,
@@ -46,6 +55,9 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
                     readBlock(end = size - chunk.size + read)
                 }
             }
+            // Publish the speech decision before acknowledging the chunk.
+            progress.waiting = lastSpeechEnd != null
+            progress.samples += chunk.size
             evidence?.append(chunk)
         }
     }
@@ -77,6 +89,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         pauses = pauses.filterTo(ArrayList()) { it.end > end }
         if (resume != null && resume - end > pause - VoiceEvidence.FRAME_SAMPLES - block.size) pauses.add(0, Pause(end, resume))
         lastSpeechEnd = max(lastSpeechEnd ?: end, end)
+        progress.waiting = true
         heldFrom = loudEnd
         heldTo = end
         true
@@ -102,6 +115,7 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
             evidence?.drop(dropped)
             heldTo = null
             lastSpeechEnd?.let { end -> lastSpeechEnd = if (end > dropped) end - dropped else null }
+            progress.waiting = lastSpeechEnd != null
             val resumed = pauses.lastOrNull { it.end <= dropped }?.resume?.takeIf { it > dropped }
             pauses = pauses.filter { it.end > dropped }.mapTo(ArrayList()) { Pause(it.end - dropped, it.resume - dropped) }
             firstSpeechStart = when {

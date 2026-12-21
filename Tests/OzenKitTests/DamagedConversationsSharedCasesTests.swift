@@ -8,6 +8,29 @@ struct DamagedConversationsSharedCasesTests {
     private let day: TimeInterval = 86_400
     private let now: TimeInterval = 2_000_000_000
 
+    @Test("History waits for a full scan and counts only damaged files that can be deleted")
+    func retentionAfterSearch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        let open = UUID()
+        for id in [open, UUID()] {
+            let file = directory.appendingPathComponent("\(id.uuidString).json")
+            try Data("{".utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: now - 40 * day)], ofItemAtPath: file.path)
+        }
+        let search = store.historyForDisplay(query: "missing", protecting: [open])
+        #expect(search.summaries.isEmpty)
+        #expect(search.damagedDates == nil)
+        let full = store.historyForDisplay(query: "", protecting: [open])
+        #expect(full.unreadable == 2)
+        let dates = try #require(full.damagedDates)
+        let count = HistoryRetention.month.expiringCount(in: full.summaries, damagedDates: dates, now: now)
+        #expect(count == 1)
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [open]) == count)
+    }
+
     @Test("expired files go whether or not they can be read, as in the shared table")
     func sharedTable() throws {
         let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
@@ -45,7 +68,8 @@ struct DamagedConversationsSharedCasesTests {
             files.append(url)
             if item["protected"] as! Bool { protected.insert(id) }
         }
-        let (summaries, dates) = store.listForRetention(protecting: protected)
+        let (summaries, scanned, _) = store.historyForDisplay(query: "", protecting: protected)
+        let dates = try #require(scanned)
         let count = HistoryRetention.month.expiringCount(in: summaries, damagedDates: dates, now: now)
         #expect(count == cases.filter { $0["gone"] as! Bool }.count)
         let damagedOnly = HistoryRetention.month.expiringCount(in: [], damagedDates: dates, now: now)

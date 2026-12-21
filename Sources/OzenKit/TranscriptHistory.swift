@@ -409,6 +409,16 @@ public struct StarredConversation: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct ExportAllOutcome: Equatable, Sendable {
+    public let wroteAny: Bool
+    public let skipped: Int
+
+    public init(wroteAny: Bool, skipped: Int) {
+        self.wroteAny = wroteAny
+        self.skipped = skipped
+    }
+}
+
 /// A lightweight stand-in for a `TranscriptSessionRecord` used for listing
 /// and searching, so browsing years of history never has to decode every
 /// segment of every session just to show a list of dates and previews.
@@ -1275,6 +1285,12 @@ public struct TranscriptHistoryStore: Sendable {
         summaries(of: recordFiles())
     }
 
+    public func listForExport() -> (summaries: [TranscriptSessionSummary], unreadable: Int) {
+        let files = recordFiles().filter { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+        let listed = summaries(of: files)
+        return (listed, files.count - listed.count)
+    }
+
     /// Summaries of the conversations whose file was written at or after
     /// `cutoff`. Checking a file's date is far cheaper than opening it, so
     /// "what was being saved in the last half hour" doesn't read a year of
@@ -1548,7 +1564,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     private func retentionFiles(protecting protected: Set<UUID>, cutoff: TimeInterval, log: (String) -> Void) -> [HistoryFile] {
-        recordFiles().compactMap { url in
+        recordFiles().map { url in
             let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
             var damaged: TimeInterval?
             let summary = summaryForListing(url) { data, date in
@@ -1560,14 +1576,17 @@ public struct TranscriptHistoryStore: Sendable {
                     damaged = modified
                 }
             }
-            guard summary != nil || damaged != nil else { return nil }
             return HistoryFile(url: url, id: id, summary: summary, modified: damaged)
         }
     }
 
-    public func listForRetention(protecting protected: Set<UUID> = []) -> ([TranscriptSessionSummary], [TimeInterval]) {
+    /// Search results have no retention scan. Only a full listing can report zero damaged files.
+    public func historyForDisplay(query: String, protecting protected: Set<UUID>) -> (summaries: [TranscriptSessionSummary], damagedDates: [TimeInterval]?, unreadable: Int) {
+        guard query.isEmpty else { return (search(query), nil, 0) }
         let files = retentionFiles(protecting: protected, cutoff: .infinity, log: { _ in })
-        return (files.compactMap(\.summary).sorted { $0.startedAt > $1.startedAt }, files.compactMap(\.modified))
+        let summaries = files.compactMap(\.summary).sorted { $0.startedAt > $1.startedAt }
+        let unreadable = files.lazy.filter { $0.id != nil && $0.summary == nil }.count
+        return (summaries, files.compactMap(\.modified), unreadable)
     }
 
     func deleteExpiredFiles(before cutoff: TimeInterval, protecting protected: Set<UUID>, onlyDamaged: Bool, journal: SessionJournal?, log: (String) -> Void) -> Int {
@@ -1765,29 +1784,77 @@ public struct TranscriptHistoryStore: Sendable {
         currentLanguageCode: String = "he",
         write: (String) throws -> Void
     ) rethrows -> Bool {
+        try writeExportAllCounting(summaries, load: load, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode, write: write).wroteAny
+    }
+
+    /// As `writeExportAll`, and says how many conversations could not be
+    /// loaded. When some were left out, the text ends with a rule and the
+    /// line `exportAllSkippedNotice` gives, so the file of "everything"
+    /// never looks complete when it is not.
+    static func writeExportAllCounting(
+        _ summaries: [TranscriptSessionSummary],
+        missingSummaries: Int = 0,
+        load: (UUID) -> TranscriptSessionRecord?,
+        utcOffsetAt offset: (TimeInterval) -> Int,
+        marksUncertain: Bool,
+        currentLanguageCode: String = "he",
+        write: (String) throws -> Void
+    ) rethrows -> ExportAllOutcome {
         let oldestFirst = summaries.enumerated()
             .sorted { ($0.element.startedAt, $0.offset) < ($1.element.startedAt, $1.offset) }
             .map(\.element.id)
         var wroteAny = false
+        var skipped = missingSummaries
         for id in oldestFirst {
-            guard let record = load(id) else { continue }
-            try write(wroteAny ? "\n\n──────────\n\n" : "\(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))\n\n")
+            guard let record = load(id) else {
+                skipped += 1
+                continue
+            }
+            try write(wroteAny ? exportAllRule : "\(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))\n\n")
             try write(exportText(record, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode))
             wroteAny = true
         }
-        return wroteAny
+        if wroteAny, let notice = exportAllSkippedNotice(skipped) {
+            try write(exportAllRule + notice)
+        }
+        return ExportAllOutcome(wroteAny: wroteAny, skipped: skipped)
+    }
+
+    private static let exportAllRule = "\n\n──────────\n\n"
+
+    /// "2 conversations could not be read", or nil when every
+    /// conversation was read. Written at the end of the file of everything
+    /// and shown in the app, so what was left out is never a surprise.
+    public static func exportAllSkippedNotice(_ count: Int, in language: UILanguage = Localization.language) -> String? {
+        guard count > 0 else { return nil }
+        if count == 1 { return tr("לא ניתן היה לקרוא שיחה אחת", "1 conversation could not be read", in: language) }
+        return tr("לא ניתן היה לקרוא %1 שיחות", "%1 conversations could not be read", args: ["\(count)"], in: language)
     }
 
     /// The file of every saved conversation at `url`, written one
     /// conversation at a time (see the static `writeExportAll`). Returns
     /// false, leaving no file, when there is nothing to share.
     public func writeExportAll(to url: URL, utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool, currentLanguageCode: String = "he") throws -> Bool {
+        try writeExportAllCounting(to: url, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode).wroteAny
+    }
+
+    /// As `writeExportAll(to:...)`, and says how many conversations were
+    /// left out because they could not be read.
+    public func writeExportAllCounting(to url: URL, utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool, currentLanguageCode: String = "he") throws -> ExportAllOutcome {
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
-        let wrote: Bool
+        let outcome: ExportAllOutcome
         do {
             let handle = try FileHandle(forWritingTo: url)
             do {
-                wrote = try Self.writeExportAll(listSummaries(), load: { load(id: $0) }, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode) {
+                let listed = listForExport()
+                outcome = try Self.writeExportAllCounting(
+                    listed.summaries,
+                    missingSummaries: listed.unreadable,
+                    load: { load(id: $0) },
+                    utcOffsetAt: offset,
+                    marksUncertain: marksUncertain,
+                    currentLanguageCode: currentLanguageCode
+                ) {
                     try handle.write(contentsOf: Data($0.utf8))
                 }
             } catch {
@@ -1799,8 +1866,8 @@ public struct TranscriptHistoryStore: Sendable {
             try? FileManager.default.removeItem(at: url)
             throw error
         }
-        if !wrote { try? FileManager.default.removeItem(at: url) }
-        return wrote
+        if !outcome.wroteAny { try? FileManager.default.removeItem(at: url) }
+        return outcome
     }
 
     /// "Conversations from Ozen 2026-11-07.txt": the date is the phone's
