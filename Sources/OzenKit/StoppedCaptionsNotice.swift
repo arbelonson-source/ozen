@@ -360,10 +360,15 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             )
         case .failed(let failure, let context):
             switch (failure.kind, failure.engineUnavailability?.kind) {
-            case (.microphonePermissionDenied, _), (_, .permissionDenied?):
+            case (.microphonePermissionDenied, _):
                 return tr(
                     "לאוזן אין הרשאה להשתמש במיקרופון. פתחו את האפליקציה כדי לתקן את זה.",
                     "Ozen doesn’t have permission to listen. Open the app to fix it."
+                )
+            case (_, .permissionDenied?):
+                return tr(
+                    "לאוזן אין הרשאה לזיהוי דיבור. פתחו את האפליקציה כדי לתקן את זה.",
+                    "Ozen doesn’t have permission for speech recognition. Open the app to fix it."
                 )
             case (_, .notEnoughStorage?):
                 return tr(
