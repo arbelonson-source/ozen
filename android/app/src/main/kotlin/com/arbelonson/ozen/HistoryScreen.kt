@@ -169,6 +169,8 @@ import kotlinx.coroutines.withContext
 interface SavedConversations {
     fun list(): List<TranscriptSessionSummary>
 
+    fun listForRetention(): Pair<List<TranscriptSessionSummary>, List<Double>> = list() to emptyList()
+
     /** The conversations where every word of [query] was said, each previewed by the line that matched. */
     fun search(query: String): List<TranscriptSessionSummary>
 
@@ -268,10 +270,11 @@ fun HistoryScreen(
     LaunchedEffect(reloads, query) {
         if (searching) delay(250)
         val list = withContext(Dispatchers.IO) {
-            val summaries = if (searching) conversations.search(query) else conversations.list()
+            val (summaries, damagedDates) = if (searching) conversations.search(query) to emptyList<Double>() else conversations.listForRetention()
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
                 summaries = summaries,
+                damagedDates = damagedDates,
                 now = now,
                 size = ByteSize.text(conversations.sizeOnDisk()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
@@ -363,7 +366,7 @@ fun HistoryScreen(
                         failure = conversations.lastSaveFailure,
                         onSaving = conversations::switchSaving,
                         onRetention = { choice ->
-                            if (choice.expiringCount(shown.summaries, System.currentTimeMillis() / 1_000.0) != 0) pendingRetentionValue = choice.rawValue else keepFor(choice)
+                            if (choice.expiringCount(shown.summaries, System.currentTimeMillis() / 1_000.0, shown.damagedDates) != 0) pendingRetentionValue = choice.rawValue else keepFor(choice)
                         },
                         onShareAll = if (shown.summaries.isNotEmpty()) {
                             { scope.launch { shareOrSayFull(context) { allConversationsShareSheet(context, conversations, marksUncertain, languageCode) } } }
@@ -405,13 +408,20 @@ fun HistoryScreen(
             }
         }
     }
-    val loadedSummaries = loaded?.summaries
-    if (pendingRetention != null && loadedSummaries != null) {
+    val list = loaded
+    if (pendingRetention != null && list != null) {
         val choice = pendingRetention
+        val now = System.currentTimeMillis() / 1_000.0
+        val cutoff = choice.cutoff(now)
         AlertDialog(
             onDismissRequest = { pendingRetentionValue = null },
-            title = { Text(HistoryTexts.expiryWarning(choice.expiringCount(loadedSummaries, System.currentTimeMillis() / 1_000.0) ?: 0)) },
-            text = { DialogText(tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")) },
+            title = { Text(HistoryTexts.expiryWarning(choice.expiringCount(list.summaries, now, list.damagedDates) ?: 0)) },
+            text = {
+                val kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+                DialogText(if (cutoff != null && list.damagedDates.any { it < cutoff }) {
+                    tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
+                } else kept)
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -460,6 +470,7 @@ fun HistoryScreen(
 
 private class HistoryList(
     val summaries: List<TranscriptSessionSummary>,
+    val damagedDates: List<Double>,
     val now: Double,
     val size: String,
     val onThisDate: List<TranscriptSessionSummary>,

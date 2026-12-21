@@ -32,9 +32,11 @@ public enum HistoryRetention: String, Sendable, Codable, CaseIterable, Equatable
     /// delete right away; nil while that list isn't known yet, as when
     /// History has only just opened, so the choice asks first instead of
     /// counting nothing and deleting without a word.
-    public func expiringCount(in conversations: [TranscriptSessionSummary]?, now: TimeInterval) -> Int? {
+    public func expiringCount(in conversations: [TranscriptSessionSummary]?, damagedDates: [TimeInterval] = [], now: TimeInterval) -> Int? {
         guard let cutoff = cutoff(now: now) else { return 0 }
-        return conversations?.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+        guard let conversations else { return nil }
+        return conversations.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+            + damagedDates.filter { $0 < cutoff }.count
     }
 
     /// A settings file from a newer build may name a choice this one
@@ -69,16 +71,6 @@ extension TranscriptHistoryStore {
         journal: SessionJournal? = nil,
         log: (String) -> Void = { _ in }
     ) -> Int {
-        var deleted = 0
-        for summary in listSummaries()
-        where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
-            do {
-                try delete(id: summary.id)
-                deleted += 1
-            } catch {
-                log("delete failed: \(summary.id.uuidString).json")
-            }
-        }
-        return deleted + deleteUnreadable(modifiedBefore: cutoff, protecting: protected, journal: journal, log: log)
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log)
     }
 }

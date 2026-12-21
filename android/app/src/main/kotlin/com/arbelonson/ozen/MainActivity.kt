@@ -493,6 +493,7 @@ private fun OzenApp(
     val state by remember(screenState) { derivedStateOf { screenState.value.aroundTheLines } }
     val current by app.settings.current.collectAsStateWithLifecycle()
     val voices by app.captions.voice.installed.collectAsStateWithLifecycle()
+    val replyNotSpoken by app.captions.replyNotSpoken.collectAsStateWithLifecycle()
     val recording by app.transcriber.state.collectAsStateWithLifecycle()
     var showingHistory by rememberSaveable { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf<Pair<UUID, UUID?>?>(null) }
@@ -677,7 +678,10 @@ private fun OzenApp(
                             HoldPhoneVoice(app.captions.voice)
                             SayScreen(
                                 draft = sayDraft,
-                                onDraft = { sayDraft = it },
+                                onDraft = {
+                                    sayDraft = it
+                                    app.captions.dismissReplyNotSpoken()
+                                },
                                 speaking = state.speaking,
                                 phrases = QuickPhrases.shown(current.quickPhrases, Localization.language),
                                 canSay = app.captions::canSay,
@@ -693,6 +697,8 @@ private fun OzenApp(
                                 captionSize = current.display.fontSize,
                                 onClose = { saying = false },
                                 voiceNotices = VoiceNotice.forSay(Localization.language, voices),
+                                notSpoken = replyNotSpoken,
+                                onTryAgain = { app.captions.speakReplyAgain() },
                             )
                         }
                         Front.History -> HistoryScreen(
@@ -740,7 +746,10 @@ private fun OzenApp(
                                 }.takeIf { app.captions.canAskToRepeat() },
                                 repeatSilentNotice = repeatSilentNotice,
                                 onDismissRepeatSilent = { repeatSilentNotice = null },
-                                onSay = { if (state.speaking) app.captions.stopSpeaking() else saying = true },
+                                onSay = { if (state.speaking) app.captions.stopSpeaking() else {
+                                    app.captions.dismissReplyNotSpoken()
+                                    saying = true
+                                } },
                                 onDismissSavingTrouble = app.captions::dismissSavingTrouble,
                                 onDismissMicrophoneDrop = app.captions::dismissMicrophoneDrop,
                                 onDismissRoutedElsewhere = app.captions::dismissRoutedElsewhere,

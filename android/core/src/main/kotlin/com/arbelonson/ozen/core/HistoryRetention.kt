@@ -20,9 +20,10 @@ enum class HistoryRetention(val rawValue: String) {
 
     fun cutoff(now: Double): Double? = days?.let { now - it.toDouble() * 86_400 }
 
-    fun expiringCount(conversations: List<TranscriptSessionSummary>?, now: Double): Int? {
+    fun expiringCount(conversations: List<TranscriptSessionSummary>?, now: Double, damagedDates: List<Double> = emptyList()): Int? {
         val cutoff = cutoff(now) ?: return 0
-        return conversations?.count { it.lastActiveAt < cutoff && !it.isKeptByChoice }
+        if (conversations == null) return null
+        return conversations.count { it.lastActiveAt < cutoff && !it.isKeptByChoice } + damagedDates.count { it < cutoff }
     }
 
     companion object {
@@ -42,16 +43,5 @@ fun TranscriptHistoryStore.deleteConversations(
     log: (String) -> Unit = {},
 ): Int {
     sweepStrayTemporaries()
-    var deleted = 0
-    for (summary in listSummaries()) {
-        if (summary.lastActiveAt < inactiveBefore && !summary.isKeptByChoice && summary.id !in protecting) {
-            try {
-                delete(summary.id)
-                deleted += 1
-            } catch (error: Exception) {
-                log("delete failed: ${summary.id.toString().uppercase()}.json")
-            }
-        }
-    }
-    return deleted + deleteUnreadable(inactiveBefore, protecting, journal, log)
+    return deleteExpiredFiles(inactiveBefore, protecting, onlyDamaged = false, journal, log)
 }

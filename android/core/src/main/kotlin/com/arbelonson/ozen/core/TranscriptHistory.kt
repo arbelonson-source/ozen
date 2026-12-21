@@ -1130,17 +1130,21 @@ class TranscriptHistoryStore(
     }
 
     private fun summaries(files: List<File>): List<TranscriptSessionSummary> =
-        files
-            .mapNotNull { file ->
-                cachedSummary(file) ?: run {
-                    val read = modificationDate(file)
-                    val record = decodeRecord(file) ?: return@run null
-                    val summary = TranscriptSessionSummary.summarizing(record)
-                    writeSummary(summary, file, read)
-                    summary
-                }
-            }
-            .sortedByDescending { it.startedAt }
+        files.mapNotNull { summaryForListing(it) }.sortedByDescending { it.startedAt }
+
+    private fun summaryForListing(file: File, unreadable: (ByteArray, FileTime?) -> Unit = { _, _ -> }): TranscriptSessionSummary? {
+        cachedSummary(file)?.let { return it }
+        val read = modificationDate(file)
+        val data = readBytes(file) ?: return null
+        val record = decodeRecord(data)
+        if (record == null) {
+            unreadable(data, read)
+            return null
+        }
+        val summary = TranscriptSessionSummary.summarizing(record)
+        writeSummary(summary, file, read)
+        return summary
+    }
 
     /**
      * Case-insensitive substring search over segment text and speaker
@@ -1372,32 +1376,60 @@ class TranscriptHistoryStore(
      * marked caption lines of a deleted file's conversation leave [journal].
      * Returns how many went.
      */
-    fun deleteUnreadable(modifiedBefore: Double, protecting: Set<UUID> = emptySet(), journal: SessionJournal? = null, log: (String) -> Unit = {}): Int = synchronized(lock) {
+    fun deleteUnreadable(modifiedBefore: Double, protecting: Set<UUID> = emptySet(), journal: SessionJournal? = null, log: (String) -> Unit = {}): Int =
+        deleteExpiredFiles(modifiedBefore, protecting, onlyDamaged = true, journal, log)
+
+    private class HistoryFile(val file: File, val id: UUID?, val summary: TranscriptSessionSummary?, val modified: Double?) {
+        fun expires(cutoff: Double, onlyDamaged: Boolean): Boolean =
+            if (summary != null) !onlyDamaged && !summary.isKeptByChoice && summary.lastActiveAt < cutoff
+            else modified != null && modified < cutoff
+    }
+
+    private fun retentionFiles(protecting: Set<UUID>, cutoff: Double, log: (String) -> Unit): List<HistoryFile> =
+        recordFiles().mapNotNull { file ->
+            val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }?.takeIf { it.toString().equals(file.nameWithoutExtension, ignoreCase = true) }
+            var damaged: Double? = null
+            val summary = summaryForListing(file) { data, date ->
+                val modified = date?.toMillis()?.div(1_000.0) ?: return@summaryForListing
+                if (modified >= cutoff || id in protecting) return@summaryForListing
+                if (isJson(data)) {
+                    log("kept, valid JSON this version cannot read: ${file.name}")
+                } else {
+                    damaged = modified
+                }
+            }
+            if (summary == null && damaged == null) null else HistoryFile(file, id, summary, damaged)
+        }
+
+    private fun isJson(data: ByteArray): Boolean {
+        val value = lenientHistory { parseHistoryBytes(data) } ?: return false
+        return value !is JsonPrimitive || value.isString || value is JsonNull ||
+            value.content == "true" || value.content == "false" || historyNumberPattern.matches(value.content)
+    }
+
+    fun listForRetention(protecting: Set<UUID> = emptySet()): Pair<List<TranscriptSessionSummary>, List<Double>> {
+        val files = retentionFiles(protecting, Double.POSITIVE_INFINITY) {}
+        return files.mapNotNull { it.summary }.sortedByDescending { it.startedAt } to files.mapNotNull { it.modified }
+    }
+
+    internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, log: (String) -> Unit): Int = synchronized(lock) {
         var deleted = 0
         val removedIds = mutableSetOf<UUID>()
-        for (file in recordFiles()) {
-            val modified = modificationDate(file) ?: continue
-            if (modified.toMillis() / 1_000.0 >= modifiedBefore) continue
-            val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }
-            if (id != null && id in protecting) continue
-            if (cachedSummary(file) != null) continue
-            val data = readBytes(file) ?: continue
-            if (decodeRecord(data) != null) continue
-            if (isJsonContainer(data)) {
-                log("kept, valid JSON this version cannot read: ${file.name}")
-                continue
-            }
+        val files = retentionFiles(protecting, cutoff, log)
+        for (entry in files) {
+            if (!entry.expires(cutoff, onlyDamaged) || entry.id in protecting) continue
+            val file = entry.file
             try {
-                if (id != null) {
+                Files.delete(file.toPath())
+                deleted += 1
+                entry.id?.let { id ->
+                    if (entry.summary == null) removedIds += id
                     forget(id)
                     encodedLines.forget(id)
                 }
                 summaryFile(file).delete()
                 searchTextFile(file).delete()
                 for (older in olderSearchTextFiles(file)) older.delete()
-                Files.deleteIfExists(file.toPath())
-                deleted += 1
-                if (id != null) removedIds += id
             } catch (_: Exception) {
                 log("delete failed: ${file.name}")
             }
@@ -1405,9 +1437,6 @@ class TranscriptHistoryStore(
         journal?.removeCaptionLines(removedIds)
         deleted
     }
-
-    private fun isJsonContainer(data: ByteArray): Boolean =
-        lenientHistory { parseHistoryBytes(data).takeIf { it is JsonObject || it is JsonArray } } != null
 
     fun deleteAll(): Unit = synchronized(lock) {
         shared.bumpAll()
@@ -1644,6 +1673,8 @@ class TranscriptHistoryStore(
 
         internal val saidSplitCount = AtomicInteger()
 
+        internal val normalizationCounter = ThreadLocal<AtomicInteger?>()
+
         internal fun preparedSearch(text: String): PreparedSearch? {
             val separator = "\n" + SAID_MARK + "\n"
             val mark = text.indexOf(separator)
@@ -1668,6 +1699,7 @@ class TranscriptHistoryStore(
          * found by "2500", "0501234567" or "1030" too, not split in two.
          */
         private fun normalizedForSearch(text: String): String {
+            normalizationCounter.get()?.incrementAndGet()
             val separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replace("\n", " ")))
             val withoutNiqqud = foldingArabicSpelling(HebrewText.stripNiqqud(separated))
             val result = StringBuilder(withoutNiqqud.length)
@@ -1796,17 +1828,18 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
             val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
-                lines.add(segment.id to searchableLine(segment))
+                lines.add(segment.id to searchableLine(segment, names))
             }
             val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
             if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
             return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
         }
 
-        private fun searchableLine(segment: SavedSegment): String =
-            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: "")
+        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
+            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { names.getOrPut(it) { normalizedForSearch(it) } } ?: "")
 
         /**
          * The first of [matchingSegmentIDs], found without preparing the
@@ -1818,8 +1851,9 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return null
             var holdingAny: UUID? = null
+            val names = HashMap<String, String>()
             for (segment in record.segments) {
-                val line = searchableLine(segment)
+                val line = searchableLine(segment, names)
                 if (words.all { it.found(line) }) return segment.id
                 if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
             }

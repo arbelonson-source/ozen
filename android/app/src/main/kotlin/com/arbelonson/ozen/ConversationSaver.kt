@@ -88,6 +88,8 @@ class ConversationSaver(
     private val journal: SessionJournal? = null,
     /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
     private val journalChanged: () -> Unit = {},
+    /** Cached exports, each in its own folder. */
+    private val sharedCopies: java.io.File? = null,
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -351,7 +353,7 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen, journal).also(::journalLinesGone)
+            writer.deleteExpiredNow(retention, now, onScreen, journal).also(::afterExpiry)
         }
     }
 
@@ -776,12 +778,14 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         scope.launch(io) {
             deleteOldClips(retention, at)
-            journalLinesGone(writer.deleteExpiredNow(retention, at, onScreen, journal))
+            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal))
         }
     }
 
-    private fun journalLinesGone(deleted: Int) {
-        if (deleted > 0) journalChanged()
+    private fun afterExpiry(deleted: Int) {
+        if (deleted == 0) return
+        journalChanged()
+        sharedCopies?.let(SharedFile::pruneAfterExpiry)
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */
