@@ -43,7 +43,7 @@ struct NotificationReachTests {
             #expect(OnboardingNotificationAdvice.message(.hidden).contains("lock screen"))
             #expect(AwayAlertsNotice.detail(for: .hidden).contains("lock screen"))
             #expect(AwayAlertsNotice.detail(for: provisional).contains("Notification Center"))
-            for reach in [NotificationReach.quiet, provisional] {
+            for reach in [NotificationReach.quiet, provisional, .hidden] {
                 let summary = NotificationReachText.summary(reach, working: false)
                 #expect(summary.contains("failed to send"))
                 #expect(summary.contains(NotificationReachText.summary(reach, working: true)))

@@ -33,7 +33,9 @@ public enum NotificationReachText {
         let failed = tr("השליחה האחרונה נכשלה", "Last one failed to send")
         switch reach {
         case .off?: return tr("כבויות בהגדרות של iOS", "Turned off in iOS Settings")
-        case .hidden?: return tr("מאושרות, אבל לא מוצגות במסך הנעילה ובבאנרים", "Allowed, but not shown on the lock screen or as banners")
+        case .hidden?:
+            let status = tr("מאושרות, אבל לא מוצגות במסך הנעילה ובבאנרים", "Allowed, but not shown on the lock screen or as banners")
+            return working ? status : status + " · " + failed
         case .provisional?, .quiet?:
             let status = reach == .provisional ? provisional : tr("מאושרות, אבל מגיעות בשקט", "Allowed, but arrive quietly")
             return working ? status : status + " · " + failed

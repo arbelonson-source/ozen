@@ -1322,7 +1322,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
                         .foregroundStyle(.readable(.orange))
-                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet)
+                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
                 }
             }
