@@ -29,6 +29,7 @@ struct HistoryView: View {
     @State private var openingRecording = false
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
+    @State private var exportSkipped = 0
 
     private var transcribeSection: some View {
         Section {
@@ -295,6 +296,18 @@ struct HistoryView: View {
         reload()
     }
 
+    @ViewBuilder private var exportNotice: some View {
+        if let notice = TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped) {
+            HStack {
+                Text(notice).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(tr("סגירה", "Close")) { exportSkipped = 0 }
+            }
+            .padding()
+            .background(.regularMaterial)
+        }
+    }
+
     var body: some View {
         List {
             if query.isEmpty {
@@ -325,6 +338,7 @@ struct HistoryView: View {
                 TranscribeRecordingView(model: transcribing)
             }
         }
+        .safeAreaInset(edge: .top) { exportNotice }
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
@@ -345,7 +359,12 @@ struct HistoryView: View {
             if !sessions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(
-                        item: AllConversationsExport(store: viewModel.historyStore, marksUncertain: viewModel.display.markUncertainLines, currentLanguageCode: viewModel.settings.languageCode),
+                        item: AllConversationsExport(
+                            store: viewModel.historyStore,
+                            marksUncertain: viewModel.display.markUncertainLines,
+                            currentLanguageCode: viewModel.settings.languageCode,
+                            onSkipped: { exportSkipped = $0 }
+                        ),
                         preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
                     ) {
                         Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")

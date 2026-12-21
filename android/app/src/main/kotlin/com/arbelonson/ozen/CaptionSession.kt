@@ -659,6 +659,11 @@ class CaptionSession(
             return historyStore.listSummaries()
         }
 
+        override fun listForExport(): List<TranscriptSessionSummary?> {
+            historyWriter.waitUntilIdle()
+            return historyStore.listForExport()
+        }
+
         override fun search(query: String): List<TranscriptSessionSummary> {
             historyWriter.waitUntilIdle()
             return historyStore.search(query)
