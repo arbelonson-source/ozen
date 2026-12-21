@@ -167,6 +167,24 @@ struct DeviceModelAdvisorTests {
         #expect(DeviceModelAdvisor.timingToKeep(from: nil, onDevice: "iPhone16,2") == nil)
     }
 
+    @Test("a check restored from another phone is not trusted: no check there, the no-check recommendation, and the phone is tested again")
+    func checkFromAnotherPhoneIsIgnored() {
+        let big = DeviceModelCheck(deviceName: "iPhone16,2", supported: Self.a14, checkedAt: 1)
+        var settings = AppSettings.default
+        settings.deviceModelCheck = big
+        #expect(settings.recommendedWhisperVariant == "small")
+        #expect(DeviceModelAdvisor.check(big, onDevice: "iPhone16,2") == big)
+        #expect(DeviceModelAdvisor.check(big, onDevice: "iPhone10,1") == nil)
+        #expect(DeviceModelAdvisor.check(nil, onDevice: "iPhone10,1") == nil)
+        #expect(settings.deviceModelCheck(on: "iPhone16,2") == big)
+        #expect(settings.deviceModelCheck(on: "iPhone10,1") == nil)
+        let here = settings.forgettingCheckFromAnotherPhone(on: "iPhone10,1")
+        #expect(here.deviceModelCheck == nil)
+        #expect(here.recommendedWhisperVariant == AppSettings.default.recommendedWhisperVariant)
+        #expect(settings.forgettingCheckFromAnotherPhone(on: "iPhone16,2") == settings)
+        #expect(AppSettings.default.forgettingCheckFromAnotherPhone(on: "iPhone10,1") == AppSettings.default)
+    }
+
     @Test("a first check that leaves out the default Hebrew model moves a model nobody picked to the lighter one")
     func firstCheckLightensDefault() {
         let untouched = WhisperModelCatalog.recommendedVariant(for: .hebrew)

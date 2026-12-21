@@ -471,7 +471,7 @@ public final class LiveCaptionViewModel {
         } else {
             self.reclaimAudioSession = nil
         }
-        self.settings = settingsStore.load()
+        self.settings = settingsStore.load().forgettingCheckFromAnotherPhone(on: DeviceModelTable.currentDeviceName)
         // A check saved before the memory was kept would otherwise go on
         // recommending a model a 3 GB iPad can't hold until it is redone.
         if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
@@ -3299,7 +3299,7 @@ public final class LiveCaptionViewModel {
     /// anyway.
     private func takeUp(_ held: AppSettings) {
         let before = settings
-        settings = held
+        settings = held.forgettingCheckFromAnotherPhone(on: DeviceModelTable.currentDeviceName)
         refreshPreviewDemand()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
         backgroundAlerts.quietHours = settings.quietHours

@@ -376,6 +376,19 @@ public struct AppSettings: Codable, Sendable, Equatable {
             && (whisperModelVariant == recommendedWhisperVariant || whisperModelVariant == kept)
     }
 
+    public func deviceModelCheck(on deviceName: String) -> DeviceModelCheck? {
+        DeviceModelAdvisor.check(deviceModelCheck, onDevice: deviceName)
+    }
+
+    /// These settings with a "Test this phone" result from another phone
+    /// left out, so the model advice, the first-run test and the walkthrough
+    /// all see a phone nobody has tested yet.
+    public func forgettingCheckFromAnotherPhone(on deviceName: String) -> AppSettings {
+        var here = self
+        here.deviceModelCheck = deviceModelCheck(on: deviceName)
+        return here
+    }
+
     /// The Whisper model recommended for the spoken language.
     public var recommendedWhisperVariant: String {
         DeviceModelAdvisor.recommendedVariant(for: spokenLanguage, on: deviceModelCheck)
