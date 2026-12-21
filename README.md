@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero.png" width="720" alt="Three phones showing Ozen: captions on a light background, the same conversation on black with a phrase she asked to hear about highlighted in yellow, and a typed reply in very large letters">
+  <img src="docs/assets/hero.png" width="720" alt="Three phones showing Ozen: captions on a light background, the same conversation on black with a phrase you asked to hear about highlighted in yellow, and a typed reply in very large letters">
 </p>
 
 Ozen (the word means "ear") turns what the people around you say into large,
@@ -95,7 +95,7 @@ languages.
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/gallery/captions.png" width="240" alt="The caption screen: large white captions on black, each line labeled with who said it; a line holding a phrase she asked to be told about is highlighted in yellow"><br><sub>Live captions, with who said each line.</sub></td>
+    <td align="center" width="33%"><img src="docs/gallery/captions.png" width="240" alt="The caption screen: large white captions on black, each line labeled with who said it; a line holding a phrase you asked to be told about is highlighted in yellow"><br><sub>Live captions, with who said each line.</sub></td>
     <td align="center" width="33%"><img src="docs/gallery/captions-light.png" width="240" alt="The same conversation in dark text on a light background"><br><sub>A light theme for daytime.</sub></td>
     <td align="center" width="33%"><img src="docs/gallery/reply.png" width="240" alt="The reply screen: a typed sentence with a Play button and a list of quick phrases such as Could you say that again?"><br><sub>Type a reply and the phone says it aloud.</sub></td>
   </tr>
@@ -110,7 +110,7 @@ How it fits together: the microphone feeds the phone, the phone writes the words
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
-  <img alt="How Ozen works: a microphone feeds the phone, which skips sounds with no voice, writes the words with a speech model on the phone and tells voices apart, then shows big, steady captions with who is speaking, a buzz for her name and a flash for the smoke alarm. A home computer and cloud captions are optional. Nothing leaves the phone unless you choose to send it." src="docs/assets/how-it-works-light.svg" width="100%">
+  <img alt="How Ozen works: a microphone feeds the phone, which skips sounds with no voice, writes the words with a speech model on the phone and tells voices apart, then shows big, steady captions with who is speaking, a buzz for your name and a flash for the smoke alarm. A home computer and cloud captions are optional. Nothing leaves the phone unless you choose to send it." src="docs/assets/how-it-works-light.svg" width="100%">
 </picture>
 
 ## Get Ozen

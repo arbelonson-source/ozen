@@ -61,7 +61,7 @@ struct DocNumbersTests {
         let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         #expect(readme.contains("at most once every \(Int(KeywordAttentionPolicy().cooldownSeconds)) seconds"))
         #expect(readme.contains("\(Int(BackgroundAlertPolicy().cooldownSeconds)) seconds per sound or word"))
-        #expect(readme.contains("\(word(AlertVibration.keyword.pulses.count)) quick taps for her name"))
+        #expect(readme.contains("\(word(AlertVibration.keyword.pulses.count)) quick taps for your name"))
         #expect(guide.contains("under the \(Int((SoundEventPolicy().minimumConfidence * 100).rounded()))% sureness"))
     }
 

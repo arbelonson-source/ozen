@@ -69,8 +69,8 @@ _Live text that holds still, the speech models, the display._
     phone's own light/dark setting, and bold.
   - Speaker names on or off (shown once at the start of each person's
     turn, like a chat).
-  - A small question mark on lines the engine itself was unsure of, so she
-    knows when to ask again. With ivrit.ai's models that is one or two
+  - A small question mark on lines the engine itself was unsure of, so you
+    know when to ask again. With ivrit.ai's models that is one or two
     lines in a hundred, and in tests 50 of 52 marked lines had a word
     wrong. Ozen's noise-trained model is a little surer of itself, so its
     lines get the mark a little sooner: of 3,500 test lines, near and far,
@@ -166,9 +166,9 @@ _Any microphone, who is speaking, the names to listen for._
 
 ## Alerts
 
-_Her name, the doorbell, a smoke alarm, the battery._
+_Your name, the doorbell, a smoke alarm, the battery._
 
-- **Keyword alerts.** Her name, or any word she picks, buzzes the phone
+- **Keyword alerts.** Your name, or any word you pick, buzzes the phone
   and highlights the line, matching through Hebrew's attached prefixes
   ("ve-le-Ruti" still matches "Ruti"), without firing a short name on the
   everyday word it hides in ("Li" stays quiet on "sheli", mine; "Ben" on
@@ -189,7 +189,7 @@ _Her name, the doorbell, a smoke alarm, the battery._
   of the eye (slower than any seizure risk, and a steady glow with Reduce
   Motion on). The phone vibrates differently for each, so they can be told
   apart in a pocket: long buzzes for an alarm, a double knock for the door,
-  three quick taps for her name. The banner and flash also show over
+  three quick taps for your name. The banner and flash also show over
   whatever screen is open, such as the keyboard for typing a reply. A
   lesser sound heard meanwhile (a kettle during a smoke alarm) still buzzes
   but doesn't take the alarm's banner or flash away. While captions wait to
@@ -197,8 +197,8 @@ _Her name, the doorbell, a smoke alarm, the battery._
   download being retried or waiting for Wi-Fi or for room on the phone)
   the microphone stays on for sound alerts alone,
   so a smoke alarm at night isn't missed because the computer was off.
-- **Alerts reach her with the screen off.** With the phone in a pocket or
-  locked, a sound alert or her name becomes a phone notification (once per
+- **Alerts reach you with the screen off.** With the phone in a pocket or
+  locked, a sound alert or your name becomes a phone notification (once per
   30 seconds per sound or word), so the doorbell isn't missed just because
   nobody was looking at the app. If captions stop there and nothing will
   bring them back (a call ends but iOS keeps the microphone, or recovery
@@ -217,11 +217,11 @@ _Her name, the doorbell, a smoke alarm, the battery._
 
 ## Lock screen and coming back
 
-_The lock screen, what she missed, nothing lost._
+_The lock screen, what you missed, nothing lost._
 
 - **Captions on the lock screen.** While captions run, the newest two
   lines show on the lock screen as a Live Activity (with the Dynamic
-  Island, the newest words show beside the camera while she is in another
+  Island, the newest words show beside the camera while you are in another
   app, and the two lines when it is held open), each saying who is talking when
   speaker names are on and the voice is known, so the last sentence can
   be read without unlocking the phone. A call or a failure keeps it there
@@ -230,9 +230,9 @@ _The lock screen, what she missed, nothing lost._
   quiet minute it says how long ago the last line was said. A line from
   before five quiet minutes never sits above a new one. Settings can
   turn it off, since anyone looking at the phone can read it.
-- **Picks up where she stopped reading.** Captions carry on with the phone
+- **Picks up where you stopped reading.** Captions carry on with the phone
   locked or another app open; coming back, a line across the captions marks
-  where the ones she missed begin, with how many there are, and a button at
+  where the ones you missed begin, with how many there are, and a button at
   the top jumps up to it ("What was said meanwhile" (ma she-ne'emar
   beinta'yim)). Being away less than 15 seconds, or missing a single line,
   doesn't move the mark.
@@ -264,9 +264,9 @@ _Typed replies said aloud or shown huge, Siri, Control Center._
   again when it wasn't caught or keep as a ready-made phrase in one tap.
   Captions pause while the phone
   talks, so it doesn't caption itself, and come back on their own. A
-  full-screen pad in huge letters lets someone type to her where captions
-  can't keep up, or turns what she typed upside down for the person facing
-  her to read. Siri opens it straight away with "kitvu li be-Ozen" ("write to me in Ozen") in Hebrew or "Big text in Ozen" in English, and so can the Action button.
+  full-screen pad in huge letters lets someone type to you where captions
+  can't keep up, or turns what you typed upside down for the person facing
+  you to read. Siri opens it straight away with "kitvu li be-Ozen" ("write to me in Ozen") in Hebrew or "Big text in Ozen" in English, and so can the Action button.
 - **Siri and Shortcuts.** "Hey Siri, start captions in Ozen" (hey Siri,
   hatchel ktuviyot be-Ozen), "Stop captions" (atzor ktuviyot),
   and, to have the phone say something aloud, "tagid be-Ozen" in Hebrew or "Say with Ozen" in English; Siri then asks what to say.
@@ -442,7 +442,7 @@ _Recovery, downloads, the status line, the seven-day install._
 - **Downloads that fit.** Free space is checked before a model download
   starts, with room left for the first load. A phone that's too full says
   how much to free (or to pick a smaller model), is never retried on a
-  timer, and starts the download by itself when she comes back to the app
+  timer, and starts the download by itself when you come back to the app
   with enough room. The model list marks the models that won't fit, and
   they can't be picked over the one that works. Switching to a model that
   still has to download while captions run asks first, since captions
@@ -460,7 +460,7 @@ _The first launch, twelve languages, diagnostics._
 
 - **First-launch walkthrough** in large type that explains the engines and
   the one-time model download before it happens, asks for the
-  microphone with a reason, and asks for her name (with "Grandma" (savta) one tap
+  microphone with a reason, and asks for your name (with "Grandma" (savta) one tap
   away), so the name alert works from the first conversation instead of
   waiting for someone to find it in Settings. A phone set up before that
   page existed gets the same question as a card on the empty caption
