@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.SettingsStore
+import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -60,6 +61,8 @@ class SettingsHolder(
         if (asked) writeAsked = true
         first
     }
+
+    fun confirmsHomeServerCode(id: UUID?): Boolean = store.confirmsHomeServerCode(id)
 
     fun saveBeforePublishing(edit: (AppSettings) -> Unit): Boolean = written(edit)
 

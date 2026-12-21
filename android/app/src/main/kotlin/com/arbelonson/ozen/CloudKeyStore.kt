@@ -4,7 +4,7 @@ import com.arbelonson.ozen.core.CloudProvider
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-class CloudKeyStore(private val folder: File, private val cipher: CodeCipher) {
+class CloudKeyStore(private val folder: File, private val cipher: CodeCipher, private val delete: (File) -> Boolean = { it.delete() }) {
     fun read(provider: CloudProvider): String? = sealedFile(provider).read()
 
     fun hasKey(provider: CloudProvider): Boolean = read(provider) != null
@@ -15,5 +15,5 @@ class CloudKeyStore(private val folder: File, private val cipher: CodeCipher) {
 
     private val stores = ConcurrentHashMap<CloudProvider, HomeServerCodeStore>()
 
-    private fun sealedFile(provider: CloudProvider) = stores.getOrPut(provider) { HomeServerCodeStore(File(folder, provider.keychainService), cipher) }
+    private fun sealedFile(provider: CloudProvider) = stores.getOrPut(provider) { HomeServerCodeStore(File(folder, provider.keychainService), cipher, delete = delete) }
 }

@@ -2997,7 +2997,10 @@ class CaptionPipeline(
             audioStream.collect { chunk ->
                 if (runID != run) throw StopLoop()
                 statsData.audioChunksReceived += 1
-                audioWatchdog.heard(chunk, systemInterrupted)
+                // Exact zeros are what a captured phone sound delivers while nothing plays
+                // (a paused video, a quiet stretch of a call): only chunks that stop coming
+                // are a failure there, and those still reach the stall check.
+                audioWatchdog.heard(chunk, systemInterrupted || audio.capturingPlayback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
@@ -3593,6 +3596,16 @@ class CaptionPipeline(
         }
     }
 
+    private fun reusableEngine(key: String): TranscriptionEngine? {
+        val engine = engineCache[key] ?: return null
+        if (engine is HomeServerEngine && !engine.hasCurrentCode()) {
+            engineCache.remove(key)
+            engine.release()
+            return null
+        }
+        return engine
+    }
+
     private fun cachedEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
         // Only the engine in use is kept. A Whisper engine holds its loaded
@@ -3601,7 +3614,7 @@ class CaptionPipeline(
         // until the system ended the app for using too much memory. Going back to
         // an earlier one loads it again, which takes seconds; restarts and
         // retries on the same settings still reuse it.
-        val cached = engineCache[key]
+        val cached = reusableEngine(key)
         if (cached != null) {
             dropEngines(keeping = cached)
             engineCache[key] = cached
@@ -3659,7 +3672,7 @@ class CaptionPipeline(
      */
     private fun probeEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
-        engineCache[key]?.let { return it }
+        reusableEngine(key)?.let { return it }
         val engine = engineFactory(settings)
         engineCache[key] = engine
         return engine
@@ -3670,7 +3683,7 @@ class CaptionPipeline(
     // file kept captioning with the old language's model, or downloaded it.
     private fun engineCacheKey(settings: AppSettings): String =
         "${settings.engine.rawValue}|${settings.whisperModelVariant}|${settings.allowServerFallbackForAppleSpeech}|" +
-            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerBeam}|" +
+            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerCodeId}|${settings.homeServerBeam}|" +
             settings.phoneModel.file
 
     /**

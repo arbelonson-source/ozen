@@ -91,9 +91,16 @@ struct SharedDownloadWithdrawTests {
         pipeline.switchBackBreathWaitSeconds = 0.3
         pipeline.builtInCoversFirstDownload = true
 
+        // The fake recognizer is available. Keep the permission timeout out of this
+        // test for its full minute, even if the builder delays the fake's answer.
+        pipeline.builtInCoverProbeWaitSeconds = 60
+
         let first = Task { await pipeline.start(settings: chosen) }
-        #expect(await eventually(within: .seconds(10)) { pipeline.phase == .listening })
+        // The model joins Settings behind the built-in captions. Wait for that
+        // point before checking the cover, with the download still held shut.
         while await coordinator.joinCount < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await eventually(within: .seconds(10)) { pipeline.phase == .listening })
+        #expect(pipeline.activeEngineKind == .appleSpeech)
         pipeline.stop()
         #expect(await eventually(within: .seconds(10)) { model.downloadCancels == 1 })
         #expect(await coordinator.progress(for: url) != nil, "Settings' download ended with Stop")

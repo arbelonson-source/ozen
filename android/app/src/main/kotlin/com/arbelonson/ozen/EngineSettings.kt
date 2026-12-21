@@ -13,6 +13,7 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
 import com.arbelonson.ozen.core.tr
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -94,6 +95,11 @@ class EngineSettings(
 
     val pairingCodeHeld = MutableStateFlow(false)
 
+    /** Services whose key the last delete could not remove, until a delete, a save or a new pairing settles it. */
+    val cloudKeyDeleteFailed = MutableStateFlow<Set<CloudProvider>>(emptySet())
+
+    val pairingCodeDeleteFailed = MutableStateFlow(false)
+
     private val credentialWork = Mutex()
     private val addressSaves = Mutex()
 
@@ -134,6 +140,7 @@ class EngineSettings(
             credentialWork.withLock {
                 if (!withContext(io) { cloudKeys.save(key, service) }) return@withContext false
                 cloudKeysHeld.value = cloudKeysHeld.value + service
+                cloudKeyDeleteFailed.value = cloudKeyDeleteFailed.value - service
                 generation = forgetKeyCheck()
             }
             checkSavedKey(service, key, generation)
@@ -163,15 +170,21 @@ class EngineSettings(
         }
     }
 
-    suspend fun deleteCloudKey() {
-        withContext(NonCancellable) {
+    /** False when the key could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deleteCloudKey(): Boolean {
+        return withContext(NonCancellable) {
             val service = provider
-            credentialWork.withLock {
-                withContext(io) { cloudKeys.remove(service) }
-                cloudKeysHeld.value = cloudKeysHeld.value - service
-                forgetKeyCheck()
+            val removed = credentialWork.withLock {
+                val removed = withContext(io) { cloudKeys.remove(service) }
+                if (removed) {
+                    cloudKeysHeld.value = cloudKeysHeld.value - service
+                    forgetKeyCheck()
+                }
+                cloudKeyDeleteFailed.value = if (removed) cloudKeyDeleteFailed.value - service else cloudKeyDeleteFailed.value + service
+                removed
             }
-            if (cloudIsTheEngine) restart()
+            if (removed && cloudIsTheEngine) restart()
+            removed
         }
     }
 
@@ -181,18 +194,23 @@ class EngineSettings(
      * One at a time, in the order asked, so a second press can't be overtaken by the first.
      */
     suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
-        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft) } }
+        val id = settings.current.value.homeServerCodeId
+        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft, id) } }
         if (stored.changed && homeComputerIsTheEngine) restart()
         stored.written
     }
 
     private class AddressStored(val written: Boolean, val changed: Boolean)
 
-    private fun storeHomeComputerAddress(draft: String): AddressStored {
-        val address = draft.trim()
-        // A switch or slider's change may still be on its way to the disk;
-        // the last write's answer is only known once it lands.
+    private fun storeHomeComputerAddress(draft: String?, id: UUID?): AddressStored = homeServerCode.editAddress {
         settings.waitForWrites()
+        if (draft == null && !settings.saveFailed.value) return@editAddress AddressStored(written = true, changed = false)
+        if (settings.current.value.homeServerCodeId != id) return@editAddress AddressStored(written = false, changed = false)
+        writeAddress(draft ?: settings.current.value.homeServerAddress)
+    }
+
+    private fun writeAddress(draft: String): AddressStored {
+        val address = draft.trim()
         if (settings.current.value.homeServerAddress == address) {
             if (!settings.saveFailed.value) return AddressStored(written = true, changed = false)
             return AddressStored(written = reachedDisk(settings.changeAndSave {}), changed = false)
@@ -224,23 +242,30 @@ class EngineSettings(
         }
     }
 
-    private suspend fun storePairingCode(draft: String): Boolean {
+    private suspend fun storePairingCode(draft: String, target: AppSettings = settings.current.value, address: String? = null): Boolean {
         val code = draft.trim()
         if (code.isEmpty()) return false
         credentialWork.withLock {
-            if (!withContext(io) { homeServerCode.save(code) }) return false
+            if (!withContext(io) { homeServerCode.saveManual(target, address, code) }) return false
             pairingCodeHeld.value = true
+            pairingCodeDeleteFailed.value = false
         }
         return true
     }
 
-    suspend fun deletePairingCode() {
-        withContext(NonCancellable) {
-            credentialWork.withLock {
-                withContext(io) { homeServerCode.remove() }
-                pairingCodeHeld.value = false
+    /** False when the code could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deletePairingCode(): Boolean {
+        return withContext(NonCancellable) {
+            val removed = credentialWork.withLock {
+                withContext(io) {
+                    homeServerCode.remove { deleted ->
+                        if (deleted) pairingCodeHeld.value = false
+                        pairingCodeDeleteFailed.value = !deleted
+                    }
+                }
             }
-            if (homeComputerIsTheEngine) restart()
+            if (removed && homeComputerIsTheEngine) restart()
+            removed
         }
     }
 
@@ -262,6 +287,7 @@ class EngineSettings(
     /** A new computer paired from its code: captions start again on it. */
     fun pairedWithAComputer() {
         pairingCodeHeld.value = true
+        pairingCodeDeleteFailed.value = false
         computerPairings.value += 1
         restart()
     }
@@ -290,23 +316,22 @@ class EngineSettings(
 
     private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String): EntriesStored =
         withContext(NonCancellable) {
-            val address = HomeServer.unsavedAddress(addressDraft, settings.current.value.homeServerAddress)
-            // An address kept only in memory by a failed write is written again, not taken for saved.
-            // Off the main thread: it waits for the disk, as do the writes still on their way.
-            val addressStored = withContext(io) {
-                settings.waitForWrites()
-                when {
-                    address != null -> storeHomeComputerAddress(address)
-                    settings.saveFailed.value -> storeHomeComputerAddress(settings.current.value.homeServerAddress)
-                    else -> AddressStored(written = true, changed = false)
+            val target = settings.current.value
+            val address = HomeServer.unsavedAddress(addressDraft, target.homeServerAddress)
+            val typedCode = pairingCodeDraft.isNotBlank()
+            val stored = addressSaves.withLock {
+                if (typedCode) {
+                    val kept = storePairingCode(pairingCodeDraft, target, address)
+                    AddressStored(written = kept, changed = kept)
+                } else {
+                    withContext(io) {
+                        storeHomeComputerAddress(address, target.homeServerCodeId)
+                    }
                 }
             }
-            val addressChanged = addressStored.changed
-            val codeStored = storePairingCode(pairingCodeDraft)
-            // Both entries are stored before captions start again, once.
-            val restarted = (addressChanged || codeStored) && homeComputerIsTheEngine
+            val restarted = stored.changed && homeComputerIsTheEngine
             if (restarted) restart()
-            EntriesStored(codeStored, restarted, addressStored.written)
+            EntriesStored(typedCode && stored.written, restarted, stored.written)
         }
 
     /** Stores a typed code and address, restarts captions once for them, then tries the connection. */

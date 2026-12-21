@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.util.Log
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ChunkedList
 import com.arbelonson.ozen.core.ConversationBreak
@@ -17,10 +18,12 @@ import java.io.IOException
 import java.util.TreeMap
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +86,10 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** Cached exports, each in its own folder. */
+    private val sharedCopies: java.io.File? = null,
+    /** Told of an autosave that failed; the autosave goes on with the next one. */
+    private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -121,11 +128,17 @@ class ConversationSaver(
             end = null
             checkForConversationBreak()
             if (startedAt == null) startedAt = currentLines.firstOrNull()?.startTimestamp ?: now()
-            if (autosave == null) {
+            if (autosave?.isActive != true) {
                 autosave = scope.launch {
-                    while (true) {
+                    while (isActive) {
                         delay(AUTOSAVE_MILLIS)
-                        if (!checkForConversationBreak()) saveInBackground()
+                        try {
+                            if (!checkForConversationBreak()) saveInBackground()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            runCatching { onAutosaveError(error) }
+                        }
                     }
                 }
             }
@@ -186,6 +199,7 @@ class ConversationSaver(
     private fun saveInBackground() {
         val record = recording(ended = false, endedAt = null, names = speakerNames()) ?: return
         writer.saveInBackground(record::make)
+        whenWritten()
         deleteExpiredIfDue()
     }
 
@@ -346,7 +360,7 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen)
+            writer.deleteExpiredNow(retention, now, onScreen).also(::forgetSharedCopyAfter)
         }
     }
 
@@ -771,8 +785,13 @@ class ConversationSaver(
         val onScreen = closed.keys + reading + id
         scope.launch(io) {
             deleteOldClips(retention, at)
-            writer.deleteExpiredNow(retention, at, onScreen)
+            forgetSharedCopyAfter(writer.deleteExpiredNow(retention, at, onScreen))
         }
+    }
+
+    /** Any export may contain expired words. Give recent shares time to finish writing and be read. */
+    private fun forgetSharedCopyAfter(deleted: Int) {
+        if (deleted > 0) sharedCopies?.let(SharedFile::pruneAfterExpiry)
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */

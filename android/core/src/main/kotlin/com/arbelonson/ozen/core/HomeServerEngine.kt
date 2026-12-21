@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
  */
 class HomeServerEngine(
     val address: String,
-    token: () -> String?,
+    private val token: () -> String?,
     private val connector: HomeServerConnecting,
     private val handshakeSeconds: Double = DEFAULT_HANDSHAKE_SECONDS,
     private val client: String = "",
@@ -63,6 +63,8 @@ class HomeServerEngine(
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
     private val pairingCode = token()
+
+    internal fun hasCurrentCode(): Boolean = pairingCode == token()
 
     private class Target(val url: URI, val token: String, val pin: String?)
 

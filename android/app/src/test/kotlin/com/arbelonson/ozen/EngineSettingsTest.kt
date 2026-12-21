@@ -4,6 +4,7 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServerCheck
+import com.arbelonson.ozen.core.HomeServerPairing
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.ReleaseFileFetching
@@ -14,8 +15,10 @@ import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -35,6 +38,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -45,7 +49,7 @@ class EngineSettingsTest {
     private val settingsFile = File(folder, "ozen-settings.json")
     private val settings = SettingsHolder(SettingsStore(settingsFile))
     private val keys = CloudKeyStore(File(folder, "cloud-keys"), ReversingCipher())
-    private val codes = HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher())
+    private val codes = HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher(), settings)
     private var restarts = 0
     private var addressWhenChecked: String? = null
     private var phoneMemory: Long? = null
@@ -84,6 +88,53 @@ class EngineSettingsTest {
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()
+    }
+
+    @Test
+    fun `a refused manual settings write keeps the working computer and its code together`() = runBlocking<Unit> {
+        val file = File(folder, "paired")
+        val original = checkNotNull(HomeServerPairing("wss://first.example.net", UUID.randomUUID().toString()))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(original))
+        val refusing = SettingsHolder(SettingsStore(settingsFile)) { throw IOException() }
+        val store = HomeServerCodeStore(file, ReversingCipher(), refusing)
+        val editor = EngineSettings(refusing, keys, store, { HomeServerCheck.Unreachable }, scope) {}
+        assertFalse(editor.saveUnsavedEntries("", "wss://typed.example.net", UUID.randomUUID().toString()))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), SettingsHolder(SettingsStore(settingsFile))).read() == original.code)
+        assertEquals(original.address, refusing.current.value.homeServerAddress)
+    }
+
+    @Test
+    fun `a typed code waiting for disk cannot overwrite a pairing scanned first`() = runBlocking<Unit> {
+        val store = HomeServerCodeStore(File(folder, "paired"), ReversingCipher(), settings)
+        val io = StandardTestDispatcher()
+        val editor = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        val manual = launch(start = CoroutineStart.UNDISPATCHED) {
+            assertFalse(editor.savePairingCode(UUID.randomUUID().toString()))
+        }
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(store.pair(scanned))
+        io.scheduler.runCurrent()
+        manual.join()
+        assertTrue(store.readFor(saved()) == scanned.code)
+    }
+
+    @Test
+    fun `a scan after the typed address reaches disk cannot inherit the typed code`() = runBlocking<Unit> {
+        val store = HomeServerCodeStore(File(folder, "paired"), ReversingCipher(), settings)
+        val io = StandardTestDispatcher()
+        val editor = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        val manual = launch(start = CoroutineStart.UNDISPATCHED) {
+            editor.saveUnsavedEntries("", "wss://typed.example.net", UUID.randomUUID().toString())
+        }
+        io.scheduler.runCurrent()
+        assertEquals("wss://typed.example.net", saved().homeServerAddress)
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(store.pair(scanned))
+        yield()
+        io.scheduler.runCurrent()
+        manual.join()
+        assertEquals(scanned.address, saved().homeServerAddress)
+        assertTrue(store.readFor(saved()) == scanned.code)
     }
 
     @Test
@@ -667,6 +718,148 @@ class EngineSettingsTest {
         engineSettings.deletePairingCode()
         assertNull(codes.read())
         assertEquals(2, restarts)
+    }
+
+    @Test
+    fun `a failed code delete still shows the warning and retry after reloading Settings`() = runBlocking<Unit> {
+        var stuck = true
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope) {}
+        fun row() = CredentialRowState(engine.pairingCodeHeld.value, engine.pairingCodeDeleteFailed.value)
+
+        assertTrue(engine.savePairingCode("code-one"))
+        assertTrue(row().showSaved)
+        assertFalse(engine.deletePairingCode())
+        val afterDelete = row()
+        engine.loadKeyState()
+        assertFalse(engine.hasPairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertTrue(row().showDelete, "Delete code disappeared after reload")
+        assertTrue(row().showWarning)
+        assertFalse(afterDelete.showSaved)
+        stuck = false
+        assertTrue(engine.deletePairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(row().showDelete)
+        assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a failed key delete still shows the warning and retry after reloading Settings`() = runBlocking<Unit> {
+        var stuck = true
+        val store = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, store, codes, { HomeServerCheck.Unreachable }, scope) {}
+        val service = settings.current.value.cloudProvider
+        fun row() = CredentialRowState(service in engine.cloudKeysHeld.value, service in engine.cloudKeyDeleteFailed.value)
+
+        assertTrue(store.save("fake-key-one", service))
+        engine.loadKeyState()
+        assertTrue(row().showSaved)
+        assertFalse(engine.deleteCloudKey())
+        val afterDelete = row()
+        engine.loadKeyState()
+        assertFalse(engine.hasCloudKey())
+        assertTrue(service in engine.cloudKeyDeleteFailed.value)
+        assertTrue(row().showDelete, "Delete key disappeared after reload")
+        assertTrue(row().showWarning)
+        assertFalse(afterDelete.showSaved)
+        stuck = false
+        assertTrue(engine.deleteCloudKey())
+        assertFalse(service in engine.cloudKeyDeleteFailed.value)
+        assertFalse(row().showDelete)
+        assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a delayed delete failure cannot flag a new pairing code`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        assertTrue(store.save("code-one"))
+        val deletion = launch(start = CoroutineStart.UNDISPATCHED) { assertFalse(engine.deletePairingCode()) }
+        io.scheduler.runCurrent()
+        assertNull(store.read())
+        assertTrue(deletion.isActive)
+
+        assertTrue(store.save("code-two"))
+        engine.pairedWithAComputer()
+        deletion.join()
+        assertEquals("code-two", store.read())
+        assertTrue(engine.hasPairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value, "Old delete failure flagged the new pairing")
+    }
+
+    @Test
+    fun `a pairing code that could not be deleted is reported, stays marked as held and does not restart captions`() = runBlocking<Unit> {
+        val stuck = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, keys, stuck, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        engine.chooseEngine(TranscriptionEngineKind.HomeServer)
+        stuck.save("code-one")
+        engine.loadKeyState()
+        restarts = 0
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.hasPairingCode())
+        assertNull(stuck.read())
+        assertEquals(0, restarts)
+    }
+
+    @Test
+    fun `a cloud key that could not be deleted is reported and stays marked as held`() = runBlocking<Unit> {
+        val stuck = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { false })
+        val engine = EngineSettings(settings, stuck, codes, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        stuck.save("fake-key-one", settings.current.value.cloudProvider)
+        engine.loadKeyState()
+        assertTrue(engine.hasCloudKey())
+        assertFalse(engine.deleteCloudKey())
+        assertTrue(engine.hasCloudKey())
+        assertNull(stuck.read(settings.current.value.cloudProvider))
+    }
+
+    @Test
+    fun `the code that could not be deleted stays flagged until a save, a pairing or a delete that works`() = runBlocking<Unit> {
+        var stuck = true
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        store.save("code-one")
+        engine.loadKeyState()
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertTrue(engine.savePairingCode("code-two"))
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        engine.pairedWithAComputer()
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        stuck = false
+        assertTrue(engine.deletePairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+    }
+
+    @Test
+    fun `the key that could not be deleted stays flagged for its service through a switch of service until a save or a delete that works`() = runBlocking<Unit> {
+        var stuck = true
+        val stuckKeys = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, stuckKeys, codes, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        val first = settings.current.value.cloudProvider
+        val other = CloudProvider.entries.first { it != first }
+        engine.acknowledgeCloud(first)
+        stuckKeys.save("fake-key-one", first)
+        engine.loadKeyState()
+        assertFalse(engine.deleteCloudKey())
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        engine.chooseCloudService(other)
+        engine.chooseCloudService(first)
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        assertTrue(engine.saveCloudKey("fake-key-two"))
+        assertEquals(emptySet(), engine.cloudKeyDeleteFailed.value)
+        assertFalse(engine.deleteCloudKey())
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        stuck = false
+        assertTrue(engine.deleteCloudKey())
+        assertEquals(emptySet(), engine.cloudKeyDeleteFailed.value)
     }
 
     @Test

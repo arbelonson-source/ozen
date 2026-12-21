@@ -864,8 +864,9 @@ class SettingsStore(private val file: File) {
      * at the last [save] that had to read it first: the settings in use then
      * stand in for it, and the caption screen says so before anything is
      * saved. A missing file (a first run) or a damaged one is not that. It
-     * stays so until a later [save] or [load] finds the file readable. The
-     * iPhone's store says the same.
+     * stays so until a later [save] or [load] finds the file readable.
+     * With [saveTakingUp] the caller still holds defaults until the write
+     * succeeds and it can take up the recovered settings.
      */
     @Volatile
     var isUnreadable: Boolean = false
@@ -969,6 +970,20 @@ class SettingsStore(private val file: File) {
     @Synchronized
     fun saveTakingUp(settings: AppSettings): AppSettings = write(settings, takingUp = true)
 
+    /** Cleanup must not guess which file to keep from defaults or a stale in-memory copy. */
+    @Synchronized
+    fun confirmsHomeServerCode(id: UUID?): Boolean {
+        if (standIn != null) return false
+        val bytes = (read() as? FileRead.Bytes)?.data ?: return false
+        val json = try {
+            Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject ?: return false
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val saved = json["homeServerCodeId"] ?: return id == null
+        return id != null && id.toString().equals(saved.settingsString(), ignoreCase = true)
+    }
+
     private fun write(settings: AppSettings, takingUp: Boolean): AppSettings {
         val base = standIn
         if (base == null) {
@@ -979,10 +994,13 @@ class SettingsStore(private val file: File) {
         }
         val mine = settingsJson(settings)
         val read = read()
-        isUnreadable = read is FileRead.Unreadable
+        if (!takingUp) isUnreadable = read is FileRead.Unreadable
         val written = when (read) {
             FileRead.Missing -> mine
-            is FileRead.Unreadable -> throw SettingsFileUnreadableException(read.error)
+            is FileRead.Unreadable -> {
+                isUnreadable = true
+                throw SettingsFileUnreadableException(read.error)
+            }
             is FileRead.Bytes -> {
                 val saved = decoded(read.data)
                 if (saved == null) {
@@ -995,6 +1013,7 @@ class SettingsStore(private val file: File) {
             }
         }
         PrivateFileWrites.write(file, written.toString().toByteArray(Charsets.UTF_8))
+        isUnreadable = false
         if (written == mine) {
             standIn = null
             return settings

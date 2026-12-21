@@ -4,12 +4,12 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.HomeServerPairing
 import com.arbelonson.ozen.core.StartupResources
 import com.arbelonson.ozen.core.TranscriptionEngineKind
-import java.util.UUID
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.arbelonson.ozen.core.PrivateFileWrites
 import java.io.File
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -25,6 +25,7 @@ class HomeServerCodeStore(
     private val file: File,
     private val cipher: CodeCipher,
     private val settings: SettingsHolder? = null,
+    private val delete: (File) -> Boolean = { it.delete() },
 ) {
     private class Saved(val id: UUID?, val code: String?)
 
@@ -45,14 +46,16 @@ class HomeServerCodeStore(
         }
     }
 
+    private fun matches(target: AppSettings): Boolean {
+        val current = settings?.current?.value ?: return true
+        return current.homeServerCodeId == target.homeServerCodeId &&
+            current.homeServerAddress == target.homeServerAddress &&
+            current.homeServerCertificatePin == target.homeServerCertificatePin
+    }
+
     fun readFor(target: AppSettings): String? {
-        val code = read()
-        val current = settings?.current?.value ?: return code
-        return code.takeIf {
-            current.homeServerCodeId == target.homeServerCodeId &&
-                current.homeServerAddress == target.homeServerAddress &&
-                current.homeServerCertificatePin == target.homeServerCertificatePin
-        }
+        if (!matches(target)) return null
+        return read().takeIf { matches(target) }
     }
 
     private fun look(id: UUID?): Saved? {
@@ -64,41 +67,85 @@ class HomeServerCodeStore(
         }
     }
 
-    fun save(code: String): Boolean = synchronized(oneAtATime) {
-        held = null
-        if (code.isBlank()) remove() else write(path(currentId), code.trim())
+    fun save(code: String): Boolean {
+        if (code.isBlank()) return remove()
+        val target = settings?.current?.value
+        if (target != null) return saveManual(target, null, code.trim())
+        return synchronized(oneAtATime) {
+            held = null
+            write(file, code.trim())
+        }
     }
 
-    fun remove(): Boolean = synchronized(oneAtATime) {
+    /** Publish the result before a pairing can replace the code. */
+    fun remove(onResult: (Boolean) -> Unit = {}): Boolean = synchronized(oneAtATime) {
+        (recoverSettings() && removeLocked()).also(onResult)
+    }
+
+    private fun removeLocked(): Boolean {
         held = null
         val target = path(currentId)
-        target.delete() || !target.exists()
+        if (!target.exists() || delete(target)) return true
+        scrub(target)
+        return !target.exists()
     }
+
+    private fun scrub(target: File) {
+        try {
+            PrivateFileWrites.write(target, ByteArray(0))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun recoverSettings(): Boolean {
+        val holder = settings ?: return true
+        return !holder.settingsUnreadable.value || holder.saveBeforePublishing {}
+    }
+
+    fun pair(pairing: HomeServerPairing): Boolean = synchronized(oneAtATime) {
+        if (!recoverSettings()) return false
+        commit(pairing.code) {
+            it.homeServerAddress = pairing.address
+            it.homeServerCertificatePin = pairing.pin
+            it.engine = TranscriptionEngineKind.HomeServer
+        }
+    }
+
+    internal fun saveManual(target: AppSettings, address: String?, code: String): Boolean = synchronized(oneAtATime) {
+        if (settings == null) return address == null && save(code)
+        if (!recoverSettings() || !matches(target)) return false
+        commit(code) {
+            if (address != null) {
+                it.homeServerAddress = address
+                it.homeServerCertificatePin = null
+            }
+        }
+    }
+
+    internal fun <T> editAddress(edit: () -> T): T = synchronized(oneAtATime, edit)
 
     // The settings file is the commit point. Until its atomic replacement the
     // new file is unreachable, even if the app dies or cannot reopen the old code.
-    fun pair(pairing: HomeServerPairing): Boolean = synchronized(oneAtATime) {
+    private fun commit(code: String, edit: (AppSettings) -> Unit): Boolean {
         val holder = checkNotNull(settings)
-        if (holder.settingsUnreadable.value) return false
         val id = UUID.randomUUID()
-        val staged = path(id)
-        if (!write(staged, pairing.code)) return false
+        if (!write(path(id), code)) return false
         val saved = holder.saveBeforePublishing {
-            it.homeServerAddress = pairing.address
-            it.homeServerCertificatePin = pairing.pin
+            edit(it)
             it.homeServerCodeId = id
-            it.engine = TranscriptionEngineKind.HomeServer
         }
-        if (saved) held = Saved(id, pairing.code)
+        if (saved) held = Saved(id, code)
         discardUnused()
-        saved
+        return saved
     }
 
     // Interrupted before commit leaves a staged file, after commit an old one.
     // A failed cleanup is harmless and the next launch retries it.
     fun discardUnused(): Unit = synchronized(oneAtATime) {
         if (settings == null || settings.settingsUnreadable.value) return@synchronized
-        val active = path(currentId)
+        val id = currentId
+        if (!settings.confirmsHomeServerCode(id)) return@synchronized
+        val active = path(id)
         val prefix = "${file.name}."
         file.parentFile?.listFiles()?.forEach { candidate ->
             if (candidate != active && (candidate == file ||

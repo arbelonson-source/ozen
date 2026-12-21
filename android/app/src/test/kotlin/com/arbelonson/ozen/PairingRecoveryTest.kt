@@ -51,6 +51,54 @@ class PairingRecoveryTest {
     }
 
     @Test
+    fun `cleanup leaves the selected file alone when memory disagrees with disk`() = runBlocking<Unit> {
+        workingPair()
+        val stale = codes(SettingsHolder(store))
+        assertTrue(request(codes(SettingsHolder(store))).acceptPending())
+        stale.discardUnused()
+        assertTrue(codes(SettingsHolder(store)).read() != null)
+    }
+
+    @Test
+    fun `a readable file whose write still fails keeps the code named on disk through another failed scan`() = runBlocking<Unit> {
+        val directory = File(folder, "settings").apply { mkdir() }
+        val path = File(directory, "saved.json")
+        val disk = SettingsStore(path)
+        assertTrue(request(codes(SettingsHolder(disk))).acceptPending())
+        val selected = File(folder, "${file.name}.${disk.load().homeServerCodeId}")
+        assertTrue(selected.isFile)
+        assertTrue(path.setReadable(false, false))
+        val holder = SettingsHolder(disk)
+        assertTrue(holder.settingsUnreadable.value)
+        assertTrue(path.setReadable(true, true))
+        assertTrue(directory.setWritable(false, false))
+        try {
+            assertFalse(holder.changeAndSave { it.speechRate = 0.5f })
+            assertFalse(request(codes(holder)).acceptPending())
+            assertTrue(selected.isFile)
+            assertTrue(holder.settingsUnreadable.value)
+        } finally {
+            directory.setWritable(true, true)
+        }
+    }
+
+    @Test
+    fun `scanning again after a startup read failure recovers settings and saves the new pairing`() = runBlocking<Unit> {
+        val path = File(folder, "saved.json")
+        val disk = SettingsStore(path)
+        disk.save(AppSettings.default.apply { speechRate = 0.5f })
+        assertTrue(path.setReadable(false, false))
+        val holder = SettingsHolder(disk)
+        val codes = codes(holder)
+        assertFalse(request(codes).acceptPending())
+        assertTrue(path.setReadable(true, true))
+        assertTrue(request(codes).acceptPending())
+        assertFalse(holder.settingsUnreadable.value)
+        assertEquals(0.5f, disk.load().speechRate)
+        assertTrue(codes.readFor(holder.current.value) != null)
+    }
+
+    @Test
     fun `a failed save never needs to decrypt or rewrite the previous code`() = runBlocking<Unit> {
         for (canRead in listOf(true, false)) {
             workingPair()
