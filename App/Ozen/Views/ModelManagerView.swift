@@ -157,6 +157,7 @@ struct ModelManagerView: View {
         // room to land; the row says why instead.
         let wontFit = !isInstalled && !isPartial && !isSelected
             && StorageSpaceGate.shortfallMegabytes(downloadMegabytes: option.installMegabytes, availableBytes: freeBytes) != nil
+        let disabled = wontFit || WhisperModelCatalog.isOffLimits(option, for: viewModel.settings.spokenLanguage, isSelected: isSelected)
         let hebrewOnly = option.isHebrewOnly && viewModel.settings.spokenLanguage != .hebrew
 
         return Button {
@@ -222,7 +223,7 @@ struct ModelManagerView: View {
                         if let size = sizesOnDisk[option.variant] {
                             Text(tr("· %1 בפועל", "· %1 actual", args: ["\(Self.format(bytes: size))"]))
                         }
-                    } else if viewModel.failedModelDownloads.hasFailed(option.variant) {
+                    } else if viewModel.failedModelDownloads.showsRetry(option.variant, disabled: disabled) {
                         Image(systemName: "exclamationmark.triangle")
                             .accessibilityHidden(true)
                         Text(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"))
@@ -264,7 +265,7 @@ struct ModelManagerView: View {
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
-        .disabled(wontFit || WhisperModelCatalog.isOffLimits(option, for: viewModel.settings.spokenLanguage, isSelected: isSelected))
+        .disabled(disabled)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if (isInstalled || isPartial) && downloadProgress == nil && !isChecking && !(isSelected && (viewModel.isListening || viewModel.phase == .paused || viewModel.phase.isTransitioning)) {
                 Button(role: .destructive) {

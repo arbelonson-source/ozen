@@ -46,6 +46,6 @@ public struct FailedModelDownloads: Sendable, Equatable {
     }
 
     public static func isStop(_ error: any Error) -> Bool {
-        error is CancellationError || (error as? URLError)?.code == .cancelled
+        error is CancellationError || error is CellularDownloadStopped || (error as? URLError)?.code == .cancelled
     }
 }

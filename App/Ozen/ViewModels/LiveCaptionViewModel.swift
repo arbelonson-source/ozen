@@ -1306,8 +1306,13 @@ public final class LiveCaptionViewModel {
     /// What a tap on a model row does. Returns true when nothing happened
     /// yet because the choice needs her confirmation first.
     public func modelRowTapped(_ variant: String, isInstalled: Bool) async -> Bool {
-        if !isInstalled, settings.whisperModelVariant != variant, isListening { return true }
-        await chooseModel(variant)
+        switch failedModelDownloads.rowAction(
+            variant, installed: isInstalled, selected: settings.whisperModelVariant == variant, listening: isListening
+        ) {
+        case .confirmSwitch: return true
+        case .choose: await chooseModel(variant)
+        case .retryDownload: downloadPickedModel(variant, retryOnly: true)
+        }
         return false
     }
 
@@ -1334,7 +1339,8 @@ public final class LiveCaptionViewModel {
     /// stopped, paused or failed (`ModelDownloadGate.startsOnPick`). It goes through
     /// the store's shared downloads, so captions started meanwhile join it,
     /// and the model screen shows its progress like any running download.
-    private func downloadPickedModel(_ variant: String) {
+    /// A retry from a failed row leaves the selection and captions alone.
+    private func downloadPickedModel(_ variant: String, retryOnly: Bool = false) {
         let store = modelStore
         guard let option = WhisperModelCatalog.option(for: variant),
               ModelDownloadGate.startsOnPick(
@@ -1346,7 +1352,8 @@ public final class LiveCaptionViewModel {
                       availableBytes: DeviceStorage.availableBytes()
                   ),
                   network: pipeline.networkConditions,
-                  allowCellular: settings.allowCellularModelDownload
+                  allowCellular: settings.allowCellularModelDownload,
+                  retryOnly: retryOnly
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
