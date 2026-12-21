@@ -23,6 +23,7 @@ import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -302,6 +303,34 @@ class ModelDownloadServiceDeviceTest {
             compose.waitUntil("the download did not finish after the service's error", 15_000) { app.settings.current.value.phoneModelFile == target.file }
         } finally {
             ModelDownloadService.progressNotification = { context, state -> ModelDownloadService.notification(context, state) }
+        }
+    }
+
+    @Test
+    fun theServiceEntersTheForegroundEvenWhenDownloadChannelSetupThrows() {
+        val setup = ModelDownloadService.channel
+        val report = ModelDownloadService.reportError
+        val failure = IllegalStateException("fake download channel failure")
+        val foreground = AtomicReference<Boolean>()
+        ModelDownloadService.channel = { throw failure }
+        ModelDownloadService.reportError = { app, error ->
+            // The service removes the notification immediately after reporting the error.
+            if (error === failure) foreground.set(runningInTheForeground())
+            report(app, error)
+        }
+        try {
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Speech model on the phone").performScrollTo()
+            compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+            assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+            compose.waitUntil("the service never reported the channel failure", 15_000) { foreground.get() != null }
+            assertEquals("the service never entered the foreground before stopping", true, foreground.get())
+            compose.waitUntil(15_000) { !ModelDownloadService.running && !runningInTheForeground() && shown() == null }
+            release.countDown()
+            compose.waitUntil(15_000) { app.settings.current.value.phoneModelFile == target.file }
+        } finally {
+            ModelDownloadService.channel = setup
+            ModelDownloadService.reportError = report
         }
     }
 

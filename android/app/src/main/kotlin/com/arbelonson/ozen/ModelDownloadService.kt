@@ -49,7 +49,15 @@ class ModelDownloadService : Service() {
             if (wake == null) wake = DownloadWakeLock.of(this)
             progressNotification(this, models.switching.value)
         } catch (error: Exception) {
-            runCatching { enterForeground(plainNotification(this)) }
+            try {
+                enterForeground(plainNotification(this))
+            } catch (fallback: Exception) {
+                // Without a valid notification Android can still end the process.
+                // Record both failures and stop immediately, without starting any jobs.
+                runCatching { reportError(application as OzenApplication, fallback) }
+                runCatching { reportError(application as OzenApplication, error) }
+                return foregroundRefused()
+            }
             runCatching { giveUp(error) }
             return START_NOT_STICKY
         }
@@ -77,7 +85,7 @@ class ModelDownloadService : Service() {
 
     private fun giveUp(error: Throwable) {
         try {
-            (application as OzenApplication).captions.noteUnrelatedError(error)
+            reportError(application as OzenApplication, error)
         } finally {
             finish()
         }
@@ -137,6 +145,7 @@ class ModelDownloadService : Service() {
 
     companion object {
         const val CHANNEL_ID = "model-download"
+        private const val FALLBACK_CHANNEL_ID = "model-download-fallback"
         const val NOTIFICATION_ID = 2
         const val ENDED_NOTIFICATION_ID = 3
         const val ACTION_CANCEL = "com.arbelonson.ozen.action.CANCEL_MODEL_DOWNLOAD"
@@ -163,7 +172,11 @@ class ModelDownloadService : Service() {
             false
         }
 
-        private fun channel(context: Context) {
+        @Volatile internal var reportError: (OzenApplication, Throwable) -> Unit = { app, error ->
+            app.captions.noteUnrelatedError(error)
+        }
+
+        @Volatile internal var channel: (Context) -> Unit = { context ->
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(downloadChannel())
         }
 
@@ -186,8 +199,20 @@ class ModelDownloadService : Service() {
         @Volatile internal var progressNotification: (Context, PhoneModelSwitch) -> Notification = { context, state -> notification(context, state) }
 
         private fun plainNotification(context: Context): Notification {
-            channel(context)
-            return Notification.Builder(context, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Ozen").build()
+            // Channel setup itself may have failed. Keep this independent of
+            // the progress channel and its translated name.
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val id = try {
+                manager.createNotificationChannel(NotificationChannel(FALLBACK_CHANNEL_ID, "Ozen", NotificationManager.IMPORTANCE_LOW))
+                FALLBACK_CHANNEL_ID
+            } catch (error: Exception) {
+                // A phone that refuses new channels may still have a usable one.
+                manager.getNotificationChannel(CHANNEL_ID)?.id ?: throw error
+            }
+            return Notification.Builder(context, id)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Ozen")
+                .build()
         }
 
         internal fun notification(context: Context, state: PhoneModelSwitch): Notification {
