@@ -105,6 +105,8 @@ class HistoryAutosaveSharedCasesTest {
             val cache = File(dir, "summaries")
             val paths = listOf(".json", ".search-v8.txt", ".search-v1.txt").map { File(cache, "${saved.id}$it") }
             paths[1].copyTo(paths[2])
+            val newer = dir.listFiles().orEmpty().maxOf { it.lastModified() } + 5_000
+            paths.drop(1).forEach { assertTrue(it.setLastModified(newer)) }
             assertEquals(1, store.search("needle").size)
             assertTrue(cache.setWritable(false, false))
             try {
