@@ -2197,7 +2197,7 @@ public final class LiveCaptionViewModel {
             }
             return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen)
         }.value
-        if deleted > 0 { ExportScratchFolder.standard.clear() }
+        if deleted > 0 { ExportScratchFolder.standard.clear(keeping: onScreen) }
         return deleted
     }
 
@@ -3132,7 +3132,8 @@ public final class LiveCaptionViewModel {
             let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
             journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
         }
-        ExportScratchFolder.standard.clear()
+        ExportScratchFolder.standard.withdraw([id])
+        ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
         if id == historySessionID {
@@ -3167,7 +3168,9 @@ public final class LiveCaptionViewModel {
 
     /// Deletes every saved conversation, including the one in progress.
     public func deleteAllConversations() throws {
+        let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
         try historyWriter.deleteAllNow()
+        ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         problemAudio?.deleteAll()

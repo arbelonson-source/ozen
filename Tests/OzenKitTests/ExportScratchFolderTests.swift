@@ -94,4 +94,82 @@ struct ExportScratchFolderTests {
         #expect(try String(contentsOf: one, encoding: .utf8) == "one")
         #expect(try String(contentsOf: two, encoding: .utf8) == "two")
     }
+
+    private final class Tally: @unchecked Sendable {
+        private let lock = NSLock()
+        private var missing = 0
+        private var done = false
+        func miss() { lock.lock(); missing += 1; lock.unlock() }
+        func finish() { lock.lock(); done = true; lock.unlock() }
+        var isDone: Bool { lock.lock(); defer { lock.unlock() }; return done }
+        var misses: Int { lock.lock(); defer { lock.unlock() }; return missing }
+    }
+
+    @Test("rewriting a copy while someone reads it never leaves a moment without the file")
+    func rewriteNeverLeavesTheFileMissing() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let key = UUID()
+        let url = try #require(scratch.writeShare("first", name: "visit", fileExtension: "srt", key: key))
+        let tally = Tally()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async {
+            while !tally.isDone {
+                if !FileManager.default.fileExists(atPath: url.path) { tally.miss() }
+            }
+            group.leave()
+        }
+        for round in 0..<300 {
+            scratch.writeShare("words \(round)", name: "visit", fileExtension: "srt", key: key)
+        }
+        tally.finish()
+        group.wait()
+        #expect(tally.misses == 0)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "words 299")
+    }
+
+    @Test("clearing keeps the copies of conversations that are still open")
+    func clearingKeepsOpenConversations() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let open = UUID()
+        let other = UUID()
+        let openURL = try #require(scratch.writeShare("open words", name: "open", fileExtension: "srt", key: open))
+        let otherURL = try #require(scratch.writeShare("other words", name: "other", fileExtension: "srt", key: other))
+        let loose = try scratch.makeFolder()
+
+        scratch.clear(keeping: [open])
+
+        #expect(try String(contentsOf: openURL, encoding: .utf8) == "open words")
+        #expect(!FileManager.default.fileExists(atPath: otherURL.path))
+        #expect(!FileManager.default.fileExists(atPath: loose.path))
+    }
+
+    @Test("a deleted conversation's copy cannot come back from a write that was still running")
+    func writeAfterDeleteWritesNothing() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let gone = UUID()
+        let kept = UUID()
+        let url = try #require(scratch.writeShare("words", name: "visit", fileExtension: "srt", key: gone))
+
+        scratch.withdraw([gone])
+        let late = scratch.writeShare("words again", name: "visit", fileExtension: "srt", key: gone)
+
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(late == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
+        #expect(scratch.writeShare("fine", name: "visit", fileExtension: "srt", key: kept) != nil)
+    }
+
+    @Test("clearing everything leaves a withdrawn conversation withdrawn")
+    func clearDoesNotReopenAWithdrawnConversation() {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let gone = UUID()
+        scratch.withdraw([gone])
+        scratch.clear()
+        #expect(scratch.writeShare("words", name: "visit", fileExtension: "srt", key: gone) == nil)
+    }
 }
