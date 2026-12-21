@@ -10,7 +10,9 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 
 class BackupRulesTest {
-    private val perPhoneMarkers = listOf("ozen-model-load.xml", "ozen-listening.xml", "ozen-away-sound.xml")
+    private val perPhoneMarkers = listOf("ozen-model-load.xml", "ozen-listening.xml", "ozen-away-sound.xml", "ozen-sounds-only.xml")
+
+    private val keptOnTransfer = emptySet<String>()
 
     private fun parse(path: String): Document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path))
 
@@ -39,6 +41,18 @@ class BackupRulesTest {
             val left = (0 until excludes.length).map { excludes.item(it) as Element }.filter { it.getAttribute("domain") == "sharedpref" }.map { it.getAttribute("path") }.toSet()
             for (marker in perPhoneMarkers) assertTrue(marker in left, "$marker would be copied by ${section.tagName}")
         }
+    }
+
+    @Test
+    fun `every preferences file the app writes is either left behind on a move or deliberately kept`() {
+        val named = Regex("""getSharedPreferences\(\s*"([^"]+)"""")
+        val used = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }
+            .flatMap { named.findAll(it.readText()).map { match -> "${match.groupValues[1]}.xml" } }.toSet()
+        assertTrue(used.isNotEmpty())
+        val transfer = parse("src/main/res/xml/data_extraction_rules.xml").getElementsByTagName("device-transfer").item(0) as Element
+        val excludes = transfer.getElementsByTagName("exclude")
+        val left = (0 until excludes.length).map { excludes.item(it) as Element }.filter { it.getAttribute("domain") == "sharedpref" }.map { it.getAttribute("path") }.toSet()
+        for (file in used) assertTrue(file in left || file in keptOnTransfer, "$file would be copied to the new phone and is not on the kept list")
     }
 
     @Test
