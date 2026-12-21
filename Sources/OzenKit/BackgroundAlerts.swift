@@ -69,6 +69,19 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         (isListening || isListeningForSoundsOnly) && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
     }
 
+    @MainActor
+    public static func shouldAskPermission(
+        readPermission: @MainActor () async -> Bool?,
+        currentState: @MainActor () -> (alertsWhenScreenOff: Bool, isListening: Bool, isListeningForSoundsOnly: Bool, isActive: Bool)
+    ) async -> Bool {
+        let allowed = await readPermission()
+        let state = currentState()
+        return state.isActive && shouldAskPermission(
+            alertsWhenScreenOff: state.alertsWhenScreenOff, allowed: allowed,
+            isListening: state.isListening, isListeningForSoundsOnly: state.isListeningForSoundsOnly
+        )
+    }
+
     public init(isEnabled: Bool = true, cooldownSeconds: Double = 30, quietHours: QuietHours = .default) {
         self.isEnabled = isEnabled
         self.cooldownSeconds = cooldownSeconds

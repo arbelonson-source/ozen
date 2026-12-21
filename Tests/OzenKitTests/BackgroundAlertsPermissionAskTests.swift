@@ -39,4 +39,24 @@ struct BackgroundAlertsPermissionAskTests {
         #expect(!asks(enabled: false, listening: true))
         #expect(!asks(enabled: false, soundsOnly: true))
     }
+
+    @MainActor
+    @Test("Use the listening, alert and foreground state when notification settings arrive")
+    func stateChangesDuringLookup() async {
+        for change in ["stop", "disable", "background", "none"] {
+            var running = true
+            var enabled = true
+            var active = true
+            let ask = await BackgroundAlertPolicy.shouldAskPermission(
+                readPermission: {
+                    if change == "stop" { running = false }
+                    if change == "disable" { enabled = false }
+                    if change == "background" { active = false }
+                    return nil
+                },
+                currentState: { (enabled, false, running, active) }
+            )
+            #expect(ask == (change == "none"), "Change during lookup: \(change)")
+        }
+    }
 }

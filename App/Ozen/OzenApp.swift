@@ -180,13 +180,17 @@ struct OzenApp: App {
             // nobody answered during onboarding (see shouldAskPermission).
             .onChange(of: viewModel.phase.isListening || viewModel.isListeningForSoundsOnly) { _, running in
                 guard running, !Self.isRunningTests, !Self.isScreenshotRun else { return }
-                let enabled = viewModel.notifyWhenInBackground
-                let listening = viewModel.phase.isListening
-                let soundsOnly = viewModel.isListeningForSoundsOnly
-                Task {
-                    let allowed = await AlertNotifier.shared.isAllowed()
-                    let ask = BackgroundAlertPolicy.shouldAskPermission(
-                        alertsWhenScreenOff: enabled, allowed: allowed, isListening: listening, isListeningForSoundsOnly: soundsOnly
+                Task { @MainActor in
+                    let ask = await BackgroundAlertPolicy.shouldAskPermission(
+                        readPermission: { await AlertNotifier.shared.isAllowed() },
+                        currentState: {
+                            (
+                                alertsWhenScreenOff: viewModel.notifyWhenInBackground,
+                                isListening: viewModel.phase.isListening,
+                                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly,
+                                isActive: UIApplication.shared.applicationState == .active
+                            )
+                        }
                     )
                     if ask { _ = await AlertNotifier.shared.requestAuthorization() }
                 }
