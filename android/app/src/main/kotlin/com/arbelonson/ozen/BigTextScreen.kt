@@ -76,6 +76,8 @@ internal fun BigTextScreen(
     canSpeak: Boolean,
     onSpeak: () -> Unit,
     onClose: () -> Unit,
+    notSpoken: Boolean = false,
+    onTryAgain: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
@@ -167,6 +169,7 @@ internal fun BigTextScreen(
             if (canSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }
+        if (notSpoken) NotSpokenNotice(look.text, onTryAgain, Modifier.padding(horizontal = 16.dp))
         if (canSpeak) Column(Modifier.padding(horizontal = 16.dp)) { MediaVolumeNotice() }
         HorizontalDivider(color = look.chrome.copy(alpha = 0.2f))
         Row(

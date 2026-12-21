@@ -788,6 +788,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "ቁልፉ ትክክል ነው፣ ግን ቀሪ ክሬዲት የለውም። በአገልግሎቱ ላይ ክሬዲት ይጨምሩ።",
   "The key was checked and the service accepted it": "ቁልፉ ተፈትሿል፤ አገልግሎቱ ተቀብሎታል",
   "The key wasn’t saved. Try again.": "ቁልፉ አልተቀመጠም። እንደገና ይሞክሩ።",
+  "The key wasn’t deleted from the phone. Try again.": "ቁልፉ ከስልኩ አልተሰረዘም። እንደገና ይሞክሩ።",
+  "The code wasn’t deleted from the phone. Try again.": "ኮዱ ከስልኩ አልተሰረዘም። እንደገና ይሞክሩ።",
   "The language model isn’t on this phone yet": "የቋንቋ ሞዴሉ እስካሁን በዚህ ስልክ ላይ የለም",
   "The language of the buttons and settings, not of the captions.": "የቁልፎችና የቅንብሮች ቋንቋ እንጂ የካፕሽኑ አይደለም።",
   "The language people around you speak. The captions are written in it.": "በዙሪያዎ ያሉ ሰዎች የሚናገሩት ቋንቋ። ካፕሽኑ በዚህ ቋንቋ ይጻፋል።",
@@ -1252,7 +1254,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።",
   "With a small starter model while the model you chose gets ready · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በመዘጋጀት ላይ እያለ · ለማቆም ይንኩ",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ",
+  "Not spoken.": "አልተነገረም።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -2043,6 +2046,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "المفتاح صالح لكن لا يوجد فيه رصيد. أضيفوا رصيدًا في الخدمة.",
   "The key was checked and the service accepted it": "تم فحص المفتاح وقبلته الخدمة",
   "The key wasn’t saved. Try again.": "لم يُحفظ المفتاح. حاولوا مجددًا.",
+  "The key wasn’t deleted from the phone. Try again.": "لم يُحذف المفتاح من الهاتف. حاولوا مجددًا.",
+  "The code wasn’t deleted from the phone. Try again.": "لم يُحذف الرمز من الهاتف. حاولوا مجددًا.",
   "The language model isn’t on this phone yet": "نموذج اللغة ليس على هذا الهاتف بعد",
   "The language of the buttons and settings, not of the captions.": "لغة الأزرار والإعدادات، وليست لغة الترجمة النصية.",
   "The language people around you speak. The captions are written in it.": "اللغة التي يتحدث بها من حولكم. تُكتب الترجمة النصية بها.",
@@ -2507,7 +2512,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "بنموذج بدء صغير ريثما يجهز النموذج الذي اخترتموه · المسوا للإيقاف المؤقت",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت",
+  "Not spoken.": "لم يُنطق."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3298,6 +3304,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "密钥有效，但已没有余额。请在该服务中充值。",
   "The key was checked and the service accepted it": "密钥已检查，服务已接受",
   "The key wasn’t saved. Try again.": "密钥没有保存成功。请重试。",
+  "The key wasn’t deleted from the phone. Try again.": "密钥没有从手机中删除。请重试。",
+  "The code wasn’t deleted from the phone. Try again.": "配对码没有从手机中删除。请重试。",
   "The language model isn’t on this phone yet": "这部手机上还没有语言模型",
   "The language of the buttons and settings, not of the captions.": "按钮和设置使用的语言，不是字幕的语言。",
   "The language people around you speak. The captions are written in it.": "你周围的人说的语言。字幕用这种语言书写。",
@@ -3762,7 +3770,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。",
   "With a small starter model while the model you chose gets ready · Tap to pause": "使用小型启动模型，您选择的模型正在准备中 · 点一下暂停",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停",
+  "Not spoken.": "未能朗读。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4553,6 +4562,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "La clé est valide, mais il ne lui reste aucun crédit. Ajoutez du crédit auprès du service.",
   "The key was checked and the service accepted it": "La clé a été vérifiée et le service l’a acceptée",
   "The key wasn’t saved. Try again.": "La clé n’a pas été enregistrée. Réessayez.",
+  "The key wasn’t deleted from the phone. Try again.": "La clé n’a pas été supprimée du téléphone. Réessayez.",
+  "The code wasn’t deleted from the phone. Try again.": "Le code n’a pas été supprimé du téléphone. Réessayez.",
   "The language model isn’t on this phone yet": "Le modèle de langue n’est pas encore sur ce téléphone",
   "The language of the buttons and settings, not of the captions.": "La langue des boutons et des réglages, pas celle des sous-titres.",
   "The language people around you speak. The captions are written in it.": "La langue que parlent les gens autour de vous. Les sous-titres sont écrits dans cette langue.",
@@ -5017,7 +5028,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Avec un petit modèle de départ, pendant que le modèle choisi se prépare · Touchez pour mettre en pause",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause",
+  "Not spoken.": "Non prononcé."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -5808,6 +5820,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "Der Schlüssel ist gültig, hat aber kein Guthaben mehr. Laden Sie Guthaben beim Dienst auf.",
   "The key was checked and the service accepted it": "Der Schlüssel wurde geprüft und der Dienst hat ihn akzeptiert",
   "The key wasn’t saved. Try again.": "Der Schlüssel wurde nicht gespeichert. Versuchen Sie es erneut.",
+  "The key wasn’t deleted from the phone. Try again.": "Der Schlüssel wurde nicht vom Telefon gelöscht. Versuchen Sie es erneut.",
+  "The code wasn’t deleted from the phone. Try again.": "Der Code wurde nicht vom Telefon gelöscht. Versuchen Sie es erneut.",
   "The language model isn’t on this phone yet": "Das Sprachmodell ist noch nicht auf diesem Telefon",
   "The language of the buttons and settings, not of the captions.": "Die Sprache der Schaltflächen und Einstellungen, nicht die der Untertitel.",
   "The language people around you speak. The captions are written in it.": "Die Sprache, die die Menschen um Sie herum sprechen. Die Untertitel werden in dieser Sprache geschrieben.",
@@ -6272,7 +6286,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Mit einem kleinen Startmodell, während das gewählte Modell vorbereitet wird · Zum Anhalten tippen",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen",
+  "Not spoken.": "Nicht gesprochen."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -7063,6 +7078,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "कुंजी सही है, लेकिन उसमें कोई क्रेडिट नहीं बचा। सेवा में क्रेडिट जोड़ें।",
   "The key was checked and the service accepted it": "कुंजी जांच ली गई और सेवा ने उसे स्वीकार किया",
   "The key wasn’t saved. Try again.": "कुंजी सहेजी नहीं गई। फिर से कोशिश करें।",
+  "The key wasn’t deleted from the phone. Try again.": "कुंजी फ़ोन से हटाई नहीं गई। फिर से कोशिश करें।",
+  "The code wasn’t deleted from the phone. Try again.": "कोड फ़ोन से हटाया नहीं गया। फिर से कोशिश करें।",
   "The language model isn’t on this phone yet": "भाषा का मॉडल अभी इस फ़ोन पर नहीं है",
   "The language of the buttons and settings, not of the captions.": "बटन और सेटिंग्स की भाषा, कैप्शन की नहीं।",
   "The language people around you speak. The captions are written in it.": "आपके आसपास के लोग जो भाषा बोलते हैं। कैप्शन इसी भाषा में लिखे जाते हैं।",
@@ -7527,7 +7544,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।",
   "With a small starter model while the model you chose gets ready · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल तैयार हो रहा है · रोकने के लिए टैप करें",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें",
+  "Not spoken.": "बोला नहीं जा सका।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8318,6 +8336,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "A chave é válida, mas já não tem crédito. Adicione crédito no serviço.",
   "The key was checked and the service accepted it": "A chave foi verificada e o serviço aceitou-a",
   "The key wasn’t saved. Try again.": "A chave não foi guardada. Tente novamente.",
+  "The key wasn’t deleted from the phone. Try again.": "A chave não foi eliminada do telemóvel. Tente novamente.",
+  "The code wasn’t deleted from the phone. Try again.": "O código não foi eliminado do telemóvel. Tente novamente.",
   "The language model isn’t on this phone yet": "O modelo de idioma ainda não está neste telemóvel",
   "The language of the buttons and settings, not of the captions.": "O idioma dos botões e das definições, não o das legendas.",
   "The language people around you speak. The captions are written in it.": "O idioma que as pessoas à sua volta falam. As legendas são escritas nesse idioma.",
@@ -8782,7 +8802,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Com um pequeno modelo inicial enquanto o modelo escolhido é preparado · Toque para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar",
+  "Not spoken.": "Não foi falado."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9573,6 +9594,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "Ключ действителен, но на нём не осталось средств. Пополните счёт в сервисе.",
   "The key was checked and the service accepted it": "Ключ проверен, сервис его принял",
   "The key wasn’t saved. Try again.": "Ключ не сохранён. Попробуйте снова.",
+  "The key wasn’t deleted from the phone. Try again.": "Ключ не удалён с телефона. Попробуйте снова.",
+  "The code wasn’t deleted from the phone. Try again.": "Код не удалён с телефона. Попробуйте снова.",
   "The language model isn’t on this phone yet": "Языковой модели пока нет на этом телефоне",
   "The language of the buttons and settings, not of the captions.": "Язык кнопок и настроек, а не субтитров.",
   "The language people around you speak. The captions are written in it.": "Язык, на котором говорят люди вокруг вас. Субтитры пишутся на нём.",
@@ -10037,7 +10060,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "С небольшой начальной моделью, пока готовится выбранная модель · Нажмите для паузы",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы",
+  "Not spoken.": "Не произнесено."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -10828,6 +10852,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "La clave es válida, pero no le queda crédito. Añade crédito en el servicio.",
   "The key was checked and the service accepted it": "Se ha comprobado la clave y el servicio la ha aceptado",
   "The key wasn’t saved. Try again.": "La clave no se ha guardado. Vuelve a intentarlo.",
+  "The key wasn’t deleted from the phone. Try again.": "La clave no se ha eliminado del teléfono. Vuelve a intentarlo.",
+  "The code wasn’t deleted from the phone. Try again.": "El código no se ha eliminado del teléfono. Vuelve a intentarlo.",
   "The language model isn’t on this phone yet": "El modelo de idioma aún no está en este teléfono",
   "The language of the buttons and settings, not of the captions.": "El idioma de los botones y los ajustes, no el de los subtítulos.",
   "The language people around you speak. The captions are written in it.": "El idioma que hablan las personas a tu alrededor. Los subtítulos se escriben en ese idioma.",
@@ -11292,7 +11318,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Con un modelo inicial pequeño mientras se prepara el modelo elegido · Toca para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar",
+  "Not spoken.": "No se dijo en voz alta."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -12083,6 +12110,8 @@
   "The key is valid, but it has no credit left. Add credit at the service.": "Ключ дійсний, але на ньому не залишилось коштів. Поповніть рахунок у сервісі.",
   "The key was checked and the service accepted it": "Ключ перевірено, сервіс його прийняв",
   "The key wasn’t saved. Try again.": "Ключ не збережено. Спробуйте знову.",
+  "The key wasn’t deleted from the phone. Try again.": "Ключ не видалено з телефона. Спробуйте знову.",
+  "The code wasn’t deleted from the phone. Try again.": "Код не видалено з телефона. Спробуйте знову.",
   "The language model isn’t on this phone yet": "Мовної моделі ще немає на цьому телефоні",
   "The language of the buttons and settings, not of the captions.": "Мова кнопок і налаштувань, а не субтитрів.",
   "The language people around you speak. The captions are written in it.": "Мова, якою говорять люди навколо вас. Субтитри пишуться нею.",
@@ -12547,6 +12576,7 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "З невеликою початковою моделлю, поки готується обрана модель · Натисніть для паузи",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи",
+  "Not spoken.": "Не вимовлено."
  }
 }

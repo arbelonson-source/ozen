@@ -176,10 +176,13 @@ struct OzenApp: App {
                     args: ["\(DeviceWord.brand)"]
                 ))
             }
-            // Asked once, the first time captions or sounds-only run, if
-            // nobody answered during onboarding (see shouldAskPermission).
-            .onChange(of: viewModel.phase.isListening || viewModel.isListeningForSoundsOnly) { _, running in
-                guard running, !Self.isRunningTests, !Self.isScreenshotRun else { return }
+            // A direct switch between modes can retry a permission check
+            // interrupted by locking the phone.
+            .onChange(of: BackgroundAlertPolicy.listeningMode(
+                isListening: viewModel.phase.isListening,
+                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly
+            )) { _, mode in
+                guard mode != .stopped, !Self.isRunningTests, !Self.isScreenshotRun else { return }
                 Task { @MainActor in
                     let ask = await BackgroundAlertPolicy.shouldAskPermission(
                         readPermission: { await AlertNotifier.shared.isAllowed() },

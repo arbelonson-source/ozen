@@ -54,6 +54,15 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     public var quietHours: QuietHours
     private var lastNotified: [String: TimeInterval] = [:]
 
+    public enum ListeningMode: Equatable, Sendable {
+        case stopped, captions, soundsOnly
+    }
+
+    public static func listeningMode(isListening: Bool, isListeningForSoundsOnly: Bool) -> ListeningMode {
+        if isListeningForSoundsOnly { return .soundsOnly }
+        return isListening ? .captions : .stopped
+    }
+
     /// Whether to ask iOS for notification permission now. Alerts with the
     /// screen off are on by default, but the only ask was a skippable
     /// onboarding button: skipped, iOS never asked, and every locked-phone
@@ -66,7 +75,8 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     public static func shouldAskPermission(
         alertsWhenScreenOff: Bool, allowed: Bool?, isListening: Bool, isListeningForSoundsOnly: Bool
     ) -> Bool {
-        (isListening || isListeningForSoundsOnly) && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
+        let mode = listeningMode(isListening: isListening, isListeningForSoundsOnly: isListeningForSoundsOnly)
+        return mode != .stopped && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
     }
 
     @MainActor

@@ -41,6 +41,28 @@ struct BackgroundAlertsPermissionAskTests {
     }
 
     @MainActor
+    @Test("Switching to sounds only retries a captions lookup interrupted by locking the phone")
+    func handoverAfterBackgroundLookup() async {
+        let captions = BackgroundAlertPolicy.listeningMode(isListening: true, isListeningForSoundsOnly: false)
+        let sounds = BackgroundAlertPolicy.listeningMode(isListening: false, isListeningForSoundsOnly: true)
+        let stopped = BackgroundAlertPolicy.listeningMode(isListening: false, isListeningForSoundsOnly: false)
+        #expect(stopped != captions)
+        #expect(stopped != sounds)
+
+        let firstAsk = await BackgroundAlertPolicy.shouldAskPermission(
+            readPermission: { nil }, currentState: { (true, true, false, false) }
+        )
+        #expect(!firstAsk)
+        var retry = false
+        if captions != sounds {
+            retry = await BackgroundAlertPolicy.shouldAskPermission(
+                readPermission: { nil }, currentState: { (true, false, true, true) }
+            )
+        }
+        #expect(retry)
+    }
+
+    @MainActor
     @Test("Use the listening, alert and foreground state when notification settings arrive")
     func stateChangesDuringLookup() async {
         for change in ["stop", "disable", "background", "none"] {
