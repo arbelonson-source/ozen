@@ -9,10 +9,7 @@ struct HistoryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var sessions: [TranscriptSessionSummary] = []
-    /// Whether `sessions` holds every saved conversation: not before the
-    /// first load, nor while it holds a search's results.
-    @State private var sessionsAreEveryConversation = false
-    @State private var damagedDates: [TimeInterval] = []
+    @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
@@ -30,6 +27,8 @@ struct HistoryView: View {
     @State private var openingRecording = false
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
+    @State private var exportSkipped = 0
+    @State private var unreadable = 0
 
     private var transcribeSection: some View {
         Section {
@@ -78,7 +77,7 @@ struct HistoryView: View {
                     .foregroundStyle(.readable(.red))
             }
             Toggle(tr("שמירת שיחות", "Save conversations"), isOn: $viewModel.saveHistory)
-            retentionRow
+            retentionRow.disabled(damagedDates == nil)
         } footer: {
             Text(Self.savingFooter(saving: viewModel.saveHistory, size: ModelManagerView.format(bytes: totalSize), retention: viewModel.historyRetention))
         }
@@ -201,7 +200,10 @@ struct HistoryView: View {
     }
 
     private var emptyConversationsMessage: String {
-        Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
+        if query.isEmpty, sessions.isEmpty, let notice = TranscriptHistoryStore.exportAllSkippedNotice(unreadable) {
+            return notice
+        }
+        return Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
     }
 
     /// With saving off, "yet" promised conversations that won't come.
@@ -296,6 +298,18 @@ struct HistoryView: View {
         reload()
     }
 
+    @ViewBuilder private var exportNotice: some View {
+        if let notice = TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped) {
+            HStack {
+                Text(notice).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(tr("סגירה", "Close")) { exportSkipped = 0 }
+            }
+            .padding()
+            .background(.regularMaterial)
+        }
+    }
+
     var body: some View {
         List {
             if query.isEmpty {
@@ -326,6 +340,7 @@ struct HistoryView: View {
                 TranscribeRecordingView(model: transcribing)
             }
         }
+        .safeAreaInset(edge: .top) { exportNotice }
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
@@ -346,7 +361,12 @@ struct HistoryView: View {
             if !sessions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(
-                        item: AllConversationsExport(store: viewModel.historyStore, marksUncertain: viewModel.display.markUncertainLines, currentLanguageCode: viewModel.settings.languageCode),
+                        item: AllConversationsExport(
+                            store: viewModel.historyStore,
+                            marksUncertain: viewModel.display.markUncertainLines,
+                            currentLanguageCode: viewModel.settings.languageCode,
+                            onSkipped: { exportSkipped = $0 }
+                        ),
                         preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
                     ) {
                         Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")
@@ -416,7 +436,8 @@ struct HistoryView: View {
         Binding(
             get: { viewModel.historyRetention },
             set: { choice in
-                if expiredCount(under: choice) != 0 {
+                guard let count = expiredCount(under: choice) else { return }
+                if count != 0 {
                     pendingRetention = choice
                 } else {
                     apply(choice)
@@ -428,12 +449,13 @@ struct HistoryView: View {
     private var retentionMessage: String {
         let kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
         guard let cutoff = pendingRetention?.cutoff(now: Date().timeIntervalSince1970),
-              damagedDates.contains(where: { $0 < cutoff }) else { return kept }
+              let damagedDates, damagedDates.contains(where: { $0 < cutoff }) else { return kept }
         return tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
     }
 
     private func expiredCount(under retention: HistoryRetention) -> Int? {
-        retention.expiringCount(in: sessionsAreEveryConversation ? sessions : nil, damagedDates: damagedDates, now: Date().timeIntervalSince1970)
+        guard let damagedDates else { return nil }
+        return retention.expiringCount(in: sessions, damagedDates: damagedDates, now: Date().timeIntervalSince1970)
     }
 
     private func apply(_ retention: HistoryRetention) {
@@ -469,17 +491,17 @@ struct HistoryView: View {
     private func reloadInBackground() async {
         let store = viewModel.historyStore
         let text = query
-        let (found, damaged, size) = await Task.detached(priority: .userInitiated) {
-            let (summaries, dates) = text.isEmpty ? store.listForRetention() : (store.search(text), [TimeInterval]())
-            return (summaries, dates, store.totalSizeOnDisk())
+        let protected = viewModel.protectedHistoryIDs
+        let (listing, size) = await Task.detached(priority: .userInitiated) {
+            (store.historyForDisplay(query: text, protecting: protected), store.totalSizeOnDisk())
         }.value
         // A newer search may have finished first; only the current one wins.
         guard text == query else { return }
-        sessions = found
-        damagedDates = damaged
-        sessionsAreEveryConversation = text.isEmpty
+        sessions = listing.summaries
+        damagedDates = listing.damagedDates
+        unreadable = listing.unreadable
         totalSize = size
-        speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: found, everyConversation: text.isEmpty)
+        speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: listing.summaries, everyConversation: text.isEmpty)
     }
 }
 

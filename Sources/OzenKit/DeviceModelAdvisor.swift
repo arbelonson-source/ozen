@@ -61,6 +61,14 @@ public struct DeviceModelCheck: Codable, Equatable, Sendable {
 public enum DeviceModelAdvisor {
     public static let minimumMeasuredPasses = 5
 
+    /// The saved check, when it was made on this phone. A settings file
+    /// restored from another phone brings that phone's list of models and
+    /// its speed, which say nothing about this one.
+    public static func check(_ saved: DeviceModelCheck?, onDevice deviceName: String) -> DeviceModelCheck? {
+        guard let saved, saved.deviceName == deviceName else { return nil }
+        return saved
+    }
+
     public static func timingToKeep(from saved: DeviceModelCheck?, onDevice deviceName: String) -> LivePassMeasurement? {
         guard let saved, saved.deviceName == deviceName else { return nil }
         return saved.measurement

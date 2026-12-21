@@ -545,6 +545,7 @@ public final class CaptionPipeline {
     /// Chunks of this capture the voice reader has taken. Fewer than the
     /// capture delivered means talk may be waiting unheard.
     private var voiceChunksRead = 0
+    private var finalsHandled = 0
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -1008,7 +1009,7 @@ public final class CaptionPipeline {
             await engine.setDecodeProgress(nil)
             guard runID == run else { return }
         } else {
-            let replayed = replaying(replay, then: fan.outputs[0], byDecoding: engine.reportsDecodeProgress)
+            let replayed = replaying(replay, then: fan.outputs[0], engineSamples: fan.engineSamples, byDecoding: engine.reportsDecodeProgress)
             engineAudio = replayed.audio
             crossing = replayed.report == nil ? nil : replayed.reader
             await engine.setDecodeProgress(replayed.report)
@@ -1030,6 +1031,7 @@ public final class CaptionPipeline {
             guard runID == run else { return }
         }
         lastCloudNetworkReturn = nil
+        finalsHandled = 0
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = fan.outputs[1]
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
@@ -1065,6 +1067,7 @@ public final class CaptionPipeline {
                     self.confirmConnection(run: run)
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
+                    if token.isFinal { self.finalsHandled += 1 }
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
             } catch let error as CloudSpeechError {
@@ -2561,7 +2564,7 @@ public final class CaptionPipeline {
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
-            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? firstHeardPosition(of: incoming)
+            let heardAt = utteranceFirstHeard[incoming.utteranceID] ?? recentAudio.totalAppended
             // A line cut off by a lost connection was never finished: the replay hears it again.
             let finished = incoming.isFinal && !incoming.isCutOff
             utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
@@ -3661,13 +3664,6 @@ public final class CaptionPipeline {
         }
     }
 
-    /// Where a line first counts as heard. For the starter, which can hand in a line only after later speech arrived, the audio position its words come from, not the time they arrived: the speech after that was not decoded.
-    private func firstHeardPosition(of token: TranscriptToken) -> Int {
-        let arrived = recentAudio.totalAppended
-        guard starterCover, let sample = token.speechStartSample ?? token.speechEndSample else { return arrived }
-        return min(arrived, max(sessionAudioStart, sessionAudioStart + sample - replayedSamples))
-    }
-
     private func replayFromNow() -> ReplayFrom {
         var begin = sessionAudioStart
         var dedupe: [String] = []
@@ -3709,7 +3705,7 @@ public final class CaptionPipeline {
     /// is counted by what it says it has decoded instead: `report` is for
     /// its `setDecodeProgress`, and the pulls then count nothing.
     private func replaying(
-        _ replay: [Float], then live: AsyncStream<[Float]>, byDecoding: Bool
+        _ replay: [Float], then live: AsyncStream<[Float]>, engineSamples: ArrivalCounter, byDecoding: Bool
     ) -> (audio: AsyncStream<[Float]>, reader: ReplayReader, report: (@Sendable (Int, Int) -> Void)?) {
         let step = Int(Self.sampleRate / 5)
         let (queue, continuation) = AsyncStream<ReplayChunk>.makeStream(
@@ -3724,7 +3720,9 @@ public final class CaptionPipeline {
             }
             for await chunk in live {
                 if Task.isCancelled { break }
-                continuation.yield(ReplayChunk(samples: chunk, isLive: true))
+                if case .dropped(let lost) = continuation.yield(ReplayChunk(samples: chunk, isLive: true)) {
+                    engineSamples.increment(by: -lost.samples.count)
+                }
             }
             continuation.finish()
         }
@@ -3967,6 +3965,12 @@ public final class CaptionPipeline {
 
     func canSwitchBack(answeredChecks: Int) -> Bool {
         if isReadingVoice { return false }
+        if starterCover, let engine = currentEngine {
+            // Read downstream in order: queued audio can become speech,
+            // then a yielded final, while this check is running.
+            if let taken = engine.intakeSamples, let fanOut, taken < fanOut.engineSamples.value + replayedSamples { return false }
+            if engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled { return false }
+        }
         if phase == .listening, let fanOut, fanOut.delivered > voiceChunksRead { return false }
         if isBetweenSentences { return true }
         guard answeredChecks >= switchBackAfterAnsweredChecks else { return false }
@@ -4285,7 +4289,6 @@ public final class CaptionPipeline {
             if moment, !Task.isCancelled, isCoveringForCloud, let latest = coveredSettings, engineCacheKey(latest) == key {
                 waitingModelTask = nil
                 logEvent(.note("the model is ready, captions go over to it from the built-in recognition"))
-                if starterCover { prepareReplay(from: replayFromNow()) }
                 await switchBack(to: latest)
                 if phase.isListening, activeEngineKind == latest.engine { builtInHandOvers += 1 }
                 return
@@ -5073,7 +5076,7 @@ final class ArrivalCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var value: Int { lock.withLock { count } }
-    func increment() { lock.withLock { count += 1 } }
+    func increment(by amount: Int = 1) { lock.withLock { count += amount } }
 }
 
 private struct ReplayChunk: Sendable {

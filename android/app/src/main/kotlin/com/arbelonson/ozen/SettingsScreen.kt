@@ -643,15 +643,22 @@ private fun CloudConsentDialog(service: CloudProvider, onAllow: () -> Unit, onCa
     )
 }
 
+internal class CredentialRowState(held: Boolean, deleteFailed: Boolean) {
+    val showSaved = held && !deleteFailed
+    val showDelete = held || deleteFailed
+    val showWarning = deleteFailed
+}
+
 @Composable
 private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, keyDraft: MutableState<String>) {
     val service = current.cloudProvider
     val keysHeld by engineSettings.cloudKeysHeld.collectAsStateWithLifecycle()
-    val hasKey = service in keysHeld
     val keyCheck by engineSettings.cloudKeyCheck.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var draft by keyDraft
     var saveFailed by remember(service) { mutableStateOf(false) }
+    val deleteFailedFor by engineSettings.cloudKeyDeleteFailed.collectAsStateWithLifecycle()
+    val keyRow = CredentialRowState(service in keysHeld, service in deleteFailedFor)
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
@@ -688,7 +695,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 // A refused key isn't shown as a green "saved" with the
                 // refusal further down: the refusal takes the green line's place.
-                if (hasKey) {
+                if (keyRow.showSaved) {
                     keyCheck?.takeIf { refused }?.let { KeyCheckLine(it) } ?: Text(tr("מפתח שמור בטלפון", "Key saved on the phone"), color = savedGreen())
                 } else {
                     Text(
@@ -709,7 +716,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                     },
                     label = {
                         Text(
-                            if (hasKey) {
+                            if (keyRow.showSaved) {
                                 tr("מפתח חדש במקום השמור", "New key instead of the saved one")
                             } else {
                                 tr("הדביקו כאן את המפתח של %1", "Paste your %1 key here", listOf(service.displayName))
@@ -724,8 +731,9 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                 )
                 if (draft.isNotBlank()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
                 if (saveFailed) Warning(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
-                keyCheck?.takeIf { !refused }?.let { KeyCheckLine(it) }
-                if (hasKey) {
+                keyCheck?.takeIf { keyRow.showSaved && !refused }?.let { KeyCheckLine(it) }
+                if (keyRow.showDelete) {
+                    if (keyRow.showWarning) Warning(tr("המפתח לא נמחק מהטלפון. נסו שוב.", "The key wasn’t deleted from the phone. Try again."))
                     TextButton(onClick = { confirmingDelete = true }) {
                         Text(tr("מחיקת המפתח", "Delete key"), color = MaterialTheme.colorScheme.error)
                     }
@@ -790,6 +798,8 @@ private fun HomeComputerSection(
     val hasCode by engineSettings.pairingCodeHeld.collectAsStateWithLifecycle()
     var code by codeDraft
     var codeSaveFailed by remember { mutableStateOf(false) }
+    val codeDeleteFailed by engineSettings.pairingCodeDeleteFailed.collectAsStateWithLifecycle()
+    val codeRow = CredentialRowState(hasCode, codeDeleteFailed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val addressFocus = remember { FocusRequester() }
@@ -935,7 +945,7 @@ private fun HomeComputerSection(
         }
         item {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                if (hasCode) Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), color = savedGreen())
+                if (codeRow.showSaved) Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), color = savedGreen())
                 OutlinedTextField(
                     value = code,
                     onValueChange = {
@@ -943,7 +953,7 @@ private fun HomeComputerSection(
                         codeSaveFailed = false
                     },
                     label = {
-                        Text(if (hasCode) tr("קוד חדש במקום השמור", "New code instead of the saved one") else tr("קוד הצימוד מהמחשב", "The pairing code from the computer"))
+                        Text(if (codeRow.showSaved) tr("קוד חדש במקום השמור", "New code instead of the saved one") else tr("קוד הצימוד מהמחשב", "The pairing code from the computer"))
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -980,7 +990,8 @@ private fun HomeComputerSection(
             }
         }
         item { HomeComputerBeam(engineSettings, current.homeServerBeam, onMoved = forgetCheck) }
-        if (hasCode) {
+        if (codeRow.showDelete) {
+            if (codeRow.showWarning) item { Warning(tr("הקוד לא נמחק מהטלפון. נסו שוב.", "The code wasn’t deleted from the phone. Try again."), Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             item {
                 TextButton(onClick = { confirmingCodeDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text(tr("מחיקת הקוד", "Delete code"), color = MaterialTheme.colorScheme.error)
@@ -1001,8 +1012,7 @@ private fun HomeComputerSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { engineSettings.deletePairingCode() }
-                        forgetCheck()
+                        scope.launch { if (engineSettings.deletePairingCode()) forgetCheck() }
                         confirmingCodeDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }

@@ -6,6 +6,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -18,6 +19,40 @@ import kotlinx.serialization.json.jsonPrimitive
 class DamagedConversationsSharedCasesTest {
     private val day = 86_400.0
     private val now = 2_000_000_000.0
+
+    @Test
+    fun `a search with no matches cannot authorize automatic deletion`() {
+        val directory = Files.createTempDirectory("ozen-search").toFile()
+        try {
+            val store = TranscriptHistoryStore(directory)
+            val (matches, dates) = store.historyForDisplay("missing", emptySet())
+            assertTrue(matches.isEmpty())
+            assertNull(dates)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the full scan counts only damaged files that can be deleted`() {
+        val directory = Files.createTempDirectory("ozen-count").toFile()
+        try {
+            val store = TranscriptHistoryStore(directory)
+            val open = UUID.randomUUID()
+            for (id in listOf(open, UUID.randomUUID())) {
+                val file = File(directory, "$id.json")
+                file.writeText("{")
+                assertTrue(file.setLastModified(((now - 40 * day) * 1_000).toLong()))
+            }
+            val (summaries, dates, unreadable) = store.historyForDisplay("", setOf(open))
+            assertEquals(2, unreadable)
+            val count = HistoryRetention.Month.expiringCount(summaries, now, requireNotNull(dates))
+            assertEquals(1, count)
+            assertEquals(count, store.deleteConversations(now - 30 * day, setOf(open)))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun `expired files go whether or not they can be read, as in the shared table`() {
@@ -56,7 +91,8 @@ class DamagedConversationsSharedCasesTest {
                 if (case.getValue("protected").jsonPrimitive.boolean) protected += id
             }
             val failures = mutableListOf<String>()
-            val (summaries, dates) = store.listForRetention(protected)
+            val (summaries, scanned) = store.historyForDisplay("", protected)
+            val dates = requireNotNull(scanned)
             val count = HistoryRetention.Month.expiringCount(summaries, now, dates)
             if (count != cases.count { it.getValue("gone").jsonPrimitive.boolean }) failures += "warning count: $count"
             val damagedOnly = HistoryRetention.Month.expiringCount(emptyList(), now, dates)

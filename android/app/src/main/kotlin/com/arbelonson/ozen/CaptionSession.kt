@@ -662,9 +662,17 @@ class CaptionSession(
             return historyStore.listSummaries()
         }
 
-        override fun listForRetention(): Pair<List<TranscriptSessionSummary>, List<Double>> {
+        override suspend fun historyForDisplay(query: String): TranscriptHistoryStore.Listing {
+            val protectedIDs = conversations.protectedHistoryIDs()
+            return withContext(Dispatchers.IO) {
+                historyWriter.waitUntilIdle()
+                historyStore.historyForDisplay(query, protectedIDs)
+            }
+        }
+
+        override fun listForExport(): List<TranscriptSessionSummary?> {
             historyWriter.waitUntilIdle()
-            return historyStore.listForRetention()
+            return historyStore.listForExport()
         }
 
         override fun search(query: String): List<TranscriptSessionSummary> {
