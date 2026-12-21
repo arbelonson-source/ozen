@@ -399,6 +399,8 @@ class AppSettings(
      * Ozen is listening away from the screen; see `TorchFlash`. Off by default.
      */
     var flashCameraLight: Boolean = false,
+    /** Selects the encrypted code file committed with this address. Older installations use the original file. */
+    var homeServerCodeId: UUID? = null,
 ) {
     var homeServerBeam: Int = minOf(maxOf(homeServerBeam, homeServerBeamRange.first), homeServerBeamRange.last)
 
@@ -575,6 +577,7 @@ class AppSettings(
             phoneLiveMeasurement = phoneLiveMeasurement,
             modelFitDismissed = modelFitDismissed,
             homeServerCertificatePin = homeServerCertificatePin,
+            homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
         )
         other.homeServerBeam = homeServerBeam
@@ -590,7 +593,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, flashCameraLight, handPickedModelFile,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -645,6 +648,7 @@ class AppSettings(
         phoneSpeed?.let { put("phoneSpeed", it.toJsonObject()) }
         phoneLiveMeasurement?.let { put("phoneLiveMeasurement", it.toJsonObject()) }
         put("modelFitDismissed", JsonArray(modelFitDismissed.map { JsonPrimitive(it) }))
+        homeServerCodeId?.let { put("homeServerCodeId", it.toString()) }
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
     }.toString()
@@ -821,6 +825,7 @@ class AppSettings(
                 phoneSpeed = container.lenientObject("phoneSpeed") { PhoneSpeed.fromJsonObject(it as JsonObject) ?: error("not a usable speed") },
                 phoneLiveMeasurement = container.lenientObject("phoneLiveMeasurement") { LiveMeasurement.fromJsonObject(it as JsonObject) ?: error("not a usable measurement") },
                 modelFitDismissed = container.lenientStrings("modelFitDismissed") ?: emptyList(),
+                homeServerCodeId = container.lenientString("homeServerCodeId")?.takeIf { settingsUuidPattern.matches(it) }?.let(UUID::fromString),
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
             )

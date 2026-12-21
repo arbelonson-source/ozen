@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
  */
 class HomeServerEngine(
     val address: String,
-    private val token: () -> String?,
+    token: () -> String?,
     private val connector: HomeServerConnecting,
     private val handshakeSeconds: Double = DEFAULT_HANDSHAKE_SECONDS,
     private val client: String = "",
@@ -61,6 +61,8 @@ class HomeServerEngine(
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
+
+    private val pairingCode = token()
 
     private class Target(val url: URI, val token: String, val pin: String?)
 
@@ -465,7 +467,7 @@ class HomeServerEngine(
     private fun destination(): Target {
         val url = HomeServer.url(address)
             ?: throw EngineUnavailability.homeServerUnreachable(if (HomeServer.needsEncryptedAddress(address)) HomeServer.NEEDS_ENCRYPTION else HomeServer.NO_ADDRESS)
-        val code = token()
+        val code = pairingCode
         if (code.isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
         return Target(url, code, certificatePin)
     }

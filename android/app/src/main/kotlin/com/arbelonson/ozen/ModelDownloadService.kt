@@ -102,8 +102,6 @@ class ModelDownloadService : Service() {
     /** Android 15 caps how long a data sync service may run in a day; the download goes on as it would without one. */
     override fun onTimeout(startId: Int, fgsType: Int) = finish()
 
-    override fun onTaskRemoved(rootIntent: Intent?) = finish()
-
     override fun onDestroy() {
         running = false
         scope.cancel()

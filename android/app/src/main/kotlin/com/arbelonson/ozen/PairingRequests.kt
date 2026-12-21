@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.HomeServerPairing
-import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
@@ -14,10 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class PairingRequests(
-    private val settings: SettingsHolder,
-    private val saveCode: (String) -> Boolean,
+    private val codes: HomeServerCodeStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val readCode: () -> String? = { null },
 ) {
     val pending = MutableStateFlow<HomeServerPairing?>(null)
     val linkBroken = MutableStateFlow(false)
@@ -47,28 +44,7 @@ class PairingRequests(
     }
 
     private suspend fun save(pairing: HomeServerPairing): Boolean {
-        val before = settings.current.value
-        val oldCode = withContext(io) { readCode() }
-        if (!withContext(io) { saveCode(pairing.code) }) {
-            saveFailed.value = true
-            return false
-        }
-        val saved = withContext(io) {
-            settings.changeAndSave {
-                it.homeServerAddress = pairing.address
-                it.homeServerCertificatePin = pairing.pin
-                it.engine = TranscriptionEngineKind.HomeServer
-            }
-        }
-        if (!saved) {
-            withContext(io) {
-                oldCode?.let(saveCode)
-                settings.changeAndSave {
-                    it.homeServerAddress = before.homeServerAddress
-                    it.homeServerCertificatePin = before.homeServerCertificatePin
-                    it.engine = before.engine
-                }
-            }
+        if (!withContext(io) { codes.pair(pairing) }) {
             saveFailed.value = true
             return false
         }
