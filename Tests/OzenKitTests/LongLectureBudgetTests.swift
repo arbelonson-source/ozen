@@ -55,6 +55,30 @@ struct LongLectureBudgetTests {
         (1...times).map { _ in milliseconds(work) }.min() ?? 0
     }
 
+    private func medianTimes(_ work: (TranscriptSessionRecord) -> Void) -> (Double, Double) {
+        let quarter = lecture.record(lines: 500)
+        for _ in 0..<2 {
+            work(quarter)
+            work(record)
+        }
+
+        // Give both timings 2,000 lines of work and alternate which goes first.
+        var small: [Double] = []
+        var whole: [Double] = []
+        func timeQuarter() { small.append(milliseconds { for _ in 0..<4 { work(quarter) } } / 4) }
+        func timeWhole() { whole.append(milliseconds { work(record) }) }
+        for round in 0..<7 {
+            if round.isMultiple(of: 2) {
+                timeQuarter()
+                timeWhole()
+            } else {
+                timeWhole()
+                timeQuarter()
+            }
+        }
+        return (small.sorted()[3], whole.sorted()[3])
+    }
+
     private func withStore(_ body: (TranscriptHistoryStore, URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-long-lecture-budget-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -97,26 +121,16 @@ struct LongLectureBudgetTests {
 
     @Test("the summary and the numbers take time in step with the lines and within their budget")
     func summaryAndNumbersAreLinear() {
-        func work(_ lines: Int) -> Double {
-            let part = lecture.record(lines: lines)
-            return best(7) { _ = HistoryOpening.extras(of: part, query: "", languageCode: "he", isCancelled: { false }) }
+        let (small, whole) = medianTimes { part in
+            _ = HistoryOpening.extras(of: part, query: "", languageCode: "he", isCancelled: { false })
         }
-        _ = work(500)
-        let small = work(500)
-        let whole = work(2_000)
         #expect(whole < Self.summaryMilliseconds, "the summary and numbers took \(whole) ms")
         #expect(whole < small * Self.linearAllowance, "four times the lines took \(whole / small) times as long")
     }
 
     @Test("sharing as subtitles gives one cue per line, in step with the lines and within its budget")
     func subtitlesAreLinear() {
-        func work(_ lines: Int) -> Double {
-            let part = lecture.record(lines: lines)
-            return best(7) { _ = HistorySubtitles.srt(part, languageCode: "he") }
-        }
-        _ = work(500)
-        let small = work(500)
-        let whole = work(2_000)
+        let (small, whole) = medianTimes { _ = HistorySubtitles.srt($0, languageCode: "he") }
         let srt = HistorySubtitles.srt(record, languageCode: "he")
         #expect(srt.components(separatedBy: " --> ").count - 1 == record.segments.count)
         #expect(whole < Self.subtitlesMilliseconds, "building the subtitles took \(whole) ms")
