@@ -696,6 +696,53 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `the code that could not be deleted stays flagged until a save, a pairing or a delete that works`() = runBlocking<Unit> {
+        var stuck = true
+        val store = HomeServerCodeStore(File(folder, "stuck-code"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        store.save("code-one")
+        engine.loadKeyState()
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        assertTrue(engine.savePairingCode("code-two"))
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        assertTrue(engine.pairingCodeDeleteFailed.value)
+        engine.pairedWithAComputer()
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertFalse(engine.deletePairingCode())
+        stuck = false
+        assertTrue(engine.deletePairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+    }
+
+    @Test
+    fun `the key that could not be deleted stays flagged for its service through a switch of service until a save or a delete that works`() = runBlocking<Unit> {
+        var stuck = true
+        val stuckKeys = CloudKeyStore(File(folder, "stuck-keys"), ReversingCipher(), delete = { !stuck && it.delete() })
+        val engine = EngineSettings(settings, stuckKeys, codes, { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
+        val first = settings.current.value.cloudProvider
+        val other = CloudProvider.entries.first { it != first }
+        engine.acknowledgeCloud(first)
+        stuckKeys.save("fake-key-one", first)
+        engine.loadKeyState()
+        assertFalse(engine.deleteCloudKey())
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        engine.chooseCloudService(other)
+        engine.chooseCloudService(first)
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        assertTrue(engine.saveCloudKey("fake-key-two"))
+        assertEquals(emptySet(), engine.cloudKeyDeleteFailed.value)
+        assertFalse(engine.deleteCloudKey())
+        assertEquals(setOf(first), engine.cloudKeyDeleteFailed.value)
+        stuck = false
+        assertTrue(engine.deleteCloudKey())
+        assertEquals(emptySet(), engine.cloudKeyDeleteFailed.value)
+    }
+
+    @Test
     fun `a pairing code the phone could not seal is reported and does not restart captions`() = runBlocking<Unit> {
         val failing = EngineSettings(settings, keys, HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher(failsToSeal = true)), { HomeServerCheck.Unreachable }, scope) { restarts += 1 }
         failing.chooseEngine(TranscriptionEngineKind.HomeServer)

@@ -652,7 +652,8 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     val scope = rememberCoroutineScope()
     var draft by keyDraft
     var saveFailed by remember(service) { mutableStateOf(false) }
-    var deleteFailed by remember(service) { mutableStateOf(false) }
+    val deleteFailedFor by engineSettings.cloudKeyDeleteFailed.collectAsStateWithLifecycle()
+    val deleteFailed = service in deleteFailedFor
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
@@ -754,7 +755,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { deleteFailed = !engineSettings.deleteCloudKey() }
+                        scope.launch { engineSettings.deleteCloudKey() }
                         confirmingDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }
@@ -792,7 +793,7 @@ private fun HomeComputerSection(
     val hasCode by engineSettings.pairingCodeHeld.collectAsStateWithLifecycle()
     var code by codeDraft
     var codeSaveFailed by remember { mutableStateOf(false) }
-    var codeDeleteFailed by remember { mutableStateOf(false) }
+    val codeDeleteFailed by engineSettings.pairingCodeDeleteFailed.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val addressFocus = remember { FocusRequester() }
@@ -1005,8 +1006,7 @@ private fun HomeComputerSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { codeDeleteFailed = !engineSettings.deletePairingCode() }
-                        forgetCheck()
+                        scope.launch { if (engineSettings.deletePairingCode()) forgetCheck() }
                         confirmingCodeDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }

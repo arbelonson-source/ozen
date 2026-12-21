@@ -94,6 +94,11 @@ class EngineSettings(
 
     val pairingCodeHeld = MutableStateFlow(false)
 
+    /** Services whose key the last delete could not remove, until a delete, a save or a new pairing settles it. */
+    val cloudKeyDeleteFailed = MutableStateFlow<Set<CloudProvider>>(emptySet())
+
+    val pairingCodeDeleteFailed = MutableStateFlow(false)
+
     private val credentialWork = Mutex()
     private val addressSaves = Mutex()
 
@@ -134,6 +139,7 @@ class EngineSettings(
             credentialWork.withLock {
                 if (!withContext(io) { cloudKeys.save(key, service) }) return@withContext false
                 cloudKeysHeld.value = cloudKeysHeld.value + service
+                cloudKeyDeleteFailed.value = cloudKeyDeleteFailed.value - service
                 generation = forgetKeyCheck()
             }
             checkSavedKey(service, key, generation)
@@ -173,6 +179,7 @@ class EngineSettings(
                     cloudKeysHeld.value = cloudKeysHeld.value - service
                     forgetKeyCheck()
                 }
+                cloudKeyDeleteFailed.value = if (removed) cloudKeyDeleteFailed.value - service else cloudKeyDeleteFailed.value + service
                 removed
             }
             if (removed && cloudIsTheEngine) restart()
@@ -235,6 +242,7 @@ class EngineSettings(
         credentialWork.withLock {
             if (!withContext(io) { homeServerCode.save(code) }) return false
             pairingCodeHeld.value = true
+            pairingCodeDeleteFailed.value = false
         }
         return true
     }
@@ -245,6 +253,7 @@ class EngineSettings(
             val removed = credentialWork.withLock {
                 val removed = withContext(io) { homeServerCode.remove() }
                 if (removed) pairingCodeHeld.value = false
+                pairingCodeDeleteFailed.value = !removed
                 removed
             }
             if (removed && homeComputerIsTheEngine) restart()
@@ -270,6 +279,7 @@ class EngineSettings(
     /** A new computer paired from its code: captions start again on it. */
     fun pairedWithAComputer() {
         pairingCodeHeld.value = true
+        pairingCodeDeleteFailed.value = false
         computerPairings.value += 1
         restart()
     }
