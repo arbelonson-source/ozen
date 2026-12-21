@@ -1303,11 +1303,12 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    /// What a tap on a model row does. Returns true when nothing happened
-    /// yet because the choice needs her confirmation first.
-    public func modelRowTapped(_ variant: String, isInstalled: Bool) async -> Bool {
+    /// A failed row retries just the download. A switch offer still selects
+    /// the model and returns true if it needs confirmation first.
+    public func modelRowTapped(_ variant: String, isInstalled: Bool, explicitSwitch: Bool = false) async -> Bool {
         switch failedModelDownloads.rowAction(
-            variant, installed: isInstalled, selected: settings.whisperModelVariant == variant, listening: isListening
+            variant, installed: isInstalled, selected: settings.whisperModelVariant == variant,
+            listening: isListening, explicitSwitch: explicitSwitch
         ) {
         case .confirmSwitch: return true
         case .choose: await chooseModel(variant)
@@ -2398,7 +2399,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func acceptBetterModelOffer() async -> Bool {
         let variant = settings.recommendedWhisperVariant
-        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant))
+        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant), explicitSwitch: true)
     }
 
     /// "Not now" on that offer: it comes back later, see

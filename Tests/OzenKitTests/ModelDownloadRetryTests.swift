@@ -17,6 +17,36 @@ struct ModelDownloadRetryTests {
         #expect(failed.rowAction("small", installed: true, selected: true, listening: false) == .choose)
     }
 
+    @Test("an explicit switch still chooses a failed recommendation or asks before interrupting captions")
+    func explicitSwitch() {
+        var failed = FailedModelDownloads()
+        failed.ended("small", error: URLError(.timedOut))
+        #expect(failed.rowAction("small", installed: false, selected: false, listening: false, explicitSwitch: true) == .choose)
+        #expect(failed.rowAction("small", installed: false, selected: false, listening: true, explicitSwitch: true) == .confirmSwitch)
+        #expect(failed.rowAction("small", installed: true, selected: false, listening: true, explicitSwitch: true) == .choose)
+    }
+
+    @Test("a failed row needs room for the rest of the install, even for the selected model")
+    func retrySpace() throws {
+        let model = try #require(WhisperModelCatalog.option(for: "small"))
+        var failed = FailedModelDownloads()
+        failed.ended(model.variant, error: URLError(.timedOut))
+        let mb = StorageSpaceGate.bytesPerMegabyte
+        let saved = Int64(model.installMegabytes / 2) * mb
+        let remaining = model.remainingInstallMegabytes(onDiskBytes: saved)
+        let enough = Int64(StorageSpaceGate.requiredMegabytes(forDownloadOf: remaining)) * mb
+        func storage(_ bytes: Int64, savedBytes: Int64, installed: Bool = false) -> FailedModelDownloads.RowStorage {
+            failed.rowStorage(
+                model, installed: installed, selected: true, partial: savedBytes > 0,
+                onDiskBytes: savedBytes, availableBytes: bytes
+            )
+        }
+        #expect(storage(enough, savedBytes: 0) == .block)
+        #expect(storage(enough - 1, savedBytes: saved) == .block)
+        #expect(storage(enough, savedBytes: saved) == .available)
+        #expect(storage(0, savedBytes: 0, installed: true) == .available)
+    }
+
     @Test("a download-only retry works during any caption phase and still checks storage and data limits")
     func retryGate() {
         func allowed(_ phase: PipelinePhase, installed: Bool = false, shortfall: Int? = nil,
