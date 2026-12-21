@@ -30,6 +30,7 @@ struct HistoryView: View {
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
     @State private var exportSkipped = 0
+    @State private var unreadable = 0
 
     private var transcribeSection: some View {
         Section {
@@ -201,7 +202,10 @@ struct HistoryView: View {
     }
 
     private var emptyConversationsMessage: String {
-        Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
+        if query.isEmpty, sessions.isEmpty, let notice = TranscriptHistoryStore.exportAllSkippedNotice(unreadable) {
+            return notice
+        }
+        return Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
     }
 
     /// With saving off, "yet" promised conversations that won't come.
@@ -480,12 +484,14 @@ struct HistoryView: View {
     private func reloadInBackground() async {
         let store = viewModel.historyStore
         let text = query
-        let (found, size) = await Task.detached(priority: .userInitiated) {
-            (text.isEmpty ? store.listSummaries() : store.search(text), store.totalSizeOnDisk())
+        let (found, missing, size) = await Task.detached(priority: .userInitiated) {
+            let (summaries, unreadable) = text.isEmpty ? store.listForExport() : (store.search(text), 0)
+            return (summaries, unreadable, store.totalSizeOnDisk())
         }.value
         // A newer search may have finished first; only the current one wins.
         guard text == query else { return }
         sessions = found
+        unreadable = missing
         sessionsAreEveryConversation = text.isEmpty
         totalSize = size
         speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: found, everyConversation: text.isEmpty)

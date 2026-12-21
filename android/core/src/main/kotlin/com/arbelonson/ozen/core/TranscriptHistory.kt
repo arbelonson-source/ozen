@@ -1119,7 +1119,7 @@ class TranscriptHistoryStore(
 
     /** Keep a place for each file that could not even supply a History row. */
     fun listForExport(): List<TranscriptSessionSummary?> {
-        val files = recordFiles()
+        val files = recordFiles().filter { historyUuidPattern.matches(it.nameWithoutExtension) }
         val readable = summaries(files)
         return if (readable.size == files.size) readable else readable + List(files.size - readable.size) { null }
     }

@@ -251,6 +251,7 @@ fun HistoryScreen(
     // Kept while a conversation or the starred lines are open, so Back finds
     // the list as she left it, as on the iPhone, not reloading from the top.
     var loaded by remember { mutableStateOf<HistoryList?>(null) }
+    var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
     val place = rememberLazyListState()
     val open = openID
     if (open != null) {
@@ -271,10 +272,12 @@ fun HistoryScreen(
     LaunchedEffect(reloads, query) {
         if (searching) delay(250)
         val list = withContext(Dispatchers.IO) {
-            val summaries = if (searching) conversations.search(query) else conversations.list()
+            val listed = if (searching) conversations.search(query) else conversations.listForExport()
+            val summaries = listed.filterNotNull()
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
                 summaries = summaries,
+                unreadable = listed.size - summaries.size,
                 now = now,
                 size = ByteSize.text(conversations.sizeOnDisk()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
@@ -317,6 +320,14 @@ fun HistoryScreen(
             }
         },
     ) {
+        TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped)?.let { notice ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, modifier = Modifier.weight(1f))
+                TextButton(onClick = { exportSkipped = 0 }, modifier = Modifier.testTag("dismiss-export-notice")) {
+                    Text(tr("סגירה", "Close"))
+                }
+            }
+        }
         val shown = loaded
         if (shown == null) {
             LoadingNote()
@@ -338,6 +349,12 @@ fun HistoryScreen(
             ) {
                 item(key = "search") {
                     SearchField(query, onChange = { query = it })
+                }
+                val allUnreadable = !searching && shown.summaries.isEmpty() && shown.unreadable > 0
+                if (allUnreadable) item(key = "unreadable") {
+                    TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
+                        Text(notice, modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 if (onTranscribe != null && !searching) item(key = "transcribe") {
                     SettingsGroup(dividerInset = 56.dp, modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -373,7 +390,7 @@ fun HistoryScreen(
                                 scope.launch {
                                     var skipped = 0
                                     shareOrSayFull(context) { allConversationsShareSheet(context, conversations, marksUncertain, languageCode) { skipped = it } }
-                                    TranscriptHistoryStore.exportAllSkippedNotice(skipped)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                                    exportSkipped = skipped
                                 }
                             }
                         } else {
@@ -393,7 +410,7 @@ fun HistoryScreen(
                         }
                     }
                 }
-                if (days.isEmpty()) {
+                if (days.isEmpty() && !allUnreadable) {
                     item(key = "empty") {
                         EmptyState(
                             icon = if (searching) Icons.Rounded.SearchOff else Icons.Rounded.History,
@@ -469,6 +486,7 @@ fun HistoryScreen(
 
 private class HistoryList(
     val summaries: List<TranscriptSessionSummary>,
+    val unreadable: Int,
     val now: Double,
     val size: String,
     val onThisDate: List<TranscriptSessionSummary>,

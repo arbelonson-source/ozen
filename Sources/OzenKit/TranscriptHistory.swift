@@ -1285,6 +1285,12 @@ public struct TranscriptHistoryStore: Sendable {
         summaries(of: recordFiles())
     }
 
+    public func listForExport() -> (summaries: [TranscriptSessionSummary], unreadable: Int) {
+        let files = recordFiles().filter { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+        let listed = summaries(of: files)
+        return (listed, files.count - listed.count)
+    }
+
     /// Summaries of the conversations whose file was written at or after
     /// `cutoff`. Checking a file's date is far cheaper than opening it, so
     /// "what was being saved in the last half hour" doesn't read a year of
@@ -1717,11 +1723,10 @@ public struct TranscriptHistoryStore: Sendable {
         do {
             let handle = try FileHandle(forWritingTo: url)
             do {
-                let files = recordFiles()
-                let listed = summaries(of: files)
+                let listed = listForExport()
                 outcome = try Self.writeExportAllCounting(
-                    listed,
-                    missingSummaries: files.count - listed.count,
+                    listed.summaries,
+                    missingSummaries: listed.unreadable,
                     load: { load(id: $0) },
                     utcOffsetAt: offset,
                     marksUncertain: marksUncertain,

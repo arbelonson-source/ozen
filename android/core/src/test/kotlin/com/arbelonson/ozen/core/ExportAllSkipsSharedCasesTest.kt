@@ -17,6 +17,26 @@ import kotlin.test.assertTrue
 
 class ExportAllSkipsSharedCasesTest {
     @Test
+    fun `only damaged conversation files count in an otherwise empty folder`() {
+        val text = File(System.getProperty("ozen.fixtures"), "logic/export-all-skips.json").readText()
+        for (item in Json.parseToJsonElement(text).jsonObject.getValue("folders").jsonArray) {
+            val folder = createTempDirectory().toFile()
+            try {
+                val names = item.jsonObject.getValue("names").jsonArray
+                for (name in names) File(folder, name.jsonPrimitive.content).writeText("{}")
+                val store = TranscriptHistoryStore(folder)
+                val listed = store.listForExport()
+                val expected = item.jsonObject.getValue("skipped").jsonPrimitive.int
+                assertEquals(List<TranscriptSessionSummary?>(expected) { null }, listed, names.toString())
+                store.deleteAll()
+                for (name in names) assertTrue(!File(folder, name.jsonPrimitive.content).exists())
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
     fun `the export counts a damaged conversation even when History cannot list it`() {
         val folder = createTempDirectory().toFile()
         try {

@@ -32,6 +32,29 @@ struct ExportAllSkipsSharedCasesTests {
         }
     }
 
+    @Test("only damaged conversation files count in an otherwise empty folder")
+    func damagedFilesOnDisk() throws {
+        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
+        for item in table["folders"] as! [[String: Any]] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let names = item["names"] as! [String]
+            for name in names { try Data("{}".utf8).write(to: directory.appendingPathComponent(name)) }
+            let store = TranscriptHistoryStore(directoryURL: directory)
+            let listed = store.listForExport()
+            #expect(listed.summaries.isEmpty)
+            #expect(listed.unreadable == (item["skipped"] as! NSNumber).intValue, "\(names)")
+            let file = directory.appendingPathComponent("everything.txt")
+            let result = try store.writeExportAllCounting(to: file, utcOffsetAt: { _ in 0 }, marksUncertain: false)
+            #expect(result.skipped == (item["skipped"] as! NSNumber).intValue, "\(names)")
+            #expect(!result.wroteAny)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            try store.deleteAll()
+            for name in names { #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)) }
+        }
+    }
+
     @Test("every set of conversations with some unreadable is written and counted as in the shared table")
     func sharedTable() throws {
         let cases = try Self.cases()
