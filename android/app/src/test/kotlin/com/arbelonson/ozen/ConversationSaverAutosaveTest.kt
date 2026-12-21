@@ -116,6 +116,37 @@ class ConversationSaverAutosaveTest {
     }
 
     @Test
+    fun `a quiet autosave refreshes the warning on the caption thread after failure and recovery`() {
+        val warnings = mutableListOf<Pair<Thread, Boolean>>()
+        var failNext = true
+        val flaky = ConversationSaver(
+            writer = writer, lines = { lines }, isListening = { true }, settings = { settings }, transcribing = { settings },
+            speakerName = {
+                if (failNext) {
+                    failNext = false
+                    error("could not name a speaker")
+                }
+                "Speaker 1"
+            },
+            inputName = { null }, startNewConversation = {}, scope = scope, now = { clock }, io = EmptyCoroutineContext,
+            saveDone = { warnings += Thread.currentThread() to (writer.lastFailure != null) },
+        )
+        say(1)
+        flaky.listeningChanged()
+        twentySeconds()
+        writer.waitUntilIdle()
+        scope.runCurrent()
+        assertEquals(IllegalStateException::class.java.name, flaky.lastSaveFailure)
+        assertEquals(listOf(caller to true), warnings)
+
+        twentySeconds()
+        writer.waitUntilIdle()
+        scope.runCurrent()
+        assertEquals(listOf(caller to true, caller to false), warnings)
+        assertEquals(1, store.listSummaries().single().segmentCount)
+    }
+
+    @Test
     fun `one autosave that fails does not stop the ones after it, so later lines are still saved`() {
         var failNext = false
         val failures = mutableListOf<Throwable>()

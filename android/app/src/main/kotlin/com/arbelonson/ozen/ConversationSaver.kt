@@ -197,6 +197,7 @@ class ConversationSaver(
     private fun saveInBackground() {
         val record = recording(ended = false, endedAt = null, names = speakerNames()) ?: return
         writer.saveInBackground(record::make)
+        whenWritten()
         deleteExpiredIfDue()
     }
 

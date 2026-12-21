@@ -134,6 +134,25 @@ class ModelDownloadServiceDeviceTest {
         assertNull("a finished download left a failure notice", ended())
     }
 
+    // Swiping Ozen out of Recents removes its task; the download, which only
+    // asked to be kept going for when the person leaves the screen, went too.
+    @Test
+    fun aDownloadKeepsGoingWhenOzenIsSwipedAwayFromRecents() {
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Speech model on the phone").performScrollTo()
+        compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
+        assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
+        compose.waitUntil(15_000) { runningInTheForeground() && shown() != null }
+        compose.runOnUiThread { app.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() } }
+        Thread.sleep(5_000)
+        assertTrue("swiping Ozen away ended the download service", ModelDownloadService.running)
+        assertTrue("the service left the foreground", runningInTheForeground())
+        assertNotNull("the download notification went", shown())
+        release.countDown()
+        compose.waitUntil(15_000) { app.settings.current.value.phoneModelFile == target.file }
+        compose.waitUntil(10_000) { !ModelDownloadService.running && shown() == null && !runningInTheForeground() }
+    }
+
     @Test
     fun aDownloadThatFailsItsCheckLeavesANoticeSayingSoWhenItsNotificationGoes() {
         app.captions.modelFetcher = object : ReleaseFileFetching {
