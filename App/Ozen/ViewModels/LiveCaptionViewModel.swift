@@ -507,6 +507,7 @@ public final class LiveCaptionViewModel {
         }
         pipeline.onPhaseChange = { [weak self] phase in
             self?.stepReached(phase)
+            self?.noteDownloadRunning(in: phase)
             // A failure's automatic retry is lined up right after its phase
             // is set, so look once the pipeline has finished reacting.
             Task { @MainActor [weak self] in
@@ -1312,11 +1313,17 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    /// What a tap on a model row does. Returns true when nothing happened
-    /// yet because the choice needs her confirmation first.
-    public func modelRowTapped(_ variant: String, isInstalled: Bool) async -> Bool {
-        if !isInstalled, settings.whisperModelVariant != variant, isListening { return true }
-        await chooseModel(variant)
+    /// A failed row retries just the download. A switch offer still selects
+    /// the model and returns true if it needs confirmation first.
+    public func modelRowTapped(_ variant: String, isInstalled: Bool, explicitSwitch: Bool = false) async -> Bool {
+        switch failedModelDownloads.rowAction(
+            variant, installed: isInstalled, selected: settings.whisperModelVariant == variant,
+            listening: isListening, explicitSwitch: explicitSwitch
+        ) {
+        case .confirmSwitch: return true
+        case .choose: await chooseModel(variant)
+        case .retryDownload: downloadPickedModel(variant, retryOnly: true)
+        }
         return false
     }
 
@@ -1325,11 +1332,17 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(variant, byHand: true)
         if changes {
             if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
-        } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
-                  kind == .modelDownloadFailed || kind == .waitingForWiFi {
-            await retry()
-        } else if pipeline.phase == .idle {
-            await start()
+        } else {
+            switch ModelRowTap.onSelectedModel(
+                failure: pipeline.phase.failure?.engineUnavailability?.kind,
+                captionsIdle: pipeline.phase == .idle,
+                installed: modelStore.isInstalled(variant)
+            ) {
+            case .retryCaptions: await retry()
+            case .startCaptions: await start()
+            case .downloadModel: downloadPickedModel(variant)
+            case .nothing: break
+            }
         }
     }
 
@@ -1337,7 +1350,8 @@ public final class LiveCaptionViewModel {
     /// stopped, paused or failed (`ModelDownloadGate.startsOnPick`). It goes through
     /// the store's shared downloads, so captions started meanwhile join it,
     /// and the model screen shows its progress like any running download.
-    private func downloadPickedModel(_ variant: String) {
+    /// A retry from a failed row leaves the selection and captions alone.
+    private func downloadPickedModel(_ variant: String, retryOnly: Bool = false) {
         let store = modelStore
         guard let option = WhisperModelCatalog.option(for: variant),
               ModelDownloadGate.startsOnPick(
@@ -1349,13 +1363,50 @@ public final class LiveCaptionViewModel {
                       availableBytes: DeviceStorage.availableBytes()
                   ),
                   network: pipeline.networkConditions,
-                  allowCellular: settings.allowCellularModelDownload
+                  allowCellular: settings.allowCellularModelDownload,
+                  retryOnly: retryOnly
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
-        let modelStore = modelStore
-        Task {
-            _ = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+        Task { [weak self] in
+            _ = await self?.fetchModel(variant, allowCellular: allowCellular)
+        }
+    }
+
+    /// Models whose download from the model screen or a language switch
+    /// failed, so their rows say so (`FailedModelDownloads`); a try that was
+    /// stopped on purpose is not one.
+    public private(set) var failedModelDownloads = FailedModelDownloads()
+
+    public func clearModelDownloadFailure(_ variant: String) {
+        failedModelDownloads.forget(variant)
+    }
+
+    public func modelBeingDeleted(_ variant: String) {
+        failedModelDownloads.appStopping(variant)
+    }
+
+    public func modelsInstalled(_ installed: Set<String>) {
+        guard !failedModelDownloads.variants.isDisjoint(with: installed) else { return }
+        failedModelDownloads.forget(installed: installed)
+    }
+
+    private func noteDownloadRunning(in phase: PipelinePhase) {
+        guard let progress = phase.preparationProgress, progress.stage == .downloadingModel,
+              let variant = progress.detail, failedModelDownloads.hasFailed(variant)
+        else { return }
+        failedModelDownloads.forget(variant)
+    }
+
+    private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
+        let run = failedModelDownloads.started(variant)
+        do {
+            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+            failedModelDownloads.ended(variant, run: run, error: nil)
+            return true
+        } catch {
+            failedModelDownloads.ended(variant, run: run, error: Task.isCancelled ? CancellationError() : error)
+            return false
         }
     }
 
@@ -1588,6 +1639,7 @@ public final class LiveCaptionViewModel {
     private func stopDownload(of abandoned: String?, besides fetch: String?) async {
         let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
         guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
+        failedModelDownloads.appStopping(variant)
         await modelStore.cancelDownload(variant: variant)
     }
 
@@ -1596,10 +1648,9 @@ public final class LiveCaptionViewModel {
     /// screen offers the other.
     private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
-        let modelStore = modelStore
         languageModelDownload = Task { [weak self] in
-            let fetched = try? await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
-            guard fetched != nil, let self, !Task.isCancelled,
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular)
+            guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
             await self.setWhisperModel(variant)
@@ -2358,7 +2409,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func acceptBetterModelOffer() async -> Bool {
         let variant = settings.recommendedWhisperVariant
-        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant))
+        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant), explicitSwitch: true)
     }
 
     /// "Not now" on that offer: it comes back later, see
