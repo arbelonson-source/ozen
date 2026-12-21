@@ -174,12 +174,7 @@ struct SoundAlertsView: View {
     }
 
     static func tint(_ importance: SoundEvent.Importance) -> Color {
-        switch importance {
-        case .critical: return .red
-        case .high: return .orange
-        case .medium: return .blue
-        case .low: return .secondary
-        }
+        Color.systemTint(AlertFlash.hue(for: importance))
     }
 }
 

@@ -633,6 +633,11 @@ public final class CaptionPipeline {
     /// A phone call (or another app) holds the audio session. Retrying
     /// then would only use up attempts; recovery waits for it to end.
     private var systemInterrupted = false
+    /// Counts each time sounds-only was switched on, or came back with the
+    /// microphone-denied failure that the main screen shows, so a screen
+    /// that asked for it can see that it was answered and close itself.
+    public private(set) var soundsOnlyStarts = 0
+
     private var soundsOnlyAskedDuringCall = false
     /// A retry that came due while a voice sample was recording, with the
     /// settings it was asked with; it runs when the recording ends.
@@ -1359,7 +1364,14 @@ public final class CaptionPipeline {
     /// a caller with its own live settings should pass the current value
     /// so a change made while failed isn't silently dropped on retry.
     public func retry(settings: AppSettings? = nil) async {
-        guard case .failed = phase, var effective = settings ?? activeSettings else { return }
+        guard case .failed(let failure) = phase else { return }
+        if let retry = failure.soundsOnlyRetry {
+            guard !isRecordingVoice else { return }
+            phase = retry == .paused ? .paused : .idle
+            await listenForSoundsOnly()
+            return
+        }
+        guard var effective = settings ?? activeSettings else { return }
         let failedAs = phase
         let instead = await insteadOfARefusingBuiltIn()
         guard phase == failedAs else { return }
@@ -3436,8 +3448,11 @@ public final class CaptionPipeline {
         let networkAlreadyReturned = activeSettings?.engine == .cloud &&
             lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
         lastCloudNetworkReturn = nil
+        var failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
+        if kind == .microphonePermissionDenied, soundsOnlyChosen {
+            failure.soundsOnlyRetry = phase == .paused ? .paused : .idle
+        }
         tearDownSession()
-        let failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
@@ -4458,9 +4473,13 @@ public final class CaptionPipeline {
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
             Task { [weak self] in
-                guard let self, soundsOnlyChosen || soundsOnlyAskedDuringCall else { return }
-                soundsOnlyAskedDuringCall = false
-                await listenForSoundsOnly(retrying: true)
+                guard let self, !systemInterrupted else { return }
+                if soundsOnlyAskedDuringCall {
+                    soundsOnlyAskedDuringCall = false
+                    await answerSoundsOnlyRequest(retrying: true)
+                } else if soundsOnlyChosen {
+                    await listenForSoundsOnly(retrying: true)
+                }
             }
         } else if let failure = phase.failure {
             recovery.reset()
@@ -4609,7 +4628,12 @@ public final class CaptionPipeline {
     public func listenForSoundsOnly() async {
         guard !soundsOnlyOpening.contains(runID) else { return }
         soundsOnlyAttempts = 0
-        await listenForSoundsOnly(retrying: false)
+        await answerSoundsOnlyRequest(retrying: false)
+    }
+
+    private func answerSoundsOnlyRequest(retrying: Bool) async {
+        await listenForSoundsOnly(retrying: retrying)
+        if isListeningForSoundsOnly || phase.failure?.soundsOnlyRetry != nil { soundsOnlyStarts += 1 }
     }
 
     /// `retrying` is a start by itself after the microphone stopped or a
@@ -4679,8 +4703,6 @@ public final class CaptionPipeline {
     private func soundsOnlyFailedToStart(run: UUID, retrying: Bool, permissionDenied: Bool = false) {
         guard runID == run, !systemInterrupted else { return }
         if permissionDenied {
-            soundsOnlyChosen = false
-            soundsOnlyStoppedByItself = false
             fail(.microphonePermissionDenied, detail: "AVAudioApplication record permission denied (sounds only)")
             return
         }

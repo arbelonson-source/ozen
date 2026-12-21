@@ -84,7 +84,7 @@ struct CaptionRow: View {
                         // A keyword line keeps a soft yellow field behind it,
                         // so the reader can find "where my name was said"
                         // after the buzz, even a screenful later.
-                        isKeywordHit ? Color.yellow.opacity(theme.colorScheme == .dark ? 0.22 : 0.35) : Color.clear,
+                        isKeywordHit ? Color(rgb: CaptionColors.keywordHighlight).opacity(theme.colorScheme == .dark ? CaptionColors.keywordHighlightAlphaOnDark : CaptionColors.keywordHighlightAlphaOnLight) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 8)
                     )
             }
@@ -383,7 +383,7 @@ struct AlertFlashOverlay: View {
         }
         switch tint {
         case .sound(let importance): return SoundAlertsView.tint(importance)
-        case .heard: return .yellow
+        case .heard: return Color.systemTint(AlertFlash.standInHue)
         }
     }
 

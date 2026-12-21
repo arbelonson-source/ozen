@@ -80,6 +80,18 @@ extension Color {
 }
 
 extension Color {
+    nonisolated static func systemTint(_ hue: BannerPalette.Hue) -> Color {
+        switch hue {
+        case .orange: return .orange
+        case .red: return .red
+        case .yellow: return .yellow
+        case .green: return .green
+        case .purple: return .purple
+        case .blue: return .blue
+        case .grey: return .secondary
+        }
+    }
+
     nonisolated init(rgb: CaptionColors.RGB) {
         switch (rgb.red, rgb.green, rgb.blue) {
         case (1, 1, 1): self = .white

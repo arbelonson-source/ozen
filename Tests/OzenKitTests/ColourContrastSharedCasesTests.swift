@@ -64,6 +64,15 @@ struct ColourContrastSharedCasesTests {
         for (slot, colour) in CaptionColors.speakerOnLight.enumerated() { pairs["speaker.onLight.\(slot)"] = Pair(colour, on: CaptionColors.white) }
         pairs["speaker.unnamed.onDark"] = Pair(CaptionColors.unnamedSpeakerOnDark, on: CaptionColors.black)
         pairs["speaker.unnamed.onLight"] = Pair(CaptionColors.unnamedSpeakerOnLight, on: CaptionColors.white)
+        let highlight = CaptionColors.keywordHighlight
+        for (slot, colour) in CaptionColors.speakerOnDark.enumerated() {
+            pairs["speaker.onDark.\(slot).onHighlight"] = Pair(colour, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnDark, over: CaptionColors.black)
+        }
+        for (slot, colour) in CaptionColors.speakerOnLight.enumerated() {
+            pairs["speaker.onLight.\(slot).onHighlight"] = Pair(colour, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnLight, over: CaptionColors.white)
+        }
+        pairs["speaker.unnamed.onDark.onHighlight"] = Pair(CaptionColors.unnamedSpeakerOnDark, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnDark, over: CaptionColors.black)
+        pairs["speaker.unnamed.onLight.onHighlight"] = Pair(CaptionColors.unnamedSpeakerOnLight, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnLight, over: CaptionColors.white)
         let tints: [(String, BannerPalette.Components)] = [
             ("orange", BannerPalette.orange), ("red", BannerPalette.red), ("yellow", BannerPalette.yellow), ("green", BannerPalette.green),
             ("purple", BannerPalette.purple), ("blue", BannerPalette.blue), ("grey", BannerPalette.grey),

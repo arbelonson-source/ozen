@@ -15,6 +15,9 @@ public struct PipelineFailure: Sendable, Equatable, Error {
     }
 
     public var kind: Kind
+    /// A refused sounds-only start must never retry as speech transcription.
+    enum SoundsOnlyRetry: Sendable, Equatable { case idle, paused }
+    var soundsOnlyRetry: SoundsOnlyRetry?
     /// Technical detail (underlying error text, model name) for the
     /// diagnostics screen. Never shown as the primary message.
     public var detail: String

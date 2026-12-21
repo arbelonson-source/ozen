@@ -315,6 +315,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     private static func title(for cause: Cause) -> String {
         switch cause {
         case .soundAlertsNotWorking: return soundAlertsNotWorkingTitle
+        case .failed(let failure, _) where failure.soundsOnlyRetry != nil:
+            fallthrough
         case .soundAlertsStopped: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
         case .otherAppHasMicrophone: return tr("הכתוביות מושהות", "Captions paused")
         default: return tr("הכתוביות נעצרו", "Captions stopped")
