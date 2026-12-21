@@ -98,6 +98,7 @@ struct StoppedCaptionsNoticeSharedCasesTests {
             case .callEnded?: #expect(wanted == "callEnded", "\(note)")
             case .otherAppHasMicrophone?: #expect(wanted == "otherApp", "\(note)")
             case .soundAlertsNotWorking?: #expect(wanted == "soundAlertsNotWorking", "\(note)")
+            case .soundAlertsMicrophoneSilent?: Issue.record("Unexpected silent microphone warning")
             case .soundAlertsStopped?: #expect(wanted == "soundAlertsStopped", "\(note)")
             }
         }

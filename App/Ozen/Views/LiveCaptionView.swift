@@ -416,7 +416,7 @@ struct LiveCaptionView: View {
             // the sounds heard just now (which last seconds), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.awayAlertsBlocked {

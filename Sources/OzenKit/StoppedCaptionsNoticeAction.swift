@@ -19,6 +19,7 @@ extension StoppedCaptionsNotice {
         switch cause {
         case .callEnded, .otherAppHasMicrophone: return .openToContinue
         case .soundAlertsNotWorking: return .nothingToDo
+        case .soundAlertsMicrophoneSilent: return .checkMicrophone
         case .soundAlertsStopped: return .turnSoundAlertsOn
         case .failed(let failure, _): return action(for: failure)
         }

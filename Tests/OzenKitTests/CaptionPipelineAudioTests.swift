@@ -376,6 +376,30 @@ struct CaptionPipelineAudioStallTests {
         #expect(await eventually { pipeline.phase.isListening })
     }
 
+    @Test("session teardown notifications cannot buy unlimited new sets of retries", .timeLimit(.minutes(1)))
+    func boundedChangeRetries() async throws {
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        for _ in 1...2 {
+            audio.onCaptureLost?()
+            clock.advance(31)
+            audio.onInputsChanged?()
+            try #require(await eventually { pipeline.phase.isListening })
+        }
+        audio.onCaptureLost?()
+        clock.advance(31)
+        audio.onInputsChanged?()
+        let restarted = await eventually(within: .milliseconds(250)) { pipeline.phase.isListening }
+        #expect(!restarted)
+        #expect(audio.preparedFor.count == 3)
+        await pipeline.retryAfterTap()
+        audio.onCaptureLost?()
+        audio.onInputsChanged?()
+        #expect(await eventually { pipeline.phase.isListening })
+    }
+
     @Test("a microphone change during a phone call does not restart captions stopped for a microphone problem")
     func microphoneChangeDuringCallWaits() async {
         let (pipeline, audio, _) = makePipeline()
@@ -543,6 +567,80 @@ struct CaptionPipelineAudioStallTests {
         }
         #expect(pipeline.scheduledRetry == nil)
         #expect(retries.asked == [1])
+    }
+
+    @Test("an external mute stops captions until someone chooses a microphone", .timeLimit(.minutes(1)))
+    func externalMute() async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        let retries = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        pipeline.retrySleep = { await retries.sleep($0) }
+        audio.availableInputs.append(AudioInputDescriptor(uid: "usb", portName: "Desk mic", portType: .usb))
+        var settings = AppSettings.default
+        settings.preferredInputUID = "usb"
+        await pipeline.start(settings: settings)
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        let failure = try #require(pipeline.phase.failure)
+        #expect(failure.inputName == "Desk mic")
+        let message = Localization.$override.withValue(.english) { StoppedCaptionsNotice.content(for: .failed(failure)).body }
+        #expect(message.contains("mute"))
+        #expect(!audio.isCapturing)
+        #expect(pipeline.scheduledRetry == nil)
+        audio.onInputsChanged?()
+        pipeline.systemInterruptionChanged(active: true)
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(pipeline.scheduledRetry == nil)
+        #expect(audio.preparedFor == ["usb"])
+        #expect(pipeline.selectInput(uid: "builtin"))
+        await pipeline.retryAfterTap()
+        #expect(audio.preparedFor == ["usb", "builtin"])
+        #expect(pipeline.phase.isListening)
+    }
+
+    @Test("each microphone gets eight seconds, including a route change without a picker change", .timeLimit(.minutes(1)), arguments: [true, false])
+    func freshSilenceWindow(picker: Bool) async throws {
+        let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        audio.availableInputs.append(AudioInputDescriptor(uid: "bt", portName: "Headset", portType: .bluetooth))
+        await pipeline.start(settings: .default)
+        for _ in 1...7 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        if picker {
+            try #require(pipeline.selectInput(uid: "bt"))
+        } else {
+            audio.inputInUse = "bt"
+            audio.onInputsChanged?()
+        }
+        for _ in 1...7 {
+            try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+            try #require(pipeline.phase.isListening)
+        }
+        try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks)
+        #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
+    }
+
+    @Test("route notifications cannot restart an exhausted silent microphone", .timeLimit(.minutes(1)))
+    func silentRetryLimit() async throws {
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(), now: { clock.now })
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        try #require(pipeline.phase.failure != nil && pipeline.scheduledRetry == nil)
+        audio.holdPrepare = true
+        for _ in 1...3 {
+            clock.advance(31)
+            audio.onInputsChanged?()
+        }
+        let restarted = await eventually(within: .milliseconds(250)) { audio.isHoldingPrepare }
+        audio.releasePrepare()
+        #expect(!restarted)
+        #expect(audio.preparedFor.count == 1)
     }
 
     @Test("zeros that give way to real audio before eight seconds do not fail", .timeLimit(.minutes(1)))

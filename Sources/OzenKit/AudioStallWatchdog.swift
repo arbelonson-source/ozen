@@ -97,6 +97,10 @@ public struct AudioStallWatchdog: Sendable, Equatable {
         return Int((seconds / tickSeconds + 1e-9).rounded(.down))
     }
 
+    mutating func resetSilence() {
+        silentSamples = 0
+    }
+
     /// A new capture begins; nothing that happened before counts.
     public mutating func reset() {
         lastChunkCount = nil
