@@ -3000,7 +3000,7 @@ class CaptionPipeline(
                 // Exact zeros are what a captured phone sound delivers while nothing plays
                 // (a paused video, a quiet stretch of a call): only chunks that stop coming
                 // are a failure there, and those still reach the stall check.
-                audioWatchdog.heard(chunk, systemInterrupted || PhoneSound.isPhoneSound(audio.selectedInputUID))
+                audioWatchdog.heard(chunk, systemInterrupted || audio.capturingPlayback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
