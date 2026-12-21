@@ -115,6 +115,8 @@ internal fun SayScreen(
     captionSize: Double,
     onClose: () -> Unit,
     voiceNotices: List<String> = emptyList(),
+    notSpoken: Boolean = false,
+    onTryAgain: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     var lastTyped by rememberSaveable { mutableStateOf<String?>(null) }
@@ -155,7 +157,7 @@ internal fun SayScreen(
     val typed = typingValue(draft, typing)
     SideEffect { typing = typed }
     if (bigLetters) {
-        BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false })
+        BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, notSpoken = notSpoken, onTryAgain = onTryAgain)
         return
     }
     val play = tr("השמעה", "Play")
@@ -236,6 +238,7 @@ internal fun SayScreen(
                         modifier = Modifier.fillMaxWidth().semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
                     )
                     if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
+                    if (notSpoken) NotSpokenNotice(cautionOrange(), onTryAgain)
                     VoiceNotices(voiceNotices)
                     MediaVolumeNotice()
                     SpeakingRouteNotice()
