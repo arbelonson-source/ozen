@@ -67,6 +67,7 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
     /// Someone paused, resumed, started or stopped captions by hand since
     /// the last phrase was asked for.
     private var userChoseSinceSpeaking = false
+    private var releaseAfterCall: Int?
 
     public init() {}
 
@@ -105,6 +106,19 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
         return captionsPaused
     }
 
+    public enum CallEndAction: Sendable, Equatable {
+        case none, resumeCaptions, releaseSession
+    }
+
+    public mutating func actionAfterCall(phase: PipelinePhase, synthesizerBusy: Bool, soundsOnly: Bool) -> CallEndAction {
+        defer { releaseAfterCall = nil }
+        if callEnded(captionsPaused: phase == .paused) { return .resumeCaptions }
+        guard let pending = releaseAfterCall,
+              shouldReleaseSession(generation: pending, synthesizerBusy: synthesizerBusy, phase: phase, soundsOnly: soundsOnly)
+        else { return .none }
+        return .releaseSession
+    }
+
     /// After the settle delay, when no captions are held for the phrase: the
     /// phone talking set the audio session up again, and with captions
     /// stopped or paused by hand nothing else will hand it back, so the
@@ -114,9 +128,11 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
     /// nor during a call (the system has the session then), nor while sound
     /// alerts listen on their own (`soundsOnly`): they keep the phase idle or
     /// paused and need the session.
-    public func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false, soundsOnly: Bool = false) -> Bool {
-        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !duringCall, !soundsOnly else { return false }
-        return phase == .idle || phase == .paused
+    public mutating func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false, soundsOnly: Bool = false) -> Bool {
+        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !soundsOnly,
+              phase == .idle || phase == .paused else { return false }
+        releaseAfterCall = duringCall ? checked : nil
+        return !duringCall
     }
 
     /// The user paused, resumed, stopped or restarted by hand. Their

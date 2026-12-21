@@ -771,11 +771,22 @@ public final class LiveCaptionViewModel {
         // Captions held for a phrase the call cut short waited it out
         // (resuming mid-call asked for the microphone the call held), and
         // come back now, as the phrase's end would have brought them.
-        if !began, speechPause.callEnded(captionsPaused: pipeline.phase == .paused) {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.pipeline.resume(settings: self.settings)
-                self.historySessionDidChangePhase()
+        if !began {
+            switch speechPause.actionAfterCall(
+                phase: pipeline.phase,
+                synthesizerBusy: synthesizer?.isBusy ?? false,
+                soundsOnly: pipeline.soundsOnlyChosen || pipeline.isListeningForSoundsOnly
+            ) {
+            case .resumeCaptions:
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.pipeline.resume(settings: self.settings)
+                    self.historySessionDidChangePhase()
+                }
+            case .releaseSession:
+                pipeline.releaseSessionAfterSpeaking()
+            case .none:
+                break
             }
         }
         checkCaptionsStillRunning()
