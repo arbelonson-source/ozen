@@ -16,17 +16,12 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
     /// old sentence as if it were just said.
     static let staleAfterSeconds: TimeInterval = 120
 
-    /// The app's last moments: the end is waited for this long at most, so
-    /// closing never hangs on ActivityKit.
-    private static let terminationWaitSeconds: TimeInterval = 2
-
-    private var activityID: String?
     private(set) var lastStartFailure: String?
-    /// The last update or end handed to ActivityKit. Each one waits for the
+    /// Each update or end handed to ActivityKit waits for the
     /// one before: sent as separate tasks, a status sent a moment after a
     /// line could arrive first and then be overwritten by the older state
     /// ("Captions stopped" gone again) until the next keep-alive.
-    private var lastSent: Task<Void, Never>?
+    private let queue = LockScreenCaptionActivityQueue(remove: LockScreenCaptionsActivity.end(ids:))
 
     init() {
         // One left from a previous run (the app was closed while it
@@ -36,7 +31,7 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
         // `show` just started.
         let leftovers = Activity<CaptionActivityAttributes>.activities.map(\.id)
         guard !leftovers.isEmpty else { return }
-        Task.detached { await Self.end(ids: leftovers) }
+        queue.enqueue { await Self.end(ids: leftovers) }
     }
 
     var isAllowedBySystem: Bool {
@@ -59,10 +54,8 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
             appRightToLeft: content.language.isRightToLeft
         )
         let staleDate = Date().addingTimeInterval(Self.staleAfterSeconds)
-        if let activityID, Self.isRunning(id: activityID) {
-            let previous = lastSent
-            lastSent = Task.detached {
-                await previous?.value
+        if let activityID = queue.activityID, Self.isRunning(id: activityID) {
+            queue.enqueue {
                 await Self.update(id: activityID, state: state, staleDate: staleDate)
             }
             return true
@@ -72,9 +65,9 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
         // it is kept track of until a new one replaces it or `end` is
         // called, and then taken off.
         guard mayStart, isAllowedBySystem else { return false }
-        if activityID != nil { end() }
+        if queue.activityID != nil { end() }
         do {
-            activityID = try Self.start(state: state, staleDate: staleDate)
+            queue.activityID = try Self.start(state: state, staleDate: staleDate)
             return true
         } catch {
             let time = TranscriptHistoryStore.formattedClockTime(
@@ -87,26 +80,11 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
     }
 
     func end() {
-        guard let activityID else { return }
-        self.activityID = nil
-        let previous = lastSent
-        lastSent = Task.detached {
-            await previous?.value
-            await Self.end(ids: [activityID])
-        }
+        queue.end()
     }
 
     func endForTermination() {
-        guard let activityID else { return }
-        self.activityID = nil
-        let previous = lastSent
-        let finished = DispatchSemaphore(value: 0)
-        Task.detached {
-            await previous?.value
-            await Self.end(ids: [activityID])
-            finished.signal()
-        }
-        _ = finished.wait(timeout: .now() + Self.terminationWaitSeconds)
+        queue.endForTermination()
     }
 
     private nonisolated static func isRunning(id: String) -> Bool {

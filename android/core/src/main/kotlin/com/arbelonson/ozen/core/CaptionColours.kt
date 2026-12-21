@@ -1,0 +1,67 @@
+package com.arbelonson.ozen.core
+
+typealias Rgb = Triple<Double, Double, Double>
+
+object CaptionColours {
+    class Look(
+        val background: Rgb,
+        val text: Rgb,
+        val pendingText: Rgb,
+        val pendingAlpha: Double,
+        val numberText: Rgb,
+        val chrome: Rgb,
+    )
+
+    fun hex(value: Int): Rgb = Rgb(((value shr 16) and 0xFF) / 255.0, ((value shr 8) and 0xFF) / 255.0, (value and 0xFF) / 255.0)
+
+    val white = Rgb(1.0, 1.0, 1.0)
+    val black = Rgb(0.0, 0.0, 0.0)
+    val yellow = Rgb(1.0, 0.88, 0.2)
+    val deepBlue = Rgb(0.0, 0.25, 0.7)
+
+    val darkLook = Look(black, white, white, 0.78, yellow, white)
+    val highContrastLook = Look(black, yellow, yellow, 0.78, white, yellow)
+    val lightLook = Look(white, black, black, 0.7, deepBlue, black)
+
+    fun look(theme: DisplayPreferences.Theme): Look = when (theme) {
+        DisplayPreferences.Theme.HighContrast -> highContrastLook
+        DisplayPreferences.Theme.Light -> lightLook
+        DisplayPreferences.Theme.Dark, DisplayPreferences.Theme.MatchPhone -> darkLook
+    }
+
+    val speakerOnDark = listOf(
+        Rgb(0.98, 0.75, 0.18),
+        Rgb(0.45, 0.78, 0.98),
+        Rgb(0.95, 0.55, 0.60),
+        Rgb(0.55, 0.85, 0.55),
+        Rgb(0.80, 0.65, 0.98),
+    )
+
+    val speakerOnLight = listOf(
+        Rgb(0.55, 0.36, 0.0),
+        Rgb(0.0, 0.36, 0.62),
+        Rgb(0.70, 0.15, 0.25),
+        Rgb(0.10, 0.45, 0.15),
+        Rgb(0.42, 0.25, 0.70),
+    )
+
+    val unnamedSpeakerOnDark = Rgb(0.64, 0.64, 0.64)
+    val unnamedSpeakerOnLight = Rgb(0.4, 0.4, 0.4)
+
+    val keywordHighlight = Rgb(1.0, 1.0, 0.0)
+    const val KEYWORD_HIGHLIGHT_ALPHA_ON_DARK = 0.22
+    const val KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT = 0.35
+
+    fun flashTint(importance: SoundEvent.Importance): Rgb = hex(
+        when (importance) {
+            SoundEvent.Importance.Critical -> 0xBF0000
+            SoundEvent.Importance.High -> 0xB34D00
+            SoundEvent.Importance.Medium -> 0x0056C8
+            SoundEvent.Importance.Low -> 0x5C5C5C
+        },
+    )
+
+    fun warningContainer(dark: Boolean): Rgb = hex(if (dark) 0x5A3600 else 0xFFE2C2)
+
+    fun onWarningContainer(dark: Boolean): Rgb = hex(if (dark) 0xFFE2C2 else 0x3B1F00)
+}
