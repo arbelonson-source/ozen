@@ -12,9 +12,38 @@ struct NotificationInterruptionTests {
         return quiet ? made.quietly() : made
     }
 
-    @Test("an urgent alert is time sensitive, so Focus and Do Not Disturb let it through")
+    @Test("an urgent sound requests time-sensitive delivery")
     func urgentIsTimeSensitive() {
         #expect(content(urgent: true).interruption == .timeSensitive)
+    }
+
+    @Test("only urgent sounds request time-sensitive delivery")
+    func interruptionsByThread() throws {
+        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
+        let rows = try #require(table["interruptions"] as? [[String: Any]])
+        #expect(rows.count >= 8)
+        for row in rows {
+            let notice = row["notice"] as! String
+            let made: AlertNotificationContent
+            switch notice {
+            case "critical battery": made = BatteryWarning.critical(percent: 10).notificationContent
+            case "captions stopped": made = StoppedCaptionsNotice.content(for: .callEnded)
+            case "install expiry": made = InstallExpiry.reminderContent(expiresAt: Date(timeIntervalSince1970: Self.day + 86_400), remindAt: Date(timeIntervalSince1970: Self.day), utcOffsetSeconds: 0)
+            case "name", "keyword":
+                var policy = BackgroundAlertPolicy()
+                let word = notice == "name" ? "Dana" : "Doctor"
+                let match = KeywordMatch(alertID: UUID(), phrase: word, matchedText: word, wordIndex: 0)
+                let hit = KeywordHit(segmentID: UUID(), match: match, timestamp: 0)
+                let notification = policy.notification(for: hit, lineText: word, appIsActive: false, now: 0)
+                made = try #require(notification)
+            default:
+                made = AlertNotificationContent(identifier: notice, title: "t", body: "b",
+                    threadIdentifier: row["thread"] as! String, isUrgent: row["urgent"] as! Bool)
+            }
+            #expect(made.threadIdentifier == (row["thread"] as! String))
+            #expect(made.isUrgent == (row["urgent"] as! Bool))
+            #expect(made.interruption.rawValue == (row["level"] as! String), "\(notice)")
+        }
     }
 
     @Test("an ordinary alert interrupts normally")

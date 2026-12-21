@@ -128,12 +128,9 @@ nonisolated final class AlertNotifier: Sendable {
         body.title = content.title
         body.body = content.body
         body.threadIdentifier = content.threadIdentifier
-        // An urgent alert (a smoke or carbon monoxide alarm, a siren) is
-        // time sensitive, so Focus and Do Not Disturb let it through to a
-        // sleeping person; that level needs the time-sensitive entitlement
-        // in Ozen.entitlements. A quiet update of a notice already up
-        // carries no sound and the passive level, so the same identifier
-        // changes its words in place without lighting the screen.
+        // An urgent sound can interrupt Focus if both Ozen and the
+        // current Focus allow time-sensitive notifications. Quiet updates
+        // revise the delivered notice without lighting the screen.
         body.sound = content.isQuiet ? nil : .default
         switch content.interruption {
         case .passive: body.interruptionLevel = .passive

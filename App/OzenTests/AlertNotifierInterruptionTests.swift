@@ -42,7 +42,7 @@ struct AlertNotifierInterruptionTests {
     }
 
     @Test("a smoke alarm, a siren and a carbon monoxide alarm are posted as time sensitive")
-    func urgentSoundsBreakThroughFocus() async throws {
+    func urgentSoundsRequestTimeSensitiveDelivery() async throws {
         for id in ["smoke_detector", "carbon_monoxide_alarm", "siren", "civil_defense_siren"] {
             let request = try await posted(id)
             #expect(request.content.interruptionLevel == .timeSensitive, "\(id)")

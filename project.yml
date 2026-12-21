@@ -15,6 +15,7 @@ targets:
     sources:
       - path: App/Ozen
       - path: App/Shared
+      - path: Tests/OzenKitTests/LongLecture.swift
     dependencies:
       - package: OzenKit
         product: OzenKit
@@ -87,10 +88,9 @@ targets:
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
-    # Lets a smoke alarm or siren notification break through Focus and Do
-    # Not Disturb (AlertNotifier sets the time-sensitive level). Needs no
-    # Apple approval, but a signed build's App ID and profile must have
-    # Time Sensitive Notifications switched on.
+    # Requests time-sensitive delivery for urgent sounds. Focus may
+    # still silence them. Signing requires the capability on the App ID
+    # and in the profile.
     entitlements:
       path: App/Ozen/Ozen.entitlements
       properties:
@@ -178,6 +178,7 @@ targets:
     # it runs from `.github/workflows/ui-screenshots.yml`, by hand.
     sources:
       - path: App/OzenUITests
+      - path: Tests/Fixtures/logic/long-lecture.json
     dependencies:
       - target: Ozen
     settings:

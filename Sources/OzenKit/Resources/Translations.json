@@ -529,7 +529,7 @@
   "Notifications": "ማሳወቂያዎች",
   "Ozen can show alerts on the locked phone.": "Ozen ስልኩ ሲቆለፍም ማንቂያዎችን ማሳየት ይችላል።",
   "Sleep and Do Not Disturb": "እንቅልፍ እና አትረብሽ",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "በ Settings > Focus ውስጥ፣ በ Sleep እና በ Do Not Disturb ሁለቱም ውስጥ Apps ን ነክተው Ozenን በ Allow Notifications From ስር ያክሉ፤ ስለዚህ የጭስ ማንቂያ አሁንም ይደርሳል።",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "በSettings > Focus ውስጥ ለSleep እና Do Not Disturb በApps ስር Ozenን ይፍቀዱ። ለOzen እና ለነቃው Focus ጊዜን የሚሹ ማሳወቂያዎች ከነቁ፣ የአስቸኳይ ድምፆች ማንቂያዎች Focus ላይም ሊደርሱ ይችላሉ።",
   "Light": "ብርሃን",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "በ Settings > Accessibility > Audio & Visual ውስጥ Flash for Alerts ን ያብሩ እና LED Flash ን ይምረጡ፦ ስልኩ ቢቆለፍም የካሜራው መብራት በእያንዳንዱ ማንቂያ ይብለጨለጫል።",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "በ Settings > Accessibility > Audio & Visual ውስጥ LED Flash for Alerts ን ያብሩ፦ ስልኩ ቢቆለፍም የካሜራው መብራት በእያንዳንዱ ማንቂያ ይብለጨለጫል።",
@@ -1252,7 +1252,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen ካፕሽኑን በስልኩ ውስጥ በሚሠራ ሞዴል ይጽፋል።",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "የቤት ኮምፒዩተሩ ከሌሎች ስልኮች ጋር ተጠምዷል። Ozen ከትንሽ ቆይታ በኋላ እንደገና ይሞክራል።",
   "With a small starter model while the model you chose gets ready · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በመዘጋጀት ላይ እያለ · ለማቆም ይንኩ",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "በትንሽ የመነሻ ሞዴል፣ የመረጡት ሞዴል በWi‑Fi እስኪወርድ ድረስ · ለማቆም ይንኩ",
+  "Not spoken.": "አልተነገረም።"
  },
  "arabic": {
   "Notifications are off": "الإشعارات متوقفة",
@@ -1784,7 +1785,7 @@
   "Notifications": "الإشعارات",
   "Ozen can show alerts on the locked phone.": "يمكن لـOzen عرض التنبيهات حتى والهاتف مقفل.",
   "Sleep and Do Not Disturb": "النوم وعدم الإزعاج",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "في الإعدادات ← التركيز، أضيفوا Ozen إلى «التطبيقات» (ضمن «السماح بالإشعارات من») في النوم وفي عدم الإزعاج، كي يصل إنذار الدخان رغم ذلك.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "في الإعدادات ← التركيز، اسمحوا لـ Ozen ضمن «التطبيقات» في «النوم» و«عدم الإزعاج». قد تصلكم تنبيهات الأصوات العاجلة أثناء التركيز إذا كانت الإشعارات الحساسة للوقت مفعّلة لكل من Ozen ونمط التركيز الحالي.",
   "Light": "الضوء",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "فعّلوا «الوميض للتنبيهات» في الإعدادات ← تسهيلات الاستخدام ← الصوت والصورة، واختاروا «وميض LED»: يومض ضوء الكاميرا مع كل تنبيه، حتى والهاتف مقفل.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "فعّلوا «وميض LED للتنبيهات» في الإعدادات ← تسهيلات الاستخدام ← الصوت والصورة: يومض ضوء الكاميرا مع كل تنبيه، حتى والهاتف مقفل.",
@@ -2507,7 +2508,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "يكتب Ozen الترجمة النصية بنموذج يعمل داخل الهاتف.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "كمبيوتر البيت مشغول مع هواتف أخرى. سيحاول Ozen مرة أخرى بعد قليل.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "بنموذج بدء صغير ريثما يجهز النموذج الذي اخترتموه · المسوا للإيقاف المؤقت",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "بنموذج بدء صغير حتى يُنزَّل النموذج الذي اخترتموه عبر Wi‑Fi · المسوا للإيقاف المؤقت",
+  "Not spoken.": "لم يُنطق."
  },
  "chineseSimplified": {
   "Notifications are off": "通知已关闭",
@@ -3039,7 +3041,7 @@
   "Notifications": "通知",
   "Ozen can show alerts on the locked phone.": "手机锁屏时，Ozen 也能显示提醒。",
   "Sleep and Do Not Disturb": "睡眠与勿扰模式",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "在“设置”>“专注模式”中，进入“睡眠”和“勿扰模式”，轻点 App，在“允许下列通知”中加入 Ozen，这样烟雾报警仍能提醒你。",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "在“设置”>“专注模式”中，分别在“睡眠”和“勿扰模式”的 App 列表中允许 Ozen。如果为 Ozen 和当前专注模式都启用了“即时通知”，紧急声音提醒就有可能在专注模式下送达。",
   "Light": "灯光",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "在“设置”>“辅助功能”>“音频与视觉”中打开“闪烁以示提醒”并选择“LED 闪烁”：每次提醒时相机闪光灯都会闪烁，锁屏时也一样。",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "在“设置”>“辅助功能”>“音频与视觉”中打开“LED 闪烁以示提醒”：每次提醒时相机闪光灯都会闪烁，锁屏时也一样。",
@@ -3762,7 +3764,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen 使用在手机内运行的模型生成字幕。",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "家里的电脑正忙于处理其他手机。Ozen 稍后会再试一次。",
   "With a small starter model while the model you chose gets ready · Tap to pause": "使用小型启动模型，您选择的模型正在准备中 · 点一下暂停",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "使用小型启动模型，直到您选择的模型通过 Wi‑Fi 下载完成 · 点一下暂停",
+  "Not spoken.": "未能朗读。"
  },
  "french": {
   "Notifications are off": "Les notifications sont désactivées",
@@ -4294,7 +4297,7 @@
   "Notifications": "Notifications",
   "Ozen can show alerts on the locked phone.": "Ozen peut afficher des alertes même quand le téléphone est verrouillé.",
   "Sleep and Do Not Disturb": "Repos et Ne pas déranger",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "Dans Réglages > Concentration, ouvrez Repos et Ne pas déranger, touchez Apps, puis ajoutez Ozen sous « Autoriser les notifications de », pour qu’une alarme incendie passe quand même.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "Dans Réglages > Concentration, autorisez Ozen sous Apps pour Repos et Ne pas déranger. Les alertes sonores urgentes peuvent passer si les notifications urgentes sont activées pour Ozen et le mode de concentration en cours.",
   "Light": "Lumière",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Activez « Clignotement pour les alertes » dans Réglages > Accessibilité > Audio et visuel, puis choisissez « Flash LED » : le flash de l’appareil photo clignote à chaque alerte, même téléphone verrouillé.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Activez « Flash LED pour alertes » dans Réglages > Accessibilité > Audio et Visuel : le flash de l’appareil photo clignote à chaque alerte, même téléphone verrouillé.",
@@ -5017,7 +5020,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen écrit les sous-titres avec un modèle qui tourne directement sur le téléphone.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "L’ordinateur de la maison est occupé avec d’autres téléphones. Ozen réessaie dans un instant.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Avec un petit modèle de départ, pendant que le modèle choisi se prépare · Touchez pour mettre en pause",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Avec un petit modèle de départ, jusqu’au téléchargement du modèle choisi en Wi‑Fi · Touchez pour mettre en pause",
+  "Not spoken.": "Non prononcé."
  },
  "german": {
   "Notifications are off": "Benachrichtigungen sind aus",
@@ -5549,7 +5553,7 @@
   "Notifications": "Benachrichtigungen",
   "Ozen can show alerts on the locked phone.": "Ozen kann Hinweise auch bei gesperrtem Telefon anzeigen.",
   "Sleep and Do Not Disturb": "Schlafen und Nicht stören",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "Fügen Sie in Einstellungen > Fokus bei „Schlafen“ und bei „Nicht stören“ unter „Apps“ Ozen zu „Mitteilungen erlauben von“ hinzu, damit ein Rauchmelder trotzdem durchkommt.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "Erlauben Sie Ozen unter Einstellungen > Fokus > Apps für „Schlafen“ und „Nicht stören“. Warnungen vor dringenden Geräuschen können trotz Fokus ankommen, wenn zeitkritische Mitteilungen für Ozen und den aktiven Fokus eingeschaltet sind.",
   "Light": "Licht",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Schalten Sie in Einstellungen > Bedienungshilfen > Audio & Visuelles „Bei Hinweisen blinken“ ein und wählen Sie „LED-Blitz“: Das Kameralicht blinkt bei jedem Hinweis, auch bei gesperrtem Telefon.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Schalten Sie in Einstellungen > Bedienungshilfen > Audio & Visuelles „LED-Blitz bei Hinweisen“ ein: Das Kameralicht blinkt bei jedem Hinweis, auch bei gesperrtem Telefon.",
@@ -6272,7 +6276,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen schreibt die Untertitel mit einem Modell, das im Telefon läuft.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Der Heimcomputer ist gerade mit anderen Telefonen beschäftigt. Ozen versucht es gleich noch einmal.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Mit einem kleinen Startmodell, während das gewählte Modell vorbereitet wird · Zum Anhalten tippen",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Mit einem kleinen Startmodell, bis das gewählte Modell über WLAN geladen ist · Zum Anhalten tippen",
+  "Not spoken.": "Nicht gesprochen."
  },
  "hindi": {
   "Notifications are off": "सूचनाएँ बंद हैं",
@@ -6804,7 +6809,7 @@
   "Notifications": "सूचनाएं",
   "Ozen can show alerts on the locked phone.": "फ़ोन लॉक होने पर भी Ozen अलर्ट दिखा सकता है।",
   "Sleep and Do Not Disturb": "स्लीप और डू नॉट डिस्टर्ब",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "सेटिंग > फ़ोकस में, स्लीप और डू नॉट डिस्टर्ब, दोनों में “ऐप्स” पर टैप करें और Ozen को “इनसे सूचनाओं को अनुमति दें” में जोड़ें, ताकि स्मोक अलार्म फिर भी आप तक पहुँचे।",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "सेटिंग > फ़ोकस में, स्लीप और डू नॉट डिस्टर्ब दोनों के लिए “ऐप्स” में Ozen को अनुमति दें। अगर Ozen और मौजूदा फ़ोकस दोनों के लिए समय-संवेदी सूचनाएँ चालू हैं, तो फ़ोकस के दौरान भी ज़रूरी आवाज़ों के अलर्ट आ सकते हैं।",
   "Light": "रोशनी",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "सेटिंग > ऐक्सेसिबिलिटी > ऑडियो और विज़ुअल में “अलर्ट के लिए फ़्लैश करें” चालू करें और “LED फ़्लैश” चुनें: फ़ोन लॉक होने पर भी हर अलर्ट पर कैमरे की लाइट चमकती है।",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "सेटिंग > ऐक्सेसिबिलिटी > ऑडियो और विज़ुअल में “अलर्ट के लिए LED फ़्लैश” चालू करें: फ़ोन लॉक होने पर भी हर अलर्ट पर कैमरे की लाइट चमकती है।",
@@ -7527,7 +7532,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen कैप्शन उस मॉडल से लिखता है जो फ़ोन के अंदर चलता है।",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "घर का कंप्यूटर अभी दूसरे फ़ोनों में व्यस्त है। Ozen थोड़ी देर में फिर कोशिश करेगा।",
   "With a small starter model while the model you chose gets ready · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल तैयार हो रहा है · रोकने के लिए टैप करें",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "छोटे शुरुआती मॉडल से, जब तक आपका चुना हुआ मॉडल Wi‑Fi पर डाउनलोड न हो जाए · रोकने के लिए टैप करें",
+  "Not spoken.": "बोला नहीं जा सका।"
  },
  "portuguese": {
   "Notifications are off": "As notificações estão desativadas",
@@ -8059,7 +8065,7 @@
   "Notifications": "Notificações",
   "Ozen can show alerts on the locked phone.": "O Ozen pode mostrar avisos mesmo com o telemóvel bloqueado.",
   "Sleep and Do Not Disturb": "Dormir e Não incomodar",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "Em Definições > Concentração, abra Dormir e Não incomodar, toque em “Aplicações” e adicione o Ozen em “Permitir notificações de”, para que um alarme de fumo ainda chegue até si.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "Em Definições > Concentração, permita o Ozen em Aplicações para Dormir e Não incomodar. Os alertas de sons urgentes podem chegar se as notificações urgentes estiverem ativas para o Ozen e para o modo de concentração em uso.",
   "Light": "Luz",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Ative “Avisos por intermitência” em Definições > Acessibilidade > Áudio e visual e escolha “Flash LED”: a luz da câmara pisca a cada aviso, mesmo com o telemóvel bloqueado.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Ative “Avisos com flash LED” em Definições > Acessibilidade > Áudio e visual: a luz da câmara pisca a cada aviso, mesmo com o telemóvel bloqueado.",
@@ -8782,7 +8788,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "O Ozen escreve as legendas com um modelo que corre dentro do telemóvel.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "O computador de casa está ocupado com outros telemóveis. O Ozen tenta de novo daqui a pouco.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Com um pequeno modelo inicial enquanto o modelo escolhido é preparado · Toque para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Com um pequeno modelo inicial até o modelo escolhido ser transferido por Wi‑Fi · Toque para pausar",
+  "Not spoken.": "Não foi falado."
  },
  "russian": {
   "Notifications are off": "Уведомления отключены",
@@ -9314,7 +9321,7 @@
   "Notifications": "Уведомления",
   "Ozen can show alerts on the locked phone.": "Ozen может показывать оповещения, даже когда телефон заблокирован.",
   "Sleep and Do Not Disturb": "Сон и «Не беспокоить»",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "В Настройках > Фокусирование откройте режимы «Сон» и «Не беспокоить», коснитесь «Приложения» и добавьте Ozen в «Показывать уведомления от», чтобы сигнал дымового датчика всё равно дошёл.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "В Настройках > Фокусирование разрешите Ozen в разделе «Приложения» для режимов «Сон» и «Не беспокоить». Оповещения об опасных звуках могут прийти даже при фокусировании, если неотложные уведомления разрешены и для Ozen, и для текущего режима.",
   "Light": "Свет",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Включите «Мигание при предупреждениях» в Настройках > Универсальный доступ > Аудиовизуализация и выберите «LED‑вспышка»: вспышка камеры мигает при каждом оповещении, даже когда телефон заблокирован.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Включите «Вспышка для предупреждений» в Настройках > Универсальный доступ > Аудиовизуализация: вспышка камеры мигает при каждом оповещении, даже когда телефон заблокирован.",
@@ -10037,7 +10044,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пишет субтитры с помощью модели, которая работает прямо в телефоне.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашний компьютер занят другими телефонами. Ozen попробует ещё раз через минуту.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "С небольшой начальной моделью, пока готовится выбранная модель · Нажмите для паузы",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "С небольшой начальной моделью, пока выбранная модель не загрузится по Wi‑Fi · Нажмите для паузы",
+  "Not spoken.": "Не произнесено."
  },
  "spanish": {
   "Notifications are off": "Las notificaciones están desactivadas",
@@ -10569,7 +10577,7 @@
   "Notifications": "Notificaciones",
   "Ozen can show alerts on the locked phone.": "Ozen puede mostrar alertas aunque el teléfono esté bloqueado.",
   "Sleep and Do Not Disturb": "Descanso y No molestar",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "En Ajustes > Modos de concentración, abre Descanso y No molestar, toca Apps y añade Ozen en “Permitir notificaciones de”, para que una alarma de humo siga llegando.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "En Ajustes > Modos de concentración, permite Ozen en Apps para Descanso y No molestar. Las alertas de sonidos urgentes pueden llegar si los avisos importantes están activados tanto para Ozen como para el modo de concentración activo.",
   "Light": "Luz",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Activa “Parpadeo para los avisos” en Ajustes > Accesibilidad > Audio y efectos visuales y elige “Flash LED”: el flash de la cámara parpadea con cada alerta, incluso con el teléfono bloqueado.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Activa “Avisos LED intermitentes” en Ajustes > Accesibilidad > Audio y efectos visuales: el flash de la cámara parpadea con cada alerta, incluso con el teléfono bloqueado.",
@@ -11292,7 +11300,8 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen escribe los subtítulos con un modelo que funciona dentro del teléfono.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "El ordenador de casa está ocupado con otros teléfonos. Ozen lo intentará de nuevo en un momento.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "Con un modelo inicial pequeño mientras se prepara el modelo elegido · Toca para pausar",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "Con un modelo inicial pequeño hasta que el modelo elegido se descargue con Wi‑Fi · Toca para pausar",
+  "Not spoken.": "No se dijo en voz alta."
  },
  "ukrainian": {
   "Notifications are off": "Сповіщення вимкнено",
@@ -11824,7 +11833,7 @@
   "Notifications": "Сповіщення",
   "Ozen can show alerts on the locked phone.": "Ozen може показувати сповіщення, навіть коли телефон заблокований.",
   "Sleep and Do Not Disturb": "Сон і «Не турбувати»",
-  "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.": "У Параметрах > Зосередження відкрийте режими «Сон» і «Не турбувати», торкніть «Програми» та додайте Ozen у «Дозволити сповіщення від», щоб сигнал датчика диму все одно дійшов.",
+  "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.": "У Параметрах > Зосередження дозвольте Ozen у розділі «Програми» для режимів «Сон» і «Не турбувати». Сповіщення про небезпечні звуки можуть надходити під час зосередження, якщо термінові сповіщення ввімкнено і для Ozen, і для активного режиму.",
   "Light": "Світло",
   "In Settings > Accessibility > Audio & Visual, turn on Flash for Alerts and choose LED Flash: the camera light flashes with every alert, even with the phone locked.": "Увімкніть «Блимання для оповісток» у Параметрах > Доступність > Аудіювання і візуалізація та виберіть «LED-спалах»: спалах камери блимає при кожній оповістці, навіть коли телефон заблокований.",
   "In Settings > Accessibility > Audio & Visual, turn on LED Flash for Alerts: the camera light flashes with every alert, even with the phone locked.": "Увімкніть «Спалах для оповісток» у Параметрах > Доступність > Аудіювання і візуалізація: спалах камери блимає при кожній оповістці, навіть коли телефон заблокований.",
@@ -12547,6 +12556,7 @@
   "Ozen writes the captions with a model that runs inside the phone.": "Ozen пише субтитри за допомогою моделі, що працює просто в телефоні.",
   "The home computer is busy with other phones. Ozen tries again in a moment.": "Домашній комп’ютер зайнятий іншими телефонами. Ozen спробує ще раз за мить.",
   "With a small starter model while the model you chose gets ready · Tap to pause": "З невеликою початковою моделлю, поки готується обрана модель · Натисніть для паузи",
-  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи"
+  "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause": "З невеликою початковою моделлю, поки обрана модель не завантажиться через Wi‑Fi · Натисніть для паузи",
+  "Not spoken.": "Не вимовлено."
  }
 }

@@ -45,7 +45,7 @@ struct SoundAlertsView: View {
                     // The Night alerts checklist's own words, which are the
                     // phone's: in Hebrew this line named Focus and its app
                     // list with words a Hebrew iPhone's Settings don't use.
-                    Text(tr("בהגדרות ← ריכוז, גם ב״שינה״ וגם ב״נא לא להפריע״: הקישו על ״יישומים״ והוסיפו את אוזן, כדי שאזעקת עשן עדיין תעיר אתכם.", "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through."))
+                    Text(tr("בהגדרות ← ריכוז, ב״שינה״ וב״נא לא להפריע״, הוסיפו את אוזן לרשימת היישומים המורשים. התראות על צלילים דחופים יכולות להופיע בזמן ריכוז אם התראות רגישות לזמן מופעלות גם לאוזן וגם במצב הריכוז הפעיל.", "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus."))
                 }
             }
 
@@ -174,12 +174,7 @@ struct SoundAlertsView: View {
     }
 
     static func tint(_ importance: SoundEvent.Importance) -> Color {
-        switch importance {
-        case .critical: return .red
-        case .high: return .orange
-        case .medium: return .blue
-        case .low: return .secondary
-        }
+        Color.systemTint(AlertFlash.hue(for: importance))
     }
 }
 

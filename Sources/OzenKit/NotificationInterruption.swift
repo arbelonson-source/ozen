@@ -9,6 +9,6 @@ public enum NotificationInterruption: String, Sendable, Equatable {
 extension AlertNotificationContent {
     public var interruption: NotificationInterruption {
         if isQuiet { return .passive }
-        return isUrgent ? .timeSensitive : .active
+        return isUrgent && threadIdentifier == "sounds" ? .timeSensitive : .active
     }
 }
