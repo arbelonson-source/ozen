@@ -65,6 +65,40 @@ class ReplyAttemptTest {
     }
 
     @Test
+    fun anErrorAfterTheEngineTookTheReplyIsRetriedExactlyOnce() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a", "b"))
+        assertEquals(Failure.Retry, attempt.failed("a"))
+        assertEquals(Failure.Ignore, attempt.failed("b"))
+        attempt.handedOver(listOf("c", "d"))
+        assertEquals(Failure.GiveUp, attempt.failed("c"))
+        assertEquals(Failure.Ignore, attempt.failed("d"))
+        assertEquals(Failure.Ignore, attempt.failed("c"))
+    }
+
+    @Test
+    fun aLateStartOfTheFailedAttemptDoesNotStopTheRetry() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a"))
+        assertEquals(Failure.Retry, attempt.failed("a"))
+        attempt.started("a")
+        attempt.handedOver(listOf("c"))
+        attempt.started("a")
+        assertEquals(Failure.GiveUp, attempt.failed("c"))
+    }
+
+    @Test
+    fun anErrorOnlyRetriesWhenItComesBeforeAnyStart() {
+        val before = ReplyAttempt()
+        before.handedOver(listOf("a"))
+        assertEquals(Failure.Retry, before.failed("a"))
+        val after = ReplyAttempt()
+        after.handedOver(listOf("a"))
+        after.started("a")
+        assertEquals(Failure.GiveUp, after.failed("a"))
+    }
+
+    @Test
     fun aPieceOfAnotherReplyStartingIsNotCounted() {
         val attempt = ReplyAttempt()
         attempt.handedOver(listOf("a", "b"))

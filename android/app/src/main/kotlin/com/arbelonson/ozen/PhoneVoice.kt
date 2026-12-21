@@ -370,7 +370,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     // The engine broke off a reply, before or after it took it: said again
     // once if none of it had played yet, otherwise told not spoken, and never
     // taken for finished. Every id of the reply is let go of either way.
-    private fun failed(utteranceId: String) {
+    internal fun failed(utteranceId: String) {
         val reply = current ?: return
         if (utteranceId !in pending) return
         val ids = reply.attempt.ids

@@ -311,7 +311,7 @@ class PhoneVoiceDeviceTest {
         val notSpoken = AtomicInteger()
         voice.onNotSpoken = { notSpoken.incrementAndGet() }
         voice.onQueued = { queued.incrementAndGet() }
-        voice.onHanded = { ids -> if (queued.get() == 1) voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS) }
+        voice.onHanded = { ids -> if (queued.get() == 1) voice.failed(ids[0]) }
         val events = said(voice)
         assertEquals("the reply was not said again", 2, queued.get())
         assertEquals("told not spoken though it was said", 0, notSpoken.get())
@@ -326,7 +326,7 @@ class PhoneVoiceDeviceTest {
         val notSpoken = AtomicInteger()
         voice.onNotSpoken = { notSpoken.incrementAndGet() }
         voice.onQueued = { queued.incrementAndGet() }
-        voice.onHanded = { ids -> voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS) }
+        voice.onHanded = { ids -> voice.failed(ids[0]) }
         val events = said(voice)
         assertWithin(5_000, { "never told not spoken after ${queued.get()} tries: $events" }) { notSpoken.get() == 1 }
         assertWithin(2_000, { "still busy after giving up: $events" }) { !voice.isBusy }
