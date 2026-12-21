@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.LongLecture
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.medianTimes
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,12 +12,6 @@ import kotlin.test.assertTrue
 class LongLectureLinesTest {
     private val lecture = LongLecture.load()
     private val zone = ZoneId.of("Asia/Jerusalem")
-
-    private fun bestOf(times: Int, work: () -> Unit): Double = (1..times).minOf {
-        val before = System.nanoTime()
-        work()
-        (System.nanoTime() - before) / 1e6
-    }
 
     private fun heapMb(): Double {
         repeat(3) { System.gc(); Thread.sleep(30) }
@@ -36,13 +31,9 @@ class LongLectureLinesTest {
 
     @Test
     fun `preparing every line of the lecture takes time in step with the lines and within its budget`() = Localization.withLanguage(UILanguage.English) {
-        fun work(count: Int): Double {
-            val record = lecture.record(count)
-            return bestOf(7) { SavedLine.prepareAhead(SavedLine.of(record, zone, languageCode = "he")) { true } }
+        val (small, whole) = lecture.medianTimes { record ->
+            SavedLine.prepareAhead(SavedLine.of(record, zone, languageCode = "he")) { true }
         }
-        work(500)
-        val small = work(500)
-        val whole = work(2_000)
         assertTrue(whole < BUDGET_PREPARE_MS, "preparing every line took $whole ms")
         assertTrue(whole < small * LINEAR_ALLOWANCE, "four times the lines took ${whole / small} times as long")
     }

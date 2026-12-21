@@ -12,12 +12,6 @@ class LongLectureBudgetTest {
     private val lecture = LongLecture.load()
     private val record = lecture.record()
 
-    private fun bestOf(times: Int, work: () -> Unit): Double = (1..times).minOf {
-        val before = System.nanoTime()
-        work()
-        (System.nanoTime() - before) / 1e6
-    }
-
     private fun withStore(body: (TranscriptHistoryStore, File) -> Unit) {
         val directory = kotlin.io.path.createTempDirectory("long-lecture-budget").toFile()
         try {
@@ -69,10 +63,11 @@ class LongLectureBudgetTest {
             assertEquals(1, store.search(lecture.nearEndWord).size)
             assertEquals(0, store.search(lecture.absentWord).size)
             for (word in listOf(lecture.nearEndWord, lecture.absentWord)) {
-                val best = bestOf(5) { store.search(word) }
-                assertTrue(best < BUDGET_LIST_MS, "searching for $word took $best ms")
+                val took = medianMilliseconds { store.search(word) }
+                assertTrue(took < BUDGET_LIST_MS, "searching for $word took $took ms")
             }
-            assertTrue(bestOf(5) { store.listSummaries() } < BUDGET_LIST_MS)
+            val listing = medianMilliseconds { store.listSummaries() }
+            assertTrue(listing < BUDGET_LIST_MS, "listing History took $listing ms")
         }
     }
 
@@ -81,37 +76,25 @@ class LongLectureBudgetTest {
         withStore { store, _ ->
             store.save(record)
             var loaded: TranscriptSessionRecord? = null
-            val best = bestOf(5) { loaded = store.loadThrowing(record.id) }
+            val took = medianMilliseconds { loaded = store.loadThrowing(record.id) }
             assertEquals(record.segments, loaded?.segments)
-            assertTrue(best < BUDGET_OPEN_MS, "opening took $best ms")
+            assertTrue(took < BUDGET_OPEN_MS, "opening took $took ms")
         }
     }
 
     @Test
     fun `the summary and the numbers take time in step with the lines and within their budget`() {
-        fun work(lines: Int): Double {
-            val part = lecture.record(lines)
-            return bestOf(7) {
-                ConversationStats.compute(part)
-                part.segments.count { NumberEmphasis.hasListableNumber(it.text, "he") }
-            }
+        val (small, whole) = lecture.medianTimes { part ->
+            ConversationStats.compute(part)
+            part.segments.count { NumberEmphasis.hasListableNumber(it.text, "he") }
         }
-        work(500)
-        val small = work(500)
-        val whole = work(2_000)
         assertTrue(whole < BUDGET_SUMMARY_MS, "the summary and numbers took $whole ms")
         assertTrue(whole < small * LINEAR_ALLOWANCE, "four times the lines took ${whole / small} times as long")
     }
 
     @Test
     fun `sharing as subtitles gives one cue per line, in step with the lines and within its budget`() {
-        fun work(lines: Int): Double {
-            val part = lecture.record(lines)
-            return bestOf(7) { HistorySubtitles.srt(part, "he") }
-        }
-        work(500)
-        val small = work(500)
-        val whole = work(2_000)
+        val (small, whole) = lecture.medianTimes { HistorySubtitles.srt(it, "he") }
         val srt = HistorySubtitles.srt(record, "he")
         assertEquals(record.segments.size, Regex("-->").findAll(srt).count())
         assertTrue(whole < BUDGET_SRT_MS, "building the subtitles took $whole ms")
