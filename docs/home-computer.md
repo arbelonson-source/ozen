@@ -29,8 +29,8 @@ and the phone is slow or gets warm.
 
 In short: a Windows or Linux computer with an NVIDIA graphics card of at
 least 6 GB, enough free disk space, and a way for the phone to reach it. It
-must be awake while captions are wanted. The exact table is in the README
-under [Home computer requirements](../README.md#home-computer-requirements).
+must be awake while captions are wanted. The exact table is in
+[Home computer requirements](home-computer-requirements.md).
 The in-app guide describes a Windows computer. The Linux steps come from the
 `server` folder.
 

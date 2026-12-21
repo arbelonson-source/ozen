@@ -3597,7 +3597,7 @@ class BadFramesFromPairedPhone(unittest.TestCase):
 
 
 class DocNumbers(unittest.TestCase):
-    """The numbers the server's README and the main README promise, read
+    """The numbers the server's README and the home computer pages promise, read
     from the code that keeps them."""
 
     def doc(self, *parts):
@@ -3628,9 +3628,9 @@ class DocNumbers(unittest.TestCase):
         self.assertIn(f'{{"type": "hello", "version": {version},', docstring)
         self.assertIn(f'{{"type": "ready", "model": "...", "version": {version}}}', docstring)
 
-    def test_the_main_readme_gives_the_pause_that_finishes_a_line(self):
+    def test_the_home_computer_requirements_give_the_pause_that_finishes_a_line(self):
         self.assertIn(f"a sentence counts as finished after a {S.Session.pause} s pause whatever the card",
-                      self.doc("..", "README.md"))
+                      self.doc("..", "docs", "home-computer-requirements.md"))
 
     def test_the_linux_removal_steps_undo_each_step_the_linux_setup_took(self):
         removal = self.doc("..", "docs", "home-computer.md").split("## Removing it", 1)[1]
