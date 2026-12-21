@@ -442,9 +442,14 @@ public final class CaptionPipeline {
             onSoundAlertsAvailabilityChange?()
         }
     }
-    /// Sound alerts are on, and the classifier can't be made to work: it
-    /// keeps being tried again, and this clears when one works.
-    public var soundAlertsNotWorking: Bool { soundClassifierUnavailable && soundPolicy.preferences.isEnabled }
+    public private(set) var soundsOnlyMicrophoneSilent = false {
+        didSet {
+            if oldValue != soundsOnlyMicrophoneSilent { onSoundAlertsAvailabilityChange?() }
+        }
+    }
+    public var soundAlertsNotWorking: Bool {
+        (soundClassifierUnavailable || soundsOnlyMicrophoneSilent) && soundPolicy.preferences.isEnabled
+    }
     /// Sound alerts are on and something is meant to be listening: captions
     /// are running or on their way back, or sounds alone were chosen. False
     /// once she turned them off or paused or stopped on purpose.
@@ -488,8 +493,8 @@ public final class CaptionPipeline {
     var networkReturnSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     var switchBackSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     private var soundsOnlyWatchTask: Task<Void, Never>?
-    private var soundsOnlyArrivals: ArrivalCounter?
-    var soundsOnlyChunksArrived: Int { soundsOnlyArrivals?.value ?? 0 }
+    @ObservationIgnored private var soundsOnlyWatchdog = AudioStallWatchdog.disabled
+    @ObservationIgnored private(set) var soundsOnlyChunksArrived = 0
     private var utteranceClusterAssignments: [UUID: Int] = [:]
     /// The newest voice print heard for each recent line, so a line the
     /// user says belongs to someone else can seed that person's cluster.
@@ -666,6 +671,12 @@ public final class CaptionPipeline {
     /// it then instead of showing "Listening" on nothing after the load.
     private var earlyCaptureRun: UUID?
     private var lastMicrophoneChangeRetryAt: TimeInterval?
+    private var microphoneChangeRetries = 0
+
+    private func resetMicrophoneChangeRetries() {
+        lastMicrophoneChangeRetryAt = nil
+        microphoneChangeRetries = 0
+    }
     private var soundsOnlyAttempts = 0
     private var soundsOnlySince: TimeInterval?
     private var soundsOnlyRetryTask: Task<Void, Never>?
@@ -1020,6 +1031,7 @@ public final class CaptionPipeline {
         forgetHeardVoices()
         let awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if awaitsConnection {
+            audioWatchdog.reset()
             connectionPendingRun = run
             await engine.setConnectionReport { [weak self] in
                 Task { @MainActor [weak self] in self?.confirmConnection(run: run) }
@@ -1033,7 +1045,7 @@ public final class CaptionPipeline {
         lastCloudNetworkReturn = nil
         finalsHandled = 0
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
-        let embedderAudio = fan.outputs[1]
+        let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
         let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
         if !awaitsConnection { publishListening() }
@@ -1154,6 +1166,22 @@ public final class CaptionPipeline {
         }
     }
 
+    /// Keep checking the microphone while an embedding is in flight. Forward
+    /// chunks in order without waiting for the voice model to finish.
+    private func watchingForSilence(_ audio: AsyncStream<[Float]>, run: UUID) -> AsyncStream<[Float]> {
+        let (samples, continuation) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
+        let task = Task { [weak self] in
+            for await chunk in audio {
+                guard let self, self.runID == run, !Task.isCancelled else { break }
+                self.audioWatchdog.heard(chunk, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession)
+                continuation.yield(chunk)
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return samples
+    }
+
     /// A start overtaken while its model loaded stops keeping the audio
     /// it began early; the capture itself is the newer start's.
     private func abandon(_ earlyFan: AudioFanOut?) {
@@ -1185,6 +1213,7 @@ public final class CaptionPipeline {
         restartAfterRecording = nil
         retryAfterTranscription = nil
         recovery.reset()
+        resetMicrophoneChangeRetries()
         listeningSince = nil
         endFallback()
         microphoneDrop.dismiss()
@@ -1405,6 +1434,7 @@ public final class CaptionPipeline {
         guard case .failed = phase else { return }
         forgetCloudWaitRestart()
         recovery.reset()
+        resetMicrophoneChangeRetries()
         await retry(settings: settings)
     }
 
@@ -1681,9 +1711,15 @@ public final class CaptionPipeline {
         syncInputs()
     }
 
+    private func resetMicrophoneSilence() {
+        audioWatchdog.resetSilence()
+        soundsOnlyWatchdog.resetSilence()
+        soundsOnlyMicrophoneSilent = false
+    }
+
     private func inputsChanged() {
         stats.inputChanges += 1
-        syncInputs()
+        syncInputs(routeChanged: true)
         retryWhenMicrophonesChange()
     }
 
@@ -1693,15 +1729,18 @@ public final class CaptionPipeline {
     /// someone tapped: a change of microphones is a new chance, as a
     /// returning network is for a download. At most once in
     /// `microphoneChangeRetrySeconds`, since taking the session down can
-    /// itself be reported as a change.
+    /// itself be reported as a change. Allow two returns per failure
+    /// streak, even when those reports are spaced farther apart.
     private func retryWhenMicrophonesChange() {
         guard microphoneRetryTask == nil, scheduledRetry == nil, !systemInterrupted,
+              microphoneChangeRetries < 2, phase.failure?.silentInput == nil,
               let kind = phase.failure?.kind, kind == .audioSessionFailed || kind == .noAudioInputs,
               !availableInputs.isEmpty
         else { return }
         let at = now()
         if let last = lastMicrophoneChangeRetryAt, at >= last, at - last < Self.microphoneChangeRetrySeconds { return }
         lastMicrophoneChangeRetryAt = at
+        microphoneChangeRetries += 1
         recovery.reset()
         // A voice sample holds the microphone: captions try again when it
         // is done, as a Retry tapped meanwhile would. Dropped here, the
@@ -1726,12 +1765,14 @@ public final class CaptionPipeline {
     static let soundsOnlyRetrySeconds: [TimeInterval] = [1, 3, 10, 30, 60, 120, 300]
     static let soundsOnlyHealthySeconds: TimeInterval = 60
 
-    private func syncInputs() {
+    private func syncInputs(routeChanged: Bool = false) {
         availableInputs = audio.availableInputs
         returnToPickIfBack()
         let previous = selectedInputUID
         selectedInputUID = audio.selectedInputUID
         let current = availableInputs.first(where: { $0.uid == selectedInputUID })
+        // The route can change even when the picker still shows the same input.
+        if routeChanged || selectedInputUID != previous { resetMicrophoneSilence() }
         if selectedInputUID != previous {
             if let current {
                 journalOnly(.input(name: current.portName, type: current.portType))
@@ -3403,10 +3444,23 @@ public final class CaptionPipeline {
     /// audio engine: the same thing a manual stop and start would do.
     private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
-        guard audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: systemInterrupted || audio.isRecoveringSession, elapsedTicks: ticks) else { return }
+        let interrupted = systemInterrupted || audio.isRecoveringSession
+        let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
+        guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
-        fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
+        if audioWatchdog.isSilent {
+            // A hardware mute can send zeros. Never count it toward switching
+            // microphones, even when the same pick was already lost once.
+            let uid = audio.inputInUse ?? selectedInputUID
+            let input = availableInputs.first { $0.uid == uid }
+            let builtIn = input?.portType == .builtInMic && selectedInputUID == uid && fallback == nil &&
+                (activeSettings?.preferredInputUID == nil || activeSettings?.preferredInputUID == uid)
+            fail(.audioSessionFailed, detail: "the microphone delivered only silence for \(Int(audioWatchdog.silenceSeconds)) s",
+                 inputName: pickInUse()?.portName, silentInput: builtIn ? .builtIn : .externalOrUnknown)
+        } else {
+            fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
+        }
     }
 
     /// The failure the audio watchdog would report, as soon as the phone
@@ -3442,12 +3496,13 @@ public final class CaptionPipeline {
         fail(.audioSessionFailed, detail: "the microphone never settled after it changed", inputName: countPickFailure())
     }
 
-    private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
+    private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil, silentInput: PipelineFailure.SilentInput? = nil) {
         let networkAlreadyReturned = activeSettings?.engine == .cloud &&
             lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
         lastCloudNetworkReturn = nil
         tearDownSession()
-        let failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
+        var failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
+        failure.silentInput = silentInput
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
         // Set before the phase: whoever reacts to the failure looks before
         // the cover has had a turn to start.
@@ -4463,14 +4518,17 @@ public final class CaptionPipeline {
 
     /// Tells the pipeline a phone call (or another app) took or released
     /// the audio session. While it's held no retry runs; when it's
-    /// released a failed pipeline gets a fresh set of attempts.
+    /// released a failed pipeline gets a fresh set of attempts, except
+    /// that a silent built-in mic can only resume an already booked retry.
     public func systemInterruptionChanged(active: Bool) {
         if active != systemInterrupted {
+            // Even a call that ends between two ticks breaks a run of zeros.
+            if active { audioWatchdog.reset() }
             logEvent(.phoneCall(began: active))
         }
         systemInterrupted = active
         if active {
-            cancelScheduledRetry()
+            cancelScheduledRetry(keepAttempt: phase.failure?.silentInput == .builtIn)
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
             Task { [weak self] in
@@ -4478,7 +4536,9 @@ public final class CaptionPipeline {
                 soundsOnlyAskedDuringCall = false
                 await listenForSoundsOnly(retrying: true)
             }
-        } else if let failure = phase.failure {
+        } else if phase.failure?.silentInput == .builtIn, let pending = scheduledRetry, retryTask == nil {
+            startRetryTimer(after: max(0, pending.at - now()))
+        } else if let failure = phase.failure, failure.silentInput == nil {
             recovery.reset()
             scheduleAutoRecovery(for: failure)
             // Wi-Fi that came back during the call was passed over, and
@@ -4494,10 +4554,11 @@ public final class CaptionPipeline {
     private func scheduleAutoRecovery(for failure: PipelineFailure) {
         if let since = listeningSince, now() - since >= recovery.healthyListeningSeconds {
             recovery.reset()
+            resetMicrophoneChangeRetries()
         }
         listeningSince = nil
         cancelScheduledRetry()
-        guard !systemInterrupted else { return }
+        guard !systemInterrupted, failure.silentInput != .externalOrUnknown else { return }
         guard let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
             let kind = failure.engineUnavailability?.kind
@@ -4509,10 +4570,15 @@ public final class CaptionPipeline {
             return
         }
 
-        let token = UUID()
-        retryToken = token
         scheduledRetry = ScheduledRetry(at: now() + delay, attempt: recovery.attempts)
         logEvent(.retryScheduled(attempt: recovery.attempts, afterSeconds: delay))
+        startRetryTimer(after: delay)
+        listenForSoundsMeanwhile(after: failure)
+    }
+
+    private func startRetryTimer(after delay: TimeInterval) {
+        let token = UUID()
+        retryToken = token
         let sleep = retrySleep
         retryTask = Task { [weak self] in
             await sleep(delay)
@@ -4525,7 +4591,6 @@ public final class CaptionPipeline {
             self.scheduledRetry = nil
             await self.retry()
         }
-        listenForSoundsMeanwhile(after: failure)
     }
 
     /// Sound alerts switched off give the classifier nothing to hear: it
@@ -4533,12 +4598,20 @@ public final class CaptionPipeline {
     /// The switch is read for every chunk, so turning alerts on in the
     /// middle of a session gives it the sound again (after a gap marker,
     /// see `SoundAlertGate`).
-    private func whileSoundAlertsAreOn(_ audio: AsyncStream<[Float]>) -> AsyncStream<[Float]> {
+    private func whileSoundAlertsAreOn(_ audio: AsyncStream<[Float]>, soundsRun: UUID? = nil) -> AsyncStream<[Float]> {
         let (filtered, continuation) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
         let task = Task { [weak self] in
             var gate = SoundAlertGate()
             for await chunk in audio {
                 guard let self else { break }
+                if let soundsRun {
+                    guard self.runID == soundsRun, self.isListeningForSoundsOnly, !Task.isCancelled else { break }
+                    self.soundsOnlyChunksArrived += 1
+                    self.soundsOnlyWatchdog.heard(chunk, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession)
+                    if self.soundsOnlyMicrophoneSilent != self.soundsOnlyWatchdog.isSilent {
+                        self.soundsOnlyMicrophoneSilent = self.soundsOnlyWatchdog.isSilent
+                    }
+                }
                 for passed in gate.pass(chunk, alertsOn: self.soundPolicy.preferences.isEnabled) {
                     continuation.yield(passed)
                 }
@@ -4568,15 +4641,15 @@ public final class CaptionPipeline {
     private func beginSoundsOnly(from source: AsyncStream<[Float]>) {
         guard let soundDetector else { return }
         let run = runID
-        let arrivals = ArrivalCounter()
-        soundsOnlyArrivals = arrivals
-        let fan = AudioFanOut(source: source, count: 1, onChunk: { [arrivals] _ in arrivals.increment() })
+        soundsOnlyChunksArrived = 0
+        soundsOnlyWatchdog = audioWatchdog.checking(everySeconds: AudioStallWatchdog.soundsOnlyTickSeconds)
+        let fan = AudioFanOut(source: source, count: 1)
         fanOut = fan
         isListeningForSoundsOnly = true
         soundsOnlySince = now()
         stats.soundDetectionRunning = true
-        if soundsOnlyChosen { watchForSilentMicrophone(counting: arrivals, run: run) }
-        let observations = soundDetector.observations(audio: whileSoundAlertsAreOn(fan.outputs[0]), availability: soundAvailabilityReporter())
+        if soundsOnlyChosen { watchForSilentMicrophone(run: run) }
+        let observations = soundDetector.observations(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
         soundTask = Task { [weak self] in
             for await observation in observations {
                 guard let self, self.runID == run else { return }
@@ -4600,17 +4673,17 @@ public final class CaptionPipeline {
     /// does not hold either, end sounds-only so the screen says so. The
     /// "sound alerts not working" report is about the classifier failing,
     /// not the microphone, so it is not the one to use here.
-    private func watchForSilentMicrophone(counting arrivals: ArrivalCounter, run: UUID) {
+    private func watchForSilentMicrophone(run: UUID) {
         soundsOnlyWatchTask?.cancel()
-        var watchdog = audioWatchdog.checking(everySeconds: AudioStallWatchdog.soundsOnlyTickSeconds)
-        watchdog.reset()
-        let tick = watchdog.tickSeconds
+        let tick = soundsOnlyWatchdog.tickSeconds
         let sleep = soundsOnlyWatchSleep
         soundsOnlyWatchTask = Task { [weak self] in
             while !Task.isCancelled {
                 await sleep(tick)
                 guard let self, !Task.isCancelled, self.runID == run, self.isListeningForSoundsOnly else { return }
-                if watchdog.tick(chunksReceived: arrivals.value, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession) {
+                let interrupted = self.systemInterrupted || self.audio.isRecoveringSession
+                if interrupted { self.soundsOnlyMicrophoneSilent = false }
+                if self.soundsOnlyWatchdog.tick(chunksReceived: self.fanOut?.delivered ?? 0, systemInterrupted: interrupted) {
                     self.soundsOnlyCaptureLost(run: run)
                 }
             }
@@ -4641,6 +4714,7 @@ public final class CaptionPipeline {
             if !retrying { soundsOnlyAskedDuringCall = true }
             return
         }
+        audio.onInputsChanged = { [weak self] in self?.inputsChanged() }
         let wasListening = phase.isListening
         stopListeningForSounds()
         cancelScheduledRetry()
@@ -4773,6 +4847,7 @@ public final class CaptionPipeline {
     private func stopListeningForSounds() {
         guard isListeningForSoundsOnly else { return }
         isListeningForSoundsOnly = false
+        soundsOnlyMicrophoneSilent = false
         soundsOnlyWatchTask?.cancel()
         soundsOnlyWatchTask = nil
         soundTask?.cancel()
@@ -4969,11 +5044,11 @@ public final class CaptionPipeline {
         return true
     }
 
-    private func cancelScheduledRetry() {
+    private func cancelScheduledRetry(keepAttempt: Bool = false) {
         retryTask?.cancel()
         retryTask = nil
         retryToken = nil
-        scheduledRetry = nil
+        if !keepAttempt { scheduledRetry = nil }
     }
 
     private func tearDownSession() {
@@ -4996,6 +5071,7 @@ public final class CaptionPipeline {
         soundTask = nil
         soundClassifierUnavailable = false
         isListeningForSoundsOnly = false
+        soundsOnlyMicrophoneSilent = false
         soundsOnlyChosen = false
         soundsOnlyAskedDuringCall = false
         soundsOnlyStoppedByItself = false

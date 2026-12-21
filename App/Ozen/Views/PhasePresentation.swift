@@ -245,7 +245,7 @@ struct PhasePresentation {
 
         case .failed(let failure):
             self.init(failure: failure, engine: engine, spokenLanguage: spokenLanguage)
-            if scheduledRetry != nil, !HomeServer.missingAddress(failure.engineUnavailability) {
+            if scheduledRetry != nil, failure.silentInput == nil, !HomeServer.missingAddress(failure.engineUnavailability) {
                 // The pipeline is already on it. Say so, calmly, and keep
                 // the tap as "try right now" rather than the only way out.
                 self = PhasePresentation(
@@ -349,6 +349,13 @@ struct PhasePresentation {
                 systemImage: "mic.slash",
                 tint: .red,
                 action: .openSystemSettings
+            )
+
+        case .audioSessionFailed where failure.silentInput != nil:
+            self.init(
+                title: CaptionProblemText.microphoneSilent,
+                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר למטה", "Check the mute switch, then tap to retry or choose another microphone below"),
+                systemImage: "mic.slash", tint: .red, action: .retry
             )
 
         case .audioSessionFailed:
