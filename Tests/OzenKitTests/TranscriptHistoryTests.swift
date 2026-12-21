@@ -538,6 +538,38 @@ struct TranscriptHistoryTests {
         #expect(store.listSummaries().isEmpty)
     }
 
+    @Test("launch retries refused temporary deletes without a retention sweep")
+    func launchRetriesTemporaryDeletes() throws {
+        let fm = FileManager.default
+        let dir = makeTempDirectory()
+        let summaries = dir.appendingPathComponent(TranscriptHistoryStore.summariesFolderName, isDirectory: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: summaries.path)
+            try? fm.removeItem(at: dir)
+        }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        try store.save(record(startedAt: 100, segments: [segment(text: "words")]))
+        let old = [dir.appendingPathComponent(".dat.nosync1A.a1b2c3"),
+                   summaries.appendingPathComponent(".dat.nosync1B.d4e5f6"),
+                   summaries.appendingPathComponent("private-old.tmp")]
+        let fresh = dir.appendingPathComponent(".dat.nosync1C.g7h8i9")
+        let unrelated = dir.appendingPathComponent(".dat.nosync-other.tmp")
+        for url in old + [unrelated] {
+            try Data([1]).write(to: url)
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: url.path)
+        }
+        try Data([1]).write(to: fresh)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: summaries.path)
+        try store.deleteAll()
+        try #require(fm.fileExists(atPath: old[1].path))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: summaries.path)
+
+        _ = TranscriptHistoryStore(directoryURL: dir)
+        for url in old { #expect(!fm.fileExists(atPath: url.path)) }
+        #expect(fm.fileExists(atPath: fresh.path))
+        #expect(fm.fileExists(atPath: unrelated.path))
+    }
+
     @Test("a summary made from a version read before the conversation was saved again is not kept as fresh")
     func staleListingSummaryIsDropped() throws {
         let dir = makeTempDirectory()
