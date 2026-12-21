@@ -128,13 +128,18 @@ nonisolated final class AlertNotifier: Sendable {
         body.title = content.title
         body.body = content.body
         body.threadIdentifier = content.threadIdentifier
-        // Time-sensitive delivery needs an entitlement a free signing
-        // account doesn't get; urgent alerts use the loudest level that
-        // works without it. A quiet update of a notice already up carries
-        // no sound and the passive level, so the same identifier changes
-        // its words in place without lighting the screen.
+        // An urgent alert (a smoke or carbon monoxide alarm, a siren) is
+        // time sensitive, so Focus and Do Not Disturb let it through to a
+        // sleeping person; that level needs the time-sensitive entitlement
+        // in Ozen.entitlements. A quiet update of a notice already up
+        // carries no sound and the passive level, so the same identifier
+        // changes its words in place without lighting the screen.
         body.sound = content.isQuiet ? nil : .default
-        body.interruptionLevel = content.isQuiet ? .passive : .active
+        switch content.interruption {
+        case .passive: body.interruptionLevel = .passive
+        case .active: body.interruptionLevel = .active
+        case .timeSensitive: body.interruptionLevel = .timeSensitive
+        }
         body.relevanceScore = content.isUrgent ? 1 : 0.5
         return body
     }

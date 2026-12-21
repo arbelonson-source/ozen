@@ -87,6 +87,14 @@ targets:
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
+    # Lets a smoke alarm or siren notification break through Focus and Do
+    # Not Disturb (AlertNotifier sets the time-sensitive level). Needs no
+    # Apple approval, but a signed build's App ID and profile must have
+    # Time Sensitive Notifications switched on.
+    entitlements:
+      path: App/Ozen/Ozen.entitlements
+      properties:
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         SWIFT_VERSION: "6.0"
