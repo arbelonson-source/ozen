@@ -126,6 +126,15 @@ class PairingRequestsTest {
     }
 
     @Test
+    fun `a refused link closes the earlier connected message instead of showing it again behind the refusal`() {
+        val pairing = PairingRequests(codes)
+        pairing.paired.value = true
+        pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")
+        assertTrue(pairing.linkRefused.value)
+        assertFalse(pairing.paired.value)
+    }
+
+    @Test
     fun `a link to a plain or unpinned home address is turned down without asking, says why, and changes nothing`() {
         val pairing = PairingRequests(codes)
         val before = settings.current.value

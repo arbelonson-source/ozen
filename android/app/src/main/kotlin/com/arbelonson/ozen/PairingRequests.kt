@@ -25,6 +25,7 @@ class PairingRequests(
 
     fun open(link: String) {
         if (pending.value != null) return
+        paired.value = false
         val url = try {
             URI(link)
         } catch (_: URISyntaxException) {

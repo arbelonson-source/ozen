@@ -164,6 +164,7 @@ class SettingsScreenDeviceTest {
     private lateinit var engineBefore: TranscriptionEngineKind
     private lateinit var serviceBefore: CloudProvider
     private lateinit var addressBefore: String
+    private var pinBefore: String? = null
     private var acknowledgedBefore: Set<CloudProvider> = emptySet()
     private var codeBefore: String? = null
     private var beamBefore = 0
@@ -208,6 +209,7 @@ class SettingsScreenDeviceTest {
         engineBefore = app.settings.current.value.engine
         serviceBefore = app.settings.current.value.cloudProvider
         addressBefore = app.settings.current.value.homeServerAddress
+        pinBefore = app.settings.current.value.homeServerCertificatePin
         acknowledgedBefore = app.settings.current.value.cloudSoundAcknowledged
         codeBefore = app.homeServerCode.read()
         beamBefore = app.settings.current.value.homeServerBeam
@@ -226,6 +228,7 @@ class SettingsScreenDeviceTest {
         app.homeServerCode.remove()
         app.settings.change {
             it.homeServerAddress = ""
+            it.homeServerCertificatePin = null
             it.cloudSoundAcknowledged = emptySet()
         }
     }
@@ -242,6 +245,7 @@ class SettingsScreenDeviceTest {
             it.engine = engineBefore
             it.cloudProvider = serviceBefore
             it.homeServerAddress = addressBefore
+            it.homeServerCertificatePin = pinBefore
             it.cloudSoundAcknowledged = acknowledgedBefore
             it.homeServerBeam = beamBefore
             it.cloudModel = modelBefore
