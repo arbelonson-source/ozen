@@ -14,7 +14,7 @@ struct PairingLinkSharedCasesTests {
     @Test("a link pairs only with an encrypted address, pinned on the home network, the same on this platform")
     func links() throws {
         let cases = try Self.cases()
-        #expect(cases.count == 20)
+        #expect(cases.count == 23)
         for item in cases {
             let link = try #require(URL(string: item["link"]!))
             let pairing = HomeServerPairing(url: link)

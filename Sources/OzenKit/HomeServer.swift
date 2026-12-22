@@ -454,12 +454,16 @@ public struct HomeServerPairing: Sendable, Equatable {
 
     /// Anyone can make a link, so one pairs only over encryption, and with
     /// the computer's own certificate checked when it is on the home
-    /// network. A .ts.net or internet name has a real certificate instead.
+    /// network. A .ts.net or internet name has a real certificate instead,
+    /// so a pin there is refused. "@" and "%" could make the address look
+    /// like a different computer than the one the phone connects to.
     public var linkMayPair: Bool {
-        guard let url = HomeServer.url(from: address), url.scheme?.lowercased() == "wss",
+        guard !address.contains("@"), !address.contains("%"),
+              let url = HomeServer.url(from: address), url.scheme?.lowercased() == "wss",
               let host = url.host?.lowercased(), !host.isEmpty
         else { return false }
-        return pin != nil || host.hasSuffix(".ts.net") || !HomeServer.isPrivate(host: host)
+        if pin != nil { return HomeServer.isPrivate(host: host) }
+        return host.hasSuffix(".ts.net") || !HomeServer.isPrivate(host: host)
     }
 
     private static func fields(of url: URL) -> HomeServerPairing? {
@@ -502,8 +506,10 @@ public struct HomeServerPairing: Sendable, Equatable {
         return host.isEmpty || host.contains("%") || !HomeServer.isPrivate(host: host)
     }
 
+    /// Without a pin nothing ties the name to a computer at home (anyone
+    /// can name a .ts.net computer), so the warning is the internet one.
     public func confirmationText(in language: UILanguage = Localization.language) -> String {
-        if isOutsideHome {
+        if isOutsideHome || pin == nil {
             let shown = language.isRightToLeft ? "\u{2066}\(address)\u{2069}" : address
             return tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",

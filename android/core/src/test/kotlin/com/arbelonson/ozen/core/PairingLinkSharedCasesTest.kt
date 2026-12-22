@@ -24,7 +24,7 @@ class PairingLinkSharedCasesTest {
     @Test
     fun `a link pairs only with an encrypted address, pinned on the home network, the same on this platform`() {
         val cases = cases()
-        assertEquals(20, cases.size)
+        assertEquals(23, cases.size)
         for (item in cases) {
             val link = URI(item.getValue("link"))
             val pairing = HomeServerPairing.from(link)

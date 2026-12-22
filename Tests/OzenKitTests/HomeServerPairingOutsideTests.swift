@@ -54,10 +54,15 @@ struct HomeServerPairingOutsideTests {
         #expect(pairing("wss://captions%2eexample%2eorg:8766")?.isOutsideHome ?? true)
     }
 
-    @Test func aHomeLinkKeepsTheUsualText() throws {
-        let found = try #require(pairing("wss://192.168.1.20:8766"))
+    @Test func aPinnedHomeLinkKeepsTheUsualText() throws {
+        let found = try #require(HomeServerPairing(address: "wss://192.168.1.20:8766", code: "example-code-123", pin: "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk"))
         #expect(found.confirmationText(in: .english).contains("192.168.1.20"))
         #expect(!found.confirmationText(in: .english).contains("home network"))
         #expect(found.confirmationText(in: .english).hasPrefix("This link sends the sound for captions"))
+    }
+
+    @Test func anUnpinnedHomeAddressGetsTheInternetWarning() throws {
+        let found = try #require(pairing("wss://192.168.1.20:8766"))
+        #expect(found.confirmationText(in: .english).hasPrefix("This computer is not on your home network"))
     }
 }

@@ -490,18 +490,23 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
     /**
      * Anyone can make a link, so one pairs only over encryption, and with
      * the computer's own certificate checked when it is on the home
-     * network. A .ts.net or internet name has a real certificate instead.
+     * network. A .ts.net or internet name has a real certificate instead,
+     * so a pin there is refused. "@" and "%" could make the address look
+     * like a different computer than the one the phone connects to.
      */
     val linkMayPair: Boolean
         get() {
+            if (address.contains('@') || address.contains('%')) return false
             val url = HomeServer.url(address) ?: return false
             val host = hostOf(url)?.lowercase(Locale.ROOT) ?: return false
             if (url.scheme?.lowercase(Locale.ROOT) != "wss") return false
-            return pin != null || host.endsWith(".ts.net") || !HomeServer.isPrivate(host)
+            if (pin != null) return HomeServer.isPrivate(host)
+            return host.endsWith(".ts.net") || !HomeServer.isPrivate(host)
         }
 
+    /** Without a pin nothing ties the name to a computer at home (anyone can name a .ts.net computer), so the warning is the internet one. */
     fun confirmationText(language: UILanguage = Localization.language): String =
-        if (isOutsideHome) {
+        if (isOutsideHome || pin == null) {
             val shown = if (language.isRightToLeft) "\u2066$address\u2069" else address
             tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
