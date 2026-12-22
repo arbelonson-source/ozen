@@ -491,7 +491,7 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
      * Anyone can make a link, so one pairs only over encryption, and with
      * the computer's own certificate checked when it is on the home
      * network. A .ts.net or internet name has a real certificate instead,
-     * so a pin there is refused. "@" and "%" could make the address look
+     * and a pin on an internet name is refused. "@" and "%" could make the address look
      * like a different computer than the one the phone connects to.
      */
     val linkMayPair: Boolean

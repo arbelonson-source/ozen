@@ -1001,7 +1001,7 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Delete code").performScrollTo()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
-        assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
         assertTrue("Closing Settings replaced the scanned code", app.homeServerCode.read() == "example-code-123")
     }
 
