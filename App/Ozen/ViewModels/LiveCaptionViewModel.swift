@@ -942,6 +942,7 @@ public final class LiveCaptionViewModel {
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         listeningRecorder?.endNow()
+        lockScreen?.appWillTerminate()
     }
 
     /// Posts or withdraws the "download paused" notification to match
