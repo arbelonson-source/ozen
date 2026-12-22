@@ -73,6 +73,23 @@ struct LiveCaptionViewModelTests {
         #expect(HomeServerCodeStore.read() == "testcode123")
     }
 
+    @Test("a link to a plain or unpinned home address is turned down without asking, says why, and changes nothing")
+    func pairingLinkRefused() throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(!viewModel.pairingLinkBroken)
+        #expect(viewModel.pendingPairing == nil)
+        viewModel.pairingLinkRefused = false
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing == nil)
+        #expect(viewModel.settings.engine == .whisperKit)
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://desktop.tail.ts.net&code=testcode123")))
+        #expect(!viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing != nil)
+    }
+
     @Test("a home-network pairing link saves the certificate pin with the address, a link without one saves none, and a typed address drops it")
     func pairingLinkPin() async throws {
         await HomeServerCodeGate.enter()

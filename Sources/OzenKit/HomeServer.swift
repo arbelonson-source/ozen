@@ -442,6 +442,27 @@ public struct HomeServerPairing: Sendable, Equatable {
     /// pairs: everything it needs is there, and the computer still checks
     /// the code.
     public init?(url: URL) {
+        guard let pairing = Self.fields(of: url), pairing.linkMayPair else { return nil }
+        self = pairing
+    }
+
+    /// A whole pairing link turned down for where it points, which the
+    /// phone has to say instead of calling it garbled.
+    public static func isRefusedLink(_ url: URL) -> Bool {
+        fields(of: url)?.linkMayPair == false
+    }
+
+    /// Anyone can make a link, so one pairs only over encryption, and with
+    /// the computer's own certificate checked when it is on the home
+    /// network. A .ts.net or internet name has a real certificate instead.
+    public var linkMayPair: Bool {
+        guard let url = HomeServer.url(from: address), url.scheme?.lowercased() == "wss",
+              let host = url.host?.lowercased(), !host.isEmpty
+        else { return false }
+        return pin != nil || host.hasSuffix(".ts.net") || !HomeServer.isPrivate(host: host)
+    }
+
+    private static func fields(of url: URL) -> HomeServerPairing? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == Self.scheme,
               parts.host?.lowercased() == "pair" || (parts.host == nil && ["pair", "pair/"].contains(parts.path.lowercased())),
@@ -452,7 +473,23 @@ public struct HomeServerPairing: Sendable, Equatable {
         // would drop the check the link asked for. As on Android.
         let pin = parts.queryItems?.first(where: { $0.name == "pin" })
         if let pin, pin.value == nil { return nil }
-        self.init(address: address, code: code, pin: pin?.value)
+        return HomeServerPairing(address: address, code: code, pin: pin?.value)
+    }
+
+    public static func refusedLinkTitle(in language: UILanguage = Localization.language) -> String {
+        tr("אוזן לא השתמשה בקישור הזה", "Ozen didn’t use this link", in: language)
+    }
+
+    public static func refusedLinkText(in language: UILanguage = Localization.language) -> String {
+        tr(
+            "הקישור הזה לא מוביל לחיבור מוצפן ובטוח, ולכן אוזן לא השתמשה בו. אם המחשב הוא שלכם, עדכנו בו את אוזן וסרקו שוב את הקוד שלו.",
+            "This link doesn’t lead to a safely encrypted connection, so Ozen didn’t use it. If the computer is yours, update Ozen on it and scan its code again.",
+            in: language
+        ) + "\n\n" + tr(
+            "אפשר גם להקליד את הכתובת ואת הקוד שמופיעים מתחת לריבוע: בהגדרות, בוחרים ״המחשב בבית״ תחת ״מנוע תמלול״ וממלאים את שתי התיבות.",
+            "You can also type in the address and code shown under the square: in Settings, choose “Home computer” under “Transcription engine” and fill in both boxes.",
+            in: language
+        )
     }
 
     /// The computer's name as a person would recognise it: its host.
@@ -476,8 +513,8 @@ public struct HomeServerPairing: Sendable, Equatable {
             )
         }
         return tr(
-            "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
-            "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
+            "הקישור הזה שולח את הקול לכתוביות למחשב %1. התחברו רק אם סרקתם אותו עכשיו בדף הצימוד של מחשב שלכם או של המשפחה, והדף מציג את אותו השם.",
+            "This link sends the sound for captions to the computer %1. Only connect if you just scanned it on the pairing page of your own or your family’s computer, and that page shows the same name.",
             args: ["\(computerName)"],
             in: language
         )

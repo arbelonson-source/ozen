@@ -22,6 +22,7 @@ class PairingRequests(
     val linkBroken = MutableStateFlow(false)
     val saveFailed = MutableStateFlow(false)
     val paired = MutableStateFlow(false)
+    val linkRefused = MutableStateFlow(false)
     var onPaired: (() -> Unit)? = null
 
     fun open(link: String) {
@@ -33,7 +34,8 @@ class PairingRequests(
         }
         val pairing = url?.let { HomeServerPairing.from(it) }
         pending.value = pairing
-        linkBroken.value = pairing == null && if (url != null) HomeServerPairing.isPairingLink(url) else looksLikePairing(link)
+        linkRefused.value = url != null && HomeServerPairing.isRefusedLink(url)
+        linkBroken.value = pairing == null && !linkRefused.value && if (url != null) HomeServerPairing.isPairingLink(url) else looksLikePairing(link)
     }
 
     suspend fun acceptPending(): Boolean = pending.value?.let { accept(it) } ?: false

@@ -58,6 +58,6 @@ struct HomeServerPairingOutsideTests {
         let found = try #require(pairing("wss://192.168.1.20:8766"))
         #expect(found.confirmationText(in: .english).contains("192.168.1.20"))
         #expect(!found.confirmationText(in: .english).contains("home network"))
-        #expect(found.confirmationText(in: .english).hasPrefix("For captions"))
+        #expect(found.confirmationText(in: .english).hasPrefix("This link sends the sound for captions"))
     }
 }

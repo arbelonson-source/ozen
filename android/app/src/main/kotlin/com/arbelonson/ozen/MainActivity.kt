@@ -139,6 +139,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.HomeServerPairing
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
@@ -930,6 +931,7 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
     val paired by pairing.paired.collectAsStateWithLifecycle()
+    val linkRefused by pairing.linkRefused.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     pending?.let { shown ->
         AlertDialog(
@@ -973,6 +975,16 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
                 )
             },
             confirmButton = { TextButton(onClick = { pairing.linkBroken.value = false }) { Text(tr("סגירה", "Close")) } },
+        )
+    }
+    if (linkRefused) {
+        AlertDialog(
+            onDismissRequest = { pairing.linkRefused.value = false },
+            title = { Text(HomeServerPairing.refusedLinkTitle()) },
+            text = {
+                DialogText(HomeServerPairing.refusedLinkText())
+            },
+            confirmButton = { TextButton(onClick = { pairing.linkRefused.value = false }) { Text(tr("סגירה", "Close")) } },
         )
     }
     // Connect only closes its question: without a word here, a pairing

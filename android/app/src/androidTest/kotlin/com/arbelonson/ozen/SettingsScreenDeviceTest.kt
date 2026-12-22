@@ -987,7 +987,7 @@ class SettingsScreenDeviceTest {
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("The pairing code from the computer").performScrollTo()
         compose.onNodeWithText("Pairing code saved on the phone").assertDoesNotExist()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
         assertEquals("example-code-123", app.homeServerCode.read())
@@ -1005,7 +1005,7 @@ class SettingsScreenDeviceTest {
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.runOnUiThread {
             app.pairing.paired.value = true
-            app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")
+            app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
         }
         compose.onNodeWithText("Connect to the home computer?").assertExists()
         compose.onNodeWithText(worked).assertDoesNotExist()
@@ -1015,16 +1015,28 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun aLinkToAComputerWithoutAnEncryptedPinnedAddressIsTurnedDownAndSaysWhy() {
+        val before = app.settings.current.value.homeServerAddress
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.onNodeWithText("Ozen didn’t use this link").assertExists()
+        compose.onNodeWithText("Connect to the home computer?").assertDoesNotExist()
+        compose.onNodeWithText("The home computer link didn’t come through").assertDoesNotExist()
+        compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Ozen didn’t use this link").assertDoesNotExist()
+        assertEquals(before, app.settings.current.value.homeServerAddress)
+    }
+
+    @Test
     fun turningThePhoneRightAfterConnectingFromAPairingLinkStillSavesTheCodeAndShowsIt() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.activityRule.scenario.recreate()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Connect").assertDoesNotExist()
-        assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
     }
 
     @Test

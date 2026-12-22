@@ -873,7 +873,7 @@ class CaptionSessionDeviceTest {
             val stopped = withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.modelMissing } }
             assertNotNull("a fresh phone did not stop on its missing model: ${CaptionState.screen.value.phase}", stopped)
             withContext(Dispatchers.Main) {
-                pairing.open("ozen://pair?address=ws://10.0.2.2:9&code=devicetest")
+                pairing.open("ozen://pair?address=wss://10.0.2.2:9&code=devicetest&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
                 assertTrue(pairing.acceptPending())
             }
             val tookOver = withTimeoutOrNull(30_000) {

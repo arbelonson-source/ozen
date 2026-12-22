@@ -115,6 +115,25 @@ class PairingRequestsTest {
     }
 
     @Test
+    fun `a link to a plain or unpinned home address is turned down without asking, says why, and changes nothing`() {
+        val pairing = PairingRequests(settings, codes::save)
+        val before = settings.current.value
+        pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")
+        assertTrue(pairing.linkRefused.value)
+        assertFalse(pairing.linkBroken.value)
+        assertNull(pairing.pending.value)
+        pairing.linkRefused.value = false
+        pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")
+        assertTrue(pairing.linkRefused.value)
+        assertNull(pairing.pending.value)
+        assertEquals(before, settings.current.value)
+        assertNull(codes.read())
+        pairing.open("ozen://pair?address=wss://desktop.tail.ts.net&code=testcode123")
+        assertFalse(pairing.linkRefused.value)
+        assertNotNull(pairing.pending.value)
+    }
+
+    @Test
     fun `a pairing link too damaged to read as an address still says so`() {
         val pairing = PairingRequests(settings, codes::save)
         pairing.open("ozen://pair?address=wss://desktop.tail.ts.net&code=test code")
