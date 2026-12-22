@@ -8,6 +8,7 @@ class StartCaptionsRequestTest {
         val name: String,
         val expected: Boolean,
         val action: String? = StartCaptionsRequest.ACTION,
+        val target: String? = StartCaptionsRequest.ENTRY,
         val newIntent: Boolean = false,
         val recreated: Boolean = false,
         val fromHistory: Boolean = false,
@@ -32,12 +33,29 @@ class StartCaptionsRequestTest {
             Case("another action", expected = false, action = "android.intent.action.MAIN"),
             Case("another action on a new intent", expected = false, newIntent = true, action = "android.intent.action.VIEW"),
             Case("no action", expected = false, action = null),
+            Case("sent by another app to the main screen, cold start", expected = false, target = "com.arbelonson.ozen.MainActivity"),
+            Case("sent by another app to the main screen, app already open", expected = false, newIntent = true, target = "com.arbelonson.ozen.MainActivity"),
+            Case("no target", expected = false, newIntent = true, target = null),
         )
         cases.forEach {
             val got = StartCaptionsRequest.shouldStart(
-                it.action, it.newIntent, it.recreated, it.fromHistory, it.walkthroughShowing, it.crashGuardAllows, it.firstAppearancePending,
+                it.action, it.target, it.newIntent, it.recreated, it.fromHistory, it.walkthroughShowing, it.crashGuardAllows, it.firstAppearancePending,
             )
             assertEquals(it.expected, got, it.name)
         }
+    }
+
+    @Test
+    fun onlyAFreshStartRequestFromOutsideTheEntryKeepsTheFirstAppearanceFromStartingCaptions() {
+        val main = MainActivity::class.java.name
+        val entry = StartCaptionsRequest.ENTRY
+        val action = StartCaptionsRequest.ACTION
+        assertEquals(true, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(true, StartCaptionsRequest.refusedFreshRequest(action, null, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, entry, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest("android.intent.action.MAIN", main, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = true, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = true, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = true))
     }
 }
