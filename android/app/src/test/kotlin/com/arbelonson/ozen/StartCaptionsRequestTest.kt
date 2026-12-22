@@ -44,4 +44,18 @@ class StartCaptionsRequestTest {
             assertEquals(it.expected, got, it.name)
         }
     }
+
+    @Test
+    fun onlyAFreshStartRequestFromOutsideTheEntryKeepsTheFirstAppearanceFromStartingCaptions() {
+        val main = MainActivity::class.java.name
+        val entry = StartCaptionsRequest.ENTRY
+        val action = StartCaptionsRequest.ACTION
+        assertEquals(true, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(true, StartCaptionsRequest.refusedFreshRequest(action, null, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, entry, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest("android.intent.action.MAIN", main, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = true, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = true, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = true))
+    }
 }

@@ -56,6 +56,9 @@ object StartCaptionsRequest {
         }
     }
 
+    fun refusedFreshRequest(action: String?, target: String?, newIntent: Boolean, recreated: Boolean, fromHistory: Boolean): Boolean =
+        action == ACTION && target != ENTRY && !newIntent && !recreated && !fromHistory
+
     fun shouldStart(
         action: String?,
         target: String?,

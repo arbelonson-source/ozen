@@ -230,6 +230,7 @@ class StartCaptionsDeviceTest {
     fun anotherAppSendingTheStartActionToTheMainScreenOnlyOpensTheApp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
         stopped()
+        instrumentation.runOnMainSync { app.captions.launchHandled = false }
         try {
             val target = "${context.packageName}/${MainActivity::class.java.name}"
             shell("am start -W -a ${StartCaptionsRequest.ACTION} -n $target")
