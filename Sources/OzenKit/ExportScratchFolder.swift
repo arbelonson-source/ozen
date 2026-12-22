@@ -1,13 +1,18 @@
 import Foundation
 
+struct ScratchState {
+    var withdrawn: Set<UUID> = []
+    var generations: [UUID: Int] = [:]
+}
+
 final class ScratchGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var withdrawn: Set<UUID> = []
+    private var state = ScratchState()
 
-    func locked<T>(_ body: (inout Set<UUID>) -> T) -> T {
+    func locked<T>(_ body: (inout ScratchState) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
-        return body(&withdrawn)
+        return body(&state)
     }
 }
 
@@ -33,10 +38,23 @@ public struct ExportScratchFolder: Sendable {
         return folder
     }
 
+    public func beginShare(key: UUID) -> Int {
+        gate.locked { state in
+            let next = (state.generations[key] ?? 0) + 1
+            state.generations[key] = next
+            return next
+        }
+    }
+
     @discardableResult
     public func writeShare(_ text: String, name: String, fileExtension: String, key: UUID) -> URL? {
-        gate.locked { withdrawn in
-            guard !withdrawn.contains(key) else { return nil }
+        writeShare(text, name: name, fileExtension: fileExtension, key: key, generation: beginShare(key: key))
+    }
+
+    @discardableResult
+    public func writeShare(_ text: String, name: String, fileExtension: String, key: UUID, generation: Int) -> URL? {
+        gate.locked { state in
+            guard !state.withdrawn.contains(key), state.generations[key] == generation else { return nil }
             let folder = root.appendingPathComponent(Self.folderName(for: key), isDirectory: true)
             let url = folder.appendingPathComponent("\(SharedFileName.make(from: name)).\(fileExtension)")
             do {
@@ -54,8 +72,8 @@ public struct ExportScratchFolder: Sendable {
     }
 
     public func withdraw(_ keys: Set<UUID>) {
-        gate.locked { withdrawn in
-            withdrawn.formUnion(keys)
+        gate.locked { state in
+            state.withdrawn.formUnion(keys)
             for key in keys {
                 try? FileManager.default.removeItem(at: root.appendingPathComponent(Self.folderName(for: key), isDirectory: true))
             }
@@ -73,5 +91,10 @@ public struct ExportScratchFolder: Sendable {
                 try? FileManager.default.removeItem(at: root.appendingPathComponent(entry))
             }
         }
+    }
+
+    public func afterExpirySweep(deleted: Set<UUID>, onScreenAtStart: Set<UUID>, openNow: Set<UUID>) {
+        withdraw(deleted)
+        clear(keeping: onScreenAtStart.union(openNow).subtracting(deleted))
     }
 }

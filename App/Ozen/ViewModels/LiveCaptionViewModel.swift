@@ -2261,17 +2261,23 @@ public final class LiveCaptionViewModel {
         lastRetentionCheck = now
         let retention = settings.historyRetention
         guard retention != .forever else { return 0 }
-        let onScreen = Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
+        let onScreen = conversationsOnScreen
         let writer = historyWriter
         let clips = problemAudio
         let deleted = await Task.detached(priority: .utility) {
             if let cutoff = retention.cutoff(now: now) {
                 clips?.deleteClips(olderThan: cutoff)
             }
-            return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen)
+            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen)
         }.value
-        if deleted > 0 { ExportScratchFolder.standard.clear(keeping: onScreen) }
-        return deleted
+        if !deleted.isEmpty {
+            ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: conversationsOnScreen)
+        }
+        return deleted.count
+    }
+
+    private var conversationsOnScreen: Set<UUID> {
+        Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
     }
 
     // MARK: - Keyword alerts

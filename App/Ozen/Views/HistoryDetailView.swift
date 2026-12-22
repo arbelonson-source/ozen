@@ -396,8 +396,9 @@ struct HistoryDetailView: View {
             exportedText = text
             let name = key.record.title ?? tr("שיחה מתוך אוזן", "Conversation from Ozen")
             let id = sessionID
+            let generation = ExportScratchFolder.standard.beginShare(key: id)
             let url = await Task.detached(priority: .userInitiated) {
-                ExportScratchFolder.standard.writeShare(HistorySubtitles.srt(key.record, languageCode: key.languageCode), name: name, fileExtension: "srt", key: id)
+                ExportScratchFolder.standard.writeShare(HistorySubtitles.srt(key.record, languageCode: key.languageCode), name: name, fileExtension: "srt", key: id, generation: generation)
             }.value
             guard !Task.isCancelled else { return }
             subtitlesURL = url

@@ -98,8 +98,11 @@ struct ExportScratchFolderTests {
     private final class Tally: @unchecked Sendable {
         private let lock = NSLock()
         private var missing = 0
+        private var checked = 0
         private var done = false
         func miss() { lock.lock(); missing += 1; lock.unlock() }
+        func check() { lock.lock(); checked += 1; lock.unlock() }
+        var checks: Int { lock.lock(); defer { lock.unlock() }; return checked }
         func finish() { lock.lock(); done = true; lock.unlock() }
         var isDone: Bool { lock.lock(); defer { lock.unlock() }; return done }
         var misses: Int { lock.lock(); defer { lock.unlock() }; return missing }
@@ -112,21 +115,35 @@ struct ExportScratchFolderTests {
         let key = UUID()
         let url = try #require(scratch.writeShare("first", name: "visit", fileExtension: "srt", key: key))
         let tally = Tally()
+        let started = DispatchSemaphore(value: 0)
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global().async {
+            var first = true
             while !tally.isDone {
                 if !FileManager.default.fileExists(atPath: url.path) { tally.miss() }
+                tally.check()
+                if first {
+                    first = false
+                    started.signal()
+                }
             }
             group.leave()
         }
-        for round in 0..<300 {
+        let readerStarted = started.wait(timeout: .now() + 30) == .success
+        let checksBefore = tally.checks
+        var round = 0
+        while round < 300 || (tally.checks - checksBefore < 300 && round < 100_000) {
             scratch.writeShare("words \(round)", name: "visit", fileExtension: "srt", key: key)
+            round += 1
         }
+        let checksDuringRewrite = tally.checks - checksBefore
         tally.finish()
         group.wait()
+        #expect(readerStarted)
+        #expect(checksDuringRewrite >= 300)
         #expect(tally.misses == 0)
-        #expect(try String(contentsOf: url, encoding: .utf8) == "words 299")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "words \(round - 1)")
     }
 
     @Test("clearing keeps the copies of conversations that are still open")
@@ -171,5 +188,54 @@ struct ExportScratchFolderTests {
         scratch.withdraw([gone])
         scratch.clear()
         #expect(scratch.writeShare("words", name: "visit", fileExtension: "srt", key: gone) == nil)
+    }
+
+    @Test("an export that was replaced by a newer one cannot overwrite the newer copy")
+    func supersededExportCannotOverwrite() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let key = UUID()
+        let older = scratch.beginShare(key: key)
+        let newer = scratch.beginShare(key: key)
+        let url = try #require(scratch.writeShare("new words", name: "visit", fileExtension: "srt", key: key, generation: newer))
+
+        #expect(scratch.writeShare("old words", name: "visit", fileExtension: "srt", key: key, generation: older) == nil)
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "new words")
+    }
+
+    @Test("an export from before a rename cannot remove the renamed copy")
+    func supersededExportCannotRemoveTheRenamedCopy() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let key = UUID()
+        let older = scratch.beginShare(key: key)
+        let newer = scratch.beginShare(key: key)
+        let renamed = try #require(scratch.writeShare("words", name: "after", fileExtension: "srt", key: key, generation: newer))
+
+        #expect(scratch.writeShare("words", name: "before", fileExtension: "srt", key: key, generation: older) == nil)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: renamed.deletingLastPathComponent().path) == ["after.srt"])
+    }
+
+    @Test("an expiry sweep keeps conversations opened while it ran and drops the ones it deleted")
+    func expirySweepUsesWhatIsOpenWhenItEnds() throws {
+        let scratch = scratch()
+        defer { scratch.clear() }
+        let onScreen = UUID()
+        let openedDuring = UUID()
+        let expired = UUID()
+        let closed = UUID()
+        let urls = try [onScreen, openedDuring, expired, closed].map { key in
+            try #require(scratch.writeShare("words", name: "visit", fileExtension: "srt", key: key))
+        }
+
+        scratch.afterExpirySweep(deleted: [expired], onScreenAtStart: [onScreen], openNow: [onScreen, openedDuring, expired])
+
+        #expect(FileManager.default.fileExists(atPath: urls[0].path))
+        #expect(FileManager.default.fileExists(atPath: urls[1].path))
+        #expect(!FileManager.default.fileExists(atPath: urls[2].path))
+        #expect(!FileManager.default.fileExists(atPath: urls[3].path))
+        #expect(scratch.writeShare("words", name: "visit", fileExtension: "srt", key: expired) == nil)
     }
 }
