@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.EnginePreparationProgress
@@ -496,7 +497,7 @@ private fun CaptionLineWords(
 }
 
 // The iPhone's soft yellow field, so the line where a name was said is found again scrolling back.
-private fun importantField(light: Boolean) = Color.Yellow.copy(alpha = if (light) 0.35f else 0.22f)
+private fun importantField(light: Boolean) = CaptionColours.keywordHighlight.colour().copy(alpha = (if (light) CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT else CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_DARK).toFloat())
 
 @Composable
 private fun BellMark(fontSize: Double, colour: Color) {

@@ -60,7 +60,7 @@ public final class ListeningRecorder {
     public var isRecording: Bool { record != nil }
 
     public func phaseChanged(_ phase: PipelinePhase, stopped: StoppedCaptionsNotice.Cause?, soundsOnly: Bool = false) {
-        phaseChanged(phase, recovering: stopped == nil || stopped == .soundAlertsNotWorking, soundsOnly: soundsOnly)
+        phaseChanged(phase, recovering: stopped == nil || stopped?.isSoundWarning == true, soundsOnly: soundsOnly)
     }
 
     /// `soundsOnly`: the microphone is on for sound alerts alone, which is

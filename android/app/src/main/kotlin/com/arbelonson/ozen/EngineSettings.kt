@@ -94,6 +94,11 @@ class EngineSettings(
 
     val pairingCodeHeld = MutableStateFlow(false)
 
+    /** Services whose key the last delete could not remove, until a delete, a save or a new pairing settles it. */
+    val cloudKeyDeleteFailed = MutableStateFlow<Set<CloudProvider>>(emptySet())
+
+    val pairingCodeDeleteFailed = MutableStateFlow(false)
+
     private val credentialWork = Mutex()
     private val addressSaves = Mutex()
 
@@ -134,6 +139,7 @@ class EngineSettings(
             credentialWork.withLock {
                 if (!withContext(io) { cloudKeys.save(key, service) }) return@withContext false
                 cloudKeysHeld.value = cloudKeysHeld.value + service
+                cloudKeyDeleteFailed.value = cloudKeyDeleteFailed.value - service
                 generation = forgetKeyCheck()
             }
             checkSavedKey(service, key, generation)
@@ -163,15 +169,21 @@ class EngineSettings(
         }
     }
 
-    suspend fun deleteCloudKey() {
-        withContext(NonCancellable) {
+    /** False when the key could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deleteCloudKey(): Boolean {
+        return withContext(NonCancellable) {
             val service = provider
-            credentialWork.withLock {
-                withContext(io) { cloudKeys.remove(service) }
-                cloudKeysHeld.value = cloudKeysHeld.value - service
-                forgetKeyCheck()
+            val removed = credentialWork.withLock {
+                val removed = withContext(io) { cloudKeys.remove(service) }
+                if (removed) {
+                    cloudKeysHeld.value = cloudKeysHeld.value - service
+                    forgetKeyCheck()
+                }
+                cloudKeyDeleteFailed.value = if (removed) cloudKeyDeleteFailed.value - service else cloudKeyDeleteFailed.value + service
+                removed
             }
-            if (cloudIsTheEngine) restart()
+            if (removed && cloudIsTheEngine) restart()
+            removed
         }
     }
 
@@ -230,17 +242,24 @@ class EngineSettings(
         credentialWork.withLock {
             if (!withContext(io) { homeServerCode.save(code) }) return false
             pairingCodeHeld.value = true
+            pairingCodeDeleteFailed.value = false
         }
         return true
     }
 
-    suspend fun deletePairingCode() {
-        withContext(NonCancellable) {
-            credentialWork.withLock {
-                withContext(io) { homeServerCode.remove() }
-                pairingCodeHeld.value = false
+    /** False when the code could not be removed from the phone: it then stays marked as held, so Settings can say so. */
+    suspend fun deletePairingCode(): Boolean {
+        return withContext(NonCancellable) {
+            val removed = credentialWork.withLock {
+                withContext(io) {
+                    homeServerCode.remove { deleted ->
+                        if (deleted) pairingCodeHeld.value = false
+                        pairingCodeDeleteFailed.value = !deleted
+                    }
+                }
             }
-            if (homeComputerIsTheEngine) restart()
+            if (removed && homeComputerIsTheEngine) restart()
+            removed
         }
     }
 
@@ -262,6 +281,7 @@ class EngineSettings(
     /** A new computer paired from its code: captions start again on it. */
     fun pairedWithAComputer() {
         pairingCodeHeld.value = true
+        pairingCodeDeleteFailed.value = false
         computerPairings.value += 1
         restart()
     }

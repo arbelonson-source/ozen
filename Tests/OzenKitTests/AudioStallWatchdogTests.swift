@@ -76,6 +76,64 @@ struct AudioStallWatchdogTests {
     }
 }
 
+@Suite("Audio stall watchdog, exact zeros")
+struct AudioStallWatchdogSilenceTests {
+    private let second = [Float](repeating: 0, count: 16_000)
+
+    @Test("eight seconds of exact zeros are silent, seven are not")
+    func eightSecondsOfZeros() {
+        var watchdog = AudioStallWatchdog(stallSeconds: 6, silenceSeconds: 8)
+        for _ in 0..<7 { watchdog.heard(second, systemInterrupted: false) }
+        #expect(!watchdog.isSilent)
+        watchdog.heard(second, systemInterrupted: false)
+        #expect(watchdog.isSilent)
+        #expect(watchdog.silenceSeconds == 8)
+    }
+
+    @Test("one sample that is not zero starts the count over")
+    func realAudioResets() {
+        var watchdog = AudioStallWatchdog(stallSeconds: 6, silenceSeconds: 8)
+        for _ in 0..<7 { watchdog.heard(second, systemInterrupted: false) }
+        var noisy = second
+        noisy[100] = 0.0001
+        watchdog.heard(noisy, systemInterrupted: false)
+        for _ in 0..<7 { watchdog.heard(second, systemInterrupted: false) }
+        #expect(!watchdog.isSilent)
+    }
+
+    @Test("zeros before a phone call are not added to zeros after it")
+    func callForgetsEarlierZeros() {
+        var watchdog = AudioStallWatchdog(stallSeconds: 6, silenceSeconds: 8)
+        for _ in 0..<7 { watchdog.heard(second, systemInterrupted: false) }
+        watchdog.heard(second, systemInterrupted: true)
+        for _ in 0..<2 { watchdog.heard(second, systemInterrupted: false) }
+        #expect(!watchdog.isSilent)
+        for _ in 0..<6 { watchdog.heard(second, systemInterrupted: false) }
+        #expect(watchdog.isSilent)
+    }
+
+    @Test("a call that pauses the microphone entirely still forgets the zeros before it")
+    func tickDuringCallForgets() {
+        var watchdog = AudioStallWatchdog(stallSeconds: 6, silenceSeconds: 8)
+        for _ in 0..<7 { watchdog.heard(second, systemInterrupted: false) }
+        _ = watchdog.tick(chunksReceived: 7, systemInterrupted: true)
+        watchdog.heard(second, systemInterrupted: false)
+        #expect(!watchdog.isSilent)
+    }
+
+    @Test("reset forgets the zeros, and a disabled watchdog is never silent")
+    func resetAndDisabled() {
+        var watchdog = AudioStallWatchdog(stallSeconds: 6, silenceSeconds: 8)
+        for _ in 0..<9 { watchdog.heard(second, systemInterrupted: false) }
+        #expect(watchdog.isSilent)
+        watchdog.reset()
+        #expect(!watchdog.isSilent)
+        var off = AudioStallWatchdog.disabled
+        for _ in 0..<20 { off.heard(second, systemInterrupted: false) }
+        #expect(!off.isSilent)
+    }
+}
+
 @Suite("Audio stall watchdog with a longer tick")
 struct AudioStallWatchdogLongTickTests {
     @Test("four ticks of elapsed time count as four, and the stall is reported once, on the call that crosses the limit")

@@ -17,7 +17,11 @@ interface CodeCipher {
     fun open(sealed: ByteArray): ByteArray
 }
 
-class HomeServerCodeStore(private val file: File, private val cipher: CodeCipher) {
+class HomeServerCodeStore(
+    private val file: File,
+    private val cipher: CodeCipher,
+    private val delete: (File) -> Boolean = { it.delete() },
+) {
     private class Saved(val code: String?)
 
     @Volatile
@@ -40,17 +44,29 @@ class HomeServerCodeStore(private val file: File, private val cipher: CodeCipher
         write(code)
     }
 
-    fun remove() = synchronized(oneAtATime) {
+    /** Publish the result before a pairing can replace the code. */
+    fun remove(onResult: (Boolean) -> Unit = {}): Boolean = synchronized(oneAtATime) {
+        removeLocked().also(onResult)
+    }
+
+    private fun removeLocked(): Boolean {
         held = null
-        file.delete()
-        Unit
+        if (!file.exists() || delete(file)) return true
+        scrub()
+        return !file.exists()
+    }
+
+    private fun scrub() {
+        try {
+            PrivateFileWrites.write(file, ByteArray(0))
+        } catch (_: Exception) {
+        }
     }
 
     private fun write(code: String): Boolean {
         val trimmed = code.trim()
         if (trimmed.isEmpty()) {
-            remove()
-            return true
+            return remove()
         }
         return try {
             PrivateFileWrites.write(file, cipher.seal(trimmed.toByteArray(Charsets.UTF_8)))
