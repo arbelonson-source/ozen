@@ -408,10 +408,15 @@ public final class TranscriptHistoryWriter: Sendable {
     /// after the saves already queued. Returns how many were deleted.
     @discardableResult
     public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>) -> Int {
-        guard let cutoff = retention.cutoff(now: now) else { return 0 }
+        deleteExpiredIDsNow(retention: retention, now: now, protecting: protected).count
+    }
+
+    /// The same as `deleteExpiredNow`, returning which conversations went.
+    public func deleteExpiredIDsNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>) -> Set<UUID> {
+        guard let cutoff = retention.cutoff(now: now) else { return [] }
         return queue.sync { [store, lastWritten] in
             lastWritten.record = nil
-            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected)
+            return store.deleteConversationIDs(inactiveBefore: cutoff, protecting: protected)
         }
     }
 

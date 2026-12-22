@@ -62,11 +62,15 @@ extension TranscriptHistoryStore {
     /// conversation still on screen). Returns how many were deleted.
     @discardableResult
     public func deleteConversations(inactiveBefore cutoff: TimeInterval, protecting protected: Set<UUID> = []) -> Int {
-        var deleted = 0
+        deleteConversationIDs(inactiveBefore: cutoff, protecting: protected).count
+    }
+
+    public func deleteConversationIDs(inactiveBefore cutoff: TimeInterval, protecting protected: Set<UUID> = []) -> Set<UUID> {
+        var deleted: Set<UUID> = []
         for summary in listSummaries()
         where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
             if (try? delete(id: summary.id)) != nil {
-                deleted += 1
+                deleted.insert(summary.id)
             }
         }
         return deleted
