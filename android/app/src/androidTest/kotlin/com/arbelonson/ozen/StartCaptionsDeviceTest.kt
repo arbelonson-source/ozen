@@ -1,10 +1,12 @@
 package com.arbelonson.ozen
 
 import android.Manifest
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +15,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.tr
 import java.util.concurrent.CopyOnWriteArrayList
@@ -53,7 +57,37 @@ class StartCaptionsDeviceTest {
         }
     }
 
-    private fun startIntent() = Intent(context, MainActivity::class.java).setAction(StartCaptionsRequest.ACTION)
+    private val entry = ComponentName(context, "com.arbelonson.ozen.StartCaptions")
+
+    private fun startIntent() = Intent().setComponent(entry).setAction(StartCaptionsRequest.ACTION)
+
+    private fun screensOnMain(): List<Activity> {
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        return listOf(Stage.RESUMED, Stage.STARTED, Stage.PAUSED).flatMap { monitor.getActivitiesInStage(it) }.filterIsInstance<MainActivity>()
+    }
+
+    private fun openScreens(): List<Activity> {
+        var found = emptyList<Activity>()
+        instrumentation.runOnMainSync { found = screensOnMain() }
+        return found
+    }
+
+    private fun closeScreens() {
+        instrumentation.runOnMainSync { screensOnMain().forEach { it.finish() } }
+        val until = System.currentTimeMillis() + 5_000
+        while (openScreens().isNotEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
+    }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    private fun staysStopped(seconds: Int) {
+        val until = System.currentTimeMillis() + seconds * 1_000L
+        while (System.currentTimeMillis() < until) {
+            assertEquals("the captions started", PipelinePhase.Idle, app.captions.pipeline.phase)
+            Thread.sleep(100)
+        }
+    }
 
     private fun stopped() {
         instrumentation.runOnMainSync {
@@ -140,7 +174,7 @@ class StartCaptionsDeviceTest {
             assertEquals(tr("התחלת כתוביות", "Start captions"), shortcut!!.shortLabel.toString())
             assertEquals(tr("התחלת כתוביות", "Start captions"), shortcut.longLabel.toString())
             assertEquals(StartCaptionsRequest.ACTION, shortcut.intent.action)
-            assertEquals(MainActivity::class.java.name, shortcut.intent.component?.className)
+            assertEquals(entry.className, shortcut.intent.component?.className)
         }
     }
 
@@ -170,7 +204,7 @@ class StartCaptionsDeviceTest {
     fun theQuickSettingsTileOpensTheAppWithTheStartActionThroughAnImmutablePendingIntent() {
         val launch = StartCaptionsRequest.launchIntent(context)
         assertEquals(StartCaptionsRequest.ACTION, launch.action)
-        assertEquals(MainActivity::class.java.name, launch.component?.className)
+        assertEquals(entry.className, launch.component?.className)
         assertTrue(launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         val made = StartCaptionsRequest.launchPendingIntent(context)
         val same = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
@@ -188,5 +222,69 @@ class StartCaptionsDeviceTest {
             0,
         )
         assertTrue(handlers.any { it.serviceInfo.name == CaptionsTileService::class.java.name })
+    }
+
+    // Another app sends the start action straight to the main screen, as an
+    // app with no rights over Ozen can; the screen opens and stays stopped.
+    @Test
+    fun anotherAppSendingTheStartActionToTheMainScreenOnlyOpensTheApp() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        stopped()
+        try {
+            val target = "${context.packageName}/${MainActivity::class.java.name}"
+            shell("am start -W -a ${StartCaptionsRequest.ACTION} -n $target")
+            val until = System.currentTimeMillis() + 10_000
+            while (openScreens().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
+            assertTrue("the app never opened", openScreens().isNotEmpty())
+            staysStopped(10)
+        } finally {
+            closeScreens()
+        }
+    }
+
+    @Test
+    fun anotherAppSendingTheStartActionToAnAppAlreadyOpenLeavesCaptionsStopped() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            stopped()
+            shell("am start -W -a ${StartCaptionsRequest.ACTION} -n ${context.packageName}/${MainActivity::class.java.name}")
+            staysStopped(10)
+        }
+    }
+
+    @Test
+    fun theStartCaptionsEntryLeadsToTheMainScreenAndIsClosedToOtherApps() {
+        val info = context.packageManager.getActivityInfo(entry, 0)
+        assertFalse("other apps can reach the start-captions entry", info.exported)
+        assertEquals(MainActivity::class.java.name, info.targetActivity)
+    }
+
+    @Test
+    fun theStartCaptionsShortcutsOwnIntentStartsStoppedCaptions() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val found = { ShortcutManagerCompat.getDynamicShortcuts(context).firstOrNull { it.id == StartCaptionsRequest.SHORTCUT_ID } }
+        val until = System.currentTimeMillis() + 5_000
+        while (found() == null && System.currentTimeMillis() < until) Thread.sleep(50)
+        val shortcut = found()
+        assertNotNull("no start-captions shortcut", shortcut)
+        stopped()
+        try {
+            context.startActivity(Intent(shortcut!!.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            waitStarted()
+        } finally {
+            closeScreens()
+        }
+    }
+
+    @Test
+    fun theQuickSettingsTilesPendingIntentStartsStoppedCaptionsInAnOpenApp() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            stopped()
+            scenario.onActivity { StartCaptionsRequest.launchPendingIntent(it).send() }
+            waitStarted()
+        }
     }
 }

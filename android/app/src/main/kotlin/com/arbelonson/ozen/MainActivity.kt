@@ -251,6 +251,7 @@ class MainActivity : ComponentActivity() {
         val app = application as OzenApplication
         val start = StartCaptionsRequest.shouldStart(
             action = intent?.action,
+            target = intent?.component?.className,
             newIntent = newIntent,
             recreated = recreated,
             fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
