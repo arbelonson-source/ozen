@@ -1192,10 +1192,10 @@ class CaptionPipeline(
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
             }
-            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
-                coverDownloadWithStarter(settings)
-            ) {
-                return
+            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
+                if (coverDownloadWithStarter(settings, neededMegabytes, run)) return
+                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                if (refuseDownload(megabytes, allowCellular)) return
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
@@ -1336,6 +1336,7 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        finalsHandled = 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.outputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -1368,6 +1369,7 @@ class CaptionPipeline(
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
+                    if (token.isFinal) finalsHandled += 1
                     if (crossing?.tokenHandled() == true) endReplayOverlap(run)
                 }
             } catch (error: CancellationException) {
@@ -2997,7 +2999,10 @@ class CaptionPipeline(
             audioStream.collect { chunk ->
                 if (runID != run) throw StopLoop()
                 statsData.audioChunksReceived += 1
-                audioWatchdog.heard(chunk, systemInterrupted)
+                // Exact zeros are what a captured phone sound delivers while nothing plays
+                // (a paused video, a quiet stretch of a call): only chunks that stop coming
+                // are a failure there, and those still reach the stall check.
+                audioWatchdog.heard(chunk, systemInterrupted || audio.capturingPlayback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
@@ -4078,7 +4083,12 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
-        if (starterCover && currentEngine?.hasUndecodedSpeech == true) return false
+        if (starterCover) currentEngine?.let { engine ->
+            // Check in order: queued audio can become speech, then a final.
+            val taken = engine.intakeSamples
+            if (taken != null && taken < (fanOut?.engineSamples ?: 0L) + replayedSamples) return false
+            if (engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled) return false
+        }
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -4137,6 +4147,7 @@ class CaptionPipeline(
     var starterCoversFirstDownload = false
 
     private var starterCover = false
+    private var finalsHandled = 0
     private var starterGivenUp = false
     // Counts the Base starts running: a network change then must not begin the
     // chosen model's download beside them, which a Base start would overwrite.
@@ -4228,7 +4239,16 @@ class CaptionPipeline(
      * takes over at a pause. Base that can't get ready leaves the chosen
      * model's own download first, as before. False where there is no starter.
      */
-    private suspend fun coverDownloadWithStarter(settings: AppSettings): Boolean {
+    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID): Boolean {
+        val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
+        val starterNeeds = probeEngine(probed).pendingInstallMegabytes() ?: 0
+        if (runID != run) return true
+        val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
+        if (runID != run) return true
+        if (noRoomForBoth) {
+            logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
+            return false
+        }
         // Kept as the covered settings themselves, so what is changed while
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
@@ -4251,7 +4271,9 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            starterGivenUp = true
+            val turnedAway = failure.reason.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi ||
+                ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) != ModelDownloadGate.Decision.Proceed
+            if (!turnedAway) starterGivenUp = true
             starterCover = false
             tearDownSession()
             phase = PipelinePhase.Idle

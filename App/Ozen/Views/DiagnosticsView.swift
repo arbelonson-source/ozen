@@ -26,7 +26,7 @@ struct DiagnosticsView: View {
     /// own result can't say: with permission denied iOS drops every
     /// notification without reporting an error, so it read "OK" while no
     /// background alert was ever shown.
-    @State private var notificationsAllowed: Bool?
+    @State private var notificationReach: NotificationReach?
     @State private var builtInRecognition: String?
 
     static func clipTitle(_ clip: URL) -> String {
@@ -233,7 +233,7 @@ struct DiagnosticsView: View {
         .task {
             reloadJournal()
             problemClips = viewModel.problemAudio?.clips() ?? []
-            notificationsAllowed = await AlertNotifier.shared.isAllowed()
+            notificationReach = await AlertNotifier.shared.reach()
             builtInRecognition = await AppleSpeechEngine.onDeviceReport(languageCodes: ["he", viewModel.settings.languageCode])
             reportText = report
             // "Send report" shares this text as it stands: kept current
@@ -246,7 +246,7 @@ struct DiagnosticsView: View {
                 ticks += 1
                 if ticks % 5 == 0 {
                     reloadJournal()
-                    notificationsAllowed = await AlertNotifier.shared.isAllowed()
+                    notificationReach = await AlertNotifier.shared.reach()
                 }
                 reportText = report
             }
@@ -282,11 +282,7 @@ struct DiagnosticsView: View {
     }
 
     private var notificationsText: String {
-        switch notificationsAllowed {
-        case false?: return tr("כבויות בהגדרות של iOS", "Turned off in iOS Settings")
-        case nil: return tr("עוד לא נשאל", "Not asked yet")
-        case true?: return AlertNotifier.shared.lastFailure == nil ? tr("תקינות", "Working") : tr("השליחה האחרונה נכשלה", "Last one failed to send")
-        }
+        NotificationReachText.summary(notificationReach, working: AlertNotifier.shared.lastFailure == nil)
     }
 
     private var retryText: String {
@@ -335,7 +331,7 @@ struct DiagnosticsView: View {
     }
 
     private var report: String {
-        DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationsAllowed: notificationsAllowed, modelState: modelState, tokenizerCached: store.hasCachedTokenizer(), builtInRecognition: builtInRecognition).text
+        DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: modelState, tokenizerCached: store.hasCachedTokenizer(), builtInRecognition: builtInRecognition).text
     }
 
     /// Alert sounds the classifier heard, but not surely enough to alert:

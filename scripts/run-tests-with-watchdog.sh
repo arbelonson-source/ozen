@@ -3,6 +3,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 LOG=${WATCHDOG_LOG:-xcodebuild-raw.log}
 SILENCE=${WATCHDOG_SILENCE_SECONDS:-360}
+STARTUP_SILENCE=${WATCHDOG_STARTUP_SILENCE_SECONDS:-$SILENCE}
 ATTEMPTS=${WATCHDOG_ATTEMPTS:-2}
 POLL=${WATCHDOG_POLL_SECONDS:-5}
 PAUSE=${WATCHDOG_PAUSE_SECONDS:-30}
@@ -210,6 +211,7 @@ finished_verdict() {
     xct == 1 && /^Test Suite .(All|Selected) tests. (passed|failed) at/ { xsummary = 1 }
     /^Test Suite .* (passed|failed) at/ { open-- }
     /^✔ Test run with [1-9][0-9]* tests? .*passed/ { summary = 1 }
+    /^━ Test run with [1-9][0-9]* tests? .*passed after .* with [1-9][0-9]* known issues?\.$/ { summary = 1 }
     /^✘ Test run with/ { summary = 1 }
     /^✘/ { bad = 1 }
     /recorded an issue at/ { bad = 1 }
@@ -222,7 +224,7 @@ finished_verdict() {
 }
 
 run_attempt() {
-  local n=$1 args=() a pid pgid producer last size quiet tick gap i verdict="" finished_at=0 changed=1 v
+  local n=$1 args=() a pid pgid producer last size quiet tick gap pause_note i verdict="" finished_at=0 changed=1 v
   for a in "$@"; do a=${a//@ATTEMPT@/$n}; args+=("${a//@UDID@/$UDID}"); done
   args=("${args[@]:1}")
   rm -f "$work/rc"
@@ -233,13 +235,20 @@ run_attempt() {
   CURRENT_GROUP=$pgid
   last=$(wc -c < "$LOG" | tr -d ' ')
   quiet=$SECONDS
+  STALL_LIMIT=$STARTUP_SILENCE
   STALLED=0
   FINISHED=""
   while ! command_done "$producer"; do
     tick=$SECONDS
     sleep "$POLL"
     gap=$((SECONDS - tick))
-    [ "$gap" -gt $((POLL + PAUSE)) ] && note "===== the runner paused: a ${POLL}s wait took ${gap}s ====="
+    if [ "$gap" -gt $((POLL + PAUSE)) ]; then
+      pause_note="===== the runner paused: a ${POLL}s wait took ${gap}s ====="
+      note "$pause_note"
+      # Only test output resets the silence clock. Account for our own
+      # ASCII line and its newline even if xcodebuild wrote at the same time.
+      last=$((last + ${#pause_note} + 1))
+    fi
     command_done "$producer" && break
     size=$(wc -c < "$LOG" | tr -d ' ')
     if [ "$size" != "$last" ]; then
@@ -249,6 +258,9 @@ run_attempt() {
     fi
     if [ "$changed" -eq 1 ]; then
       changed=0
+      if [ "$STALL_LIMIT" != "$SILENCE" ] && tail -n +"$((ATTEMPT_START + 1))" "$LOG" | grep -qE '^(Test (Suite|Case) .* started|◇ (Test|Suite) )'; then
+        STALL_LIMIT=$SILENCE
+      fi
       v=$(finished_verdict)
       [ "$v" = "$verdict" ] || finished_at=$SECONDS
       verdict=$v
@@ -266,7 +278,7 @@ run_attempt() {
       fi
       continue
     fi
-    [ $((SECONDS - quiet)) -ge "$SILENCE" ] && STALLED=1
+    [ $((SECONDS - quiet)) -ge "$STALL_LIMIT" ] && STALLED=1
     [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
     if [ "$STALLED" -ne 0 ]; then
       [ "$STALLED" -eq 1 ] && capture_stall
@@ -301,7 +313,7 @@ first_unfinished() {
 previous=""
 attempt=1
 while [ "$attempt" -le "$ATTEMPTS" ]; do
-  note "===== xcodebuild test attempt $attempt of $ATTEMPTS on ${UDID:-the default destination} (stall watchdog: ${SILENCE}s without output) ====="
+  note "===== xcodebuild test attempt $attempt of $ATTEMPTS on ${UDID:-the default destination} (stall watchdog: ${STARTUP_SILENCE}s without output before tests, ${SILENCE}s during tests) ====="
   start=$(wc -l < "$LOG" | tr -d ' ')
   ATTEMPT_START=$start
   run_attempt "$attempt" "$@"
@@ -309,7 +321,7 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
   if [ "$STALLED" -eq 2 ]; then
     note "===== attempt $attempt cut off: the time budget of ${TOTAL}s is used up, test run killed ====="
   else
-    note "===== attempt $attempt stalled: no output for ${SILENCE}s, test run killed ====="
+    note "===== attempt $attempt stalled: no output for ${STALL_LIMIT}s, test run killed ====="
   fi
   tail -n +"$((start + 1))" "$LOG" | sed '/^===== stall capture begin/,/^===== stall capture end/d' > "$work/attempt.log"
   bash "$here/unfinished-tests.sh" "$work/attempt.log" > "$work/unfinished.txt"

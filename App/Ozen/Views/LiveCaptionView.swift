@@ -416,11 +416,11 @@ struct LiveCaptionView: View {
             // the sounds heard just now (which last seconds), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
-            if viewModel.awayAlertsBlocked {
-                AwayAlertsBlockedBanner(claim: viewModel.claimAwayAlertsWarningAnnouncement)
+            if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
+                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {

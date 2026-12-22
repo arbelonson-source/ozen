@@ -409,6 +409,16 @@ public struct StarredConversation: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct ExportAllOutcome: Equatable, Sendable {
+    public let wroteAny: Bool
+    public let skipped: Int
+
+    public init(wroteAny: Bool, skipped: Int) {
+        self.wroteAny = wroteAny
+        self.skipped = skipped
+    }
+}
+
 /// A lightweight stand-in for a `TranscriptSessionRecord` used for listing
 /// and searching, so browsing years of history never has to decode every
 /// segment of every session just to show a list of dates and previews.
@@ -634,6 +644,8 @@ public struct TranscriptHistoryStore: Sendable {
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
     var linesEncoded: Int { encodedLines.encodes }
+    /// Times a load, a listing or a search read a whole conversation file.
+    var recordFileReads: Int { memory.recordReads }
 
     /// Bumped whenever `TranscriptSessionSummary` changes meaning, so
     /// summaries written by an older build are rebuilt instead of trusted.
@@ -650,6 +662,7 @@ public struct TranscriptHistoryStore: Sendable {
         self.now = now
         self.lock = TranscriptStoreLocks.lock(forFolder: directoryURL)
         self.memory = TranscriptAutosaveMemory(edits: TranscriptStoreLocks.edits(forFolder: directoryURL))
+        retryCacheDeletes()
     }
 
     private var summariesURL: URL {
@@ -861,6 +874,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
         return Self.decodeRecord(from: data)
     }
@@ -872,6 +886,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// screen. Nil when there is no such file, or it is damaged for good.
     public func loadThrowing(id: UUID) throws -> TranscriptSessionRecord? {
         let data: Data
+        memory.countRecordRead()
         do {
             data = try Data(contentsOf: fileURL(for: id))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -894,9 +909,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// A file that fails to decode (truncated write, a future format the
     /// current build doesn't understand) comes back nil and is skipped by
     /// the list and search — one bad session must never hide every other.
-    private static func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+    private func decodeRecord(at url: URL) -> TranscriptSessionRecord? {
+        memory.countRecordRead()
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return decodeRecord(from: data)
+        return Self.decodeRecord(from: data)
     }
 
     /// A file cut off mid-write still gives every whole line before the cut
@@ -947,7 +963,7 @@ public struct TranscriptHistoryStore: Sendable {
     private func removeCacheIfConversationChanged(_ cacheURL: URL, forRecordFile url: URL, since recordModifiedAt: Date?) {
         let now = Self.modificationDate(of: url)
         if now == nil || now != recordModifiedAt {
-            try? FileManager.default.removeItem(at: cacheURL)
+            removeCache(cacheURL)
         }
     }
 
@@ -968,7 +984,7 @@ public struct TranscriptHistoryStore: Sendable {
         // Done per conversation as it is rebuilt, so no folder scan is needed.
         guard written, FileManager.default.fileExists(atPath: searchTextURL(forRecordFile: url).path) else { return }
         for older in olderSearchTextURLs(forRecordFile: url) {
-            try? FileManager.default.removeItem(at: older)
+            removeCache(older)
         }
     }
 
@@ -998,6 +1014,21 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     static let saidMark = "§"
+
+    /// Each voice's name in the form searches compare, worked out once for
+    /// a whole conversation: a lecture has two names and two thousand lines.
+    private struct NormalizedNames {
+        private var seen: [[UInt8]: String] = [:]
+
+        mutating func normalized(_ name: String?) -> String {
+            guard let name else { return "" }
+            let key = Array(name.utf8)
+            if let known = seen[key] { return known }
+            let made = TranscriptHistoryStore.normalizedForSearch(name)
+            seen[key] = made
+            return made
+        }
+    }
 
     /// A conversation's prepared search text, split back into its two
     /// halves. The as-said half stays one string until a result's preview
@@ -1223,9 +1254,10 @@ public struct TranscriptHistoryStore: Sendable {
         guard !words.isEmpty else { return [] }
         var holdingAll: [UUID] = []
         var holdingAny: [UUID] = []
+        var names = NormalizedNames()
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) {
                 holdingAll.append(segment.id)
             } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
@@ -1241,8 +1273,9 @@ public struct TranscriptHistoryStore: Sendable {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
         var firstHoldingAny: UUID?
+        var names = NormalizedNames()
         for segment in record.segments {
-            let text = normalizedForSearch(segment.text) + "\n" + (segment.speakerName.map(normalizedForSearch) ?? "")
+            let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
             if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
             if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
         }
@@ -1250,7 +1283,14 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func listSummaries() -> [TranscriptSessionSummary] {
-        summaries(of: recordFiles())
+        retryCacheDeletes()
+        return summaries(of: recordFiles())
+    }
+
+    public func listForExport() -> (summaries: [TranscriptSessionSummary], unreadable: Int) {
+        let files = recordFiles().filter { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+        let listed = summaries(of: files)
+        return (listed, files.count - listed.count)
     }
 
     /// Summaries of the conversations whose file was written at or after
@@ -1270,7 +1310,7 @@ public struct TranscriptHistoryStore: Sendable {
             .compactMap { url -> TranscriptSessionSummary? in
                 if let cached = cachedSummary(forRecordFile: url) { return cached }
                 let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
+                guard let record = decodeRecord(at: url) else { return nil }
                 let summary = TranscriptSessionSummary(summarizing: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 return summary
@@ -1312,7 +1352,7 @@ public struct TranscriptHistoryStore: Sendable {
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
                 let read = Self.modificationDate(of: url)
-                guard let record = Self.decodeRecord(at: url) else { return nil }
+                guard let record = decodeRecord(at: url) else { return nil }
                 var summary = TranscriptSessionSummary(summarizing: record)
                 let text = Self.searchableText(of: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
@@ -1478,6 +1518,60 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
+    @discardableResult
+    private func removeCache(_ url: URL) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch CocoaError.fileNoSuchFile {
+            return true
+        } catch {
+            NSLog("History cache delete failed: %@", url.lastPathComponent)
+            return false
+        }
+    }
+
+    private func removeCaches(forRecordFile url: URL) {
+        removeCache(summaryURL(forRecordFile: url))
+        removeCache(searchTextURL(forRecordFile: url))
+        for older in olderSearchTextURLs(forRecordFile: url) { removeCache(older) }
+    }
+
+    // Atomic writes can leave a copy beside the destination. Give a write
+    // in progress the same one-minute grace period as on Android.
+    private func removeOldTemporaries(in folder: URL, names: [String]) {
+        let cutoff = Date().addingTimeInterval(-60)
+        for name in names {
+            let atomicCopy = name.hasPrefix(".dat.nosync") && name.wholeMatch(of: /\.dat\.nosync[0-9A-Fa-f]+\.[A-Za-z0-9]{6}/) != nil
+            guard atomicCopy || (name.hasPrefix("private-") && name.hasSuffix(".tmp")) else { continue }
+            let url = folder.appendingPathComponent(name)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  values.isRegularFile == true, let modified = values.contentModificationDate, modified < cutoff else { continue }
+            removeCache(url)
+        }
+    }
+
+    // An orphan is its own persistent retry request. Only a successful listing
+    // can tell us which records are gone. Hold the save lock until removal.
+    private func retryCacheDeletes() {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        let files = try? fm.contentsOfDirectory(atPath: directoryURL.path)
+        if let files { removeOldTemporaries(in: directoryURL, names: files) }
+        guard let caches = try? fm.contentsOfDirectory(atPath: summariesURL.path) else { return }
+        removeOldTemporaries(in: summariesURL, names: caches)
+        guard let files else { return }
+        let records = Set(files)
+        for name in caches {
+            let stem = String(name.prefix { $0 != "." })
+            guard !records.contains(stem + ".json"), UUID(uuidString: stem) != nil else { continue }
+            if name == stem + ".json" || (name.hasPrefix(stem + ".search-v") && name.hasSuffix(".txt")) {
+                removeCache(summariesURL.appendingPathComponent(name))
+            }
+        }
+    }
+
     public func delete(id: UUID) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -1485,11 +1579,7 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forget(url)
         encodedLines.forget(id)
         searchLines.forget(id)
-        try? FileManager.default.removeItem(at: summaryURL(forRecordFile: url))
-        try? FileManager.default.removeItem(at: searchTextURL(forRecordFile: url))
-        for older in olderSearchTextURLs(forRecordFile: url) {
-            try? FileManager.default.removeItem(at: older)
-        }
+        removeCaches(forRecordFile: url)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
     }
@@ -1507,9 +1597,9 @@ public struct TranscriptHistoryStore: Sendable {
         // go at once (a listing writing into it at that moment) must not make
         // deleting fail after the conversations themselves are gone; what
         // can be removed of it is.
-        if (try? FileManager.default.removeItem(at: summariesURL)) == nil {
+        if !removeCache(summariesURL) {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: summariesURL.path)) ?? [] {
-                try? FileManager.default.removeItem(at: summariesURL.appendingPathComponent(name))
+                removeCache(summariesURL.appendingPathComponent(name))
             }
         }
     }
@@ -1623,29 +1713,77 @@ public struct TranscriptHistoryStore: Sendable {
         currentLanguageCode: String = "he",
         write: (String) throws -> Void
     ) rethrows -> Bool {
+        try writeExportAllCounting(summaries, load: load, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode, write: write).wroteAny
+    }
+
+    /// As `writeExportAll`, and says how many conversations could not be
+    /// loaded. When some were left out, the text ends with a rule and the
+    /// line `exportAllSkippedNotice` gives, so the file of "everything"
+    /// never looks complete when it is not.
+    static func writeExportAllCounting(
+        _ summaries: [TranscriptSessionSummary],
+        missingSummaries: Int = 0,
+        load: (UUID) -> TranscriptSessionRecord?,
+        utcOffsetAt offset: (TimeInterval) -> Int,
+        marksUncertain: Bool,
+        currentLanguageCode: String = "he",
+        write: (String) throws -> Void
+    ) rethrows -> ExportAllOutcome {
         let oldestFirst = summaries.enumerated()
             .sorted { ($0.element.startedAt, $0.offset) < ($1.element.startedAt, $1.offset) }
             .map(\.element.id)
         var wroteAny = false
+        var skipped = missingSummaries
         for id in oldestFirst {
-            guard let record = load(id) else { continue }
-            try write(wroteAny ? "\n\n──────────\n\n" : "\(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))\n\n")
+            guard let record = load(id) else {
+                skipped += 1
+                continue
+            }
+            try write(wroteAny ? exportAllRule : "\(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))\n\n")
             try write(exportText(record, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode))
             wroteAny = true
         }
-        return wroteAny
+        if wroteAny, let notice = exportAllSkippedNotice(skipped) {
+            try write(exportAllRule + notice)
+        }
+        return ExportAllOutcome(wroteAny: wroteAny, skipped: skipped)
+    }
+
+    private static let exportAllRule = "\n\n──────────\n\n"
+
+    /// "2 conversations could not be read", or nil when every
+    /// conversation was read. Written at the end of the file of everything
+    /// and shown in the app, so what was left out is never a surprise.
+    public static func exportAllSkippedNotice(_ count: Int, in language: UILanguage = Localization.language) -> String? {
+        guard count > 0 else { return nil }
+        if count == 1 { return tr("לא ניתן היה לקרוא שיחה אחת", "1 conversation could not be read", in: language) }
+        return tr("לא ניתן היה לקרוא %1 שיחות", "%1 conversations could not be read", args: ["\(count)"], in: language)
     }
 
     /// The file of every saved conversation at `url`, written one
     /// conversation at a time (see the static `writeExportAll`). Returns
     /// false, leaving no file, when there is nothing to share.
     public func writeExportAll(to url: URL, utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool, currentLanguageCode: String = "he") throws -> Bool {
+        try writeExportAllCounting(to: url, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode).wroteAny
+    }
+
+    /// As `writeExportAll(to:...)`, and says how many conversations were
+    /// left out because they could not be read.
+    public func writeExportAllCounting(to url: URL, utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool, currentLanguageCode: String = "he") throws -> ExportAllOutcome {
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
-        let wrote: Bool
+        let outcome: ExportAllOutcome
         do {
             let handle = try FileHandle(forWritingTo: url)
             do {
-                wrote = try Self.writeExportAll(listSummaries(), load: { load(id: $0) }, utcOffsetAt: offset, marksUncertain: marksUncertain, currentLanguageCode: currentLanguageCode) {
+                let listed = listForExport()
+                outcome = try Self.writeExportAllCounting(
+                    listed.summaries,
+                    missingSummaries: listed.unreadable,
+                    load: { load(id: $0) },
+                    utcOffsetAt: offset,
+                    marksUncertain: marksUncertain,
+                    currentLanguageCode: currentLanguageCode
+                ) {
                     try handle.write(contentsOf: Data($0.utf8))
                 }
             } catch {
@@ -1657,8 +1795,8 @@ public struct TranscriptHistoryStore: Sendable {
             try? FileManager.default.removeItem(at: url)
             throw error
         }
-        if !wrote { try? FileManager.default.removeItem(at: url) }
-        return wrote
+        if !outcome.wroteAny { try? FileManager.default.removeItem(at: url) }
+        return outcome
     }
 
     /// "Conversations from Ozen 2026-11-07.txt": the date is the phone's

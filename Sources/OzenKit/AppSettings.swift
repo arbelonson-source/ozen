@@ -376,6 +376,41 @@ public struct AppSettings: Codable, Sendable, Equatable {
             && (whisperModelVariant == recommendedWhisperVariant || whisperModelVariant == kept)
     }
 
+    public func deviceModelCheck(on deviceName: String) -> DeviceModelCheck? {
+        DeviceModelAdvisor.check(deviceModelCheck, onDevice: deviceName)
+    }
+
+    /// These settings with a "Test this phone" result from another phone
+    /// left out, so the model advice, the first-run test and the walkthrough
+    /// all see a phone nobody has tested yet.
+    public func forgettingCheckFromAnotherPhone(on deviceName: String) -> AppSettings {
+        var here = self
+        here.deviceModelCheck = deviceModelCheck(on: deviceName)
+        return here
+    }
+
+    /// A completed walkthrough won't run its first check again after a
+    /// restore. Fit the untouched default before captions can start.
+    public func preparedForLaunch(on deviceName: String, check: () -> DeviceModelCheck) -> AppSettings {
+        var here = forgettingCheckFromAnotherPhone(on: deviceName)
+        guard hasCompletedOnboarding, here.deviceModelCheck == nil else { return here }
+        let result = check()
+        here.deviceModelCheck = result
+        if let fitted = DeviceModelAdvisor.variantAfterFirstCheck(
+            current: whisperModelVariant, language: spokenLanguage, check: result, picked: keepsHandPick(in: spokenLanguage)
+        ) {
+            here.whisperModelVariant = fitted
+            here.handPickedWhisperVariant = nil
+        }
+        return here
+    }
+
+    public var walkthroughModelPicked: Bool {
+        if deviceModelCheck != nil || keepsHandPick(in: spokenLanguage) { return true }
+        // Older settings have no hand-pick marker. Only fit the language's untouched default.
+        return handPickedWhisperVariant == nil && whisperModelVariant != WhisperModelCatalog.recommendedVariant(for: spokenLanguage)
+    }
+
     /// The Whisper model recommended for the spoken language.
     public var recommendedWhisperVariant: String {
         DeviceModelAdvisor.recommendedVariant(for: spokenLanguage, on: deviceModelCheck)

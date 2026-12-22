@@ -31,7 +31,7 @@ struct DiagnosticsReportTests {
 
     @Test("the report both screens send is the one Diagnostics sent: what it was given in its own lines, the journal last")
     func sameReportAsDiagnostics() {
-        let lines = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationsAllowed: true, modelState: .missing, tokenizerCached: false)
+        let lines = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationReach: .full, modelState: .missing, tokenizerCached: false)
             .text.components(separatedBy: "\n")
         #expect(lines.first == "Ozen diagnostics")
         #expect(lines.dropFirst().first == "phase: idle")
@@ -39,7 +39,7 @@ struct DiagnosticsReportTests {
         #expect(lines.contains(where: { $0.hasPrefix("model state: missing tokenizer cached: false vocabulary: ") }))
         #expect(Array(lines.suffix(2)) == ["journal, previous runs included (oldest first):", journal[0]])
 
-        let nothingYet = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationsAllowed: nil, modelState: .verified, tokenizerCached: true)
+        let nothingYet = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationReach: nil, modelState: .verified, tokenizerCached: true)
             .text.components(separatedBy: "\n")
         #expect(Array(nothingYet.suffix(2)) == ["journal, previous runs included (oldest first):", "-"])
         #expect(nothingYet.contains(where: { $0.contains(" notifications allowed: not asked ") }))
@@ -47,20 +47,20 @@ struct DiagnosticsReportTests {
         #expect(nothingYet.contains("built-in recognition: -"))
         #expect(nothingYet.contains(where: { $0.hasPrefix("memory: used ") && $0.contains(" phone ") }))
 
-        let answered = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationsAllowed: nil, modelState: .verified, tokenizerCached: true, builtInRecognition: "on device he-IL yes transcriber -")
+        let answered = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationReach: nil, modelState: .verified, tokenizerCached: true, builtInRecognition: "on device he-IL yes transcriber -")
             .text.components(separatedBy: "\n")
         #expect(answered.contains("built-in recognition: on device he-IL yes transcriber -"))
     }
 
     @Test("crashes and hangs iOS reported are listed before the journal, and a dash when there are none")
     func crashLinesListed() {
-        let report = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationsAllowed: true, modelState: .missing, tokenizerCached: false, crashLines: ["2026-12-01 10:00:00 | crash | app 57"])
+        let report = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationReach: .full, modelState: .missing, tokenizerCached: false, crashLines: ["2026-12-01 10:00:00 | crash | app 57"])
         let lines = report.text.components(separatedBy: "\n")
         let header = "crashes and hangs reported by iOS, kept on this phone (oldest first):"
         let at = lines.firstIndex(of: header)
         #expect(at != nil)
         #expect(lines[(at ?? 0) + 1] == "2026-12-01 10:00:00 | crash | app 57")
-        let none = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationsAllowed: nil, modelState: .verified, tokenizerCached: true, crashLines: [])
+        let none = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationReach: nil, modelState: .verified, tokenizerCached: true, crashLines: [])
         let noneLines = none.text.components(separatedBy: "\n")
         #expect(noneLines[(noneLines.firstIndex(of: header) ?? 0) + 1] == "-")
     }
@@ -68,7 +68,7 @@ struct DiagnosticsReportTests {
     @Test("the caption screen's report is a line saying when the problem was marked, then that same report")
     func lineOnTop() {
         Localization.$override.withValue(.english) {
-            let report = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationsAllowed: true, modelState: .missing, tokenizerCached: false)
+            let report = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationReach: .full, modelState: .missing, tokenizerCached: false)
             let markedAt: TimeInterval = 1_794_232_920
             let time = Date(timeIntervalSince1970: markedAt).formatted(inAppLanguage: .omitted, time: .shortened)
             let sent = report.forHelper(markedAt: markedAt).components(separatedBy: "\n")

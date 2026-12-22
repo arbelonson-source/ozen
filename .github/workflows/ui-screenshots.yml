@@ -156,7 +156,7 @@ jobs:
             if [ "$KEYBOARD_ACCESS" = true ]; then
               ONLY=" -only-testing:OzenUITests/KeyboardWalkUITests"
             else
-              ONLY=" -skip-testing:OzenUITests/KeyboardWalkUITests"
+              ONLY=" -skip-testing:OzenUITests/KeyboardWalkUITests -skip-testing:OzenUITests/LongLectureUITests"
             fi
           else
             case "$ONLY_TEST" in

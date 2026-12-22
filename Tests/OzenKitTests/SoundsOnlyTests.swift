@@ -67,6 +67,64 @@ struct SoundsOnlyTests {
         #expect(pipeline.soundAlerts.first?.event.identifier == "smoke_detector")
     }
 
+    @Test("the phone saying a phrase while sounds alone listen leaves the session and the capture running")
+    func speakingKeepsTheSessionForSoundsOnly() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.isListeningForSoundsOnly)
+        let before = audio.endSessionCalls
+
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before)
+        #expect(audio.isCapturing)
+        #expect(pipeline.isListeningForSoundsOnly)
+    }
+
+    @Test("a phrase gives audio back after sound alerts are switched off")
+    func speakingAfterSoundsOnlyDisabled() async throws {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly()
+        try #require(pipeline.isListeningForSoundsOnly)
+        pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        #expect(pipeline.soundsOnlyChosen)
+        #expect(!audio.isCapturing)
+        let before = audio.endSessionCalls
+        pipeline.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == before + 1)
+    }
+
+    @Test("the same from a start that never ran captions, and while the sounds-only run is still opening")
+    func speakingKeepsTheSessionFromIdleAndWhileOpening() async {
+        let idleAudio = FakeAudioCapturer()
+        let idle = makeSoundsPipeline(audio: idleAudio)
+        defer { idle.stop() }
+        await idle.listenForSoundsOnly()
+        #expect(idle.isListeningForSoundsOnly)
+        let before = idleAudio.endSessionCalls
+        idle.releaseSessionAfterSpeaking()
+        #expect(idleAudio.endSessionCalls == before)
+        #expect(idleAudio.isCapturing)
+
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.holdPrepare = true
+        let opening = makeSoundsPipeline(audio: audio)
+        defer { opening.stop() }
+        let starting = Task { await opening.listenForSoundsOnly() }
+        #expect(await eventually { audio.isHoldingPrepare })
+        let openingBefore = audio.endSessionCalls
+        opening.releaseSessionAfterSpeaking()
+        #expect(audio.endSessionCalls == openingBefore)
+        audio.releasePrepare()
+        await starting.value
+        #expect(opening.isListeningForSoundsOnly)
+    }
+
     @Test("sound alerts alone say when the picked microphone drops, and clear when it returns")
     func pickedMicrophoneDropIsShown() async {
         let builtIn = AudioInputDescriptor(uid: "builtin", portName: "iPhone Microphone", portType: .builtInMic)
@@ -555,6 +613,51 @@ struct SoundsOnlyTests {
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself
         )
         #expect(cause == .soundAlertsStopped)
+    }
+
+    @Test("sounds alone warn after eight seconds of zeros on one input and clear on sound", .timeLimit(.minutes(1)))
+    func soundsOnlyZeros() async throws {
+        let audio = FakeAudioCapturer()
+        let pipeline = makeSoundsPipeline(audio: audio, audioWatchdog: AudioStallWatchdog(), now: { 1_000 })
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly()
+        func send(_ seconds: Int, level: Float = 0) async throws {
+            let before = pipeline.soundsOnlyChunksArrived
+            audio.push([Float](repeating: level, count: 16_000 * seconds))
+            try #require(await eventually { pipeline.soundsOnlyChunksArrived == before + 1 })
+            try #require(await ticks.tick() == 1)
+            try #require(await eventually { ticks.sleepers == 1 })
+        }
+        try await send(7)
+        #expect(!pipeline.soundAlertsNotWorking)
+        audio.inputInUse = "headset"
+        audio.onInputsChanged?()
+        try await send(7)
+        #expect(!pipeline.soundAlertsNotWorking)
+        try await send(1)
+        #expect(pipeline.soundAlertsNotWorking)
+        let cause = StoppedCaptionsNotice.cause(
+            phase: pipeline.phase, retryScheduled: false, systemInterrupted: false,
+            interruptedByCall: false, callEndedDuringInterruption: false,
+            soundsOnlyChosen: pipeline.soundsOnlyShown, soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
+            soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent
+        )
+        var notice = StoppedCaptionsNotice()
+        guard case .schedule(let content, _)? = notice.update(for: cause, appIsActive: false, isEnabled: true) else {
+            Issue.record("Missing background sound warning")
+            return
+        }
+        #expect(content.body == StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail)
+        #expect(pipeline.isListeningForSoundsOnly && audio.isCapturing)
+        try await send(1, level: 0.00001)
+        #expect(!pipeline.soundAlertsNotWorking)
+        audio.isRecoveringSession = true
+        try await send(8)
+        #expect(!pipeline.soundAlertsNotWorking)
+        #expect(pipeline.stats.audioStalls == 0)
     }
 
     @Test("audio that keeps arriving, even quiet, is never a stall", .timeLimit(.minutes(1)))

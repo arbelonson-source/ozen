@@ -437,6 +437,8 @@ data class StarredConversation(
     }
 }
 
+data class ExportAllOutcome(val wroteAny: Boolean, val skipped: Int)
+
 /**
  * A lightweight stand-in for a [TranscriptSessionRecord] used for listing
  * and searching, so browsing years of history never has to decode every
@@ -690,6 +692,10 @@ class TranscriptHistoryStore(
     internal val linesEncoded = AtomicInteger()
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
+
+    init {
+        sweepStrayTemporaries()
+    }
 
     private fun fileFor(id: UUID): File = File(directory, "${historyUuidText(id)}.json")
 
@@ -1086,7 +1092,7 @@ class TranscriptHistoryStore(
      */
     private fun removeCacheIfConversationChanged(cache: File, recordFile: File, recordModifiedAt: FileTime?) {
         val now = modificationDate(recordFile)
-        if (now == null || now != recordModifiedAt) cache.delete()
+        if (now == null || now != recordModifiedAt) removeCache(cache)
     }
 
     private fun cachedSearchText(recordFile: File): String? {
@@ -1109,11 +1115,18 @@ class TranscriptHistoryStore(
         // rebuild keeps the old file, so search never loses a conversation.
         // Done per conversation as it is rebuilt, so no folder scan is needed.
         if (written && searchTextFile(recordFile).exists()) {
-            for (older in olderSearchTextFiles(recordFile)) older.delete()
+            for (older in olderSearchTextFiles(recordFile)) removeCache(older)
         }
     }
 
     fun listSummaries(): List<TranscriptSessionSummary> = summaries(recordFiles())
+
+    /** Keep a place for each file that could not even supply a History row. */
+    fun listForExport(): List<TranscriptSessionSummary?> {
+        val files = recordFiles().filter { historyUuidPattern.matches(it.nameWithoutExtension) }
+        val readable = summaries(files)
+        return if (readable.size == files.size) readable else readable + List(files.size - readable.size) { null }
+    }
 
     /**
      * Summaries of the conversations whose file was written at or after
@@ -1336,12 +1349,46 @@ class TranscriptHistoryStore(
         }
     }
 
+    private fun removeCache(cache: File) {
+        try {
+            Files.deleteIfExists(cache.toPath())
+        } catch (_: IOException) {
+            System.err.println("History cache delete failed: ${cache.name}")
+        }
+    }
+
+    private fun removeCaches(file: File) {
+        removeCache(summaryFile(file))
+        removeCache(searchTextFile(file))
+        for (older in olderSearchTextFiles(file)) removeCache(older)
+    }
+
+    // An orphan is its own persistent retry request. Only a successful listing
+    // can tell us which records are gone. Hold the save lock until removal.
+    private fun retryCacheDeletes() = synchronized(lock) {
+        val caches = summariesDirectory.list() ?: return@synchronized
+        val records = directory.list()?.toHashSet() ?: return@synchronized
+        for (name in caches) {
+            val stem = name.substringBefore('.')
+            if ("$stem.json" in records || stem.length != 36) continue
+            if (runCatching { UUID.fromString(stem) }.isFailure) continue
+            if (name == "$stem.json" || (name.startsWith("$stem.search-v") && name.endsWith(".txt"))) {
+                removeCache(File(summariesDirectory, name))
+            }
+        }
+    }
+
     fun sweepStrayTemporaries(olderThanMillis: Long = 60_000) {
+        retryCacheDeletes()
+        removeOldTemporaries(olderThanMillis)
+    }
+
+    private fun removeOldTemporaries(olderThanMillis: Long = 60_000) {
         val cutoff = System.currentTimeMillis() - olderThanMillis
         for (folder in listOf(directory, summariesDirectory)) {
             for (stray in PrivateFileWrites.leftovers(folder)) {
                 try {
-                    if (stray.lastModified() < cutoff) stray.delete()
+                    if (stray.lastModified() < cutoff) removeCache(stray)
                 } catch (_: Exception) {
                 }
             }
@@ -1349,13 +1396,11 @@ class TranscriptHistoryStore(
     }
 
     fun delete(id: UUID): Unit = synchronized(lock) {
-        sweepStrayTemporaries()
+        removeOldTemporaries()
         forget(id)
         encodedLines.forget(id)
         val file = fileFor(id)
-        summaryFile(file).delete()
-        searchTextFile(file).delete()
-        for (older in olderSearchTextFiles(file)) older.delete()
+        removeCaches(file)
         if (!file.exists()) return
         Files.delete(file.toPath())
     }
@@ -1367,13 +1412,14 @@ class TranscriptHistoryStore(
         for (file in recordFiles()) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
-        for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
+        for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)
         // The caches are rebuilt from the conversations. A folder that can't
         // go at once (a listing writing into it at that moment) must not make
         // deleting fail after the conversations themselves are gone; what
         // can be removed of it is.
         if (summariesDirectory.exists() && !summariesDirectory.deleteRecursively()) {
-            for (entry in summariesDirectory.listFiles() ?: emptyArray()) entry.deleteRecursively()
+            System.err.println("History cache delete failed: ${summariesDirectory.name}")
+            for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
     }
 
@@ -1595,6 +1641,8 @@ class TranscriptHistoryStore(
 
         internal val saidSplitCount = AtomicInteger()
 
+        internal val normalizationCounter = ThreadLocal<AtomicInteger?>()
+
         internal fun preparedSearch(text: String): PreparedSearch? {
             val separator = "\n" + SAID_MARK + "\n"
             val mark = text.indexOf(separator)
@@ -1619,6 +1667,7 @@ class TranscriptHistoryStore(
          * found by "2500", "0501234567" or "1030" too, not split in two.
          */
         private fun normalizedForSearch(text: String): String {
+            normalizationCounter.get()?.incrementAndGet()
             val separated = HebrewText.separatingJoiners(joiningDigitGroups(text.replace("\n", " ")))
             val withoutNiqqud = foldingArabicSpelling(HebrewText.stripNiqqud(separated))
             val result = StringBuilder(withoutNiqqud.length)
@@ -1747,17 +1796,18 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
             val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
-                lines.add(segment.id to searchableLine(segment))
+                lines.add(segment.id to searchableLine(segment, names))
             }
             val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
             if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
             return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
         }
 
-        private fun searchableLine(segment: SavedSegment): String =
-            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { normalizedForSearch(it) } ?: "")
+        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
+            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { names.getOrPut(it) { normalizedForSearch(it) } } ?: "")
 
         /**
          * The first of [matchingSegmentIDs], found without preparing the
@@ -1769,8 +1819,9 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return null
             var holdingAny: UUID? = null
+            val names = HashMap<String, String>()
             for (segment in record.segments) {
-                val line = searchableLine(segment)
+                val line = searchableLine(segment, names)
                 if (words.all { it.found(line) }) return segment.id
                 if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
             }
@@ -1894,21 +1945,58 @@ class TranscriptHistoryStore(
          * to write.
          */
         fun exportAll(
-            records: Sequence<TranscriptSessionRecord>,
+            records: Sequence<TranscriptSessionRecord?>,
             utcOffsetAt: (Double) -> Int,
             marksUncertain: Boolean,
             decimalComma: Boolean,
             out: Appendable,
             currentLanguageCode: String = "he",
-        ): Boolean {
+        ): Boolean = exportAllCounting(records, utcOffsetAt, marksUncertain, decimalComma, out, currentLanguageCode).wroteAny
+
+        /**
+         * As [exportAll], and says how many entries of [records] were null,
+         * a conversation that could not be read. When some were left out,
+         * the text ends with a rule and the line [exportAllSkippedNotice]
+         * gives, so the file of "everything" never looks complete when it
+         * is not.
+         */
+        fun exportAllCounting(
+            records: Sequence<TranscriptSessionRecord?>,
+            utcOffsetAt: (Double) -> Int,
+            marksUncertain: Boolean,
+            decimalComma: Boolean,
+            out: Appendable,
+            currentLanguageCode: String = "he",
+        ): ExportAllOutcome {
             var first = true
+            var skipped = 0
             for (record in records) {
-                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else "\n\n──────────\n\n")
+                if (record == null) {
+                    skipped++
+                    continue
+                }
+                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else EXPORT_ALL_RULE)
                 first = false
                 out.append(exportText(record, utcOffsetAt, marksUncertain, decimalComma, currentLanguageCode))
             }
-            return !first
+            if (!first && skipped > 0) out.append(EXPORT_ALL_RULE).append(exportAllSkippedNotice(skipped, Localization.language))
+            return ExportAllOutcome(!first, skipped)
         }
+
+        private const val EXPORT_ALL_RULE = "\n\n──────────\n\n"
+
+        /**
+         * "2 conversations could not be read", or null when every
+         * conversation was read. Written at the end of the file of
+         * everything and shown in the app, so what was left out is never a
+         * surprise.
+         */
+        fun exportAllSkippedNotice(count: Int, language: UILanguage = Localization.language): String? =
+            when {
+                count <= 0 -> null
+                count == 1 -> tr("לא ניתן היה לקרוא שיחה אחת", "1 conversation could not be read", language)
+                else -> tr("לא ניתן היה לקרוא %1 שיחות", "%1 conversations could not be read", listOf(count.toString()), language)
+            }
 
         /** "Conversations from Ozen 2026-11-07.txt": the date is the phone's own at [now]. */
         fun exportAllFileName(now: Double, utcOffsetSeconds: Int): String {
