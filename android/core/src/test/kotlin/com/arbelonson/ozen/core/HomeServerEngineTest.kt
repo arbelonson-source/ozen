@@ -58,6 +58,21 @@ class HomeServerEngineTest {
     )
 
     @Test
+    fun `an engine built for the previous computer never sends a replacement computers code`() = runTest {
+        val socket = socket(READY)
+        var code = "oldcode"
+        val previous = HomeServerEngine(
+            address = "wss://old.tail.ts.net",
+            token = { code },
+            connector = ScriptedConnector(socket),
+            timeSource = testScheduler.timeSource,
+        )
+        code = "newcode"
+        assertEquals(EngineAvailability.Available, previous.checkAvailability("he"))
+        assertTrue(socket.sentTexts.first().contains("oldcode"), "the previous computer received the replacement code")
+    }
+
+    @Test
     fun `what release the computer says it runs reaches the app at each hello, and an old one saying none too`() = runTest {
         val stamped = """{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"""
         for ((reply, expected) in listOf(stamped to "v0.4.130", READY to null)) {

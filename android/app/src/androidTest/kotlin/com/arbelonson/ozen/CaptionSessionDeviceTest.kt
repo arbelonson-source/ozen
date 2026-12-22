@@ -854,7 +854,7 @@ class CaptionSessionDeviceTest {
     fun pairingWithTheHomeComputerTakesOverFromAPhoneWithoutItsModel(): Unit = runBlocking {
         val work = File(context.cacheDir, "caption-pairing-test").apply { deleteRecursively(); mkdirs() }
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
-        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher())
+        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher(), settings)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
             CaptionSession(
@@ -867,7 +867,7 @@ class CaptionSessionDeviceTest {
                 historyFolder = File(work, "history"),
             )
         }
-        val pairing = PairingRequests(settings, codes::save).apply { onPaired = session::settingsChanged }
+        val pairing = PairingRequests(codes).apply { onPaired = session::settingsChanged }
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val stopped = withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.modelMissing } }

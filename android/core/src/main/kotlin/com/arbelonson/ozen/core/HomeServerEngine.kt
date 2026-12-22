@@ -62,6 +62,10 @@ class HomeServerEngine(
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
+    private val pairingCode = token()
+
+    internal fun hasCurrentCode(): Boolean = pairingCode == token()
+
     private class Target(val url: URI, val token: String, val pin: String?)
 
     private val lock = Any()
@@ -465,7 +469,7 @@ class HomeServerEngine(
     private fun destination(): Target {
         val url = HomeServer.url(address)
             ?: throw EngineUnavailability.homeServerUnreachable(if (HomeServer.needsEncryptedAddress(address)) HomeServer.NEEDS_ENCRYPTION else HomeServer.NO_ADDRESS)
-        val code = token()
+        val code = pairingCode
         if (code.isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
         return Target(url, code, certificatePin)
     }

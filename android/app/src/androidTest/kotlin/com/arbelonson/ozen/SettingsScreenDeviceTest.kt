@@ -985,12 +985,13 @@ class SettingsScreenDeviceTest {
     fun aComputerPairedFromItsLinkWhileSettingsAreOpenShowsItsCodeAsSaved() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.onNodeWithText("The pairing code from the computer").performScrollTo()
+        compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://192.168.1.21:8765")
+        compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(UUID.randomUUID().toString())
         compose.onNodeWithText("Pairing code saved on the phone").assertDoesNotExist()
         compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
-        assertEquals("example-code-123", app.homeServerCode.read())
+        assertTrue(app.homeServerCode.read() == "example-code-123")
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.waitUntil(5_000) { compose.onAllNodesWithText(worked).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
@@ -998,6 +999,10 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Pairing code saved on the phone").performScrollTo()
         compose.onNodeWithText("Delete code").performScrollTo()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
+        assertTrue("Closing Settings replaced the scanned code", app.homeServerCode.read() == "example-code-123")
     }
 
     @Test
