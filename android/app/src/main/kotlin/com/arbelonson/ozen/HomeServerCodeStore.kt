@@ -80,7 +80,9 @@ class HomeServerCodeStore(
     /** Publish the result before a pairing can replace the code. */
     fun remove(expectedId: UUID? = currentId, onResult: (Boolean) -> Unit = {}): Boolean = synchronized(oneAtATime) {
         if (expectedId != currentId) return false
-        (recoverSettings() && removeLocked()).also(onResult)
+        if (!recoverSettings()) return false.also(onResult)
+        if (expectedId != currentId) return false
+        removeLocked().also(onResult)
     }
 
     private fun removeLocked(): Boolean {

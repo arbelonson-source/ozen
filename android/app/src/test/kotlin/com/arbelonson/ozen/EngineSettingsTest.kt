@@ -138,6 +138,33 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `an address typed before a code was saved elsewhere is reported as not kept`() = runBlocking<Unit> {
+        val target = settings.current.value
+        assertTrue(codes.save(UUID.randomUUID().toString()))
+        var stored: EngineSettings.EntriesStored? = null
+        assertFalse(engineSettings.saveUnsavedEntries("", "wss://typed.example.net", "", target, onStored = { stored = it }))
+        assertFalse(checkNotNull(stored).addressKept)
+    }
+
+    @Test
+    fun `an address typed before a scan is dropped without a warning`() = runBlocking<Unit> {
+        val target = settings.current.value
+        assertTrue(codes.pair(checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))))
+        assertTrue(engineSettings.saveUnsavedEntries("", "wss://typed.example.net", "", target))
+        assertEquals("wss://scanned.example.net", saved().homeServerAddress)
+    }
+
+    @Test
+    fun `a code that fails to save does not report the saved address as lost`() = runBlocking<Unit> {
+        val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
+        val editor = EngineSettings(settings, keys, failing, { HomeServerCheck.Unreachable }, scope) {}
+        var stored: EngineSettings.EntriesStored? = null
+        assertFalse(editor.saveUnsavedEntries("", settings.current.value.homeServerAddress, "typedcode", onStored = { stored = it }))
+        assertTrue(checkNotNull(stored).addressKept, "A failed code save was reported as a lost address")
+        assertFalse(checkNotNull(stored).codeKept)
+    }
+
+    @Test
     fun `the recommended model picked by hand stays through a change to Hebrew and back`() {
         engineSettings.chooseSpokenLanguage(UILanguage.English)
         val file = settings.current.value.phoneModel.file

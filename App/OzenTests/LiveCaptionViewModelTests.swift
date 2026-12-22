@@ -4484,6 +4484,24 @@ struct LiveCaptionViewModelLockScreenTests {
         #expect(!lockScreen.isShowing)
     }
 
+    @Test("closing the app takes the captions off the lock screen, and nothing puts them back")
+    func closingTheAppEndsTheLockScreen() async {
+        let lockScreen = FakeLockScreen()
+        let (viewModel, engine) = makeViewModel(lockScreen: lockScreen)
+        await viewModel.start()
+        #expect(await eventually { lockScreen.isShowing })
+
+        viewModel.appWillTerminate()
+        #expect(lockScreen.ends == 1)
+        #expect(!lockScreen.isShowing)
+
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "the pills at eight", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        viewModel.sceneActivityChanged(isActive: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(!lockScreen.isShowing)
+        #expect(lockScreen.startAttempts == 1)
+    }
+
     @Test("until a caption size is chosen, large phone text makes the lock screen's lines large; a size chosen by hand decides them again")
     func lockScreenFollowsThePhonesTextSize() async {
         let lockScreen = FakeLockScreen()

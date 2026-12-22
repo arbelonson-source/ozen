@@ -176,16 +176,26 @@ struct OzenApp: App {
                     args: ["\(DeviceWord.brand)"]
                 ))
             }
-            // Asked once, the first time captions run, if nobody answered
-            // during onboarding (see shouldAskPermission).
-            .onChange(of: viewModel.phase.isListening) { _, listening in
-                guard listening, !Self.isRunningTests, !Self.isScreenshotRun else { return }
-                let enabled = viewModel.notifyWhenInBackground
-                Task {
-                    let allowed = await AlertNotifier.shared.isAllowed()
-                    if BackgroundAlertPolicy.shouldAskPermission(alertsWhenScreenOff: enabled, allowed: allowed) {
-                        _ = await AlertNotifier.shared.requestAuthorization()
-                    }
+            // A direct switch between modes can retry a permission check
+            // interrupted by locking the phone.
+            .onChange(of: BackgroundAlertPolicy.listeningMode(
+                isListening: viewModel.phase.isListening,
+                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly
+            )) { _, mode in
+                guard mode != .stopped, !Self.isRunningTests, !Self.isScreenshotRun else { return }
+                Task { @MainActor in
+                    let ask = await BackgroundAlertPolicy.shouldAskPermission(
+                        readPermission: { await AlertNotifier.shared.isAllowed() },
+                        currentState: {
+                            (
+                                alertsWhenScreenOff: viewModel.notifyWhenInBackground,
+                                isListening: viewModel.phase.isListening,
+                                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly,
+                                isActive: UIApplication.shared.applicationState == .active
+                            )
+                        }
+                    )
+                    if ask { _ = await AlertNotifier.shared.requestAuthorization() }
                 }
             }
             // When a free Apple ID install stops opening, and a reminder

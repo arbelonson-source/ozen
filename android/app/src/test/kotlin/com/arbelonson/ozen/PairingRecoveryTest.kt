@@ -180,4 +180,19 @@ class PairingRecoveryTest {
         assertEquals("newcode", codes.readFor(reopened.current.value))
         assertFalse(file.exists())
     }
+
+    @Test
+    fun `a delete for the code read before recovery leaves the recovered replacement alone`() = runBlocking<Unit> {
+        val path = File(folder, "saved.json")
+        val disk = SettingsStore(path)
+        assertTrue(request(codes(SettingsHolder(disk))).acceptPending())
+        val replacement = File(folder, "${file.name}.${disk.load().homeServerCodeId}")
+        assertTrue(HomeServerCodeStore(file, ReversingCipher()).save("oldcode"))
+        assertTrue(path.setReadable(false, false))
+        val holder = SettingsHolder(disk)
+        assertTrue(holder.settingsUnreadable.value)
+        assertTrue(path.setReadable(true, true))
+        assertFalse(codes(holder).remove(null))
+        assertTrue(replacement.isFile, "The delete removed the recovered replacement code")
+    }
 }

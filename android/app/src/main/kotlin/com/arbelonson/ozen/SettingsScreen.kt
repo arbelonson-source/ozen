@@ -252,10 +252,13 @@ fun SettingsScreen(
     // rather than closing as if the cloud were set up.
     var keyNotStored by rememberSaveable { mutableStateOf(false) }
     var addressNotKept by rememberSaveable { mutableStateOf(false) }
+    var addressLost by rememberSaveable { mutableStateOf(true) }
+    var codeLost by rememberSaveable { mutableStateOf(false) }
     var keyAlsoLost by rememberSaveable { mutableStateOf(false) }
     val finishClosing: (Boolean) -> Unit = { withKey ->
         closing.launch {
             var addressKept = true
+            var codeKept = true
             var keyKept = true
             val typedCode = codeDraft.value
             val kept = engineSettings.saveUnsavedEntries(
@@ -265,12 +268,22 @@ fun SettingsScreen(
                 target = current,
                 onStored = {
                     addressKept = it.addressKept
+                    codeKept = it.codeKept
                     // A code that is saved is not sent again on a retry, which would restart captions again.
                     if (it.codeStored && codeDraft.value == typedCode) codeDraft.value = ""
                 },
                 onKeyKept = { keyKept = it },
             )
-            if (kept) onClose() else if (!addressKept) { keyAlsoLost = !keyKept; addressNotKept = true } else keyNotStored = true
+            if (kept) {
+                onClose()
+            } else if (!addressKept || !codeKept) {
+                addressLost = !addressKept
+                codeLost = !codeKept
+                keyAlsoLost = !keyKept
+                addressNotKept = true
+            } else {
+                keyNotStored = true
+            }
         }
     }
     if (addressNotKept) {
@@ -278,8 +291,12 @@ fun SettingsScreen(
             onDismissRequest = { addressNotKept = false },
             title = { Text(SavingTroubleNotice.title) },
             text = {
-                val address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
-                Text(if (keyAlsoLost) address + " " + tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.") else address)
+                val lost = listOfNotNull(
+                    tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.").takeIf { addressLost },
+                    tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again.").takeIf { codeLost },
+                    tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.").takeIf { keyAlsoLost },
+                )
+                Text(lost.joinToString(" "))
             },
             confirmButton = {
                 TextButton(onClick = {
