@@ -741,7 +741,8 @@ struct HomeServerEngineTests {
         ] {
             #expect(try pairing(link) == whole, "\(link)")
         }
-        #expect(try pairing("ozen:pair?address=192.168.1.20&code=example-code-123")?.address == "192.168.1.20")
+        #expect(try pairing("ozen:pair?address=wss://desktop.tail.ts.net&code=example-code-123")?.address == "wss://desktop.tail.ts.net")
+        #expect(HomeServerPairing.isRefusedLink(try #require(URL(string: "ozen:pair?address=192.168.1.20&code=example-code-123"))))
         for link in [
             "ozen:pair?address=wss://192.168.1.20:8766&code=",
             "ozen:pair?address=ws://8.8.8.8:8765&code=example-code-123",
@@ -765,7 +766,8 @@ struct HomeServerEngineTests {
             #expect(HomeServerPairing(url: url) == nil, "\(link)")
             #expect(HomeServerPairing.isPairingLink(url), "\(link)")
         }
-        #expect(HomeServerPairing(url: try #require(URL(string: "ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")))?.pin == nil)
+        let unpinned = try #require(URL(string: "ozen://pair?address=wss://desktop.tail.ts.net&code=example-code-123"))
+        #expect(try #require(HomeServerPairing(url: unpinned)).pin == nil)
     }
 
     @Test("the address field keeps what was typed when its row comes back, and otherwise shows the saved address")

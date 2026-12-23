@@ -176,6 +176,17 @@ struct OzenApp: App {
                     args: ["\(DeviceWord.brand)"]
                 ))
             }
+            .alert(
+                HomeServerPairing.refusedLinkTitle(),
+                isPresented: Binding(
+                    get: { viewModel.pairingLinkRefused },
+                    set: { if !$0 { viewModel.pairingLinkRefused = false } }
+                )
+            ) {
+                Button(tr("סגירה", "Close"), role: .cancel) {}
+            } message: {
+                Text(HomeServerPairing.refusedLinkText())
+            }
             // A direct switch between modes can retry a permission check
             // interrupted by locking the phone.
             .onChange(of: BackgroundAlertPolicy.listeningMode(

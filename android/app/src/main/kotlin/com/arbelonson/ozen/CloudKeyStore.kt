@@ -15,5 +15,5 @@ class CloudKeyStore(private val folder: File, private val cipher: CodeCipher, pr
 
     private val stores = ConcurrentHashMap<CloudProvider, HomeServerCodeStore>()
 
-    private fun sealedFile(provider: CloudProvider) = stores.getOrPut(provider) { HomeServerCodeStore(File(folder, provider.keychainService), cipher, delete) }
+    private fun sealedFile(provider: CloudProvider) = stores.getOrPut(provider) { HomeServerCodeStore(File(folder, provider.keychainService), cipher, delete = delete) }
 }

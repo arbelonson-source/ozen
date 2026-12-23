@@ -2144,7 +2144,7 @@ class CaptionSession(
 
     private fun homeComputerEngine(settings: AppSettings) = HomeServerEngine(
         address = settings.homeServerAddress,
-        token = homeServerCode::read,
+        token = { homeServerCode.readFor(settings) },
         connector = connector,
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,

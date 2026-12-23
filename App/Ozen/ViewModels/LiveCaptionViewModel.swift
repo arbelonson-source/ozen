@@ -942,6 +942,7 @@ public final class LiveCaptionViewModel {
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         listeningRecorder?.endNow()
+        lockScreen?.appWillTerminate()
     }
 
     /// Posts or withdraws the "download paused" notification to match
@@ -1822,13 +1823,17 @@ public final class LiveCaptionViewModel {
     /// A pairing link arrived damaged (a copy-paste cut it short, or the
     /// scan misread it): before, nothing at all happened.
     public var pairingLinkBroken = false
+    /// A whole pairing link turned down for pointing at a plain or unpinned
+    /// home address (see `HomeServerPairing.linkMayPair`).
+    public var pairingLinkRefused = false
 
     public func openURL(_ url: URL) {
         // A pairing already waiting for a yes stays: a newer link would
         // change the computer under the Connect button as she taps it.
         guard pendingPairing == nil else { return }
         pendingPairing = HomeServerPairing(url: url)
-        pairingLinkBroken = pendingPairing == nil && HomeServerPairing.isPairingLink(url)
+        pairingLinkRefused = HomeServerPairing.isRefusedLink(url)
+        pairingLinkBroken = pendingPairing == nil && !pairingLinkRefused && HomeServerPairing.isPairingLink(url)
     }
 
     /// Saves the confirmed pairing and switches captions to that computer.
@@ -2257,17 +2262,23 @@ public final class LiveCaptionViewModel {
         lastRetentionCheck = now
         let retention = settings.historyRetention
         guard retention != .forever else { return 0 }
-        let onScreen = Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
+        let onScreen = conversationsOnScreen
         let writer = historyWriter
         let clips = problemAudio
         let deleted = await Task.detached(priority: .utility) {
             if let cutoff = retention.cutoff(now: now) {
                 clips?.deleteClips(olderThan: cutoff)
             }
-            return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen)
+            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen)
         }.value
-        if deleted > 0 { ExportScratchFolder.standard.clear() }
-        return deleted
+        if !deleted.isEmpty {
+            ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: conversationsOnScreen)
+        }
+        return deleted.count
+    }
+
+    private var conversationsOnScreen: Set<UUID> {
+        Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
     }
 
     // MARK: - Keyword alerts
@@ -3219,7 +3230,8 @@ public final class LiveCaptionViewModel {
             let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
             journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
         }
-        ExportScratchFolder.standard.clear()
+        ExportScratchFolder.standard.withdraw([id])
+        ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
         if id == historySessionID {
@@ -3254,7 +3266,9 @@ public final class LiveCaptionViewModel {
 
     /// Deletes every saved conversation, including the one in progress.
     public func deleteAllConversations() throws {
+        let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
         try historyWriter.deleteAllNow()
+        ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         problemAudio?.deleteAll()
