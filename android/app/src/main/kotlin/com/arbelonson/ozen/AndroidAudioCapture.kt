@@ -123,9 +123,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
-    private class Source(val record: AudioRecord, val playback: Boolean)
+    // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
+    private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
+        val playback: Boolean get() = sharing != null
+    }
 
-    // A failed switch leaves the previous recorder running until a retry succeeds.
+    // A failed switch leaves the previous recorder running until a retry
+    // succeeds, and for good when it already hears what was asked for.
     @Volatile
     private var source: Source? = null
     private val record: AudioRecord? get() = source?.record
@@ -223,6 +227,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 first = first,
                 seen = seen,
                 version = { sourceVersion },
+                serves = { it.sharing === wantedSharing() },
                 open = { openSource() },
                 read = { input, buffer -> readChunk(input.record, buffer) },
                 retire = { retire(it.record) },
@@ -343,7 +348,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         val minimum = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) return openFailed(generation)
         val size = maxOf(minimum, CHUNK * 2 * 4)
-        val shared = projection.takeIf { phoneSound.active }
+        val shared = wantedSharing()
         val made = try {
             if (shared != null) phoneRecord(shared, size) else microphoneRecord(size)
         } catch (error: SecurityException) {
@@ -367,8 +372,11 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             retire(made)
             return openFailed(generation)
         }
-        return Source(made, playback = shared != null)
+        return Source(made, shared)
     }
+
+    /** What a recording opened now would hear through: the sharing while the phone's sound is on, else the microphone (null). */
+    private fun wantedSharing(): MediaProjection? = projection.takeIf { phoneSound.active }
 
     /**
      * A failed phone-sound open hands back to the microphone right away, with the usual
@@ -439,15 +447,20 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
  * tested: reads chunks, swaps the recording when the source changes, and
  * reports whether the capture was lost. A swap that fails (null or any
  * exception) keeps the old recording, is not counted as done, and is tried
- * again after a growing pause; after [MAX_SWAP_ATTEMPTS] failures for one
- * requested source the capture counts as lost (a newly requested source starts
- * with a fresh count and is tried at once), so the existing restart path
- * opens everything afresh.
+ * again after a growing pause (a newly requested source starts with a fresh
+ * count and is tried at once). After [MAX_SWAP_ATTEMPTS] failures for one
+ * requested source, an old recording that already hears what was asked for
+ * ([serves]: the microphone, when a failed phone-sound start handed back to
+ * it) stays for good, is told to [adopted] and is lost only when its own
+ * reads fail. An old recording that hears something else counts as lost, so
+ * the existing restart path opens everything afresh: kept, the app would name
+ * one source and hear another.
  */
 internal class CaptureLoop<R : Any>(
     first: R,
     private var seen: Int,
     private val version: () -> Int,
+    private val serves: (R) -> Boolean,
     private val open: () -> R?,
     private val read: (R, ShortArray) -> Int,
     private val retire: (R) -> Unit,
@@ -485,10 +498,14 @@ internal class CaptureLoop<R : Any>(
                     retire(current)
                     current = next
                     adopted(next)
-                } else if (++failures >= MAX_SWAP_ATTEMPTS) {
-                    return true
-                } else {
+                } else if (++failures < MAX_SWAP_ATTEMPTS) {
                     retryAt = now() + SWAP_RETRY_MS * failures
+                } else if (serves(current)) {
+                    seen = wanted
+                    failures = 0
+                    adopted(current)
+                } else {
+                    return true
                 }
             }
             val count = read(current, buffer)
