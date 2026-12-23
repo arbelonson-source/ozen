@@ -483,15 +483,17 @@ class PhasePresentation private constructor(
             ) {
                 // Without the phone's own model nothing can cover for the
                 // computer, so the way out is a backup, not another retry.
+                val backupDetail = if (scheduledRetry != null) {
+                    tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
+                } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability) || HomeServer.codeNotOpened(failure.engineUnavailability)) {
+                    tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
+                } else {
+                    HomeServer.unreachableBackupDetail()
+                }
                 result = PhasePresentation(
                     title = result.title,
-                    detail = if (scheduledRetry != null) {
-                        tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
-                    } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability) || HomeServer.codeNotOpened(failure.engineUnavailability)) {
-                        tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
-                    } else {
-                        HomeServer.unreachableBackupDetail()
-                    },
+                    // A code that keeps not opening is the phone's own trouble: the restart advice stays beside the backup.
+                    detail = if (HomeServer.codeNotOpened(failure.engineUnavailability)) HomeServer.codeNotOpenedAdvice() + " · " + backupDetail else backupDetail,
                     systemImage = result.systemImage,
                     tint = PhaseTint.Attention,
                     isBusy = scheduledRetry != null,

@@ -126,6 +126,72 @@ class HomeServerUnopenedCodeTest {
         }
     }
 
+    private val unopened = EngineAvailability.unavailable(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.CODE_NOT_OPENED)
+    private val refused = EngineAvailability.unavailable(EngineUnavailability.Kind.HomeServerRejected, "pairing code refused bad_token")
+
+    private fun TestScope.waiting(server: FakeEngine, onPhone: FakeEngine): CaptionPipeline {
+        val captions = captionPipeline(
+            audio = audio,
+            engineFactory = { if (it.engine == TranscriptionEngineKind.HomeServer) server else onPhone },
+            recovery = AutoRecoveryPolicy(glitchDelays = listOf(0.01), downloadDelays = emptyList()),
+            timeSource = testScheduler.timeSource,
+        )
+        captions.homeServerRecheckSeconds = 0.05
+        captions.homeServerWaitSeconds = 0.05
+        return captions
+    }
+
+    private fun AppSettings.onTheComputer() = apply {
+        engine = TranscriptionEngineKind.HomeServer
+        homeServerAddress = "10.0.0.5"
+    }
+
+    @Test
+    fun `stopped captions waiting for a code to open hand over to the person once the computer refuses it`() = runTest {
+        val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer, availability = unopened)
+        val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { pendingDownload = 819 }
+        val captions = waiting(server, onPhone)
+        captions.start(AppSettings.default.onTheComputer())
+        assertTrue(eventually { HomeServer.codeNotOpened(captions.phase.failure?.engineUnavailability) && captions.scheduledRetry == null })
+        delay(200.milliseconds)
+        server.availability = refused
+        assertTrue(
+            eventually { captions.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerRejected },
+            "still ${captions.phase.failure?.engineUnavailability}",
+        )
+        assertEquals(AutoRecoveryPolicy.Schedule.Never, AutoRecoveryPolicy.schedule(checkNotNull(captions.phase.failure)))
+        val asked = server.prepareCount
+        delay(500.milliseconds)
+        assertEquals(asked, server.prepareCount, "the refused code was asked again by itself")
+        captions.stop()
+    }
+
+    @Test
+    fun `the phone's model covering for a code that would not open says the computer refused it, and keeps captioning`() = runTest {
+        val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer)
+        val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
+        val captions = waiting(server, onPhone)
+        captions.start(AppSettings.default.onTheComputer())
+        assertTrue(eventually { captions.onComputer })
+        server.availability = unopened
+        server.endStream(throwing = EngineUnavailability.homeServerUnreachable(HomeServer.CODE_NOT_OPENED))
+        assertTrue(eventually { captions.activeEngineKind == TranscriptionEngineKind.WhisperKit && captions.phase == PipelinePhase.Listening })
+        assertEquals(HomeServer.CODE_NOT_OPENED, captions.coverDetail)
+        delay(200.milliseconds)
+        server.availability = refused
+        assertTrue(
+            eventually { captions.coverReason == EngineUnavailability.Kind.HomeServerRejected },
+            "still covering for ${captions.coverReason} ${captions.coverDetail}",
+        )
+        assertEquals("pairing code refused bad_token", captions.coverDetail)
+        server.availability = EngineAvailability.Available
+        delay(2_000.milliseconds)
+        assertTrue(captions.isCoveringForCloud)
+        assertEquals(TranscriptionEngineKind.WhisperKit, captions.activeEngineKind)
+        assertEquals(PipelinePhase.Listening, captions.phase)
+        captions.stop()
+    }
+
     @Test
     fun `captions stopped over a code that would not open say so plainly, not to check the computer or pair again`() {
         val unopened = EngineUnavailability.homeServerUnreachable(HomeServer.CODE_NOT_OPENED)

@@ -473,7 +473,10 @@ class PhasePresentationTest {
             assertEquals("The phone couldn’t open its saved pairing code · Tap to pause", covering.detail)
             val backup = present(failure(why), TranscriptionEngineKind.HomeServer, offerBackup = true)
             assertEquals(Action.OpenBackupSettings, backup.action)
-            assertEquals("Tap to add a backup on the phone", backup.detail)
+            assertEquals("If this keeps happening, restart the phone · Tap to add a backup on the phone", backup.detail)
+            val retrying = present(failure(why), TranscriptionEngineKind.HomeServer, scheduledRetry = ScheduledRetry(0.0, 1), offerBackup = true)
+            assertEquals(Action.OpenBackupSettings, retrying.action)
+            assertEquals("If this keeps happening, restart the phone · Trying again on its own · Tap to add a backup on the phone", retrying.detail)
         }
     }
 
