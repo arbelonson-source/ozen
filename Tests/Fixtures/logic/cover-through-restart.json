@@ -1,0 +1,47 @@
+{
+  "cases": [
+    {
+      "name": "the spoken language changes while the model downloads behind the built-in recognition: the built-in goes on in the new language",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "french",
+      "expect": {"during": "builtIn", "modelPrepares": 1}
+    },
+    {
+      "name": "captions start again with nothing changed while the model downloads behind the built-in recognition: the built-in goes on",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "english",
+      "expect": {"during": "builtIn", "modelPrepares": 1}
+    },
+    {
+      "name": "the spoken language changes while the model downloads behind the starter model: the starter goes on in the new language",
+      "cover": "starter",
+      "network": "wifi",
+      "language": "french",
+      "expect": {"during": "starter", "modelPrepares": 1}
+    },
+    {
+      "name": "the spoken language changes while the built-in recognition captions on mobile data: the built-in goes on and nothing downloads",
+      "cover": "builtIn",
+      "network": "cellular",
+      "language": "french",
+      "expect": {"during": "builtIn", "modelPrepares": 0}
+    },
+    {
+      "name": "a language the built-in recognition can't caption on the phone: captions wait for the download, as before",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "french",
+      "builtInRefuses": true,
+      "expect": {"during": "waiting", "modelPrepares": 1}
+    },
+    {
+      "name": "a language the starter model can't write: captions wait for the download, as before",
+      "cover": "starter",
+      "network": "wifi",
+      "language": "arabic",
+      "expect": {"during": "waiting", "modelPrepares": 1}
+    }
+  ]
+}

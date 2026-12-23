@@ -1405,10 +1405,42 @@ public final class CaptionPipeline {
         }
         cancelScheduledRetry()
         recovery.reset()
+        let stops = stopCount
+        let cover = await coverThroughRestart(settings)
+        guard stopCount == stops else { return }
         tearDownSession()
         phase = .idle
         stats.engineRestarts += 1
-        await start(settings: settings)
+        guard let cover, coversSameModel(as: settings) else {
+            await start(settings: settings)
+            return
+        }
+        logEvent(.note("captions start again on what covers for the model while it gets ready"))
+        coveredSettings = settings
+        nextStartCoversCloud = true
+        await start(settings: cover)
+        getWaitingModelReadyIfAllowed()
+    }
+
+    /// A restart on the same model while it gets ready behind the built-in
+    /// recognition or the starter (the spoken language changed, say) goes
+    /// on with that cover in the new settings: waiting for the model's
+    /// preparation instead turned captions off until the download ended,
+    /// minutes on a slow connection. Nil where the cover can't caption the
+    /// new settings; the start then waits for the model, as before.
+    private func coverThroughRestart(_ settings: AppSettings) async -> AppSettings? {
+        guard coversSameModel(as: settings) else { return nil }
+        if starterCover { return StarterModel.settingsFor(settings) }
+        let builtIn = BuiltInWhileWaiting.captionSettings(for: settings)
+        let answer = await probeEngine(for: builtIn).checkAvailability(languageCode: builtIn.languageCode)
+        return answer.unavailability == nil ? builtIn : nil
+    }
+
+    private func coversSameModel(as settings: AppSettings) -> Bool {
+        guard isCoveringForCloud, coverReason == .waitingForWiFi, !waitingModelReady, settings.engine == .whisperKit,
+              let covered = coveredSettings
+        else { return false }
+        return engineCacheKey(covered) == engineCacheKey(settings)
     }
 
     /// For the retry button after a failure.
