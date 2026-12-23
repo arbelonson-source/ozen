@@ -88,7 +88,8 @@ step() {
 fresh_simulator() {
   local old=$UDID new
   [ -n "$old" ] || return 0
-  ( bounded "$SHUTDOWN_SECONDS" "$work/shutdown.out" $SIMCTL shutdown "$old" ) > /dev/null 2>&1 < /dev/null &
+  # The shutdown can outlive this script, whose exit removes $work, so it must not open anything there.
+  ( bounded "$SHUTDOWN_SECONDS" /dev/null $SIMCTL shutdown "$old" ) > /dev/null 2>&1 < /dev/null &
   note "[recovery] old simulator $old: shutdown started in the background (limit ${SHUTDOWN_SECONDS}s), not waited for"
   [ -n "$DEVICE_TYPE" ] && [ -n "$RUNTIME" ] || giveup "no device type or runtime to make a fresh simulator from (WATCHDOG_DEVICE_TYPE, WATCHDOG_RUNTIME)"
   step "creating a fresh simulator" "$CREATE_SECONDS" "$work/create.out" \
