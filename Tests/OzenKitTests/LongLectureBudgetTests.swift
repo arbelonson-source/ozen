@@ -43,12 +43,18 @@ struct LongLectureBudgetTests {
     private static let subtitlesMilliseconds = 1_000.0
     private static let linearAllowance = 8.0
 
+    // Processor time of the calling thread, which a busy machine does not stretch as it does the wall clock.
+    // A clock that cannot be read gives no number, so every check on the time fails.
+    private func threadMilliseconds() -> Double {
+        var time = timespec()
+        guard clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0 else { return .nan }
+        return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1e6
+    }
+
     private func milliseconds(_ work: () -> Void) -> Double {
-        let clock = ContinuousClock()
-        let began = clock.now
+        let began = threadMilliseconds()
         work()
-        let took = clock.now - began
-        return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        return threadMilliseconds() - began
     }
 
     private func medianMilliseconds(_ work: () -> Void) -> Double {
