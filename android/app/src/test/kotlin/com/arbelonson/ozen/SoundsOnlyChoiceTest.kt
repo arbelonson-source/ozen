@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-private class DiskPreferences(val disk: MutableMap<String, Any?> = mutableMapOf()) : SharedPreferences {
+internal class DiskPreferences(val disk: MutableMap<String, Any?> = mutableMapOf()) : SharedPreferences {
     override fun getAll(): MutableMap<String, *> = disk.toMutableMap()
     override fun getString(key: String?, defValue: String?): String? = disk[key] as? String ?: defValue
     override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues

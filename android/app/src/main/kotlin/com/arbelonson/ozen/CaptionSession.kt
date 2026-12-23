@@ -150,6 +150,7 @@ class CaptionSession(
     listeningRecords: ListeningRecordStore = PreferencesListeningStore(context),
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
+    private val handPause: HandPauseStore = PreferencesHandPauseStore(context),
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
     private val memoryReading = MemoryReading().also { it.refresh() }
     private val scope: CoroutineScope = errorGuardedScope { pipeline.unexpectedError(it) }
@@ -357,6 +358,42 @@ class CaptionSession(
         val first = !launchHandled
         launchHandled = true
         return first && loadCrash.mayStartCaptions()
+    }
+
+    /** A start request (the shortcut, the Quick Settings tile) is waiting for the caption screen's first appearance. */
+    private var askedForCaptions = false
+
+    fun captionsAskedFor() {
+        askedForCaptions = true
+    }
+
+    /**
+     * What the caption screen's first appearance in this run starts. After
+     * Android ended the app in the background, captions paused by hand stay
+     * paused (for up to [FirstAppearanceStart.PAUSE_HOLDS_MILLIS]), and a
+     * night of sounds only comes back as sounds only, not as captions.
+     */
+    fun takeFirstAppearanceStart(): FirstAppearanceStart {
+        val asked = askedForCaptions
+        askedForCaptions = false
+        if (!takeFirstAppearance()) return FirstAppearanceStart.StayStopped
+        return FirstAppearanceStart.decide(
+            askedForCaptions = asked,
+            pausedAt = handPause.pausedAt,
+            now = System.currentTimeMillis(),
+            soundsOnlyChosen = soundsOnlyChoice.chosen,
+            soundsOnlyListening = pipeline.soundsOnlyChosen,
+        )
+    }
+
+    /** Kept on the phone, so captions paused for a private talk are not started again when Ozen is opened after Android ended it. */
+    fun pauseByHand() {
+        handPause.pausedAt = System.currentTimeMillis()
+        stopFromNotification()
+    }
+
+    private fun forgetHandPause() {
+        if (handPause.pausedAt != null) handPause.pausedAt = null
     }
 
     private val loadMarker = ModelLoadMarker(PreferencesMarkerStore(context))
@@ -939,6 +976,7 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        forgetHandPause()
         restartRefused = false
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
@@ -951,6 +989,7 @@ class CaptionSession(
     fun listen(afterRestart: Boolean = false) {
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
+        forgetHandPause()
         dropRecordingHandover()
         restartRefused = false
         refusalCard.captionsStarted()
@@ -1042,6 +1081,7 @@ class CaptionSession(
             pipeline.stop()
         }
         settings.change { it.hasCompletedOnboarding = false }
+        forgetHandPause()
         launchHandled = false
     }
 
