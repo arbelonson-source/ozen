@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.HomeServerPairing
-import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
@@ -14,18 +13,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class PairingRequests(
-    private val settings: SettingsHolder,
-    private val saveCode: (String) -> Boolean,
+    private val codes: HomeServerCodeStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val pending = MutableStateFlow<HomeServerPairing?>(null)
     val linkBroken = MutableStateFlow(false)
     val saveFailed = MutableStateFlow(false)
     val paired = MutableStateFlow(false)
+    val linkRefused = MutableStateFlow(false)
     var onPaired: (() -> Unit)? = null
 
     fun open(link: String) {
         if (pending.value != null) return
+        paired.value = false
         val url = try {
             URI(link)
         } catch (_: URISyntaxException) {
@@ -33,7 +33,8 @@ class PairingRequests(
         }
         val pairing = url?.let { HomeServerPairing.from(it) }
         pending.value = pairing
-        linkBroken.value = pairing == null && if (url != null) HomeServerPairing.isPairingLink(url) else looksLikePairing(link)
+        linkRefused.value = url != null && HomeServerPairing.isRefusedLink(url)
+        linkBroken.value = pairing == null && !linkRefused.value && if (url != null) HomeServerPairing.isPairingLink(url) else looksLikePairing(link)
     }
 
     suspend fun acceptPending(): Boolean = pending.value?.let { accept(it) } ?: false
@@ -46,18 +47,7 @@ class PairingRequests(
     }
 
     private suspend fun save(pairing: HomeServerPairing): Boolean {
-        if (!withContext(io) { saveCode(pairing.code) }) {
-            saveFailed.value = true
-            return false
-        }
-        val saved = withContext(io) {
-            settings.changeAndSave {
-                it.homeServerAddress = pairing.address
-                it.homeServerCertificatePin = pairing.pin
-                it.engine = TranscriptionEngineKind.HomeServer
-            }
-        }
-        if (!saved) {
+        if (!withContext(io) { codes.pair(pairing) }) {
             saveFailed.value = true
             return false
         }

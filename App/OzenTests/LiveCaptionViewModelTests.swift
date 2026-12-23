@@ -73,6 +73,23 @@ struct LiveCaptionViewModelTests {
         #expect(HomeServerCodeStore.read() == "testcode123")
     }
 
+    @Test("a link to a plain or unpinned home address is turned down without asking, says why, and changes nothing")
+    func pairingLinkRefused() throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(!viewModel.pairingLinkBroken)
+        #expect(viewModel.pendingPairing == nil)
+        viewModel.pairingLinkRefused = false
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing == nil)
+        #expect(viewModel.settings.engine == .whisperKit)
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://desktop.tail.ts.net&code=testcode123")))
+        #expect(!viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing != nil)
+    }
+
     @Test("a home-network pairing link saves the certificate pin with the address, a link without one saves none, and a typed address drops it")
     func pairingLinkPin() async throws {
         await HomeServerCodeGate.enter()
@@ -158,6 +175,40 @@ struct LiveCaptionViewModelTests {
         let nothing = viewModel.storeHomeServerEntries(address: nil, code: "")
         _ = await viewModel.restartThenCheckHomeServer(nothing) { HomeServerCheck(availability: .available, seconds: 0.1) }
         #expect(viewModel.stats.engineRestarts == before + 1)
+    }
+
+    @Test("Test connection after a typed code failed to save checks nothing, so the computer saved before can't look newly paired")
+    func testConnectionSkipsCheckForUnsavedCode() async throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.saveHomeServerCode = { _ in false }
+        await viewModel.start()
+        await viewModel.setEngine(.homeServer)
+        #expect(await viewModel.setHomeServerAddress("192.168.1.20"))
+        var checks = 0
+        let unsaved = viewModel.storeHomeServerEntries(address: "192.168.1.21", code: "typedcode")
+        #expect(unsaved.codeFailed)
+        let check: HomeServerCheck? = await viewModel.restartThenCheckHomeServer(unsaved) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(check == nil, "a check of the computer saved before was shown for an unsaved pairing")
+        #expect(checks == 0)
+
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        try Data("x".utf8).write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        let unwritable = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: blocker.appendingPathComponent("settings.json")),
+            pipeline: fakePipeline()
+        )
+        let addressOnly = unwritable.storeHomeServerEntries(address: "192.168.1.50", code: "")
+        #expect(addressOnly.addressFailed)
+        let addressCheck: HomeServerCheck? = await unwritable.restartThenCheckHomeServer(addressOnly) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(addressCheck != nil)
+        #expect(checks == 1)
     }
 
     @Test("closing Settings or testing with an address the phone could not write reports it, writes it again next time, and typing nothing is no failure")
@@ -1532,6 +1583,54 @@ struct LiveCaptionViewModelSpeechTests {
         #expect(audio.endSessionCalls == 1)
     }
 
+    @Test("a phrase said with captions stopped hands the audio session back once the phone is quiet")
+    func speakingWithCaptionsStoppedHandsTheSessionBack() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        #expect(viewModel.phase == .idle)
+
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("a second phrase tapped while the first plays keeps the session until the last one ends")
+    func secondPhraseKeepsTheSessionWithCaptionsStopped() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        viewModel.speak("Thanks")
+        synthesizer.deliverCallbacks()
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.startNext()
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+    }
+
+    @Test("a short replacement gets its full settling time after the previous phrase is cancelled")
+    func shortReplacementSettlesBeforeRelease() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Please wait a moment")
+        synthesizer.startNext()
+        viewModel.speak("Yes")
+        synthesizer.deliverCallbacks()
+        synthesizer.startNext()
+        try await Task.sleep(for: .milliseconds(200))
+        let finished = ContinuousClock.now
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls > 0 })
+        let released = try #require(audio.firstSessionEnd)
+        #expect(finished.duration(to: released) >= .seconds(SpeechPauseCoordinator.settleSeconds))
+        #expect(audio.endSessionCalls == 1)
+    }
+
     @Test("stopping the phone mid-phrase from the status line brings captions back by themselves")
     func stopSpeakingResumes() async {
         let (viewModel, synthesizer) = makeViewModel()
@@ -1978,7 +2077,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         var posted: [AlertNotificationContent] = []
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-away-blocked-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
-            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, notificationsAllowed: { false }
+            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, readNotificationReach: { .off }
         )
         viewModel.addKeywordAlert(phrase: "Doctor")
         await viewModel.start()
@@ -1995,15 +2094,15 @@ struct LiveCaptionViewModelBackgroundAlertTests {
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0
-        var release: CheckedContinuation<Bool?, Never>?
+        var release: CheckedContinuation<NotificationReach, Never>?
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stale-permission-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
             settingsStore: store,
             pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
-            notificationsAllowed: {
+            readNotificationReach: {
                 asked += 1
                 if asked == 1 { return await withCheckedContinuation { release = $0 } }
-                return false
+                return .off
             }
         )
         viewModel.notifyWhenInBackground = true
@@ -2011,7 +2110,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(await eventually { release != nil })
         viewModel.refreshNotificationsAllowed()
         #expect(await eventually { viewModel.awayAlertsBlocked })
-        release?.resume(returning: true)
+        release?.resume(returning: .full)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(viewModel.awayAlertsBlocked)
     }
@@ -2419,7 +2518,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         func add() { lock.withLock { value += 1 } }
     }
 
-    private func modelViewModel(failing: Bool, builds: BuildCount) -> LiveCaptionViewModel {
+    private func modelViewModel(failing: Bool, builds: BuildCount, modelStore: WhisperModelStore? = nil) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-choose-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
@@ -2434,8 +2533,27 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         return LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: directory.appendingPathExtension("json")),
             pipeline: pipeline,
-            historyStore: TranscriptHistoryStore(directoryURL: directory)
+            historyStore: TranscriptHistoryStore(directoryURL: directory),
+            modelStore: modelStore
         )
+    }
+
+    @Test("a download that fails after hand-picking a model shows on that model's row, and trying again clears it")
+    func pickedModelDownloadFailureIsShown() async {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        let store = WhisperModelStore(downloadBase: blocker.appendingPathComponent("models", isDirectory: true))
+        let viewModel = modelViewModel(failing: false, builds: BuildCount(), modelStore: store)
+        let before = viewModel.settings.whisperModelVariant
+        let other = WhisperModelCatalog.options.map(\.variant).first { $0 != before }!
+
+        _ = await viewModel.modelRowTapped(other, isInstalled: false)
+        #expect(viewModel.settings.whisperModelVariant == other)
+        #expect(await eventually { viewModel.failedModelDownloads.hasFailed(other) })
+        #expect(!viewModel.failedModelDownloads.hasFailed(before))
+
+        viewModel.clearModelDownloadFailure(other)
+        #expect(!viewModel.failedModelDownloads.hasFailed(other))
     }
 
     @Test("tapping the selected model whose download failed tries the download again")
@@ -4415,6 +4533,24 @@ struct LiveCaptionViewModelLockScreenTests {
         viewModel.display.lockScreenCaptions = false
         #expect(lockScreen.ends == 2)
         #expect(!lockScreen.isShowing)
+    }
+
+    @Test("closing the app takes the captions off the lock screen, and nothing puts them back")
+    func closingTheAppEndsTheLockScreen() async {
+        let lockScreen = FakeLockScreen()
+        let (viewModel, engine) = makeViewModel(lockScreen: lockScreen)
+        await viewModel.start()
+        #expect(await eventually { lockScreen.isShowing })
+
+        viewModel.appWillTerminate()
+        #expect(lockScreen.ends == 1)
+        #expect(!lockScreen.isShowing)
+
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "the pills at eight", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        viewModel.sceneActivityChanged(isActive: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(!lockScreen.isShowing)
+        #expect(lockScreen.startAttempts == 1)
     }
 
     @Test("until a caption size is chosen, large phone text makes the lock screen's lines large; a size chosen by hand decides them again")

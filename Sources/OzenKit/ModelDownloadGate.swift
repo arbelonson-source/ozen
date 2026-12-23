@@ -70,10 +70,11 @@ public enum ModelDownloadGate {
         installed: Bool,
         shortfallMegabytes: Int?,
         network: NetworkConditions?,
-        allowCellular: Bool
+        allowCellular: Bool,
+        retryOnly: Bool = false
     ) -> Bool {
         let captionsStopped = phase == .idle || phase == .paused || phase.failure != nil
-        return onPhoneEngine && captionsStopped && !installed && shortfallMegabytes == nil
+        return (retryOnly || (onPhoneEngine && captionsStopped)) && !installed && shortfallMegabytes == nil
             && decide(network: network, allowCellular: allowCellular) == .proceed
     }
 }

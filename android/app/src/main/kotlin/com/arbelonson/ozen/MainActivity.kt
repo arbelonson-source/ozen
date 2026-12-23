@@ -139,6 +139,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.HomeServerPairing
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.Localization
@@ -249,16 +250,27 @@ class MainActivity : ComponentActivity() {
 
     private fun startFromRequest(intent: Intent?, newIntent: Boolean, recreated: Boolean) {
         val app = application as OzenApplication
+        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val start = StartCaptionsRequest.shouldStart(
             action = intent?.action,
+            target = intent?.component?.className,
             newIntent = newIntent,
             recreated = recreated,
-            fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+            fromHistory = fromHistory,
             walkthroughShowing = !app.settings.current.value.hasCompletedOnboarding,
             crashGuardAllows = app.captions.mayStartCaptions(),
             firstAppearancePending = app.captions.firstAppearancePending(),
         )
-        if (!start) return
+        if (!start) {
+            // A start request that came from another app, or an old shortcut,
+            // opens Ozen with captions stopped, also on a fresh start.
+            if (StartCaptionsRequest.refusedFreshRequest(intent?.action, intent?.component?.className, newIntent, recreated, fromHistory)) {
+                app.captions.takeFirstAppearance()
+            } else if (StartCaptionsRequest.deferredFreshRequest(intent?.action, intent?.component?.className, newIntent, recreated, fromHistory)) {
+                app.captions.captionsAskedFor()
+            }
+            return
+        }
         app.captions.takeFirstAppearance()
         showingSettings.value = false
         settingsAtBackup.value = false
@@ -713,7 +725,13 @@ private fun OzenApp(
                             onTranscribe = { app.transcriber.open(it) },
                         )
                         Front.Captions -> {
-                            LaunchedEffect(Unit) { if (app.captions.takeFirstAppearance()) onLaunch() }
+                            LaunchedEffect(Unit) {
+                                when (app.captions.takeFirstAppearanceStart()) {
+                                    FirstAppearanceStart.Captions -> onLaunch()
+                                    FirstAppearanceStart.SoundsOnly -> onSoundsOnly()
+                                    FirstAppearanceStart.StayStopped -> Unit
+                                }
+                            }
                             CaptionScreen(
                                 screenState,
                                 current.display,
@@ -930,6 +948,7 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
     val saveFailed by pairing.saveFailed.collectAsStateWithLifecycle()
     val linkBroken by pairing.linkBroken.collectAsStateWithLifecycle()
     val paired by pairing.paired.collectAsStateWithLifecycle()
+    val linkRefused by pairing.linkRefused.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     pending?.let { shown ->
         AlertDialog(
@@ -973,6 +992,16 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
                 )
             },
             confirmButton = { TextButton(onClick = { pairing.linkBroken.value = false }) { Text(tr("סגירה", "Close")) } },
+        )
+    }
+    if (linkRefused) {
+        AlertDialog(
+            onDismissRequest = { pairing.linkRefused.value = false },
+            title = { Text(HomeServerPairing.refusedLinkTitle()) },
+            text = {
+                DialogText(HomeServerPairing.refusedLinkText())
+            },
+            confirmButton = { TextButton(onClick = { pairing.linkRefused.value = false }) { Text(tr("סגירה", "Close")) } },
         )
     }
     // Connect only closes its question: without a word here, a pairing

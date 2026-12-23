@@ -13,6 +13,7 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.UrlConnectionCloudHTTP
 import com.arbelonson.ozen.core.tr
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -192,19 +193,23 @@ class EngineSettings(
      * Off the main thread: it waits for the disk, as do the writes still on their way.
      * One at a time, in the order asked, so a second press can't be overtaken by the first.
      */
-    suspend fun saveHomeComputerAddress(draft: String): Boolean = withContext(NonCancellable) {
-        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft) } }
+    suspend fun saveHomeComputerAddress(draft: String, id: UUID? = settings.current.value.homeServerCodeId): Boolean = withContext(NonCancellable) {
+        val stored = addressSaves.withLock { withContext(io) { storeHomeComputerAddress(draft, id) } }
         if (stored.changed && homeComputerIsTheEngine) restart()
         stored.written
     }
 
     private class AddressStored(val written: Boolean, val changed: Boolean)
 
-    private fun storeHomeComputerAddress(draft: String): AddressStored {
-        val address = draft.trim()
-        // A switch or slider's change may still be on its way to the disk;
-        // the last write's answer is only known once it lands.
+    private fun storeHomeComputerAddress(draft: String?, id: UUID?): AddressStored = homeServerCode.editAddress {
         settings.waitForWrites()
+        if (draft == null && !settings.saveFailed.value) return@editAddress AddressStored(written = true, changed = false)
+        if (settings.current.value.homeServerCodeId != id) return@editAddress AddressStored(written = false, changed = false)
+        writeAddress(draft ?: settings.current.value.homeServerAddress)
+    }
+
+    private fun writeAddress(draft: String): AddressStored {
+        val address = draft.trim()
         if (settings.current.value.homeServerAddress == address) {
             if (!settings.saveFailed.value) return AddressStored(written = true, changed = false)
             return AddressStored(written = reachedDisk(settings.changeAndSave {}), changed = false)
@@ -228,31 +233,31 @@ class EngineSettings(
 
     fun hasPairingCode(): Boolean = pairingCodeHeld.value
 
-    suspend fun savePairingCode(draft: String): Boolean {
+    suspend fun savePairingCode(draft: String, target: AppSettings = settings.current.value): Boolean {
         return withContext(NonCancellable) {
-            val stored = storePairingCode(draft)
+            val stored = storePairingCode(draft, target)
             if (stored && homeComputerIsTheEngine) restart()
             stored
         }
     }
 
-    private suspend fun storePairingCode(draft: String): Boolean {
+    private suspend fun storePairingCode(draft: String, target: AppSettings, address: String? = null): Boolean {
         val code = draft.trim()
         if (code.isEmpty()) return false
         credentialWork.withLock {
-            if (!withContext(io) { homeServerCode.save(code) }) return false
+            if (!withContext(io) { homeServerCode.saveManual(target, address, code) }) return false
             pairingCodeHeld.value = true
             pairingCodeDeleteFailed.value = false
         }
         return true
     }
 
-    /** False when the code could not be removed from the phone: it then stays marked as held, so Settings can say so. */
-    suspend fun deletePairingCode(): Boolean {
+    /** A replacement code belongs to a different request. Leave its saved and failure indicators alone. */
+    suspend fun deletePairingCode(id: UUID? = settings.current.value.homeServerCodeId): Boolean {
         return withContext(NonCancellable) {
             val removed = credentialWork.withLock {
                 withContext(io) {
-                    homeServerCode.remove { deleted ->
+                    homeServerCode.remove(id) { deleted ->
                         if (deleted) pairingCodeHeld.value = false
                         pairingCodeDeleteFailed.value = !deleted
                     }
@@ -304,34 +309,52 @@ class EngineSettings(
 
     /**
      * What `storeHomeComputerEntries` kept: whether the typed code reached the disk, whether captions were started again,
-     * and whether the address is on the disk (false when the phone could not write it, so it would revert after a relaunch).
+     * whether the address is on the disk (false when the phone could not write it, so it would revert after a relaunch),
+     * and whether a typed code was kept (false when it could not be saved).
      */
-    class EntriesStored(val codeStored: Boolean, val restarted: Boolean, val addressKept: Boolean = true)
+    class EntriesStored(val codeStored: Boolean, val restarted: Boolean, val addressKept: Boolean = true, val codeKept: Boolean = true)
 
-    private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String): EntriesStored =
+    // A link can commit after the last frame was drawn but before the close or test action runs.
+    private suspend fun storeHomeComputerEntries(addressDraft: String, pairingCodeDraft: String, target: AppSettings): EntriesStored =
         withContext(NonCancellable) {
-            val address = HomeServer.unsavedAddress(addressDraft, settings.current.value.homeServerAddress)
-            // An address kept only in memory by a failed write is written again, not taken for saved.
-            // Off the main thread: it waits for the disk, as do the writes still on their way.
-            val addressStored = withContext(io) {
-                settings.waitForWrites()
+            val now = settings.current.value
+            if (target.homeServerCodeId != now.homeServerCodeId) {
+                // A scan replaced the computer, so the typed address is meant to go; a code saved for the same computer is not.
+                val sameComputer = now.homeServerAddress == target.homeServerAddress &&
+                    now.homeServerCertificatePin == target.homeServerCertificatePin
+                val typedAddress = HomeServer.unsavedAddress(addressDraft, now.homeServerAddress) != null
+                return@withContext EntriesStored(codeStored = false, restarted = false, addressKept = !(sameComputer && typedAddress))
+            }
+            val address = HomeServer.unsavedAddress(addressDraft, target.homeServerAddress)
+            val typedCode = pairingCodeDraft.isNotBlank()
+            var codeStored = false
+            val stored = addressSaves.withLock {
+                if (typedCode) codeStored = storePairingCode(pairingCodeDraft, target, address)
                 when {
-                    address != null -> storeHomeComputerAddress(address)
-                    settings.saveFailed.value -> storeHomeComputerAddress(settings.current.value.homeServerAddress)
-                    else -> AddressStored(written = true, changed = false)
+                    codeStored -> AddressStored(written = true, changed = true)
+                    typedCode && address != null -> AddressStored(written = false, changed = false)
+                    else -> withContext(io) { storeHomeComputerAddress(address, target.homeServerCodeId) }
                 }
             }
-            val addressChanged = addressStored.changed
-            val codeStored = storePairingCode(pairingCodeDraft)
-            // Both entries are stored before captions start again, once.
-            val restarted = (addressChanged || codeStored) && homeComputerIsTheEngine
+            val restarted = stored.changed && homeComputerIsTheEngine
             if (restarted) restart()
-            EntriesStored(codeStored, restarted, addressStored.written)
+            EntriesStored(codeStored, restarted, stored.written, codeKept = codeStored || !typedCode)
         }
 
-    /** Stores a typed code and address, restarts captions once for them, then tries the connection. */
-    suspend fun testConnection(addressDraft: String, pairingCodeDraft: String = "", onStored: (EntriesStored) -> Unit = {}): HomeServerCheck {
-        onStored(storeHomeComputerEntries(addressDraft, pairingCodeDraft))
+    /**
+     * Stores a typed code and address, restarts captions once for them, then tries the connection.
+     * Null when the typed code could not be saved: the computer saved before would be tested instead,
+     * and a "Connected" would suggest the new pairing works, so Settings only says the code wasn't saved.
+     */
+    suspend fun testConnection(
+        addressDraft: String,
+        pairingCodeDraft: String = "",
+        target: AppSettings = settings.current.value,
+        onStored: (EntriesStored) -> Unit = {},
+    ): HomeServerCheck? {
+        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
+        onStored(stored)
+        if (!stored.codeKept) return null
         return checkHomeComputer()
     }
 
@@ -340,14 +363,15 @@ class EngineSettings(
         cloudKeyDraft: String,
         addressDraft: String,
         pairingCodeDraft: String,
+        target: AppSettings = settings.current.value,
         onStored: (EntriesStored) -> Unit = {},
         onKeyKept: (Boolean) -> Unit = {},
     ): Boolean {
-        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft)
+        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
         val keyKept = cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
         onKeyKept(keyKept)
-        return keyKept && stored.addressKept
+        return keyKept && stored.addressKept && stored.codeKept
     }
 
     companion object {

@@ -487,8 +487,26 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
             return host.isEmpty() || host.contains('%') || !HomeServer.isPrivate(host)
         }
 
+    /**
+     * Anyone can make a link, so one pairs only over encryption, and with
+     * the computer's own certificate checked when it is on the home
+     * network. A .ts.net or internet name has a real certificate instead,
+     * and a pin on an internet name is refused. "@" and "%" could make the address look
+     * like a different computer than the one the phone connects to.
+     */
+    val linkMayPair: Boolean
+        get() {
+            if (address.contains('@') || address.contains('%')) return false
+            val url = HomeServer.url(address) ?: return false
+            val host = hostOf(url)?.lowercase(Locale.ROOT) ?: return false
+            if (url.scheme?.lowercase(Locale.ROOT) != "wss") return false
+            if (pin != null) return HomeServer.isPrivate(host)
+            return host.endsWith(".ts.net") || !HomeServer.isPrivate(host)
+        }
+
+    /** Without a pin nothing ties the name to a computer at home (anyone can name a .ts.net computer), so the warning is the internet one. */
     fun confirmationText(language: UILanguage = Localization.language): String =
-        if (isOutsideHome) {
+        if (isOutsideHome || pin == null) {
             val shown = if (language.isRightToLeft) "\u2066$address\u2069" else address
             tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
@@ -498,8 +516,8 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
             )
         } else {
             tr(
-                "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
-                "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
+                "הקישור הזה שולח את הקול לכתוביות למחשב %1. התחברו רק אם סרקתם אותו עכשיו בדף הצימוד של מחשב שלכם או של המשפחה, והדף מציג את אותו השם.",
+                "This link sends the sound for captions to the computer %1. Only connect if you just scanned it on the pairing page of your own or your family’s computer, and that page shows the same name.",
                 listOf(computerName),
                 language,
             )
@@ -545,7 +563,12 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
         }
 
         /** A link that lost its "//" on the way ("ozen:pair?address=...") still pairs, as on the iPhone. */
-        fun from(url: URI): HomeServerPairing? {
+        fun from(url: URI): HomeServerPairing? = fields(url)?.takeIf { it.linkMayPair }
+
+        /** A whole pairing link turned down for where it points, which the phone has to say instead of calling it garbled. */
+        fun isRefusedLink(url: URI): Boolean = fields(url)?.linkMayPair == false
+
+        private fun fields(url: URI): HomeServerPairing? {
             if (url.scheme?.lowercase(Locale.ROOT) != SCHEME) return null
             val host = hostOf(url)
             val query = when {
@@ -566,6 +589,20 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
             if (pinGiven && pin == null) return null
             return invoke(address, code, pin)
         }
+
+        fun refusedLinkTitle(language: UILanguage = Localization.language): String =
+            tr("אוזן לא השתמשה בקישור הזה", "Ozen didn’t use this link", language)
+
+        fun refusedLinkText(language: UILanguage = Localization.language): String =
+            tr(
+                "הקישור הזה לא מוביל לחיבור מוצפן ובטוח, ולכן אוזן לא השתמשה בו. אם המחשב הוא שלכם, עדכנו בו את אוזן וסרקו שוב את הקוד שלו.",
+                "This link doesn’t lead to a safely encrypted connection, so Ozen didn’t use it. If the computer is yours, update Ozen on it and scan its code again.",
+                language,
+            ) + "\n\n" + tr(
+                "אפשר גם להקליד את הכתובת ואת הקוד שמופיעים מתחת לריבוע: בהגדרות, בוחרים ״המחשב בבית״ תחת ״מנוע תמלול״ וממלאים את שתי התיבות.",
+                "You can also type in the address and code shown under the square: in Settings, choose “Home computer” under “Transcription engine” and fill in both boxes.",
+                language,
+            )
 
         private fun graphemes(text: String): List<String> {
             val breaks = BreakIterator.getCharacterInstance(Locale.ROOT)
@@ -760,6 +797,12 @@ interface HomeServerSocket {
     suspend fun receive(): String
 
     val framesWaiting: Boolean get() = false
+
+    /**
+     * Returns once the connection is open, so a send goes out at once
+     * rather than waiting for the opening; throws if the opening fails.
+     */
+    suspend fun opened() {}
 
     /**
      * Returns when the server answers a ping; throws if the connection

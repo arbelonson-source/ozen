@@ -71,6 +71,16 @@ extension TranscriptHistoryStore {
         journal: SessionJournal? = nil,
         log: (String) -> Void = { _ in }
     ) -> Int {
-        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log)
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log).count
+    }
+
+    /// The same as `deleteConversations`, returning which conversations went.
+    public func deleteConversationIDs(
+        inactiveBefore cutoff: TimeInterval,
+        protecting protected: Set<UUID> = [],
+        journal: SessionJournal? = nil,
+        log: (String) -> Void = { _ in }
+    ) -> Set<UUID> {
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log).ids
     }
 }

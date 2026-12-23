@@ -7,16 +7,28 @@ interface SoundsOnlyStore {
     var chosen: Boolean
 }
 
-class PreferencesSoundsOnlyStore(private val preferences: SharedPreferences) : SoundsOnlyStore {
-    constructor(context: Context) : this(context.getSharedPreferences("ozen-sounds-only", Context.MODE_PRIVATE))
+class PreferencesSoundsOnlyStore private constructor(private val opening: PreferencesOpening) : SoundsOnlyStore {
+    constructor(preferences: SharedPreferences) : this(PreferencesOpening.opened(preferences))
+
+    constructor(context: Context) : this(PreferencesOpening.aside(context, NAME, KEY))
 
     override var chosen: Boolean
-        get() = runCatching { preferences.getBoolean(KEY, false) }.getOrDefault(false)
+        get() = runCatching { opening.preferences.getBoolean(KEY, false) }.getOrDefault(false)
         set(value) {
-            runCatching { preferences.edit().putBoolean(KEY, value).commit() }
+            runCatching { opening.preferences.edit().putBoolean(KEY, value).commit() }
         }
 
     private companion object {
+        const val NAME = "ozen-sounds-only"
         const val KEY = "chosen"
+    }
+}
+
+object SoundsOnlyChoice {
+    fun toSave(chosen: Boolean, handedOver: Boolean, stoppedByItself: Boolean, waitingForCall: Boolean): Boolean? = when {
+        handedOver -> false
+        chosen -> true
+        stoppedByItself || waitingForCall -> null
+        else -> false
     }
 }

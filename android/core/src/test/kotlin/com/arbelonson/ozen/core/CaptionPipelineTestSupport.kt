@@ -12,6 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -62,11 +63,13 @@ class FakeAudioCapturer : AudioCapturing {
         AudioInputDescriptor(uid = "builtin", portName = "iPhone Microphone", portType = AudioPortType.BuiltInMic),
     )
     override var selectedInputUID: String? = null
-    override var capturingPlayback = false
     override var inputInUse: AudioInputDescriptor? = null
     override var inputLevel: Float = 0f
     override var onInputsChanged: (() -> Unit)? = null
     override var onCaptureLost: (() -> Unit)? = null
+
+    /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
+    override var capturingPlayback = false
 
     /** What [silenceIsCall] answers, and how often it was asked. */
     var callSilences: () -> Boolean = { false }
@@ -88,7 +91,7 @@ class FakeAudioCapturer : AudioCapturing {
     var requiresPreparedSession = false
     private var isPrepared = false
     val calls = ArrayList<String>()
-    private var channel: Channel<FloatArray>? = null
+    private var channel: Channel<CapturedChunk>? = null
 
     var permissionGate: PrepareGate? = null
     var permissionGateOnCalls: Set<Int> = emptySet()
@@ -130,12 +133,14 @@ class FakeAudioCapturer : AudioCapturing {
         selectedInputUID = AudioRoutePolicy.resolveSelection(availableInputs, preferredInputUID, selectedInputUID)
     }
 
-    override fun startCapture(): Flow<FloatArray> {
+    override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
+
+    override fun startTaggedCapture(): Flow<CapturedChunk> {
         calls.add("startCapture")
         startError?.let { throw it }
         if (requiresPreparedSession && !isPrepared) throw FakeAudioError("FakeAudio", 2)
-        captureFlow?.let { return it() }
-        val created = Channel<FloatArray>(Channel.UNLIMITED)
+        captureFlow?.let { custom -> return custom().map { CapturedChunk(it, capturingPlayback) } }
+        val created = Channel<CapturedChunk>(Channel.UNLIMITED)
         channel = created
         return created.receiveAsFlow()
     }
@@ -162,8 +167,9 @@ class FakeAudioCapturer : AudioCapturing {
 
     val isCapturing: Boolean get() = channel != null
 
+    /** Like the real recorder: a chunk is tagged with its source as it is pushed, not as it is read. */
     fun push(samples: FloatArray) {
-        channel?.trySend(samples)
+        channel?.trySend(CapturedChunk(samples, capturingPlayback))
     }
 
     fun simulateRouteChange(inputs: List<AudioInputDescriptor>) {

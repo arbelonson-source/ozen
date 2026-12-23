@@ -2,6 +2,14 @@
  "about": "Cases for AwayAlertsNotice.blocked, whether the caption screen warns that the phone's notifications for Ozen are off while the alerts for when Ozen is away are on, and the English words of that warning. Read by OzenKitTests (AwayAlertsNoticeTests, Swift) and core AwayAlertsNoticeTest (Kotlin).",
  "title": "Notifications are off",
  "detail": "Alerts won’t reach you when Ozen isn’t on the screen. Tap to open the phone’s settings.",
+ "iphone": [
+  {"authorization": "denied", "alerts": true, "styleVisible": true, "lockScreen": true, "sound": true, "reach": "off", "blocked": true, "report": "no"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": false, "lockScreen": false, "sound": true, "reach": "hidden", "blocked": true, "report": "yes (hidden)"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": false, "lockScreen": true, "sound": true, "reach": "full", "blocked": false, "report": "yes"},
+  {"authorization": "authorized", "alerts": false, "styleVisible": true, "lockScreen": false, "sound": true, "reach": "hidden", "blocked": true, "report": "yes (hidden)"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": true, "lockScreen": false, "sound": false, "reach": "quiet", "blocked": false, "report": "yes (quiet)"},
+  {"authorization": "provisional", "alerts": false, "styleVisible": false, "lockScreen": false, "sound": false, "reach": "provisional", "blocked": true, "report": "provisional (Notification Center only)"}
+ ],
  "cases": [
   {"awayAlertsOn": true, "notificationsAllowed": false, "blocked": true},
   {"awayAlertsOn": true, "notificationsAllowed": true, "blocked": false},

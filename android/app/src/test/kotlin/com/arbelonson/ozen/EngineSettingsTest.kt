@@ -4,6 +4,7 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.CloudProvider
 import com.arbelonson.ozen.core.CloudSpeech
 import com.arbelonson.ozen.core.HomeServerCheck
+import com.arbelonson.ozen.core.HomeServerPairing
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.ReleaseFileFetching
@@ -14,8 +15,10 @@ import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -46,7 +49,7 @@ class EngineSettingsTest {
     private val settingsFile = File(folder, "ozen-settings.json")
     private val settings = SettingsHolder(SettingsStore(settingsFile))
     private val keys = CloudKeyStore(File(folder, "cloud-keys"), ReversingCipher())
-    private val codes = HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher())
+    private val codes = HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher(), settings)
     private var restarts = 0
     private var addressWhenChecked: String? = null
     private var phoneMemory: Long? = null
@@ -85,6 +88,94 @@ class EngineSettingsTest {
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()
+    }
+
+    @Test
+    fun `a refused manual settings write keeps the working computer and its code together`() = runBlocking<Unit> {
+        val file = File(folder, "paired")
+        val original = checkNotNull(HomeServerPairing("wss://first.example.net", UUID.randomUUID().toString()))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(original))
+        val refusing = SettingsHolder(SettingsStore(settingsFile)) { throw IOException() }
+        val store = HomeServerCodeStore(file, ReversingCipher(), refusing)
+        val editor = EngineSettings(refusing, keys, store, { HomeServerCheck.Unreachable }, scope) {}
+        assertFalse(editor.saveUnsavedEntries("", "wss://typed.example.net", UUID.randomUUID().toString()))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), SettingsHolder(SettingsStore(settingsFile))).read() == original.code)
+        assertEquals(original.address, refusing.current.value.homeServerAddress)
+    }
+
+    @Test
+    fun `a typed code waiting for disk cannot overwrite a pairing scanned first`() = runBlocking<Unit> {
+        val store = HomeServerCodeStore(File(folder, "paired"), ReversingCipher(), settings)
+        val io = StandardTestDispatcher()
+        val editor = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        val manual = launch(start = CoroutineStart.UNDISPATCHED) {
+            assertFalse(editor.savePairingCode(UUID.randomUUID().toString()))
+        }
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(store.pair(scanned))
+        io.scheduler.runCurrent()
+        manual.join()
+        assertTrue(store.readFor(saved()) == scanned.code)
+    }
+
+    @Test
+    fun `a scan after the typed address reaches disk cannot inherit the typed code`() = runBlocking<Unit> {
+        val store = HomeServerCodeStore(File(folder, "paired"), ReversingCipher(), settings)
+        val io = StandardTestDispatcher()
+        val editor = EngineSettings(settings, keys, store, { HomeServerCheck.Unreachable }, scope, io) {}
+        val manual = launch(start = CoroutineStart.UNDISPATCHED) {
+            editor.saveUnsavedEntries("", "wss://typed.example.net", UUID.randomUUID().toString())
+        }
+        io.scheduler.runCurrent()
+        assertEquals("wss://typed.example.net", saved().homeServerAddress)
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(store.pair(scanned))
+        yield()
+        io.scheduler.runCurrent()
+        manual.join()
+        assertEquals(scanned.address, saved().homeServerAddress)
+        assertTrue(store.readFor(saved()) == scanned.code)
+    }
+
+    @Test
+    fun `an address typed before a code was saved elsewhere is reported as not kept`() = runBlocking<Unit> {
+        val target = settings.current.value
+        assertTrue(codes.save(UUID.randomUUID().toString()))
+        var stored: EngineSettings.EntriesStored? = null
+        assertFalse(engineSettings.saveUnsavedEntries("", "wss://typed.example.net", "", target, onStored = { stored = it }))
+        assertFalse(checkNotNull(stored).addressKept)
+    }
+
+    @Test
+    fun `an address typed before a scan is dropped without a warning`() = runBlocking<Unit> {
+        val target = settings.current.value
+        assertTrue(codes.pair(checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))))
+        assertTrue(engineSettings.saveUnsavedEntries("", "wss://typed.example.net", "", target))
+        assertEquals("wss://scanned.example.net", saved().homeServerAddress)
+    }
+
+    @Test
+    fun `a code that fails to save does not report the saved address as lost`() = runBlocking<Unit> {
+        val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
+        val editor = EngineSettings(settings, keys, failing, { HomeServerCheck.Unreachable }, scope) {}
+        var stored: EngineSettings.EntriesStored? = null
+        assertFalse(editor.saveUnsavedEntries("", settings.current.value.homeServerAddress, "typedcode", onStored = { stored = it }))
+        assertTrue(checkNotNull(stored).addressKept, "A failed code save was reported as a lost address")
+        assertFalse(checkNotNull(stored).codeKept)
+    }
+
+    @Test
+    fun `Test connection does not test the previous computer when the typed address and code were not saved`() = runBlocking<Unit> {
+        engineSettings.saveHomeComputerAddress("ws://192.168.1.20:8765")
+        val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
+        var checks = 0
+        val editor = EngineSettings(settings, keys, failing, { checks += 1; HomeServerCheck.Connected(12) }, scope) {}
+        var stored: EngineSettings.EntriesStored? = null
+        val check = editor.testConnection("ws://192.168.1.21:8765", "typedcode") { stored = it }
+        assertNull(check, "A check of the previous computer was shown for an unsaved pairing")
+        assertEquals(0, checks)
+        assertFalse(checkNotNull(stored).codeKept)
+        assertEquals("ws://192.168.1.20:8765", saved().homeServerAddress)
     }
 
     @Test
@@ -718,6 +809,30 @@ class EngineSettingsTest {
         assertFalse(service in engine.cloudKeyDeleteFailed.value)
         assertFalse(row().showDelete)
         assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a delete waiting behind credential work leaves a newly paired computer alone`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val engine = EngineSettings(settings, keys, codes, { HomeServerCheck.Unreachable }, scope, io) { restarts++ }
+        assertTrue(codes.save(UUID.randomUUID().toString()))
+        val loading = launch(start = CoroutineStart.UNDISPATCHED) { engine.loadKeyState() }
+        var deleted = false
+        val deletion = launch(start = CoroutineStart.UNDISPATCHED) { deleted = engine.deletePairingCode() }
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(codes.pair(scanned))
+        engine.pairedWithAComputer()
+        val pairedRestarts = restarts
+        io.scheduler.runCurrent()
+        loading.join()
+        yield()
+        io.scheduler.runCurrent()
+        deletion.join()
+        assertTrue(codes.readFor(saved()) == scanned.code, "Queued delete removed the new computer's code")
+        assertFalse(deleted)
+        assertTrue(engine.hasPairingCode())
+        assertFalse(engine.pairingCodeDeleteFailed.value)
+        assertEquals(pairedRestarts, restarts)
     }
 
     @Test

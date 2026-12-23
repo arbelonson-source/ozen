@@ -2,6 +2,10 @@ import SwiftUI
 import OzenKit
 
 struct SoundAlertsNotWorkingBanner: View {
+    let microphoneSilent: Bool
+    private var detail: String {
+        microphoneSilent ? StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail : StoppedCaptionsNotice.soundAlertsNotWorkingDetail
+    }
     let claim: () -> Bool
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -11,7 +15,7 @@ struct SoundAlertsNotWorkingBanner: View {
     }
 
     private var spoken: String {
-        "\(StoppedCaptionsNotice.soundAlertsNotWorkingTitle). \(StoppedCaptionsNotice.soundAlertsNotWorkingDetail)"
+        "\(StoppedCaptionsNotice.soundAlertsNotWorkingTitle). \(detail)"
     }
 
     var body: some View {
@@ -20,7 +24,7 @@ struct SoundAlertsNotWorkingBanner: View {
                 .font(.system(size: iconSize, weight: .semibold))
             VStack(alignment: .leading, spacing: 2) {
                 BannerTitle(StoppedCaptionsNotice.soundAlertsNotWorkingTitle)
-                Text(StoppedCaptionsNotice.soundAlertsNotWorkingDetail)
+                Text(detail)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .opacity(BannerPalette.subtitleOpacity)
