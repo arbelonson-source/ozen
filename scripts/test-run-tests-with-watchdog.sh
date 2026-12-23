@@ -114,6 +114,7 @@ case "$1" in
     echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds"
     echo '◇ Test run started.'
     echo '✔ Test "fine" passed after 0.1 seconds.'
+    date +%s > "$d/summary.began"
     case "$1" in
       issue-hang|known-failure) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom' ;;
       fail-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom'
@@ -125,7 +126,6 @@ case "$1" in
       known-hang|known-failure) echo '━ Test run with 3484 tests in 455 suites passed after 272.504 seconds with 2 known issues.' ;;
       *) echo '✔ Test run with 5 tests in 2 suites passed after 0.2 seconds.' ;;
     esac
-    date +%s > "$d/summary.began"
     if [ "$1" = pass-exit ]; then
       for i in $(seq 1 600); do [ "$(cat "$d/polls")" -ge 2 ] 2>/dev/null && break; sleep 0.1; done
       exit 0
@@ -214,6 +214,13 @@ N
 chmod +x "$tmp/syncbin/sleep"
 synced="PATH=$tmp/syncbin:$PATH"
 
+# The watchdog starts the old simulator's shutdown in the background and does not wait for it, so a
+# check on that shutdown gives it up to 10s to show up.
+eventually() {
+  for _ in $(seq 1 100); do "$@" && return 0; sleep 0.1; done
+  return 1
+}
+
 before() {
   local a b
   a=$(grep -n -m 1 -F -- "$1" "$tmp/raw.log" | cut -d: -f1)
@@ -258,7 +265,7 @@ run stall-once
 [ "$code" -eq 0 ] || fail "stalled-then-passing run exited $code"
 [ "$runs" -eq 2 ] || fail "stalled run started $runs times, not 2"
 grep -q '^  "frozen"$' "$tmp/out" || fail "unfinished test not named"
-grep -q "^shutdown FAKE-UDID$" "$tmp/simctl.calls" || fail "old simulator not shut down"
+eventually grep -q "^shutdown FAKE-UDID$" "$tmp/simctl.calls" || fail "old simulator not shut down"
 grep -q "^create Ozen retry 1 FAKE-TYPE FAKE-RUNTIME$" "$tmp/simctl.calls" || fail "fresh simulator not created from the same type and runtime"
 grep -q "^bootstatus NEW-UDID -b$" "$tmp/simctl.calls" || fail "fresh simulator not started"
 [ "$(sed -n 1p "$tmp/udids")" = "id=FAKE-UDID" ] || fail "first run did not use the first simulator"
@@ -328,9 +335,15 @@ grep -q "the fresh simulator NEW-UDID did not start within 3s" "$tmp/out" || fai
 run stall-once FAKE_HANG=shutdown WATCHDOG_SHUTDOWN_SECONDS=100
 [ "$code" -eq 0 ] || fail "a hung shutdown of the old simulator stopped the retry (exit $code)"
 [ "$runs" -eq 2 ] || fail "retry did not run with a hung shutdown ($runs runs)"
-[ -s "$tmp/shutdown.began" ] || fail "the old simulator's shutdown never hung, so the case proves nothing"
+eventually test -s "$tmp/shutdown.began" || fail "the old simulator's shutdown never hung, so the case proves nothing"
 waited=$((ended - $(cat "$tmp/shutdown.began")))
 [ "$waited" -le 14 ] || fail "the old simulator's shutdown was waited for ($waited s)"
+
+run stall-once WATCHDOG_DEVICE_TYPE=
+[ "$code" -ne 0 ] || fail "a run passed with no device type to make a fresh simulator from"
+[ "$runs" -eq 1 ] || fail "run started again with no fresh simulator ($runs runs)"
+grep -q "no device type or runtime" "$tmp/out" || fail "missing device type not reported"
+eventually grep -q "^shutdown FAKE-UDID$" "$tmp/simctl.calls" || fail "the old simulator was never shut down when the watchdog ended right after starting the shutdown"
 
 run stall-once WATCHDOG_TOTAL_SECONDS=100 WATCHDOG_MIN_ATTEMPT_SECONDS=200
 [ "$code" -ne 0 ] || fail "a run passed with no time left for attempt 2"
