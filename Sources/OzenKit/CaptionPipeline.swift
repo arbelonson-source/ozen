@@ -654,6 +654,27 @@ public final class CaptionPipeline {
     private var soundsOnlyRequestPending = false
 
     private var soundsOnlyAskedDuringCall = false
+    /// Sounds alone were asked for during a call and start when it ends:
+    /// not chosen yet, and not given up either.
+    public var soundsOnlyWaitsForCall: Bool { soundsOnlyAskedDuringCall }
+    /// Sounds alone were asked for and refused the microphone permission:
+    /// the screen says so, and Try again brings only the sounds.
+    public var soundsOnlyRefused: Bool { phase.failure?.soundsOnlyRetry != nil }
+
+    /// What the saved sounds-only choice becomes now, or nil to leave it as
+    /// it was (`SoundsOnlyChoice.toSave`). `handedOver`: sounds kept only
+    /// while a recording is transcribed. Sounds refused the microphone
+    /// permission are still the choice: the person asked for them, and
+    /// saving them as ended started full captions at the first opening
+    /// after the permission was given.
+    public func soundsOnlyChoiceToSave(handedOver: Bool) -> Bool? {
+        SoundsOnlyChoice.toSave(
+            chosen: soundsOnlyChosen || soundsOnlyRefused,
+            handedOver: handedOver,
+            stoppedByItself: soundsOnlyStoppedByItself,
+            waitingForCall: soundsOnlyAskedDuringCall
+        )
+    }
     /// A retry that came due while a voice sample was recording, with the
     /// settings it was asked with; it runs when the recording ends.
     private struct HeldRetry {
@@ -4730,15 +4751,26 @@ public final class CaptionPipeline {
     /// still heard and iOS has a smaller app to end when memory runs short.
     /// From listening, paused or idle; not during a call or a voice sample.
     /// Starting captions again (or stopping) ends it.
-    public func listenForSoundsOnly() async {
-        await openSoundsOnly(answering: true)
+    /// `broughtBack`: the night choice coming back after iOS ended the app,
+    /// not a tap. A microphone that will not open is then tried again like
+    /// any coming back, and running out of tries stops the sounds by
+    /// themselves (`soundsOnlyStoppedByItself`) instead of leaving nothing
+    /// chosen. `settings` are the live ones, for a pipeline that never
+    /// started in this run: without them the sounds went by the app's
+    /// default sound settings and microphone, not the person's.
+    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false) async {
+        if activeSettings == nil, let settings {
+            activeSettings = settings
+            soundPolicy.preferences = settings.soundAlerts
+        }
+        await openSoundsOnly(answering: !broughtBack, retrying: broughtBack)
     }
 
-    private func openSoundsOnly(answering: Bool) async {
+    private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {
         guard !soundsOnlyOpening.contains(runID) else { return }
         soundsOnlyAttempts = 0
         if answering { soundsOnlyRequestPending = true }
-        await listenForSoundsOnly(retrying: false)
+        await listenForSoundsOnly(retrying: retrying, asked: true)
     }
 
     private func answerPendingSoundsOnlyRequest() {
@@ -4754,7 +4786,9 @@ public final class CaptionPipeline {
     /// `retrying` is a start by itself after the microphone stopped or a
     /// call ended: it keeps the count of attempts and, when it still cannot
     /// open the microphone, backs off instead of giving up at once.
-    private func listenForSoundsOnly(retrying: Bool) async {
+    /// `asked`: someone or the first opening asked now, so a call under way
+    /// is waited out.
+    private func listenForSoundsOnly(retrying: Bool, asked: Bool = false) async {
         defer { answerPendingSoundsOnlyRequest() }
         switch phase {
         case .listening, .paused, .idle: break
@@ -4762,7 +4796,7 @@ public final class CaptionPipeline {
         }
         guard !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled else { return }
         guard !systemInterrupted else {
-            if !retrying { soundsOnlyAskedDuringCall = true }
+            if asked { soundsOnlyAskedDuringCall = true }
             return
         }
         audio.onInputsChanged = { [weak self] in self?.inputsChanged() }
