@@ -11,9 +11,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -87,6 +90,36 @@ class HomeServerEngineTest {
         val answer = engine.checkAvailability("he")
         assertTrue(socket.sentTexts.none { it.contains("oldcode") }, "the deleted code was sent: ${socket.sentTexts}")
         assertEquals(HomeServerCheck.NotSetUp, HomeServerCheck.of(answer, 0.0))
+    }
+
+    @Test
+    fun `a code deleted after the connection was handed back but before it finished opening is not sent`() = runTest {
+        val scripted = socket(READY)
+        val ready = CompletableDeferred<Unit>()
+        val socket = object : HomeServerSocket by scripted {
+            override suspend fun opened() = ready.await()
+
+            override suspend fun send(text: String) {
+                ready.await()
+                scripted.send(text)
+            }
+        }
+        var code: String? = "oldcode"
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { code },
+            connector = object : HomeServerConnecting {
+                override suspend fun open(url: java.net.URI): HomeServerSocket = socket
+            },
+            timeSource = testScheduler.timeSource,
+        )
+        val answer = async { engine.checkAvailability("he") }
+        runCurrent()
+        code = null
+        ready.complete(Unit)
+        val check = HomeServerCheck.of(answer.await(), 0.0)
+        assertTrue(scripted.sentTexts.none { it.contains("oldcode") }, "the deleted code was sent: ${scripted.sentTexts}")
+        assertEquals(HomeServerCheck.NotSetUp, check)
     }
 
     @Test
