@@ -1802,11 +1802,15 @@ public final class LiveCaptionViewModel {
 
     /// "Test connection" after `storeHomeServerEntries`: captions start
     /// again once for what was stored, then the connection is tried.
+    /// Nil when a typed code could not be saved: the code saved before
+    /// would be tested instead, and a "Connected" would suggest the new
+    /// pairing works, so Settings only says the code wasn't saved.
     public func restartThenCheckHomeServer(
         _ stored: HomeServerEntriesStored,
         check: (() async -> HomeServerCheck)? = nil
-    ) async -> HomeServerCheck {
+    ) async -> HomeServerCheck? {
         await restartForHomeServerEntries(stored)
+        if stored.codeFailed { return nil }
         #if DEBUG
         if let forced = homeServerCheckForScreenshots { return forced }
         #endif

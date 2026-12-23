@@ -694,7 +694,7 @@ struct SettingsView: View {
                     .foregroundStyle(.readable(.red))
             }
             if homeServerCodeSaveFailed {
-                Label(tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again."), systemImage: "exclamationmark.triangle.fill")
+                Label(Self.homeServerCodeNotSavedText(), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.red))
             }
             if hasHomeServerCode || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -730,6 +730,10 @@ struct SettingsView: View {
                         let check = await viewModel.restartThenCheckHomeServer(stored)
                         isCheckingHomeServer = false
                         guard generation == homeServerCheckGeneration else { return }
+                        guard let check else {
+                            Announcement.post(Self.homeServerCodeNotSavedText())
+                            return
+                        }
                         homeServerCheck = check
                         var said = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
                         if case .connected = check, viewModel.homeServerOutOfDate {
@@ -890,6 +894,10 @@ struct SettingsView: View {
         }
         homeServerAddressNotKept = stored.addressFailed
         return !stored.addressFailed
+    }
+
+    private static func homeServerCodeNotSavedText() -> String {
+        tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again.")
     }
 
     private func forgetHomeServerCheck() {
