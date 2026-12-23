@@ -1,9 +1,16 @@
 package com.arbelonson.ozen.core
 
+import java.lang.management.ManagementFactory
+
+private val threads = ManagementFactory.getThreadMXBean()
+
+private fun threadNanoseconds(): Long =
+    threads.currentThreadCpuTime.also { check(it >= 0) { "this Java cannot tell how long the calling thread ran" } }
+
 private fun milliseconds(work: () -> Unit): Double {
-    val before = System.nanoTime()
+    val before = threadNanoseconds()
     work()
-    return (System.nanoTime() - before) / 1e6
+    return (threadNanoseconds() - before) / 1e6
 }
 
 internal fun medianMilliseconds(work: () -> Unit): Double {
