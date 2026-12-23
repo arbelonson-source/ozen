@@ -250,16 +250,25 @@ class MainActivity : ComponentActivity() {
 
     private fun startFromRequest(intent: Intent?, newIntent: Boolean, recreated: Boolean) {
         val app = application as OzenApplication
+        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val start = StartCaptionsRequest.shouldStart(
             action = intent?.action,
+            target = intent?.component?.className,
             newIntent = newIntent,
             recreated = recreated,
-            fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+            fromHistory = fromHistory,
             walkthroughShowing = !app.settings.current.value.hasCompletedOnboarding,
             crashGuardAllows = app.captions.mayStartCaptions(),
             firstAppearancePending = app.captions.firstAppearancePending(),
         )
-        if (!start) return
+        if (!start) {
+            // A start request that came from another app, or an old shortcut,
+            // opens Ozen with captions stopped, also on a fresh start.
+            if (StartCaptionsRequest.refusedFreshRequest(intent?.action, intent?.component?.className, newIntent, recreated, fromHistory)) {
+                app.captions.takeFirstAppearance()
+            }
+            return
+        }
         app.captions.takeFirstAppearance()
         showingSettings.value = false
         settingsAtBackup.value = false
