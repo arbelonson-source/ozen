@@ -114,11 +114,11 @@ struct StarterRetryTests {
                 }
             case "sees":
                 let what = step["what"] as! String
-                #expect(await eventually(within: .seconds(10)) { sees(what) }, "\(name): expected \(what), got \(pipeline.phase), starter cover \(pipeline.coversWithStarter)")
+                #expect(await eventually { sees(what) }, "\(name): expected \(what), got \(pipeline.phase), starter cover \(pipeline.coversWithStarter)")
             case "tried":
                 let starterTries = step["starter"] as! Int
                 let chosenTries = step["chosen"] as! Int
-                _ = await eventually(within: .seconds(10)) { starter.prepareCount == starterTries && model.prepareCount == chosenTries }
+                _ = await eventually { starter.prepareCount == starterTries && model.prepareCount == chosenTries }
                 try? await Task.sleep(for: .milliseconds(300))
                 #expect(starter.prepareCount == starterTries, "\(name): the starter's download was tried \(starter.prepareCount) times, not \(starterTries)")
                 #expect(model.prepareCount == chosenTries, "\(name): the chosen model's download was tried \(model.prepareCount) times, not \(chosenTries)")
