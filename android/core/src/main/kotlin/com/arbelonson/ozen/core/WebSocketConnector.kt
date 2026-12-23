@@ -198,6 +198,11 @@ private class WebSocketConnection(
 
     override val framesWaiting: Boolean get() = waiting.get() > 0
 
+    override suspend fun opened() {
+        synchronized(lock) { failure?.let { throw it } }
+        connection.await()
+    }
+
     override suspend fun receive(): String {
         if (taken.getAndSet(false)) waiting.decrementAndGet()
         return incoming.receive().also { taken.set(true) }

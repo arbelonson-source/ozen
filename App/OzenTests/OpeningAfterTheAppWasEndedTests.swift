@@ -286,6 +286,41 @@ struct OpeningAfterTheAppWasEndedTests {
         #expect(!later.phase.isListening)
     }
 
+    private func deniedMicrophone() -> FakeAudioCapturer {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.permissionAnswer = .denied
+        return audio
+    }
+
+    @Test("a night of sounds only that comes back with the microphone permission taken away says so, and is still the choice at the next opening")
+    func soundsOnlyKeptWhenThePermissionIsTakenAway() async {
+        let before = await opened()
+        await before.listenForSoundsOnly()
+
+        let after = await opened(audio: deniedMicrophone())
+        #expect(after.phase.failure?.kind == .microphonePermissionDenied)
+        #expect(!after.pipeline.isListeningForSoundsOnly)
+        #expect(onDisk().soundsOnlyChosen, "the refusal erased the saved choice")
+
+        let later = await opened()
+        #expect(later.pipeline.isListeningForSoundsOnly, "sounds alone did not come back: \(later.phase)")
+        #expect(!later.phase.isListening)
+    }
+
+    @Test("a tap on sounds only refused the microphone permission is the choice at the next opening, once the permission is given")
+    func refusedSoundsOnlyTapIsTheChoice() async {
+        let before = await opened(pending: .stopCaptions, audio: deniedMicrophone())
+        #expect(before.phase == .idle)
+        await before.listenForSoundsOnly()
+        #expect(before.phase.failure?.kind == .microphonePermissionDenied)
+        #expect(onDisk().soundsOnlyChosen, "the refused request was not saved")
+
+        let later = await opened()
+        #expect(later.pipeline.isListeningForSoundsOnly, "captions started instead of sounds alone: \(later.phase)")
+        #expect(!later.phase.isListening)
+    }
+
     @Test("a tap on sounds only that opens no microphone leaves nothing chosen, and captions start at the next opening")
     func tappedSoundsOnlyThatOpensNothingIsNotTheChoice() async {
         let before = await opened(pending: .stopCaptions, audio: refusedMicrophone())

@@ -757,6 +757,7 @@ struct SoundsOnlyTests {
         #expect(!pipeline.isListeningForSoundsOnly)
         #expect(waits.values == CaptionPipeline.soundsOnlyRetrySeconds)
         #expect(Self.sessionsAsked(audio) == 1 + CaptionPipeline.soundsOnlyRetrySeconds.count)
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == nil)
     }
 
     @Test("sounds alone brought back stay chosen between two tries, and listen once the microphone opens again", .timeLimit(.minutes(1)))
@@ -799,8 +800,8 @@ struct SoundsOnlyTests {
         #expect(Self.sessionsAsked(audio) == 1)
     }
 
-    @Test("sounds alone brought back with the microphone permission taken away stop by themselves, not as if never chosen")
-    func broughtBackWithoutPermissionStopsByItself() async {
+    @Test("sounds alone brought back with the microphone permission taken away say so, and are still the choice to save")
+    func broughtBackWithoutPermissionIsStillTheChoice() async {
         let audio = FakeAudioCapturer()
         audio.requiresPreparedSession = true
         audio.permissionAnswer = .denied
@@ -809,8 +810,48 @@ struct SoundsOnlyTests {
 
         await pipeline.listenForSoundsOnly(broughtBack: true)
 
-        #expect(!pipeline.soundsOnlyChosen)
-        #expect(pipeline.soundsOnlyStoppedByItself)
+        #expect(pipeline.phase.failure?.kind == .microphonePermissionDenied)
+        #expect(pipeline.soundsOnlyRefused)
+        #expect(!pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == true)
+    }
+
+    @Test("a tap on sounds alone refused the microphone permission is the choice to save, until captions are started or everything is stopped")
+    func refusedTapIsTheChoiceUntilEnded() async {
+        for ending in ["stop", "captions"] {
+            let audio = FakeAudioCapturer()
+            audio.requiresPreparedSession = true
+            audio.permissionAnswer = .denied
+            let pipeline = makeSoundsPipeline(audio: audio)
+            defer { pipeline.stop() }
+
+            await pipeline.listenForSoundsOnly()
+            #expect(pipeline.soundsOnlyRefused, Comment(rawValue: ending))
+            #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == true, Comment(rawValue: ending))
+            #expect(pipeline.soundsOnlyChoiceToSave(handedOver: true) == false, Comment(rawValue: ending))
+
+            if ending == "stop" {
+                pipeline.stop()
+            } else {
+                audio.permissionAnswer = .granted
+                await pipeline.start(settings: .default)
+                #expect(pipeline.phase.isListening)
+            }
+            #expect(!pipeline.soundsOnlyRefused, Comment(rawValue: ending))
+            #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == false, Comment(rawValue: ending))
+        }
+    }
+
+    @Test("what to save follows sounds alone: listening is the choice, ended by hand is not")
+    func choiceToSaveFollowsTheSounds() async {
+        let pipeline = makeSoundsPipeline()
+        defer { pipeline.stop() }
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == false)
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == true)
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: true) == false)
+        await pipeline.start(settings: .default)
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == false)
     }
 
     @Test("sounds alone brought back before anything started go by the person's sound settings and picked microphone, not the app's defaults", .timeLimit(.minutes(1)))
@@ -868,6 +909,7 @@ struct SoundsOnlyTests {
         #expect(pipeline.soundsOnlyWaitsForCall)
         #expect(!pipeline.soundsOnlyChosen)
         #expect(Self.sessionsAsked(audio) == 0)
+        #expect(pipeline.soundsOnlyChoiceToSave(handedOver: false) == nil)
 
         pipeline.systemInterruptionChanged(active: false)
         #expect(await eventually(within: .seconds(20)) { Self.sessionsAsked(audio) >= 2 })

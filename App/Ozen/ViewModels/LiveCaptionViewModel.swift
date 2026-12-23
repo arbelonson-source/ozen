@@ -128,16 +128,12 @@ public final class LiveCaptionViewModel {
     /// Follows sounds-only into the saved choice. Not before the caption
     /// screen's first appearance, which is what reads it. Sounds that
     /// stopped by themselves or wait for a call to end leave the saved
-    /// choice as it was (`SoundsOnlyChoice.toSave`): the person did not end
-    /// them.
+    /// choice as it was, and sounds refused the microphone permission are
+    /// still the choice (`CaptionPipeline.soundsOnlyChoiceToSave`): the
+    /// person did not end them.
     private func keepOpeningChoice() {
         guard let openingChoice, hasHandledLaunch else { return }
-        guard let chosen = SoundsOnlyChoice.toSave(
-            chosen: pipeline.soundsOnlyChosen,
-            handedOver: captionsHeldForRecording,
-            stoppedByItself: pipeline.soundsOnlyStoppedByItself,
-            waitingForCall: pipeline.soundsOnlyWaitsForCall
-        ) else {
+        guard let chosen = pipeline.soundsOnlyChoiceToSave(handedOver: captionsHeldForRecording) else {
             openingChoice.saveAgain()
             return
         }
@@ -1525,9 +1521,7 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    /// Counts each time sounds-only was switched on, so a screen that asked
-    /// for it can see that it took and close itself.
-    public private(set) var soundsOnlyStarts = 0
+    public var soundsOnlyStarts: Int { pipeline.soundsOnlyStarts }
 
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
@@ -1542,7 +1536,6 @@ public final class LiveCaptionViewModel {
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
         await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
-        if pipeline.isListeningForSoundsOnly { soundsOnlyStarts += 1 }
         keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()

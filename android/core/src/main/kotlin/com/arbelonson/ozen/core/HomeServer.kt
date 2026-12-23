@@ -799,6 +799,12 @@ interface HomeServerSocket {
     val framesWaiting: Boolean get() = false
 
     /**
+     * Returns once the connection is open, so a send goes out at once
+     * rather than waiting for the opening; throws if the opening fails.
+     */
+    suspend fun opened() {}
+
+    /**
      * Returns when the server answers a ping; throws if the connection
      * closes first.
      */

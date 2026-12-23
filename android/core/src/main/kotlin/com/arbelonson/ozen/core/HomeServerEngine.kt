@@ -492,8 +492,15 @@ class HomeServerEngine(
             // Sent inside the timed wait: a connection that never completes
             // (a computer asleep, a route that goes nowhere) holds the send
             // itself, for the system's minute rather than these seconds.
-            val hello = HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
-            val reply = firstReply(socket, handshakeSeconds, hello)
+            // The hello is made only once the connection is open: opening
+            // can take seconds, and a code deleted meanwhile must not be
+            // sent. A replaced one is not looked up: this engine keeps the
+            // code it was built with for its own computer, and the pipeline
+            // builds a new engine for the new code.
+            val reply = firstReply(socket, handshakeSeconds) {
+                if (token().isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
+                HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
+            }
             return when (val message = HomeServerMessage.parse(reply)) {
                 is HomeServerMessage.Ready -> socket.also { onRelease(address, message.release) }
                 is HomeServerMessage.Refused ->
@@ -519,9 +526,12 @@ class HomeServerEngine(
     private fun Throwable.isCertificateMismatch(): Boolean =
         generateSequence(this) { it.cause }.any { it.message == PinnedTrustManager.MISMATCH }
 
-    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: String? = null): String = supervisorScope {
+    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: (() -> String)? = null): String = supervisorScope {
         val reply = async {
-            if (after != null) socket.send(after)
+            if (after != null) {
+                socket.opened()
+                socket.send(after())
+            }
             socket.receive()
         }
         val timer = async<String> {
