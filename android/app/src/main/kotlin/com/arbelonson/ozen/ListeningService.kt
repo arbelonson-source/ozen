@@ -66,7 +66,7 @@ class ListeningService : Service() {
         running = true
         finished = false
         if (intent?.action == ACTION_PAUSE) {
-            captions.stopFromNotification()
+            captions.pauseByHand()
             finish()
             return START_NOT_STICKY
         }

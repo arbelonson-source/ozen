@@ -177,6 +177,40 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.stats.engineRestarts == before + 1)
     }
 
+    @Test("Test connection after a typed code failed to save checks nothing, so the computer saved before can't look newly paired")
+    func testConnectionSkipsCheckForUnsavedCode() async throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.saveHomeServerCode = { _ in false }
+        await viewModel.start()
+        await viewModel.setEngine(.homeServer)
+        #expect(await viewModel.setHomeServerAddress("192.168.1.20"))
+        var checks = 0
+        let unsaved = viewModel.storeHomeServerEntries(address: "192.168.1.21", code: "typedcode")
+        #expect(unsaved.codeFailed)
+        let check: HomeServerCheck? = await viewModel.restartThenCheckHomeServer(unsaved) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(check == nil, "a check of the computer saved before was shown for an unsaved pairing")
+        #expect(checks == 0)
+
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        try Data("x".utf8).write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        let unwritable = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: blocker.appendingPathComponent("settings.json")),
+            pipeline: fakePipeline()
+        )
+        let addressOnly = unwritable.storeHomeServerEntries(address: "192.168.1.50", code: "")
+        #expect(addressOnly.addressFailed)
+        let addressCheck: HomeServerCheck? = await unwritable.restartThenCheckHomeServer(addressOnly) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(addressCheck != nil)
+        #expect(checks == 1)
+    }
+
     @Test("closing Settings or testing with an address the phone could not write reports it, writes it again next time, and typing nothing is no failure")
     func addressTheDiskRefusedIsReported() throws {
         let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
