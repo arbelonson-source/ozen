@@ -463,7 +463,15 @@ run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=8 WATCHDOG_SILENCE
 [ ! -s "$tmp/capture.calls" ] || fail "a run cut off by the time budget, with slow output, ran capture tools"
 grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "slow output before the time budget was called a stall"
 
-run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=3 WATCHDOG_SILENCE_SECONDS=2 FAKE_GAP=10 FAKE_FIRST=1
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_SILENCE_SECONDS=1 WATCHDOG_ATTEMPTS=1 FAKE_FIRST=60
+[ -s "$tmp/capture.calls" ] || fail "a run silent past a 1s silence limit, with no time budget, ran no capture tools"
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "a run silent past a 1s silence limit, with no time budget, was not called stalled"
+
+# The same silent run with a 1s budget: the first poll comes after a sleep of at least 1s, so
+# however slow the runner is, the silence limit and the budget are both past on that same poll.
+run chatty WATCHDOG_CAPTURE_SECONDS=60 WATCHDOG_TOTAL_SECONDS=1 WATCHDOG_SILENCE_SECONDS=1 WATCHDOG_ATTEMPTS=1 FAKE_FIRST=60
+[ "$runs" -eq 1 ] || fail "a run that hit the silence limit and the time budget together started $runs times"
+grep -q "the time budget of 1s ran out in attempt 1" "$tmp/out" || fail "a run that hit the silence limit and the time budget together did not give up on the budget"
 [ ! -s "$tmp/capture.calls" ] || fail "a run that hit the silence limit and the time budget together ran capture tools"
 if grep -q "stall capture" "$tmp/raw.log"; then fail "a run that hit the silence limit and the time budget together has a capture in its log"; fi
 grep -q "attempt 1 cut off" "$tmp/raw.log" || fail "a run that hit the silence limit and the time budget together was not called cut off by the budget"
