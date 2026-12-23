@@ -4859,6 +4859,42 @@
      "wordIndex": 1
     }
    ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDana ש\ufb3eDana ו\ufb3bDana בא",
+   "note": "Hebrew final letters: a prefix whose last letter is written with its dagesh as one presentation-form letter (a mem, a kaf) still finds a name written in other letters behind it",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3eDana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ש\ufb3eDana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3bDana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDanaher ט\ufb3eDana בא",
+   "note": "Hebrew final letters: a presentation-form mem does not make the name fire inside a longer word, or behind letters that are not a prefix",
+   "matches": []
   }
  ]
 }
