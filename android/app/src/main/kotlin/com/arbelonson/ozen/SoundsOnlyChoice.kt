@@ -20,3 +20,12 @@ class PreferencesSoundsOnlyStore(private val preferences: SharedPreferences) : S
         const val KEY = "chosen"
     }
 }
+
+object SoundsOnlyChoice {
+    fun toSave(chosen: Boolean, handedOver: Boolean, stoppedByItself: Boolean, waitingForCall: Boolean): Boolean? = when {
+        handedOver -> false
+        chosen -> true
+        stoppedByItself || waitingForCall -> null
+        else -> false
+    }
+}

@@ -960,6 +960,10 @@ class CaptionPipeline(
      */
     private var systemInterrupted = false
     private var soundsOnlyAskedDuringCall = false
+    private var soundsOnlyAskedBack = false
+
+    /** Sounds alone were asked for during a call and start when it ends: not chosen yet, and not given up either. */
+    val soundsOnlyWaitsForCall: Boolean get() = soundsOnlyAskedDuringCall
 
     /**
      * A retry that came due while a voice sample was recording, with the
@@ -4737,7 +4741,7 @@ class CaptionPipeline(
                 scope.launch {
                     if (!soundsOnlyAskedDuringCall) return@launch
                     soundsOnlyAskedDuringCall = false
-                    listenForSoundsOnly()
+                    listenForSoundsOnly(broughtBack = soundsOnlyAskedBack)
                 }
                 return
             }
@@ -4899,9 +4903,13 @@ class CaptionPipeline(
      * short. Not during a call or a voice sample. A start still loading,
      * or a failure, is stopped for it: the button did nothing there before.
      * Starting captions again (or stopping) ends it. [settings] are the
-     * live ones, for a pipeline that never started.
+     * live ones, for a pipeline that never started. [broughtBack]: the
+     * night choice coming back after the app was ended, not a tap. A
+     * microphone that will not open is then tried again like any coming
+     * back, and running out of tries stops the sounds by themselves
+     * ([soundsOnlyStoppedByItself]) instead of leaving nothing chosen.
      */
-    suspend fun listenForSoundsOnly(settings: AppSettings? = null) {
+    suspend fun listenForSoundsOnly(settings: AppSettings? = null, broughtBack: Boolean = false) {
         if (runID in soundsOnlyOpening) return
         if (settings != null) {
             settingsInUse = settings.copy()
@@ -4910,6 +4918,7 @@ class CaptionPipeline(
         if (isRecordingVoice || soundDetector == null || !soundPolicy.preferences.isEnabled) return
         if (systemInterrupted) {
             soundsOnlyAskedDuringCall = true
+            soundsOnlyAskedBack = broughtBack
             return
         }
         val loading = phase.isTransitioning
@@ -4937,7 +4946,7 @@ class CaptionPipeline(
                 if (soundsOnlyChosen) dropEngines()
             }
         }
-        openSoundsOnly(retrying = false)
+        openSoundsOnly(retrying = broughtBack)
     }
 
     /**
