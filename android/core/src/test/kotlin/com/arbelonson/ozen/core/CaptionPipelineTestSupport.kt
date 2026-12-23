@@ -68,8 +68,8 @@ class FakeAudioCapturer : AudioCapturing {
     override var onInputsChanged: (() -> Unit)? = null
     override var onCaptureLost: (() -> Unit)? = null
 
-    /** What the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
-    var capturingPlayback = false
+    /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
+    override var capturingPlayback = false
 
     /** What [silenceIsCall] answers, and how often it was asked. */
     var callSilences: () -> Boolean = { false }

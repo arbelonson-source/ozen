@@ -16,6 +16,7 @@ interface AudioCapturing {
 
     val inputInUse: AudioInputDescriptor? get() = null
 
+    val capturingPlayback: Boolean get() = false
     val inputLevel: Float
 
     var onInputsChanged: (() -> Unit)?

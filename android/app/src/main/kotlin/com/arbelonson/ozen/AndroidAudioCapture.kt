@@ -131,6 +131,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @Volatile
     private var source: Source? = null
     private val record: AudioRecord? get() = source?.record
+    override val capturingPlayback: Boolean get() = source?.playback == true
 
     @Volatile
     private var running = false
