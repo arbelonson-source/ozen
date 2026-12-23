@@ -165,6 +165,10 @@ public struct EnginePreparationProgress: Sendable, Equatable {
 public struct EngineUnavailability: Sendable, Equatable, Error {
     public enum Kind: String, Sendable, Equatable {
         case permissionDenied
+        /// iPhone only: Screen Time or whoever manages the phone has turned
+        /// speech recognition off for the whole phone. Ozen's page in
+        /// Settings has no switch for it then, unlike `permissionDenied`.
+        case speechRecognitionRestricted
         case languageNotSupportedOnDevice
         case modelDownloadFailed
         case modelLoadFailed
@@ -207,6 +211,13 @@ public struct EngineUnavailability: Sendable, Equatable, Error {
         self.missingMegabytes = missingMegabytes
         self.modelWasRemoved = modelWasRemoved
     }
+}
+
+extension EngineUnavailability {
+    public static let speechRecognitionRestricted = EngineUnavailability(
+        kind: .speechRecognitionRestricted,
+        detail: "Speech recognition authorization status: restricted"
+    )
 }
 
 /// Whether an engine can actually be used right now, in this language, on

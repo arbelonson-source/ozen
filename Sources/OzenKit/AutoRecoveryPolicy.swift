@@ -70,7 +70,7 @@ public struct AutoRecoveryPolicy: Sendable, Equatable {
             return .glitch
         case .engineUnavailable:
             switch failure.engineUnavailability?.kind {
-            case .permissionDenied, .languageNotSupportedOnDevice, .cloudLanguageNotCovered, .cloudKeyNeeded, .cloudOutOfCredit, .homeServerRejected:
+            case .permissionDenied, .speechRecognitionRestricted, .languageNotSupportedOnDevice, .cloudLanguageNotCovered, .cloudKeyNeeded, .cloudOutOfCredit, .homeServerRejected:
                 return .never
             case .waitingForWiFi:
                 // Retrying on a timer would only ask the same question of
