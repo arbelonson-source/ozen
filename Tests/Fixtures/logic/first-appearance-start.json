@@ -14,5 +14,11 @@
     { "name": "the start captions shortcut starts captions over a pause", "askedForCaptions": true, "pausedSecondsAgo": 1, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "captions" },
     { "name": "the start captions shortcut starts captions over a sounds-only night", "askedForCaptions": true, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": false, "expected": "captions" },
     { "name": "the start captions shortcut starts captions while sounds only listens", "askedForCaptions": true, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": true, "expected": "captions" }
+  ],
+  "pauseAsRead": [
+    { "name": "a pause from the past is read as it was stamped", "pausedSecondsAgo": 60, "readSecondsAgo": 60 },
+    { "name": "a pause stamped this very moment is read as it was stamped", "pausedSecondsAgo": 0, "readSecondsAgo": 0 },
+    { "name": "a pause stamped after now, from a clock set back, is read as made now, so it ends within twelve hours", "pausedSecondsAgo": -3600, "readSecondsAgo": 0 },
+    { "name": "no pause is read as no pause", "pausedSecondsAgo": null, "readSecondsAgo": null }
   ]
 }

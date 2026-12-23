@@ -8,9 +8,21 @@ import Testing
 struct OpeningAfterTheAppWasEndedTests {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-app-\(UUID())", isDirectory: true)
 
-    private func opened(pending: AppAction? = nil) async -> LiveCaptionViewModel {
+    private var openingFile: URL { folder.appendingPathComponent("opening.json") }
+    private var journalFile: URL { folder.appendingPathComponent("journal.log") }
+
+    /// One run of the app: a new view model that knows only what the files
+    /// in `folder` say, as after iOS ended the app. `beforeLaunch` sets the
+    /// phone up (a call under way, instant retries) before the caption
+    /// screen's first appearance.
+    private func opened(
+        pending: AppAction? = nil,
+        audio: FakeAudioCapturer = FakeAudioCapturer(),
+        disk: OpeningChoiceDisk = .standard,
+        beforeLaunch: (LiveCaptionViewModel) -> Void = { _ in }
+    ) async -> LiveCaptionViewModel {
         let pipeline = CaptionPipeline(
-            audio: FakeAudioCapturer(),
+            audio: audio,
             engineFactory: { settings in FakeEngine(kind: settings.engine) },
             embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector()
@@ -19,11 +31,25 @@ struct OpeningAfterTheAppWasEndedTests {
             settingsStore: SettingsStore(fileURL: folder.appendingPathComponent("settings.json")),
             pipeline: pipeline,
             synthesizer: FakeSynthesizer(),
-            openingChoice: OpeningChoiceStore(fileURL: folder.appendingPathComponent("opening.json"))
+            journal: SessionJournal(fileURL: journalFile),
+            openingChoice: OpeningChoiceStore(fileURL: openingFile, disk: disk)
         )
+        beforeLaunch(viewModel)
         #expect(viewModel.takeFirstAppearance())
         await viewModel.launch(pending: pending)
         return viewModel
+    }
+
+    /// What the file on the phone says, read afresh.
+    private func onDisk() -> OpeningChoiceStore {
+        OpeningChoiceStore(fileURL: openingFile)
+    }
+
+    private func refusedMicrophone() -> FakeAudioCapturer {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.prepareError = NSError(domain: "AVAudioSession", code: 561_017_449)
+        return audio
     }
 
     @Test("captions paused by hand stay paused when the app is opened again after iOS ended it")
@@ -96,5 +122,275 @@ struct OpeningAfterTheAppWasEndedTests {
 
         let after = await opened()
         #expect(after.phase.isListening)
+    }
+
+    // MARK: - Only the person's own start lets go of the pause
+
+    @Test("captions stopped only while a recording is transcribed are not a pause by hand: opened after iOS ended the app, captions start")
+    func stoppedForARecordingIsNotAPauseByHand() async {
+        let before = await opened()
+        #expect(before.phase.isListening)
+        let host = LiveRecordingHost(viewModel: before)
+        await host.stopCaptions()
+        host.setCaptionsHeldForRecording(true)
+        #expect(before.phase == .idle)
+        #expect(onDisk().pausedAt == nil, "the stop for the recording was saved as a pause by hand")
+
+        let after = await opened()
+        #expect(after.phase.isListening, "captions stayed stopped: \(after.phase)")
+    }
+
+    @Test("the retry Ozen makes by itself on coming back to the screen starts nothing over a pause by hand, and keeps the pause")
+    func comingBackKeepsThePause() async {
+        let before = await opened()
+        await before.togglePause()
+
+        let after = await opened()
+        #expect(after.phase == .idle)
+        await after.retryComingBack()
+        #expect(after.phase == .idle, "the captions started: \(after.phase)")
+        #expect(onDisk().pausedAt != nil, "Ozen's own retry let go of the pause")
+
+        let later = await opened()
+        #expect(later.phase == .idle, "the captions started: \(later.phase)")
+    }
+
+    @Test("captions coming back from a recording do not start over a pause by hand, and keep the pause")
+    func recordingComebackKeepsThePause() async {
+        let before = await opened()
+        await before.togglePause()
+        #expect(before.phase == .paused)
+
+        await before.togglePause(forRecording: true)
+        #expect(before.phase == .paused, "the captions started: \(before.phase)")
+        #expect(onDisk().pausedAt != nil, "the recording's comeback let go of the pause")
+
+        let after = await opened()
+        #expect(after.phase == .idle, "the captions started: \(after.phase)")
+    }
+
+    @Test("a pause for a recording is not a pause by hand, and captions come back from it")
+    func pausedForARecordingComesBack() async {
+        let before = await opened()
+        await before.togglePause(forRecording: true)
+        #expect(before.phase == .paused)
+        #expect(onDisk().pausedAt == nil)
+
+        await before.togglePause(forRecording: true)
+        #expect(before.phase.isListening)
+    }
+
+    @Test("the person's own tap on Try again lets go of the pause")
+    func ownRetryForgetsThePause() async {
+        let before = await opened()
+        await before.togglePause()
+        #expect(onDisk().pausedAt != nil)
+
+        await before.retry()
+        #expect(onDisk().pausedAt == nil)
+    }
+
+    @Test("Stop captions from Siri is a pause by hand also when the opening offers a lighter model instead of starting")
+    func siriStopIsKeptWhenALighterModelIsOffered() async throws {
+        let heavy = "ozen-turbo-hebrew-a3-8bit"
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        settings.whisperModelVariant = heavy
+        let store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
+        try store.save(settings)
+        let marker = ModelLoadingMarker(folder: folder.appendingPathComponent("loading", isDirectory: true))
+        marker.begin(heavy)
+        let crashed = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(
+                audio: FakeAudioCapturer(),
+                engineFactory: { settings in FakeEngine(kind: settings.engine) },
+                embedder: FakeEmbedder()
+            ),
+            synthesizer: FakeSynthesizer(),
+            openingChoice: OpeningChoiceStore(fileURL: openingFile),
+            modelLoadingMarker: marker
+        )
+        #expect(crashed.takeFirstAppearance())
+        await crashed.launch(pending: .stopCaptions)
+        #expect(crashed.modelLoadCrashOffer != nil)
+        #expect(crashed.phase == .idle)
+        #expect(onDisk().pausedAt != nil, "the stop was not saved as a pause by hand")
+    }
+
+    @Test("a night of sounds only that comes back goes by the saved sound settings, not the app's defaults")
+    func soundsOnlyComesBackWithTheSavedSoundSettings() async throws {
+        var settings = AppSettings.default
+        settings.soundAlerts = SoundAlertPreferences(mutedIdentifiers: ["door_bell"])
+        try SettingsStore(fileURL: folder.appendingPathComponent("settings.json")).save(settings)
+        let before = await opened()
+        await before.listenForSoundsOnly()
+
+        let after = await opened()
+        #expect(after.pipeline.isListeningForSoundsOnly)
+        #expect(after.pipeline.soundPolicy.preferences == settings.soundAlerts)
+    }
+
+    // MARK: - A night of sounds only that could not come back is still the choice
+
+    @Test("a night of sounds only that comes back to a microphone that will not open is still the choice at the next opening")
+    func soundsOnlyKeptWhenTheMicrophoneWillNotOpen() async {
+        let before = await opened()
+        await before.listenForSoundsOnly()
+        #expect(onDisk().soundsOnlyChosen)
+
+        let after = await opened(audio: refusedMicrophone()) {
+            $0.pipeline.soundsOnlyRetryWait = { _ in try? await Task.sleep(for: .seconds(3_600)) }
+        }
+        #expect(!after.pipeline.isListeningForSoundsOnly)
+        #expect(!after.phase.isListening)
+        #expect(after.pipeline.soundsOnlyChosen, "the start that failed was not tried again")
+        #expect(onDisk().soundsOnlyChosen, "the start that failed erased the saved choice")
+
+        let later = await opened()
+        #expect(later.pipeline.isListeningForSoundsOnly, "sounds alone did not come back: \(later.phase)")
+        #expect(!later.phase.isListening)
+    }
+
+    @Test("a night of sounds only whose microphone never opens stops by itself, and is still the choice at the next opening")
+    func soundsOnlyKeptWhenTheTriesRunOut() async {
+        let before = await opened()
+        await before.listenForSoundsOnly()
+
+        let after = await opened(audio: refusedMicrophone()) {
+            $0.pipeline.soundsOnlyRetryWait = { _ in }
+        }
+        #expect(await eventually(within: .seconds(20)) { after.pipeline.soundsOnlyStoppedByItself })
+        #expect(await eventually(within: .seconds(20)) { !after.pipeline.soundsOnlyChosen })
+        #expect(!after.phase.isListening)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(onDisk().soundsOnlyChosen, "the start that failed erased the saved choice")
+
+        let later = await opened()
+        #expect(later.pipeline.isListeningForSoundsOnly, "sounds alone did not come back: \(later.phase)")
+        #expect(!later.phase.isListening)
+    }
+
+    @Test("a night of sounds only that comes back during a phone call waits for the call, and is still the choice at the next opening")
+    func soundsOnlyKeptWhileACallHoldsTheMicrophone() async {
+        let before = await opened()
+        await before.listenForSoundsOnly()
+
+        let after = await opened { $0.pipeline.systemInterruptionChanged(active: true) }
+        #expect(!after.pipeline.isListeningForSoundsOnly)
+        #expect(!after.phase.isListening)
+        #expect(onDisk().soundsOnlyChosen, "the wait for the call erased the saved choice")
+
+        let later = await opened()
+        #expect(later.pipeline.isListeningForSoundsOnly, "sounds alone did not come back: \(later.phase)")
+        #expect(!later.phase.isListening)
+    }
+
+    @Test("a tap on sounds only that opens no microphone leaves nothing chosen, and captions start at the next opening")
+    func tappedSoundsOnlyThatOpensNothingIsNotTheChoice() async {
+        let before = await opened(pending: .stopCaptions, audio: refusedMicrophone())
+        #expect(before.phase == .idle)
+        await before.listenForSoundsOnly()
+        #expect(!before.pipeline.soundsOnlyChosen)
+        #expect(!before.pipeline.isListeningForSoundsOnly)
+        #expect(!onDisk().soundsOnlyChosen)
+
+        let after = await opened()
+        #expect(after.phase.isListening)
+        #expect(!after.pipeline.isListeningForSoundsOnly)
+    }
+
+    @Test("sounds only the person ended by starting captions is no longer the choice")
+    func soundsOnlyEndedByHandIsNotTheChoice() async {
+        let before = await opened()
+        await before.listenForSoundsOnly()
+        await before.start()
+        #expect(before.phase.isListening)
+        #expect(await eventually(within: .seconds(20)) { !onDisk().soundsOnlyChosen })
+
+        let after = await opened()
+        #expect(after.phase.isListening)
+    }
+
+    // MARK: - A pause the phone could not save
+
+    @Test("a pause the phone could not save holds while Ozen stays open, is noted, and is saved when the app leaves the screen")
+    func unsavedPauseIsSavedOnLeavingTheScreen() async {
+        let refusing = RefusingDisk()
+        let before = await opened(disk: refusing.disk)
+        refusing.refuses = true
+        await before.togglePause()
+        #expect(before.phase == .paused)
+        #expect(onDisk().pausedAt == nil)
+        await before.retryComingBack()
+        #expect(before.phase == .paused, "the pause did not hold in the run that made it")
+        before.journal?.flush()
+        #expect(SessionJournal(fileURL: journalFile).entries().contains { $0.text.contains("could not save") }, "nothing was noted")
+
+        refusing.refuses = false
+        before.sceneActivityChanged(isActive: false)
+        #expect(onDisk().pausedAt != nil, "the pause was not written again")
+
+        let after = await opened()
+        #expect(after.phase == .idle, "the captions started: \(after.phase)")
+    }
+
+    @Test("a pause the phone could not save is saved when the app comes back to the screen")
+    func unsavedPauseIsSavedOnComingBack() async {
+        let refusing = RefusingDisk()
+        let before = await opened(disk: refusing.disk)
+        refusing.refuses = true
+        await before.togglePause()
+        before.sceneActivityChanged(isActive: false)
+        #expect(onDisk().pausedAt == nil)
+
+        refusing.refuses = false
+        before.sceneActivityChanged(isActive: true)
+        #expect(onDisk().pausedAt != nil, "the pause was not written again")
+    }
+
+    @Test("a start the phone could not save the end of the pause for still starts captions, and the pause is gone from the phone at the next chance")
+    func unsavedRemovalIsRemovedOnLeavingTheScreen() async {
+        let refusing = RefusingDisk()
+        let before = await opened(disk: refusing.disk)
+        await before.togglePause()
+        #expect(onDisk().pausedAt != nil)
+        refusing.refuses = true
+        await before.togglePause()
+        #expect(before.phase.isListening)
+        #expect(onDisk().pausedAt != nil)
+
+        refusing.refuses = false
+        before.sceneActivityChanged(isActive: false)
+        #expect(onDisk().pausedAt == nil, "the pause was not removed")
+
+        let after = await opened()
+        #expect(after.phase.isListening)
+    }
+
+    @Test("the app end in these tests goes by the file: a pause that never reached it is not there afterwards")
+    func theAppEndGoesByTheFile() async {
+        let refusing = RefusingDisk()
+        let before = await opened(disk: refusing.disk)
+        refusing.refuses = true
+        await before.togglePause()
+        #expect(before.phase == .paused)
+
+        let after = await opened()
+        #expect(after.phase.isListening)
+    }
+
+    // MARK: - A clock that was set back
+
+    @Test("a pause stamped after now, from a clock set back, keeps captions stopped and is counted from now on")
+    func futureStampIsCountedFromNow() async {
+        let ahead = Date().timeIntervalSince1970 + 30 * 60 * 60
+        onDisk().pausedAt = ahead
+
+        let after = await opened()
+        #expect(after.phase == .idle, "the captions started: \(after.phase)")
+        let stamped = onDisk().pausedAt
+        #expect(stamped != nil)
+        #expect((stamped ?? ahead) <= Date().timeIntervalSince1970, "the pause still counts from a time that has not come")
     }
 }

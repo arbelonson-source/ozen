@@ -33,4 +33,16 @@ struct FirstAppearanceStartSharedCasesTests {
             #expect(start.rawValue == row["expected"] as! String, "\(row["name"] as! String)")
         }
     }
+
+    @Test("every pause is read as the table says")
+    func pauseAsRead() throws {
+        let rows = try Self.table()["pauseAsRead"] as! [[String: Any]]
+        #expect(rows.count >= 4)
+        for row in rows {
+            let ago = (row["pausedSecondsAgo"] as? NSNumber)?.doubleValue
+            let expected = (row["readSecondsAgo"] as? NSNumber)?.doubleValue
+            let read = FirstAppearanceStart.pauseAsRead(ago.map { Self.now - $0 }, now: Self.now)
+            #expect(read == expected.map { Self.now - $0 }, "\(row["name"] as! String)")
+        }
+    }
 }
