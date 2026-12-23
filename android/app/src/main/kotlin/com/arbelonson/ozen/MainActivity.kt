@@ -266,6 +266,8 @@ class MainActivity : ComponentActivity() {
             // opens Ozen with captions stopped, also on a fresh start.
             if (StartCaptionsRequest.refusedFreshRequest(intent?.action, intent?.component?.className, newIntent, recreated, fromHistory)) {
                 app.captions.takeFirstAppearance()
+            } else if (StartCaptionsRequest.deferredFreshRequest(intent?.action, intent?.component?.className, newIntent, recreated, fromHistory)) {
+                app.captions.captionsAskedFor()
             }
             return
         }
@@ -723,7 +725,13 @@ private fun OzenApp(
                             onTranscribe = { app.transcriber.open(it) },
                         )
                         Front.Captions -> {
-                            LaunchedEffect(Unit) { if (app.captions.takeFirstAppearance()) onLaunch() }
+                            LaunchedEffect(Unit) {
+                                when (app.captions.takeFirstAppearanceStart()) {
+                                    FirstAppearanceStart.Captions -> onLaunch()
+                                    FirstAppearanceStart.SoundsOnly -> onSoundsOnly()
+                                    FirstAppearanceStart.StayStopped -> Unit
+                                }
+                            }
                             CaptionScreen(
                                 screenState,
                                 current.display,

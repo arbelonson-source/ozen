@@ -1,0 +1,11 @@
+{
+  "rows": [
+    { "name": "sounds alone that listen are the saved choice", "chosen": true, "handedOver": false, "stoppedByItself": false, "waitingForCall": false, "expected": true },
+    { "name": "sounds kept only while a recording is transcribed are not the saved choice", "chosen": true, "handedOver": true, "stoppedByItself": false, "waitingForCall": false, "expected": false },
+    { "name": "sounds alone the person ended, or that never opened at their tap, are no longer the saved choice", "chosen": false, "handedOver": false, "stoppedByItself": false, "waitingForCall": false, "expected": false },
+    { "name": "captions handed to a recording with no sounds kept leave nothing chosen", "chosen": false, "handedOver": true, "stoppedByItself": false, "waitingForCall": false, "expected": false },
+    { "name": "sounds alone that stopped by themselves because the microphone would not open leave the saved choice as it was", "chosen": false, "handedOver": false, "stoppedByItself": true, "waitingForCall": false, "expected": null },
+    { "name": "sounds alone waiting for a call to end leave the saved choice as it was", "chosen": false, "handedOver": false, "stoppedByItself": false, "waitingForCall": true, "expected": null },
+    { "name": "sounds kept only for a recording that stopped by themselves are still not the saved choice", "chosen": false, "handedOver": true, "stoppedByItself": true, "waitingForCall": false, "expected": false }
+  ]
+}

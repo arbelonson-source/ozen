@@ -75,6 +75,12 @@ class ListeningRestartTest {
     }
 
     @Test
+    fun `listening paused by hand is not taken up again by a boot or an update`() {
+        for (sdk in 26..29) assertFalse(ListeningRestart.resumesListening(sdk, pausedByHand = true), "$sdk")
+        for (sdk in 26..29) assertTrue(ListeningRestart.resumesListening(sdk, pausedByHand = false), "$sdk")
+    }
+
+    @Test
     fun `only from Android 15 can a boot broadcast come without a restart, so only there is the start time asked`() {
         val boot = "android.intent.action.BOOT_COMPLETED"
         for (sdk in 26..34) assertFalse(ListeningRestart.asksWhenThePhoneStarted(boot, sdk), "$sdk")

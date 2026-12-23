@@ -75,6 +75,7 @@ android {
     sourceSets {
         getByName("test") {
             kotlin.srcDir("../core/src/testSupport/kotlin")
+            kotlin.srcDir("../core/src/testSupportJvm/kotlin")
         }
         getByName("androidTest") {
             kotlin.srcDir("../core/src/testSupport/kotlin")

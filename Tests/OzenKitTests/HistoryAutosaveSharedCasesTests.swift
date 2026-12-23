@@ -89,7 +89,7 @@ struct HistoryAutosaveSharedCasesTests {
             let recordDates = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
                 .compactMap { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
             let newer = (recordDates.max() ?? Date()).addingTimeInterval(5)
-            for path in paths.dropFirst() { try fm.setAttributes([.modificationDate: newer], ofItemAtPath: path.path) }
+            for path in paths { try fm.setAttributes([.modificationDate: newer], ofItemAtPath: path.path) }
             #expect(store.search("needle").count == 1)
             try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: cache.path)
             defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cache.path) }
