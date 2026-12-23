@@ -2,7 +2,25 @@ package com.arbelonson.ozen
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class PhoneStore(var saved: Long? = null) : HandPauseStore {
+    var refuses = false
+
+    override var pausedAt: Long?
+        get() = saved
+        set(value) {
+            save(value)
+        }
+
+    override fun save(pausedAt: Long?): Boolean {
+        if (refuses) return false
+        saved = pausedAt
+        return true
+    }
+}
 
 class HandPauseTest {
     private val hour = 60 * 60 * 1_000L
@@ -65,5 +83,96 @@ class HandPauseTest {
         assertEquals(FirstAppearanceStart.Captions, decide(asked = true, pausedAt = now - 1_000))
         assertEquals(FirstAppearanceStart.Captions, decide(asked = true, chosen = true))
         assertEquals(FirstAppearanceStart.Captions, decide(asked = true, chosen = true, listening = true))
+    }
+
+    @Test
+    fun `the store says whether the pause reached the phone`() {
+        val preferences = DiskPreferences()
+        assertTrue(PreferencesHandPauseStore(preferences).save(now))
+
+        preferences.commitFails = true
+        assertFalse(PreferencesHandPauseStore(preferences).save(now + 1))
+        assertFalse(PreferencesHandPauseStore(preferences).save(null))
+        assertEquals(now, PreferencesHandPauseStore(DiskPreferences(preferences.disk)).pausedAt)
+    }
+
+    @Test
+    fun `a pause the phone could not save still holds while Ozen stays open, is reported, and is saved at the next chance`() {
+        val phone = PhoneStore().apply { refuses = true }
+        val reports = ArrayList<String>()
+        val pause = HandPause(phone) { reports += it }
+
+        pause.pause(now)
+
+        assertTrue(pause.holds(now + 1_000))
+        assertTrue(pause.isUnsaved)
+        assertEquals(1, reports.size)
+        assertNull(phone.saved)
+
+        phone.refuses = false
+        pause.saveAgain()
+
+        assertEquals(now, phone.saved)
+        assertFalse(pause.isUnsaved)
+        assertTrue(pause.holds(now + 1_000))
+    }
+
+    @Test
+    fun `a pause the phone could not remove no longer holds while Ozen stays open, is reported, and is removed at the next chance`() {
+        val phone = PhoneStore(saved = now)
+        val reports = ArrayList<String>()
+        val pause = HandPause(phone) { reports += it }
+        phone.refuses = true
+
+        pause.forget()
+
+        assertFalse(pause.holds(now + 1_000))
+        assertNull(pause.pausedAt(now + 1_000))
+        assertTrue(pause.isUnsaved)
+        assertEquals(1, reports.size)
+
+        phone.refuses = false
+        assertNull(pause.pausedAt(now + 2_000))
+
+        assertNull(phone.saved)
+        assertFalse(pause.isUnsaved)
+    }
+
+    @Test
+    fun `a pause made after one the phone could not remove is the one that holds`() {
+        val phone = PhoneStore(saved = now - hour)
+        val pause = HandPause(phone)
+        phone.refuses = true
+        pause.forget()
+
+        pause.pause(now)
+
+        assertEquals(now, pause.pausedAt(now + 1_000))
+        phone.refuses = false
+        pause.saveAgain()
+        assertEquals(now, phone.saved)
+    }
+
+    @Test
+    fun `a pause stamped after now, from a clock set back, is counted from now on, so it ends within twelve hours`() {
+        val phone = PhoneStore(saved = now + 5 * hour)
+        val pause = HandPause(phone)
+
+        assertTrue(pause.holds(now))
+
+        assertEquals(now, phone.saved)
+        assertTrue(pause.holds(now + 12 * hour - 1))
+        assertFalse(pause.holds(now + 12 * hour))
+    }
+
+    @Test
+    fun `a pause with no stamp from the future is left as it was written`() {
+        val phone = PhoneStore(saved = now - hour)
+        val pause = HandPause(phone)
+
+        assertTrue(pause.holds(now))
+
+        assertEquals(now - hour, phone.saved)
+        assertFalse(pause.isUnsaved)
     }
 }

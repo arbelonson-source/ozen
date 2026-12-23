@@ -150,8 +150,9 @@ class CaptionSession(
     listeningRecords: ListeningRecordStore = PreferencesListeningStore(context),
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
-    private val handPause: HandPauseStore = PreferencesHandPauseStore(context),
+    handPauseStore: HandPauseStore = PreferencesHandPauseStore(context),
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
+    private val handPause = HandPause(handPauseStore) { note(it) }
     private val memoryReading = MemoryReading().also { it.refresh() }
     private val scope: CoroutineScope = errorGuardedScope { pipeline.unexpectedError(it) }
 
@@ -377,24 +378,38 @@ class CaptionSession(
         val asked = askedForCaptions
         askedForCaptions = false
         if (!takeFirstAppearance()) return FirstAppearanceStart.StayStopped
-        return FirstAppearanceStart.decide(
+        val now = System.currentTimeMillis()
+        val start = FirstAppearanceStart.decide(
             askedForCaptions = asked,
-            pausedAt = handPause.pausedAt,
-            now = System.currentTimeMillis(),
+            pausedAt = handPause.pausedAt(now),
+            now = now,
             soundsOnlyChosen = soundsOnlyChoice.chosen,
             soundsOnlyListening = pipeline.soundsOnlyChosen,
         )
+        soundsOnlyComingBack = start == FirstAppearanceStart.SoundsOnly
+        return start
     }
 
-    /** Kept on the phone, so captions paused for a private talk are not started again when Ozen is opened after Android ended it. */
+    /**
+     * The sounds-only start that follows is the saved night choice coming
+     * back at the first appearance, not a new tap: a microphone that will
+     * not open then is tried again and does not end the choice.
+     */
+    private var soundsOnlyComingBack = false
+
+    /**
+     * Kept on the phone, so captions paused for a private talk are not
+     * started again when Ozen is opened after Android ended it. A pause the
+     * phone could not save still holds while Ozen stays open, and is written
+     * again each time the app comes to the front or leaves it.
+     */
     fun pauseByHand() {
-        handPause.pausedAt = System.currentTimeMillis()
+        soundsOnlyComingBack = false
+        handPause.pause(System.currentTimeMillis())
         stopFromNotification()
     }
 
-    private fun forgetHandPause() {
-        if (handPause.pausedAt != null) handPause.pausedAt = null
-    }
+    private fun forgetHandPause() = handPause.forget()
 
     private val loadMarker = ModelLoadMarker(PreferencesMarkerStore(context))
 
@@ -637,6 +652,7 @@ class CaptionSession(
             listeningNoticeCoveredNow.value = active && screenHasFocus
             if (active && microphoneGoneAtRestart) showMicrophoneGone()
             checkCaptionsStillRunning()
+            if (changed) handPause.saveAgain()
             if (changed && active) {
                 light.stop()
                 cameBack()
@@ -952,7 +968,12 @@ class CaptionSession(
 
     /** Sounds kept only while a recording is transcribed are not her night choice: after the app is ended, captions are what she wants back. */
     private fun saveSoundsOnlyChoice() {
-        val chosen = pipeline.soundsOnlyChosen && !recordingHandover.pausedHere
+        val chosen = SoundsOnlyChoice.toSave(
+            chosen = pipeline.soundsOnlyChosen,
+            handedOver = recordingHandover.pausedHere,
+            stoppedByItself = pipeline.soundsOnlyStoppedByItself,
+            waitingForCall = pipeline.soundsOnlyWaitsForCall,
+        ) ?: return
         if (soundsOnlyChoice.chosen != chosen) soundsOnlyChoice.chosen = chosen
     }
 
@@ -976,19 +997,22 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        val comingBack = soundsOnlyComingBack
+        soundsOnlyComingBack = false
         forgetHandPause()
         restartRefused = false
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
         dropRecordingHandover()
-        scope.launch { pipeline.listenForSoundsOnly(chosenSettings()) }
+        scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
+        soundsOnlyComingBack = false
         forgetHandPause()
         dropRecordingHandover()
         restartRefused = false
@@ -996,7 +1020,7 @@ class CaptionSession(
         CaptionState.startRefused(false)
         replies.userTookControl()
         if (ServiceRestart.soundsOnlyAfterRestart(afterRestart, soundsOnlyChoice.chosen)) {
-            scope.launch { pipeline.listenForSoundsOnly(chosenSettings()) }
+            scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
             return
         }
         scope.launch {
@@ -1288,7 +1312,9 @@ class CaptionSession(
     /**
      * The phone started the listening service again after ending the app.
      * Whether captions may start is [ServiceRestart]'s call; when they may
-     * not, the stopped-captions notice says so.
+     * not, the stopped-captions notice says so. Captions paused by hand
+     * stay stopped without a notice, and the pause is kept: only the
+     * person starts them again.
      */
     fun resumeAfterRestart(): Boolean {
         // No screen has opened in this process to set the app's language, and
@@ -1296,8 +1322,13 @@ class CaptionSession(
         // the default one.
         StartCaptionsRequest.applyAppLanguage(settings)
         note("Captions restarted by the phone after the app was ended")
-        tellListeningCut()
-        if (ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = mayStartCaptions(), soundsOnly = soundsOnlyChoice.chosen)) return true
+        val paused = handPause.holds(System.currentTimeMillis())
+        if (!paused) tellListeningCut()
+        if (ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = mayStartCaptions(), soundsOnly = soundsOnlyChoice.chosen, pausedByHand = paused)) return true
+        if (paused) {
+            note("Captions not started again: they were paused by hand")
+            return false
+        }
         note("Captions not started again: the app was ended while it set up the model")
         // Starting up took the marker. Android may end this process again
         // before she opens Ozen, and the next start must still know the
