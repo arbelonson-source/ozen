@@ -98,6 +98,30 @@ public final class LiveCaptionViewModel {
     private func keepAwaySound() {
         awaySoundStore?.write(awaySound.waitingRecord)
     }
+
+    /// What the first opening after iOS ended the app in the background
+    /// starts (`FirstAppearanceStart`): captions paused by hand stay
+    /// paused for a while, and a night of sounds only comes back as sounds
+    /// only. Kept on this phone alone, out of iCloud and computer backups.
+    @ObservationIgnored private let openingChoice: OpeningChoiceStore?
+
+    /// The Pause button, or Siri's "stop captions": a private talk must not
+    /// be captioned and saved because iOS ended the app meanwhile.
+    private func pauseByHand() {
+        openingChoice?.pausedAt = Date().timeIntervalSince1970
+    }
+
+    private func forgetHandPause() {
+        openingChoice?.pausedAt = nil
+    }
+
+    /// Follows captions and sounds-only into the saved choice. Not before
+    /// the caption screen's first appearance, which is what reads it.
+    private func keepOpeningChoice() {
+        guard let openingChoice, hasHandledLaunch else { return }
+        if pipeline.phase.isListening || pipeline.isListeningForSoundsOnly { openingChoice.pausedAt = nil }
+        openingChoice.soundsOnlyChosen = pipeline.soundsOnlyChosen && !captionsHeldForRecording
+    }
     @ObservationIgnored private var keywordAttention = KeywordAttentionPolicy()
     @ObservationIgnored private var handledKeywordHitIDs: Set<UUID> = []
     @ObservationIgnored private var batteryNoticePosted = false
@@ -326,7 +350,7 @@ public final class LiveCaptionViewModel {
 
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
-    public convenience init(settingsStore: SettingsStore) {
+    public convenience init(settingsStore: SettingsStore, openingChoiceFile: URL? = nil) {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
         let backgroundState = AppBackgroundState.shared
@@ -398,6 +422,7 @@ public final class LiveCaptionViewModel {
             problemAudio: ProblemAudioStore(directory: support.appendingPathComponent("problem-audio", isDirectory: true)),
             listeningRecorder: ListeningRecords.makeRecorder(),
             awaySoundStore: UserDefaultsAwaySoundStore(),
+            openingChoice: OpeningChoiceStore(fileURL: openingChoiceFile ?? support.appendingPathComponent("ozen-opening-choice.json")),
             previewDemand: previewDemand,
             modelStore: WhisperModelStore(),
             modelLoadingMarker: loadingMarker
@@ -432,6 +457,7 @@ public final class LiveCaptionViewModel {
         problemAudio: ProblemAudioStore? = nil,
         listeningRecorder: ListeningRecorder? = nil,
         awaySoundStore: (any AwaySoundRecordStore)? = nil,
+        openingChoice: OpeningChoiceStore? = nil,
         previewDemand: PreviewDemandBox = PreviewDemandBox(),
         modelStore: WhisperModelStore? = nil,
         modelLoadingMarker: ModelLoadingMarker? = nil
@@ -445,6 +471,7 @@ public final class LiveCaptionViewModel {
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
         self.awaySoundStore = awaySoundStore
+        self.openingChoice = openingChoice
         self.pipeline = pipeline
         self.journal = journal
         self.problemAudio = problemAudio
@@ -521,6 +548,7 @@ public final class LiveCaptionViewModel {
                 }
                 self?.holdCaptionsIfStillSpeaking()
                 self?.checkCaptionsStillRunning()
+                self?.keepOpeningChoice()
                 self?.checkDownloadBackgrounded()
                 self?.refreshLockScreen()
             }
@@ -1194,6 +1222,8 @@ public final class LiveCaptionViewModel {
         }
         settings.hasCompletedOnboarding = false
         persist()
+        keepOpeningChoice()
+        forgetHandPause()
         hasHandledLaunch = false
     }
 
@@ -1232,18 +1262,36 @@ public final class LiveCaptionViewModel {
         }
         switch pending {
         case .stopCaptions:
+            pauseByHand()
             return
         case .speak(let text):
             let spoken = speak(text)
             reportSpeak(spoken)
             if spoken { await waitUntilSpeechEnds() }
-            await start()
+            await startAsLeft()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.
             isShowingBigText = true
-            await start()
+            await startAsLeft()
         case .startCaptions, nil:
-            await start()
+            await startAsLeft(askedForCaptions: pending == .startCaptions)
+        }
+    }
+
+    /// After iOS ended the app, what was left decides: captions, sounds
+    /// only, or nothing. "Start captions" from Siri or the Control Center
+    /// button always starts captions.
+    private func startAsLeft(askedForCaptions: Bool = false) async {
+        switch FirstAppearanceStart.decide(
+            askedForCaptions: askedForCaptions,
+            pausedAt: openingChoice?.pausedAt,
+            now: Date().timeIntervalSince1970,
+            soundsOnlyChosen: openingChoice?.soundsOnlyChosen ?? false,
+            soundsOnlyListening: pipeline.isListeningForSoundsOnly
+        ) {
+        case .captions: await start()
+        case .soundsOnly: await listenForSoundsOnly()
+        case .stayStopped: break
         }
     }
 
@@ -1274,6 +1322,7 @@ public final class LiveCaptionViewModel {
         case .startCaptions:
             captionsHeldForRecording = false
             modelLoadCrash = nil
+            forgetHandPause()
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
             // phone's own sentence. A phone that has gone quiet without
@@ -1293,6 +1342,8 @@ public final class LiveCaptionViewModel {
             speechPause.userTookControl()
             await saveFitMeasurementIfReady()
             pipeline.stop()
+            pauseByHand()
+            keepOpeningChoice()
             historySessionDidChangePhase()
             checkCaptionsStillRunning()
         case .speak(let text):
@@ -1321,6 +1372,7 @@ public final class LiveCaptionViewModel {
 
     public func start() async {
         modelLoadCrash = nil
+        forgetHandPause()
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }
@@ -1423,6 +1475,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func retry() async {
+        forgetHandPause()
         await pipeline.retryAfterTap(settings: settings)
         historySessionDidChangePhase()
     }
@@ -1434,11 +1487,15 @@ public final class LiveCaptionViewModel {
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
     public func listenForSoundsOnly(forRecording: Bool = false) async {
-        if !forRecording { captionsHeldForRecording = false }
+        if !forRecording {
+            captionsHeldForRecording = false
+            forgetHandPause()
+        }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
         await pipeline.listenForSoundsOnly()
         if pipeline.isListeningForSoundsOnly { soundsOnlyStarts += 1 }
+        keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
     }
@@ -1447,13 +1504,17 @@ public final class LiveCaptionViewModel {
         if !forRecording { captionsHeldForRecording = false }
         speechPause.userTookControl()
         if pipeline.phase == .paused {
+            forgetHandPause()
             await pipeline.resume(settings: settings)
         } else if pipeline.phase.isListening {
             await saveFitMeasurementIfReady()
             pipeline.pause(releasingAudio: true)
+            if !forRecording { pauseByHand() }
         } else if pipeline.phase == .idle {
+            forgetHandPause()
             await pipeline.start(settings: settings)
         }
+        keepOpeningChoice()
         historySessionDidChangePhase()
     }
 

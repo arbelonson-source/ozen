@@ -94,7 +94,10 @@ enum ScreenshotFixtures {
             if !homeServerVariants.contains(variant) { seeded.cloudProvider = .gemini }
             try? SettingsStore(fileURL: url).save(seeded)
         }
-        let viewModel = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: url))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: url),
+            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json")
+        )
 
         switch variant {
         case .onboarding:
