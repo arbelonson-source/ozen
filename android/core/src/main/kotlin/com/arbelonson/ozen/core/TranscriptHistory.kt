@@ -10,6 +10,7 @@ import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -680,11 +681,21 @@ data class TranscriptSessionSummary(
 class TranscriptHistoryStore(
     private val directory: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
-    /** False when the store is made on the main thread: its owner then calls [sweepStrayTemporaries] on another one. */
+    /**
+     * False when the store is made on the main thread: its owner then calls
+     * [sweepStrayTemporaries] on another one, and the store's first save,
+     * edit, delete or listing runs the sweep first if it has not run yet.
+     */
     sweepsOnOpen: Boolean = true,
 ) {
     /** Test-only: runs between an edit's read of a conversation file and its write. */
     internal var betweenPatchReadAndWrite: (() -> Unit)? = null
+
+    /** Test-only: runs in a sweep after it retries cache deletes, before it looks for old temporaries. */
+    internal var beforeTemporarySweep: (() -> Unit)? = null
+
+    /** Test-only: runs in a save once its temporary copy is written, before the copy is moved into place. */
+    internal var whileSaving: ((File) -> Unit)? = null
 
     private val shared = sharedStateForFolder(directory)
     private val lock: Any = shared.lock
@@ -695,8 +706,15 @@ class TranscriptHistoryStore(
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
+    private val sweepPending = AtomicBoolean(!sweepsOnOpen)
+
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
+    }
+
+    private fun sweepIfPending() {
+        if (!sweepPending.get()) return
+        synchronized(lock) { if (sweepPending.get()) sweepStrayTemporaries() }
     }
 
     private fun fileFor(id: UUID): File = File(directory, "${historyUuidText(id)}.json")
@@ -756,12 +774,13 @@ class TranscriptHistoryStore(
         updateSearchCaches: Boolean = true,
         throttleCaches: Boolean = false,
     ): Boolean = synchronized(lock) {
+        sweepIfPending()
         if (record.segments.isEmpty()) return false
         Files.createDirectories(directory.toPath())
         val file = fileFor(record.id)
         val toSave = keepingSavedDetails(record)
         forget(record.id)
-        PrivateFileWrites.write(file, encodedLines.encode(toSave))
+        PrivateFileWrites.write(file, encodedLines.encode(toSave)) { whileSaving?.invoke(it) }
         remember(toSave, file)
         if (!updateSearchCaches) return true
         if (throttleCaches && !cacheRefreshDue(record.id)) return true
@@ -1020,8 +1039,10 @@ class TranscriptHistoryStore(
     }
 
     /** The conversation files in the directory, without reading them. */
-    private fun recordFiles(): List<File> =
-        directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+    private fun recordFiles(): List<File> {
+        sweepIfPending()
+        return directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+    }
 
     private fun readBytes(file: File): ByteArray? = try {
         file.readBytes()
@@ -1311,6 +1332,7 @@ class TranscriptHistoryStore(
         throwIfUnreadable: Boolean = false,
         patch: (JsonObject) -> JsonObject?,
     ): Boolean = synchronized(lock) {
+        sweepIfPending()
         if (!file.exists()) return false
         val data = (if (throwIfUnreadable) file.readBytes() else readBytes(file)) ?: return false
         val whole = lenientHistory { parseHistoryJson(strictUtf8(data)).asHistoryObject() }
@@ -1380,8 +1402,14 @@ class TranscriptHistoryStore(
         }
     }
 
-    fun sweepStrayTemporaries(olderThanMillis: Long = 60_000) {
+    // The whole sweep holds the save lock: a save or an edit has its
+    // temporary copy on disk only while it holds that lock, so the sweep
+    // never takes one still in flight for a leftover, however old a clock
+    // jump or a long pause makes it look.
+    fun sweepStrayTemporaries(olderThanMillis: Long = 60_000): Unit = synchronized(lock) {
+        sweepPending.set(false)
         retryCacheDeletes()
+        beforeTemporarySweep?.invoke()
         removeOldTemporaries(olderThanMillis)
     }
 
@@ -1398,6 +1426,7 @@ class TranscriptHistoryStore(
     }
 
     fun delete(id: UUID): Unit = synchronized(lock) {
+        sweepIfPending()
         removeOldTemporaries()
         forget(id)
         encodedLines.forget(id)

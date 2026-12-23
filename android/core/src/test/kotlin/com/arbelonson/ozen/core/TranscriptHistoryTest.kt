@@ -6,6 +6,8 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
@@ -645,6 +647,54 @@ class TranscriptHistoryTest {
             assertFalse(oldRecord.exists(), "the sweep left a temporary conversation copy")
             assertFalse(oldSummary.exists(), "the sweep left a temporary cache copy")
             assertTrue(fresh.exists(), "a write in flight must survive")
+        }
+    }
+
+    @Test
+    fun `a store opened without its sweep sweeps before its first save, edit or listing`() {
+        val firstUses: List<Pair<String, (TranscriptHistoryStore, UUID) -> Unit>> = listOf(
+            "save" to { store, _ -> store.save(record(startedAt = 1.0, segments = listOf(segment(text = "hello")))) },
+            "rename" to { store, id -> store.rename(id, "Kitchen") },
+            "listing" to { store, _ -> store.listSummaries() },
+        )
+        for ((use, firstUse) in firstUses) {
+            withHistoryDirectory("ozen-history") { dir ->
+                val earlier = record(startedAt = 1.0, segments = listOf(segment(text = "earlier")))
+                TranscriptHistoryStore(dir).save(earlier)
+                val (oldRecord, oldSummary, fresh) = strays(dir)
+
+                firstUse(TranscriptHistoryStore(dir, sweepsOnOpen = false), earlier.id)
+                assertFalse(oldRecord.exists(), "the first $use left a temporary conversation copy")
+                assertFalse(oldSummary.exists(), "the first $use left a temporary cache copy")
+                assertTrue(fresh.exists(), "a write in flight must survive the first $use")
+            }
+        }
+    }
+
+    @Test
+    fun `a deferred sweep never deletes the copy a save is about to move into place`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir, sweepsOnOpen = false)
+            val saved = record(startedAt = 1.0, segments = listOf(segment(text = "still being written")))
+            val copyWritten = CountDownLatch(1)
+            val swept = CountDownLatch(1)
+            var saveFailure: Throwable? = null
+            var saving: Thread? = null
+            store.whileSaving = { temporary ->
+                temporary.setLastModified(System.currentTimeMillis() - 300_000)
+                copyWritten.countDown()
+                swept.await(1, TimeUnit.SECONDS)
+            }
+            store.beforeTemporarySweep = {
+                saving = thread { saveFailure = runCatching { store.save(saved) }.exceptionOrNull() }
+                copyWritten.await(1, TimeUnit.SECONDS)
+            }
+
+            store.sweepStrayTemporaries()
+            swept.countDown()
+            saving!!.join(10_000)
+            assertNull(saveFailure, "the sweep deleted the copy the save was moving into place")
+            assertEquals(listOf("still being written"), store.load(saved.id)?.segments?.map { it.text })
         }
     }
 
