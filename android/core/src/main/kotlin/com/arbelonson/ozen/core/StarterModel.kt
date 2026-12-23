@@ -23,4 +23,9 @@ object StarterModel {
         val starter = if (modelReady) null else settingsFor(chosen)
         return if (starter == null) BuiltInWhileWaiting.Resume(chosen, keepsBuiltIn = false) else BuiltInWhileWaiting.Resume(starter, keepsBuiltIn = true)
     }
+
+    fun wasOnlyCutOff(kind: EngineUnavailability.Kind?): Boolean = kind == EngineUnavailability.Kind.ModelDownloadFailed
+
+    fun chosenIsFurtherAlong(chosenLeftMegabytes: Int, starterLeftMegabytes: Int?): Boolean =
+        chosenLeftMegabytes > 0 && chosenLeftMegabytes <= (starterLeftMegabytes ?: 0)
 }

@@ -1197,7 +1197,7 @@ class CaptionPipeline(
                 if (refuseDownload(megabytes, allowCellular)) return
             }
             if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
-                if (coverDownloadWithStarter(settings, neededMegabytes, run)) return
+                if (coverDownloadWithStarter(settings, megabytes, neededMegabytes, run)) return
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
             }
@@ -1437,6 +1437,7 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
         starterGivenUp = false
+        starterCutOff = false
         if (starterCover && waitingModelJob == null) preparing?.engine?.let { starting -> scope.launch { starting.cancelDownload() } }
         starterCover = false
         endWaitingModel()
@@ -1775,6 +1776,7 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         recovery.reset()
         outageWaited = 0.0
+        letCutOffStarterBack()
         retry(settings)
     }
 
@@ -4163,6 +4165,14 @@ class CaptionPipeline(
     private var starterCover = false
     private var finalsHandled = 0
     private var starterGivenUp = false
+    // Base was given up only because its download was cut off. It is tried
+    // again once the connection returns or the person taps Retry, not at
+    // every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+
+    private fun letCutOffStarterBack() {
+        if (starterCutOff) starterGivenUp = false
+    }
     // Counts the Base starts running: a network change then must not begin the
     // chosen model's download beside them, which a Base start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4253,9 +4263,20 @@ class CaptionPipeline(
      * takes over at a pause. Base that can't get ready leaves the chosen
      * model's own download first, as before. False where there is no starter.
      */
-    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID): Boolean {
+    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID): Boolean {
         val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
-        val starterNeeds = probeEngine(probed).pendingInstallMegabytes() ?: 0
+        val probe = probeEngine(probed)
+        // Back after a cut-off: the chosen model went on downloading in
+        // Base's place meanwhile, and may now be the nearer of the two.
+        if (starterCutOff) {
+            val starterLeft = probe.pendingDownloadMegabytes()
+            if (runID != run) return true
+            if (StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes, starterLeft)) {
+                logEvent(PipelineEvent.Kind.Note("the chosen model has no more left to download than Base, the chosen model downloads first"))
+                return false
+            }
+        }
+        val starterNeeds = probe.pendingInstallMegabytes() ?: 0
         if (runID != run) return true
         val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
         if (runID != run) return true
@@ -4287,7 +4308,10 @@ class CaptionPipeline(
             cancelScheduledRetry()
             val turnedAway = failure.reason.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi ||
                 ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) != ModelDownloadGate.Decision.Proceed
-            if (!turnedAway) starterGivenUp = true
+            if (!turnedAway) {
+                starterGivenUp = true
+                starterCutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability?.kind)
+            }
             starterCover = false
             tearDownSession()
             phase = PipelinePhase.Idle
@@ -4602,6 +4626,8 @@ class CaptionPipeline(
         val allowCellular = allowsCellularDownload
         val previous = lastNetwork
         lastNetwork = conditions
+        val couldDownload = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
+        if (!couldDownload && ModelDownloadGate.canRetryDownload(conditions, allowCellular)) letCutOffStarterBack()
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {

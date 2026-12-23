@@ -20,4 +20,12 @@ public enum StarterModel {
         guard !modelReady, let starter = settingsFor(chosen) else { return BuiltInWhileWaiting.resumeSettings(chosen: chosen, modelReady: modelReady) }
         return (starter, true)
     }
+
+    public static func wasOnlyCutOff(_ kind: EngineUnavailability.Kind?) -> Bool {
+        kind == .modelDownloadFailed
+    }
+
+    public static func chosenIsFurtherAlong(chosenLeftMegabytes: Int, starterLeftMegabytes: Int?) -> Bool {
+        chosenLeftMegabytes > 0 && chosenLeftMegabytes <= (starterLeftMegabytes ?? 0)
+    }
 }
