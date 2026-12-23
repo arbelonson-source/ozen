@@ -489,6 +489,11 @@ class HomeServerEngine(
             throw HomeServer.connectionFailure(error, "could not connect: ")
         }
         try {
+            // Opening can take seconds; a code deleted meanwhile must not be
+            // sent. A replaced one is not looked up: this engine keeps the
+            // code it was built with for its own computer, and the pipeline
+            // builds a new engine for the new code.
+            if (token().isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
             // Sent inside the timed wait: a connection that never completes
             // (a computer asleep, a route that goes nowhere) holds the send
             // itself, for the system's minute rather than these seconds.

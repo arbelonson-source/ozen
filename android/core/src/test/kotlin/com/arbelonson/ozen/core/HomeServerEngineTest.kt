@@ -73,6 +73,23 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a code deleted while the check was still connecting is not sent`() = runTest {
+        val socket = socket(READY)
+        var code: String? = "oldcode"
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { code },
+            connector = object : HomeServerConnecting {
+                override suspend fun open(url: java.net.URI): HomeServerSocket = socket.also { code = null }
+            },
+            timeSource = testScheduler.timeSource,
+        )
+        val answer = engine.checkAvailability("he")
+        assertTrue(socket.sentTexts.none { it.contains("oldcode") }, "the deleted code was sent: ${socket.sentTexts}")
+        assertEquals(HomeServerCheck.NotSetUp, HomeServerCheck.of(answer, 0.0))
+    }
+
+    @Test
     fun `what release the computer says it runs reaches the app at each hello, and an old one saying none too`() = runTest {
         val stamped = """{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"""
         for ((reply, expected) in listOf(stamped to "v0.4.130", READY to null)) {
