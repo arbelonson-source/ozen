@@ -680,6 +680,8 @@ data class TranscriptSessionSummary(
 class TranscriptHistoryStore(
     private val directory: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    /** False when the store is made on the main thread: its owner then calls [sweepStrayTemporaries] on another one. */
+    sweepsOnOpen: Boolean = true,
 ) {
     /** Test-only: runs between an edit's read of a conversation file and its write. */
     internal var betweenPatchReadAndWrite: (() -> Unit)? = null
@@ -694,7 +696,7 @@ class TranscriptHistoryStore(
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
     init {
-        sweepStrayTemporaries()
+        if (sweepsOnOpen) sweepStrayTemporaries()
     }
 
     private fun fileFor(id: UUID): File = File(directory, "${historyUuidText(id)}.json")

@@ -634,6 +634,21 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun `a store opened without its sweep leaves the folder alone until its owner sweeps it`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val (oldRecord, oldSummary, fresh) = strays(dir)
+
+            val store = TranscriptHistoryStore(dir, sweepsOnOpen = false)
+            assertTrue(oldRecord.exists() && oldSummary.exists(), "opening the store read and swept its folder")
+
+            store.sweepStrayTemporaries()
+            assertFalse(oldRecord.exists(), "the sweep left a temporary conversation copy")
+            assertFalse(oldSummary.exists(), "the sweep left a temporary cache copy")
+            assertTrue(fresh.exists(), "a write in flight must survive")
+        }
+    }
+
+    @Test
     fun `retention sweep removes old stray temporaries but keeps a fresh one`() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
