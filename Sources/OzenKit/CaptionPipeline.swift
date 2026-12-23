@@ -647,6 +647,11 @@ public final class CaptionPipeline {
     /// microphone-denied failure that the main screen shows, so a screen
     /// that asked for it can see that it was answered and close itself.
     public private(set) var soundsOnlyStarts = 0
+    /// A sounds-only request not yet answered: put off by a call, or
+    /// refused for a moment and retrying. It counts once, when it listens
+    /// or is refused the permission, not when sound alerts resume by
+    /// themselves after a voice sample.
+    private var soundsOnlyRequestPending = false
 
     private var soundsOnlyAskedDuringCall = false
     /// A retry that came due while a voice sample was recording, with the
@@ -760,6 +765,7 @@ public final class CaptionPipeline {
             return
         }
         soundsOnlyAskedDuringCall = false
+        soundsOnlyRequestPending = false
         // Only a second model loading on the phone is worth waiting for: the
         // home computer, the cloud and Apple's recognizer load nothing here,
         // and waiting kept captions on "loading model" after the home
@@ -1200,6 +1206,7 @@ public final class CaptionPipeline {
 
     public func stop() {
         stopCount += 1
+        soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
         starterGivenUp = false
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
@@ -1301,6 +1308,7 @@ public final class CaptionPipeline {
             return
         }
         soundsOnlyAskedDuringCall = false
+        soundsOnlyRequestPending = false
         // A pause is not a new start: the phone's model that was covering
         // for the cloud or the home computer (the caller's settings still
         // say so) carries on, rather than trying it again with nothing
@@ -1384,6 +1392,9 @@ public final class CaptionPipeline {
     /// language changed. The transcript is kept; a switch mid-conversation
     /// shouldn't wipe what was already read.
     public func restart(settings: AppSettings) async {
+        // A refused sounds-only start runs no captions to restart, and its
+        // retry must not become captions; it reads the settings when tapped.
+        if phase.failure?.soundsOnlyRetry != nil { return }
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -2183,7 +2194,7 @@ public final class CaptionPipeline {
                 }
             }
         } else if soundsOnlyChosen {
-            await listenForSoundsOnly()
+            await openSoundsOnly(answering: false)
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
         }
@@ -4555,7 +4566,7 @@ public final class CaptionPipeline {
                 guard let self, !systemInterrupted else { return }
                 if soundsOnlyAskedDuringCall {
                     soundsOnlyAskedDuringCall = false
-                    await answerSoundsOnlyRequest(retrying: true)
+                    await listenForSoundsOnly(retrying: true)
                 } else if soundsOnlyChosen {
                     await listenForSoundsOnly(retrying: true)
                 }
@@ -4720,20 +4731,31 @@ public final class CaptionPipeline {
     /// From listening, paused or idle; not during a call or a voice sample.
     /// Starting captions again (or stopping) ends it.
     public func listenForSoundsOnly() async {
-        guard !soundsOnlyOpening.contains(runID) else { return }
-        soundsOnlyAttempts = 0
-        await answerSoundsOnlyRequest(retrying: false)
+        await openSoundsOnly(answering: true)
     }
 
-    private func answerSoundsOnlyRequest(retrying: Bool) async {
-        await listenForSoundsOnly(retrying: retrying)
-        if isListeningForSoundsOnly || phase.failure?.soundsOnlyRetry != nil { soundsOnlyStarts += 1 }
+    private func openSoundsOnly(answering: Bool) async {
+        guard !soundsOnlyOpening.contains(runID) else { return }
+        soundsOnlyAttempts = 0
+        if answering { soundsOnlyRequestPending = true }
+        await listenForSoundsOnly(retrying: false)
+    }
+
+    private func answerPendingSoundsOnlyRequest() {
+        guard soundsOnlyRequestPending else { return }
+        if isListeningForSoundsOnly || phase.failure?.soundsOnlyRetry != nil {
+            soundsOnlyRequestPending = false
+            soundsOnlyStarts += 1
+        } else if !soundsOnlyChosen, !soundsOnlyAskedDuringCall {
+            soundsOnlyRequestPending = false
+        }
     }
 
     /// `retrying` is a start by itself after the microphone stopped or a
     /// call ended: it keeps the count of attempts and, when it still cannot
     /// open the microphone, backs off instead of giving up at once.
     private func listenForSoundsOnly(retrying: Bool) async {
+        defer { answerPendingSoundsOnlyRequest() }
         switch phase {
         case .listening, .paused, .idle: break
         default: return

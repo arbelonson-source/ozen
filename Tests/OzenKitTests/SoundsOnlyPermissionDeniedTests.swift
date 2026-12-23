@@ -118,4 +118,60 @@ struct SoundsOnlyPermissionDeniedTests {
             #expect((pipeline.phase.failure?.kind == .microphonePermissionDenied) == (answer == .denied))
         }
     }
+
+    @Test("A request made during a call that is refused at first still dismisses Settings once its retry listens", .timeLimit(.minutes(1)))
+    func deferredRequestRetried() async {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.prepareError = NSError(domain: "AVAudioSession", code: 561_017_449)
+        let pipeline = makePipeline(audio: audio)
+        defer { pipeline.stop() }
+        let gate = PrepareGate()
+        pipeline.soundsOnlyRetryWait = { _ in await gate.wait() }
+        pipeline.systemInterruptionChanged(active: true)
+        await pipeline.listenForSoundsOnly()
+        pipeline.systemInterruptionChanged(active: false)
+        #expect(await eventually { audio.calls.contains("prepareSession") })
+        #expect(pipeline.soundsOnlyChosen)
+        #expect(!pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.soundsOnlyStarts == 0)
+        audio.prepareError = nil
+        await gate.open()
+        #expect(await eventually { pipeline.isListeningForSoundsOnly })
+        #expect(pipeline.soundsOnlyStarts == 1)
+    }
+
+    @Test("Sound alerts coming back after a voice sample are not a new request", .timeLimit(.minutes(1)))
+    func voiceSampleResumeIsNotARequest() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = makePipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.soundsOnlyStarts == 1)
+        let recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
+        #expect(await eventually { pipeline.isRecordingVoice && audio.calls.filter { $0 == "startCapture" }.count == 2 })
+        audio.push([Float](repeating: 0.1, count: 8_000))
+        _ = await recording.value
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.soundsOnlyStarts == 1)
+    }
+
+    @Test("A settings change after the refusal keeps the sound-alerts retry and starts no captions")
+    func settingsChangeKeepsSoundsOnlyRetry() async throws {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.permissionAnswer = .denied
+        let pipeline = makePipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly()
+        let failure = try #require(pipeline.phase.failure)
+        audio.permissionAnswer = .granted
+        await pipeline.restart(settings: .default)
+        #expect(pipeline.phase.failure == failure)
+        #expect(!pipeline.phase.isListening)
+        await pipeline.retryAfterTap(settings: .default)
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(!pipeline.phase.isListening)
+    }
 }
