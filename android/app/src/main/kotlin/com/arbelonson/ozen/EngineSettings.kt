@@ -341,14 +341,20 @@ class EngineSettings(
             EntriesStored(codeStored, restarted, stored.written, codeKept = codeStored || !typedCode)
         }
 
-    /** Stores a typed code and address, restarts captions once for them, then tries the connection. */
+    /**
+     * Stores a typed code and address, restarts captions once for them, then tries the connection.
+     * Null when the typed code could not be saved: the computer saved before would be tested instead,
+     * and a "Connected" would suggest the new pairing works, so Settings only says the code wasn't saved.
+     */
     suspend fun testConnection(
         addressDraft: String,
         pairingCodeDraft: String = "",
         target: AppSettings = settings.current.value,
         onStored: (EntriesStored) -> Unit = {},
-    ): HomeServerCheck {
-        onStored(storeHomeComputerEntries(addressDraft, pairingCodeDraft, target))
+    ): HomeServerCheck? {
+        val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
+        onStored(stored)
+        if (!stored.codeKept) return null
         return checkHomeComputer()
     }
 
