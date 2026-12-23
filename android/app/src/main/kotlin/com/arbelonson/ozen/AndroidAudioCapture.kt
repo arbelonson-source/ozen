@@ -23,6 +23,7 @@ import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.AudioPortType
+import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.EnergyVoiceDetector
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneSoundListening
@@ -30,6 +31,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * The microphone for the caption pipeline: 16 kHz mono from the source
@@ -129,7 +131,6 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @Volatile
     private var source: Source? = null
     private val record: AudioRecord? get() = source?.record
-    override val capturingPlayback: Boolean get() = source?.playback == true
 
     @Volatile
     private var running = false
@@ -206,8 +207,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         refreshInputs()
     }
 
+    override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
+
     @SuppressLint("MissingPermission")
-    override fun startCapture(): Flow<FloatArray> = callbackFlow {
+    override fun startTaggedCapture(): Flow<CapturedChunk> = callbackFlow {
         stopCapture()
         val seen = sourceVersion
         val first = openSource()
@@ -230,10 +233,12 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                     source = it
                     main.post { routingChanged() }
                 },
-                heard = { buffer, read ->
+                heard = { from, buffer, read ->
                     val chunk = FloatArray(read) { buffer[it] / 32768f }
                     inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
-                    trySend(chunk)
+                    // Its source is told here, where it is recorded: by the time a
+                    // waiting chunk is read, the recording may be of something else.
+                    trySend(CapturedChunk(chunk, from.playback))
                 },
                 running = { running },
             )
@@ -452,7 +457,7 @@ internal class CaptureLoop<R : Any>(
     private val read: (R, ShortArray) -> Int,
     private val retire: (R) -> Unit,
     private val adopted: (R) -> Unit,
-    private val heard: (ShortArray, Int) -> Unit,
+    private val heard: (R, ShortArray, Int) -> Unit,
     private val running: () -> Boolean,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
@@ -497,7 +502,7 @@ internal class CaptureLoop<R : Any>(
                 pause(EMPTY_READ_PAUSE_MS)
                 continue
             }
-            heard(buffer, count)
+            heard(current, buffer, count)
         }
         return false
     }

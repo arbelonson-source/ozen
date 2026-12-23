@@ -86,6 +86,28 @@ class CaptionPipelinePhoneSoundSilenceTest {
     }
 
     @Test
+    fun `phone sound still waiting to be read when the microphone returns is not counted as microphone silence`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        pipeline.start(AppSettings.default)
+        val microphone = audio.selectedInputUID!!
+        audio.usePhoneSound()
+        audio.feedAll(List(20) { FloatArray(1_600) })
+        // Recorded from the phone's sound, read only once the recorder is back on the microphone.
+        repeat(30) { audio.push(FloatArray(1_600)) }
+        audio.selectInput(microphone)
+        audio.capturingPlayback = false
+
+        audio.feedAll(List(79) { FloatArray(1_600) })
+        delay(CaptionPipeline.IDLE_CHECK_SECONDS.seconds)
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(0, pipeline.stats.audioStalls)
+        audio.feedAll(listOf(FloatArray(1_600)))
+        delay(CaptionPipeline.IDLE_CHECK_SECONDS.seconds)
+        assertEquals(PipelineFailure.Kind.AudioSessionFailed, pipeline.phase.failure?.kind)
+        assertEquals(1, pipeline.stats.audioStalls)
+    }
+
+    @Test
     fun `phone sound that stops delivering chunks at all still fails`() = runTest {
         val (pipeline, audio, _) = makePipeline(audioWatchdog = AudioStallWatchdog(stallSeconds = 0.5))
         audio.usePhoneSound()

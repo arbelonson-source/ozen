@@ -14,6 +14,7 @@ class CaptureLoopTest {
     private var pauses = mutableListOf<Long>()
     private val retired = mutableListOf<String>()
     private val adopted = mutableListOf<String>()
+    private val heardFrom = mutableListOf<String>()
     private var script: (String, Int) -> Int = { _, _ -> 100 }
     private var stopAfterReads = 5
 
@@ -31,7 +32,7 @@ class CaptureLoopTest {
         },
         retire = { retired += it },
         adopted = { adopted += it },
-        heard = { _, _ -> },
+        heard = { from, _, _ -> heardFrom += from },
         running = { reads < stopAfterReads },
         now = { clock },
         pause = {
@@ -93,6 +94,16 @@ class CaptureLoopTest {
         assertEquals(1, opens)
         assertEquals(listOf("first"), retired)
         assertEquals("next", loop.current)
+    }
+
+    @Test
+    fun everyChunkIsReportedWithTheRecordingItWasReadFrom() {
+        script = { _, read ->
+            if (read == 2) version = 1
+            100
+        }
+        assertFalse(loop().run())
+        assertEquals(listOf("first", "first", "next", "next", "next"), heardFrom)
     }
 
     @Test
