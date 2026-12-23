@@ -78,11 +78,14 @@ public struct BatteryAdvisor: Sendable, Equatable {
     /// until they are stopped or paused. A failure counts too: captions
     /// retrying, or the microphone kept on for sounds alone, run the
     /// battery down, and the moment between two attempts took the warning
-    /// down, never to come back once given.
+    /// down, never to come back once given. A refused microphone permission
+    /// is the exception: nothing runs and nothing retries until the person
+    /// changes it in Settings.
     public static func watches(_ phase: PipelinePhase, soundsOnly: Bool = false) -> Bool {
         switch phase {
         case .idle, .paused: return soundsOnly
-        case .requestingMicrophonePermission, .preparingEngine, .startingAudio, .listening, .failed: return true
+        case .requestingMicrophonePermission, .preparingEngine, .startingAudio, .listening: return true
+        case .failed(let failure): return failure.kind != .microphonePermissionDenied
         }
     }
 

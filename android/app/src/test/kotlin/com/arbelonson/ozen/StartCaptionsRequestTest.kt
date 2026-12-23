@@ -58,4 +58,17 @@ class StartCaptionsRequestTest {
         assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = true, fromHistory = false))
         assertEquals(false, StartCaptionsRequest.refusedFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = true))
     }
+
+    @Test
+    fun onlyAFreshStartRequestThroughTheEntryIsLeftForTheFirstAppearanceToStart() {
+        val main = MainActivity::class.java.name
+        val entry = StartCaptionsRequest.ENTRY
+        val action = StartCaptionsRequest.ACTION
+        assertEquals(true, StartCaptionsRequest.deferredFreshRequest(action, entry, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.deferredFreshRequest(action, main, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.deferredFreshRequest("android.intent.action.MAIN", entry, newIntent = false, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.deferredFreshRequest(action, entry, newIntent = true, recreated = false, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.deferredFreshRequest(action, entry, newIntent = false, recreated = true, fromHistory = false))
+        assertEquals(false, StartCaptionsRequest.deferredFreshRequest(action, entry, newIntent = false, recreated = false, fromHistory = true))
+    }
 }

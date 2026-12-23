@@ -165,6 +165,20 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `Test connection does not test the previous computer when the typed address and code were not saved`() = runBlocking<Unit> {
+        engineSettings.saveHomeComputerAddress("ws://192.168.1.20:8765")
+        val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
+        var checks = 0
+        val editor = EngineSettings(settings, keys, failing, { checks += 1; HomeServerCheck.Connected(12) }, scope) {}
+        var stored: EngineSettings.EntriesStored? = null
+        val check = editor.testConnection("ws://192.168.1.21:8765", "typedcode") { stored = it }
+        assertNull(check, "A check of the previous computer was shown for an unsaved pairing")
+        assertEquals(0, checks)
+        assertFalse(checkNotNull(stored).codeKept)
+        assertEquals("ws://192.168.1.20:8765", saved().homeServerAddress)
+    }
+
+    @Test
     fun `the recommended model picked by hand stays through a change to Hebrew and back`() {
         engineSettings.chooseSpokenLanguage(UILanguage.English)
         val file = settings.current.value.phoneModel.file

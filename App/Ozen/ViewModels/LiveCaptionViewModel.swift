@@ -1427,9 +1427,7 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    /// Counts each time sounds-only was switched on, so a screen that asked
-    /// for it can see that it took and close itself.
-    public private(set) var soundsOnlyStarts = 0
+    public var soundsOnlyStarts: Int { pipeline.soundsOnlyStarts }
 
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
@@ -1438,7 +1436,6 @@ public final class LiveCaptionViewModel {
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
         await pipeline.listenForSoundsOnly()
-        if pipeline.isListeningForSoundsOnly { soundsOnlyStarts += 1 }
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
     }
@@ -1802,11 +1799,15 @@ public final class LiveCaptionViewModel {
 
     /// "Test connection" after `storeHomeServerEntries`: captions start
     /// again once for what was stored, then the connection is tried.
+    /// Nil when a typed code could not be saved: the code saved before
+    /// would be tested instead, and a "Connected" would suggest the new
+    /// pairing works, so Settings only says the code wasn't saved.
     public func restartThenCheckHomeServer(
         _ stored: HomeServerEntriesStored,
         check: (() async -> HomeServerCheck)? = nil
-    ) async -> HomeServerCheck {
+    ) async -> HomeServerCheck? {
         await restartForHomeServerEntries(stored)
+        if stored.codeFailed { return nil }
         #if DEBUG
         if let forced = homeServerCheckForScreenshots { return forced }
         #endif
