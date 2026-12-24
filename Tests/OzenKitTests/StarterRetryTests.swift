@@ -169,7 +169,7 @@ struct StarterRetryTests {
     func sharedRetryCases() async throws {
         let table = try table()
         let cases = table["cases"] as! [[String: Any]]
-        #expect(cases.count >= 15)
+        #expect(cases.count >= 17)
         for entry in cases {
             await runCase(entry, starterMegabytes: table["starterMegabytes"] as! Int, chosenMegabytes: table["chosenMegabytes"] as! Int)
         }

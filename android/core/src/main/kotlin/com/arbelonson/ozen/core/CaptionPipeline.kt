@@ -4349,10 +4349,15 @@ class CaptionPipeline(
             val connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
-            // waits for one; any other failure gives Base up.
-            if (!StarterModel.waitsForConnection(failure.reason.engineUnavailability, canDownload)) {
-                starterCutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability)
-                starterGivenUp = !(starterCutOff && connectionBack)
+            // waits for one; any other failure gives Base up. A cut-off is
+            // kept while it waits too, so the two downloads' remaining sizes
+            // are compared when the connection returns.
+            val cutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability)
+            if (StarterModel.waitsForConnection(failure.reason.engineUnavailability, canDownload)) {
+                if (cutOff) starterCutOff = true
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
             }
             starterCover = false
             tearDownSession()

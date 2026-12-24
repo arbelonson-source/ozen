@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.core.CellularDownloadStopped
 import com.arbelonson.ozen.core.ConnectionCutOff
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -157,7 +158,7 @@ class ModelFileLoader(
                         job.ensureActive()
                         if (stopped.get()) throw IOException("stopped: another model was chosen")
                         if (ModelDownloadGate.decide(network(), cellularAllowed()) == ModelDownloadGate.Decision.WaitForWiFi) {
-                            throw IOException("Wi-Fi went, and downloads on cellular data are off")
+                            throw CellularDownloadStopped()
                         }
                         if (fraction - shown >= 0.001 || (fraction == 1.0 && shown < 1.0)) {
                             shown = fraction

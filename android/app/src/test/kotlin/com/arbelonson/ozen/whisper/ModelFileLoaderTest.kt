@@ -15,6 +15,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -181,6 +182,24 @@ class ModelFileLoaderTest {
         assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
         assertTrue(failure.connectionLost, failure.detail)
         assertTrue(downloadFailure(Failing(java.net.SocketTimeoutException("Read timed out"))).connectionLost)
+    }
+
+    @Test
+    fun `a download stopped because Wi-Fi went with mobile-data downloads off says the connection is lost, so the starter waits for Wi-Fi`() = runBlocking {
+        val network = AtomicReference(NetworkConditions.wifi)
+        val wifiGoes = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                FileOutputStream(appendingTo, from > 0).use { it.write(data, 0, 1_000) }
+                network.set(NetworkConditions.cellular)
+                received(1_000)
+            }
+
+            override fun sha256(file: File): String = digest(file.readBytes())
+        }
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, wifiGoes), network = { network.get() }) { _, _ -> null }
+        val failure = assertFailsWith<EngineUnavailability> { loader.load("en", cellularDownloadAllowed = false) {} }
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
     }
 
     @Test

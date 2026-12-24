@@ -253,6 +253,37 @@
         {"op": "sees", "what": "chosenDownload"},
         {"op": "tried", "starter": 1, "chosen": 1}
       ]
+    },
+    {
+      "name": "the starter is cut off once the connection is already gone, and the chosen model got further along meanwhile: when the connection returns its own download goes on",
+      "steps": [
+        {"op": "starterDownload", "ends": "cutOff", "connectionMeanwhile": ["offline"]},
+        {"op": "chosenDownload", "ends": "cutOff"},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 0},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "left", "starter": 60, "chosen": 40},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 1, "chosen": 1}
+      ]
+    },
+    {
+      "name": "the starter is cut off once the connection is already gone: when the connection returns the starter is tried again and writes the first captions",
+      "steps": [
+        {"op": "starterDownload", "ends": "cutOff", "connectionMeanwhile": ["offline"]},
+        {"op": "chosenDownload", "ends": "cutOff"},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 0},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "starter"},
+        {"op": "tried", "starter": 2, "chosen": 1}
+      ]
     }
   ]
 }

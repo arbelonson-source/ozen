@@ -21,6 +21,12 @@ class ConnectionCutOffTest {
     }
 
     @Test
+    fun `Wi-Fi going with mobile-data downloads off stops the download for want of a connection`() {
+        assertTrue(ConnectionCutOff.isCutOff(CellularDownloadStopped()))
+        assertFalse(ConnectionCutOff.isCutOff(IOException("Wi-Fi went, and downloads on cellular data are off")))
+    }
+
+    @Test
     fun `a damaged file or a server's refusal is not a cut-off`() {
         assertFalse(ConnectionCutOff.isCutOff(PhoneModelDownloader.ChecksumMismatch("ggml-base-q5_1.bin")))
         assertFalse(ConnectionCutOff.isCutOff(IOException("HTTP 503 from github.com")))

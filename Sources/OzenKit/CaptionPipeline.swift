@@ -4266,10 +4266,15 @@ public final class CaptionPipeline {
             let connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
-            // waits for one; any other failure gives the starter up.
-            if !StarterModel.waitsForConnection(why.engineUnavailability, canDownloadNow: canDownload) {
-                starterCutOff = StarterModel.wasOnlyCutOff(why.engineUnavailability)
-                starterGivenUp = !(starterCutOff && connectionBack)
+            // waits for one; any other failure gives the starter up. A
+            // cut-off is kept while it waits too, so the two downloads'
+            // remaining sizes are compared when the connection returns.
+            let cutOff = StarterModel.wasOnlyCutOff(why.engineUnavailability)
+            if StarterModel.waitsForConnection(why.engineUnavailability, canDownloadNow: canDownload) {
+                if cutOff { starterCutOff = true }
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
             }
             starterCover = false
             tearDownSession()

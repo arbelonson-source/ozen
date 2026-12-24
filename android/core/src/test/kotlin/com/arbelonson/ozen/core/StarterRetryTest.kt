@@ -163,7 +163,7 @@ class StarterRetryTest {
     @Test
     fun `the starter comes back, or stays out, the same way in every shared case`() = runTest {
         val cases = table.getValue("cases").jsonArray.map { it.jsonObject }
-        assertTrue(cases.size >= 15)
+        assertTrue(cases.size >= 17)
         val failures = ArrayList<String>()
         for (entry in cases) {
             try {
