@@ -61,6 +61,10 @@ jobs:
         run: python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
       - name: The device-test runner stops only what it started
         run: bash scripts/test-run-on-emulator.sh
+      - name: The iPhone job is skipped only when nothing is left to test
+        run: bash scripts/test-iphone-job-plan.sh
+      - name: The nightly report tells a failure from a missing Mac
+        run: bash scripts/test-report-nightly.sh
       # Swift from swift.org, checked against swift.org's own signing keys.
       # Not setup-swift: it also refreshes those keys from
       # keyserver.ubuntu.com and gives up when that server is down, which
@@ -177,40 +181,65 @@ jobs:
     name: What changed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
     outputs:
-      ios: ${{ steps.diff.outputs.ios }}
+      ios: ${{ steps.plan.outputs.ios }}
+      watchdog: ${{ steps.plan.outputs.watchdog }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
       # A branch is compared whole against master, not push by push: a later
-      # Android commit must not hide an earlier Swift one. Master and every
-      # run that isn't a push always test. A script the iPhone job starts
-      # calling goes in this list. The shared tests also read files outside
-      # it (docs, server/, android/); the OzenKit job runs them whenever this
-      # workflow runs (a docs-only push never starts it).
-      - name: Does this touch what the iPhone job builds or tests?
-        id: diff
-        run: |
-          set -euo pipefail
-          ios=true
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/master ]; then
-            git diff -z --no-renames --name-only origin/master...HEAD | tr '\0' '\n' > "$RUNNER_TEMP/changed"
-            grep -E '^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog|verify-tests-ran|test-verify-tests-ran)\.sh$)' \
-              "$RUNNER_TEMP/changed" || ios=false
-          fi
-          echo "iPhone job needed: $ios"
-          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+      # Android commit must not hide an earlier Swift one. A script the iPhone
+      # job starts calling goes in the script's list. The shared tests also
+      # read files outside it (docs, server/, android/); the OzenKit job runs
+      # them whenever this workflow runs (a docs-only push never starts it).
+      #
+      # Master is the exact commit its batch branch already tested, so it is
+      # tested again only if this very commit has no passed iPhone job, has
+      # one that failed, or GitHub's answer is unclear in any way. A run that
+      # isn't a push, or was started again by hand, always tests.
+      #
+      # The watchdog's self-test takes 7 minutes of a Mac, so it runs when the
+      # test-run scripts or this file changed, and in every run that isn't a
+      # push (the nightly one too).
+      - name: Does the iPhone job have anything new to test?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: bash scripts/iphone-job-plan.sh
+
+  # The same three tests run on the Mac in the iPhone job, whose shell and awk
+  # are older. Here they give an answer without waiting for a Mac.
+  watchdog-linux:
+    name: iPhone test-run scripts (Linux)
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.changes.outputs.watchdog != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: The failed-run test finder
+        run: bash scripts/test-unfinished-tests.sh
+      - name: The tests-ran check
+        run: bash scripts/test-verify-tests-ran.sh
+      - name: The test-run watchdog
+        run: bash scripts/test-run-tests-with-watchdog.sh
 
   app:
     name: Ozen app (iOS Simulator)
     needs: changes
     # "!= false", not "== true": if the job above breaks, test anyway.
-    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
+    # A gate-* branch is a temporary one for the Linux checks before a commit;
+    # it is deleted afterwards and nothing lands from it.
+    if: ${{ !startsWith(github.ref_name, 'gate-') && !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
-    # Set-up 10 min, build 20 (nightly 25), tests 47 and uploads 7.
-    timeout-minutes: 90
+    # Set-up 10 min, build 20 (nightly 25), tests 47 and uploads 10.
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v7
       - name: Use Xcode 27.1, as the release build does
@@ -231,6 +260,8 @@ jobs:
       - name: The failed-run test finder works with this runner's awk
         run: bash scripts/test-unfinished-tests.sh
       - name: The test-run watchdog works with this runner's shell
+        # "!= false" for the same reason as the job's own "if".
+        if: needs.changes.outputs.watchdog != 'false'
         run: bash scripts/test-run-tests-with-watchdog.sh
       - name: The tests-ran check looks at the last attempt only
         run: bash scripts/test-verify-tests-ran.sh
@@ -318,7 +349,9 @@ jobs:
         # minutes each to create and boot a fresh simulator of the same
         # kind (the old one is shut down in the background, never waited
         # for) and run the tests once more on it. A test that fails is not
-        # run again, and neither is a test that froze both times. Both runs
+        # run again, and neither is a test that froze both times, nor a run
+        # that stalled after a test had failed or the app had crashed: a
+        # second run that passes would hide it. Both runs
         # are in xcodebuild-raw.log, each marked with a line starting
         # "===== xcodebuild test attempt", and every recovery step is logged
         # before and after, each with its own time limit.
@@ -441,8 +474,11 @@ jobs:
             tail -n 80 xcodebuild-raw.log
           fi
       - name: Keep the result bundle of a failed or cut-off run
-        # Close to 100 MB, so not on a passing run.
+        # Close to 100 MB, so not on a passing run. With no limit of its own
+        # it twice hung until the job's limit (51204720031, 51608787417): a failed
+        # run then read "cancelled", like one that never got a Mac.
         if: failure() || cancelled()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-result-bundle
@@ -453,28 +489,23 @@ jobs:
 
   # GitHub's failure email for a scheduled run goes to whoever last changed
   # the cron line, which may be nobody who reads it. Its own job, so it also
-  # runs when the iPhone job never got a runner.
-  nightly-failed:
-    name: Report a failed nightly iPhone run
+  # runs when the iPhone job never got a runner. Not for a run started by
+  # hand: whoever started it reads the result.
+  nightly-report:
+    name: Report the nightly iPhone run
     needs: app
-    if: always() && github.event_name != 'push' && needs.app.result != 'success'
+    if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: read
+      actions: read
       issues: write
     steps:
-      - name: Open an issue, or add to the open one
+      - uses: actions/checkout@v7
+      - name: Open an issue or add to the open one, and say when it is green again
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          TITLE="The nightly iPhone tests failed"
-          OPEN=$(gh issue list --state open --limit 100 --json number,title \
-            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
-          if [ -n "$OPEN" ]; then
-            gh issue comment "$OPEN" --body "Failed again: $RUN"
-          else
-            gh issue create --title "$TITLE" --body "The run with every iPhone test did not pass: $RUN"
-          fi
+          RESULT: ${{ needs.app.result }}
+        run: bash scripts/report-nightly.sh
