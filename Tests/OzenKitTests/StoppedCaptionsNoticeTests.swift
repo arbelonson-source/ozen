@@ -227,7 +227,7 @@ struct StoppedCaptionsNoticeTests {
         }
     }
 
-    @Test("the notice breaks through Focus: captions stopping in a pocket is something to know now")
+    @Test("a stopped caption notice keeps its urgent status flag")
     func urgent() {
         #expect(StoppedCaptionsNotice.content(for: .callEnded).isUrgent)
         #expect(StoppedCaptionsNotice.content(for: .failed(glitch)).isUrgent)

@@ -88,6 +88,13 @@ targets:
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
+    # Requests time-sensitive delivery for urgent sounds. Focus may
+    # still silence them. Signing requires the capability on the App ID
+    # and in the profile.
+    entitlements:
+      path: App/Ozen/Ozen.entitlements
+      properties:
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         SWIFT_VERSION: "6.0"
