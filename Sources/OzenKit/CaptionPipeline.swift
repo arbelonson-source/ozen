@@ -953,7 +953,7 @@ public final class CaptionPipeline {
                 return
             }
             if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
-               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
+               await coverDownloadWithStarter(settings, chosenLeftMegabytes: megabytes, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
             // Neither the built-in recognition nor the starter took the first
@@ -1230,6 +1230,8 @@ public final class CaptionPipeline {
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
         starterGivenUp = false
+        starterCutOff = false
+        connectionBackDuringStarter = false
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
@@ -1484,6 +1486,7 @@ public final class CaptionPipeline {
         forgetCloudWaitRestart()
         recovery.reset()
         resetMicrophoneChangeRetries()
+        letCutOffStarterBack()
         await retry(settings: settings)
     }
 
@@ -4135,6 +4138,18 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
+    // The starter was given up only because its download was cut off. It is
+    // tried again once the connection returns or the person taps Retry, not
+    // at every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+    // The connection came back while a starter start was still running, so
+    // the report could not bring the starter back yet: a cut-off that start
+    // ends with uses it, once.
+    private var connectionBackDuringStarter = false
+
+    private func letCutOffStarterBack() {
+        if starterCutOff { starterGivenUp = false }
+    }
     // Counts the starter starts running: a connection report then must not begin the
     // chosen model's download beside them, which a starter start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4173,7 +4188,7 @@ public final class CaptionPipeline {
             fail(
                 .engineUnavailable,
                 detail: "\(megabytes) MB to download, no internet connection",
-                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes)
+                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes, connectionLost: true)
             )
         }
         return true
@@ -4209,9 +4224,20 @@ public final class CaptionPipeline {
     }
 
     /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
-    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
+    private func coverDownloadWithStarter(_ settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
         guard let probed = StarterModel.settingsFor(activeSettings ?? settings) else { return false }
-        let starterNeeds = await probeEngine(for: probed).pendingInstallMegabytes() ?? 0
+        let probe = probeEngine(for: probed)
+        // Back after a cut-off: the chosen model went on downloading in the
+        // starter's place meanwhile, and may now be the nearer of the two.
+        if starterCutOff {
+            let starterLeft = await probe.pendingDownloadMegabytes()
+            guard runID == run else { return true }
+            if StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes: chosenLeftMegabytes, starterLeftMegabytes: starterLeft) {
+                logEvent(.note("the chosen model has no more left to download than the starter, the chosen model downloads first"))
+                return false
+            }
+        }
+        let starterNeeds = await probe.pendingInstallMegabytes() ?? 0
         guard runID == run else { return true }
         // Read again after the probe: a switch changed meanwhile reached
         // `activeSettings`, not the copy this start was handed.
@@ -4236,15 +4262,27 @@ public final class CaptionPipeline {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             let fallback = coveredSettings ?? latest
-            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
-                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
-            if !turnedAway { starterGivenUp = true }
+            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) == .proceed
+            let connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives the starter up. A
+            // cut-off is kept while it waits too, so the two downloads'
+            // remaining sizes are compared when the connection returns.
+            let cutOff = StarterModel.wasOnlyCutOff(why.engineUnavailability)
+            if StarterModel.waitsForConnection(why.engineUnavailability, canDownloadNow: canDownload) {
+                if cutOff { starterCutOff = true }
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
+            }
             starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4492,6 +4530,11 @@ public final class CaptionPipeline {
         let allowCellular = allowsCellularDownload
         let previous = lastNetwork
         lastNetwork = conditions
+        let couldDownload = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
+        if !couldDownload, ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular) {
+            if starterStarting > 0 { connectionBackDuringStarter = true }
+            letCutOffStarterBack()
+        }
         if previous != conditions, !allowCellular, isPreparingEngine {
             Task { [weak self] in await self?.stopDownloadOnMobileData(conditions, because: "the connection went to mobile data") }
         }
