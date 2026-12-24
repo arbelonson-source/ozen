@@ -206,7 +206,7 @@ struct EmbeddingClustererConversationTests {
         #expect(clusterer.assign(embedding: [0.01, 0.99, 0]) == dana)
     }
 
-    @Test("only so many ended voices are remembered for labels")
+    @Test("only so many ended voices are kept, and a line of an older one still shows its number")
     func retiredLimit() {
         var clusterer = EmbeddingClusterer(similarityThreshold: 0.99)
         let oldest = clusterer.assign(embedding: [1, 0])
@@ -215,8 +215,10 @@ struct EmbeddingClustererConversationTests {
             clusterer.assign(embedding: [Float(index + 2), 1])
             clusterer.startNewConversation()
         }
-        #expect(clusterer.displayName(forClusterID: oldest) == EmbeddingClusterer.unknownSpeakerName)
         #expect(clusterer.clusters.isEmpty)
+        clusterer.nameCluster(id: oldest, name: "Dana")
+        #expect(clusterer.clusters.isEmpty)
+        #expect(clusterer.displayName(forClusterID: oldest) == EmbeddingClusterer.genericName(number: 1))
     }
 
     @Test("a television that never gives 90 quiet minutes still wraps its numbering back to 1 instead of climbing past 200")
