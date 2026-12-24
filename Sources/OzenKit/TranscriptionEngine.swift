@@ -203,13 +203,18 @@ public struct EngineUnavailability: Sendable, Equatable, Error {
     /// The model on the phone was found damaged and removed, so the
     /// screen can say why it is downloading again.
     public var modelWasRemoved: Bool
+    /// For `modelDownloadFailed`: the download stopped for want of a
+    /// connection (none, or it dropped midway), not over a damaged file or
+    /// the server's answer.
+    public var connectionLost: Bool
 
-    public init(kind: Kind, detail: String, downloadMegabytes: Int? = nil, missingMegabytes: Int? = nil, modelWasRemoved: Bool = false) {
+    public init(kind: Kind, detail: String, downloadMegabytes: Int? = nil, missingMegabytes: Int? = nil, modelWasRemoved: Bool = false, connectionLost: Bool = false) {
         self.kind = kind
         self.detail = detail
         self.downloadMegabytes = downloadMegabytes
         self.missingMegabytes = missingMegabytes
         self.modelWasRemoved = modelWasRemoved
+        self.connectionLost = connectionLost
     }
 }
 
