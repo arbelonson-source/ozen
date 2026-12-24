@@ -32,15 +32,17 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.BatteryWarning
+import com.arbelonson.ozen.core.DisplayPreferences
+import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.SavedSegment
+import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptionEngineKind
-import com.arbelonson.ozen.core.DisplayPreferences
-import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertTrue
@@ -246,6 +248,11 @@ class LargestTextScreensDeviceTest {
                 CaptionState.savingTrouble(true)
                 CaptionState.phoneSoundStopped(true)
                 CaptionState.battery(BatteryWarning.Critical(9))
+                CaptionState.missedSounds(
+                    listOf("baby_crying", "door_bell", "dog_bark").map {
+                        MissedSound(SoundAlert(event = SoundEventCatalog.event(it)!!, confidence = 0.9, timestamp = 100.0), "3:12 PM")
+                    },
+                )
                 CaptionState.soundAlertsNotWorking(true)
             }
             // The banner itself is taller than the half the banners may take at this

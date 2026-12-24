@@ -79,6 +79,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1087,7 +1088,7 @@ private fun CaptionScreen(
     onBuzz: (AlertVibration) -> Unit,
     soundSecondsLeft: (SoundAlert) -> Double,
     onDismissSound: (UUID) -> Unit,
-    onDismissMissedSound: () -> Unit = {},
+    onDismissMissedSound: (UUID) -> Unit = {},
     onFontSize: (Double) -> Unit,
     onOpenConversation: (UUID) -> Unit,
     onDismissRecent: () -> Unit,
@@ -1363,27 +1364,35 @@ private fun CaptionScreen(
                     // The same sound once: as heard while away, with its
                     // time. An older banner, kept up by TalkBack, stays
                     // beside it instead of hiding it, as on the iPhone.
-                    ArrivingBanner(shownSound?.takeIf { it.id != state.missedSound?.alert?.id }) { alert ->
+                    ArrivingBanner(shownSound?.takeIf { shown -> state.missedSounds.none { it.alert.id == shown.id } }) { alert ->
                         SoundAlertBanner(alert) {
                             shownSound = null
                             onDismissSound(alert.id)
                         }
                     }
-                    ArrivingBanner(state.missedSound) { missed ->
-                        MissedSoundBanner(missed) {
-                            // Closing it closes that sound: its plain banner,
-                            // kept behind it, came back without the time.
-                            if (shownSound?.id == missed.alert.id) {
-                                shownSound = null
-                                onDismissSound(missed.alert.id)
+                    // The one warning that a smoke alarm may go unheard: first
+                    // after the sound heard just now (which lasts seconds), and
+                    // before what was heard while away (which stays until closed),
+                    // so at the largest text it is never below the scrolled-off part.
+                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
+                    // Each different sound heard while away has its own
+                    // banner, the most important first, so a baby crying
+                    // isn't lost behind the doorbell that came after it.
+                    for (missed in state.missedSounds) {
+                        key(missed.alert.id) {
+                            ArrivingBanner(missed) {
+                                MissedSoundBanner(it) {
+                                    // Closing it closes that sound: its plain banner,
+                                    // kept behind it, came back without the time.
+                                    if (shownSound?.id == missed.alert.id) {
+                                        shownSound = null
+                                        onDismissSound(missed.alert.id)
+                                    }
+                                    onDismissMissedSound(missed.alert.id)
+                                }
                             }
-                            onDismissMissedSound()
                         }
                     }
-                    // The one warning that a smoke alarm may go unheard: first
-                    // after the sounds heard just now (which last seconds), so
-                    // at the largest text it is never below the scrolled-off part.
-                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }
