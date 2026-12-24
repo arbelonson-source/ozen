@@ -20,8 +20,8 @@ struct TranscribeRecordingView: View {
         content
             .navigationTitle(tr("המרת הקלטה לטקסט", "Transcribe a recording"))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(model.isWorking || model.state.leavingLosesText)
-            .interactiveDismissDisabled(model.isWorking || model.state.leavingLosesText)
+            .navigationBarBackButtonHidden(model.state.keepsItsScreen)
+            .interactiveDismissDisabled(model.state.keepsItsScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if model.isWorking {
@@ -46,7 +46,11 @@ struct TranscribeRecordingView: View {
                     Announcement.post(text)
                 }
             }
-            .onDisappear { Task { await model.close() } }
+            .onAppear { RecordingOnScreen.shared.appeared(model, closeSheet: onClose) }
+            .onDisappear {
+                RecordingOnScreen.shared.disappeared(model)
+                Task { await model.close() }
+            }
             .confirmationDialog(
                 tr("לעצור את ההמרה לטקסט?", "Stop turning the recording into text?"),
                 isPresented: $confirmingStop,

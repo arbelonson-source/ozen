@@ -274,6 +274,8 @@ struct SoundAlertBanner: View {
     var heardAt: String? = nil
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 30
     @State private var rung = false
 
     private var heardWhileAway: String? {
@@ -289,28 +291,42 @@ struct SoundAlertBanner: View {
         SoundAlertSpeech.spoken(alert.event)
     }
 
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
+
+    /// Beside its icon, a long name ("Carbon monoxide alarm") broke inside
+    /// its words at the largest text; laid out as the warnings are.
+    private var words: some View {
+        iconLayout {
+            // One hop as it arrives, to catch the eye.
+            Image(systemName: alert.event.systemImage)
+                .font(.system(size: iconSize, weight: .semibold))
+                .symbolEffect(.bounce, value: rung)
+                .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
+            VStack(alignment: .leading, spacing: 2) {
+                BannerTitle(alert.event.name, style: .sound)
+                Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .opacity(BannerPalette.subtitleOpacity)
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         Button(action: onDismiss) {
-            HStack(spacing: 14) {
-                // One hop as it arrives, to catch the eye.
-                Image(systemName: alert.event.systemImage)
-                    .font(.system(size: 30, weight: .semibold))
-                    .symbolEffect(.bounce, value: rung)
-                    .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(alert.event.name)
-                        .font(.title3.weight(.bold))
-                    Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
-                        .font(.subheadline)
-                        .opacity(BannerPalette.subtitleOpacity)
-                }
-                Spacer()
+            BannerFrame {
+                words
+            } close: {
                 Image(systemName: "xmark")
                     .font(.headline)
-                    .opacity(0.7)
+                    .opacity(BannerPalette.subtitleOpacity)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.trailing, 6)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             // White on the system orange of a doorbell alert is under 3:1;
             // the deeper shade keeps the words readable at a glance.
