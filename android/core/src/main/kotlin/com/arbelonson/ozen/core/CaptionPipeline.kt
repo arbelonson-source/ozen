@@ -4037,6 +4037,19 @@ class CaptionPipeline(
     private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
         HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
+    /**
+     * The refusal a wait's check just brought, shown as captions failing with it, the same way
+     * as a refusal when captions start. Not by trying again: the engine remembers only an
+     * approval, so the new try asks the computer once more, and a connection lost on that
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
+     * recording is transcribed, either: a phone model taking over would load beside its copy,
+     * so the wait asks again once the recording is done.
+     */
+    private fun showRefusal(answer: EngineAvailability) {
+        val why = answer.unavailability ?: return
+        fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
+    }
+
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
         homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
 
@@ -5304,13 +5317,13 @@ class CaptionPipeline(
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
                     if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
-                        still is PipelinePhase.Failed && still.reason == failure
+                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         // The code opens now and the computer refuses it: only a person can
-                        // fix that, so a try shows the refusal, not the advice to restart the phone.
+                        // fix that, so the refusal is shown, not the advice to restart the phone.
                         logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
                         homeServerRecheck = null
-                        retry()
+                        showRefusal(answer)
                         return@launch
                     }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||
