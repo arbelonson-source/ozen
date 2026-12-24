@@ -540,6 +540,28 @@ struct CloudSpeechEngineTests {
         #expect(tokens.isEmpty)
     }
 
+    @Test("somebody calling two listed words, or three names with a call mark, is a line though it is the list in order, and what was dropped is counted by reason", arguments: [
+        (["דנה", "הצילו"], "דנה, הצילו!", true), (["דנה", "הצילו"], "דנה, הצילו.", true),
+        (["אבי", "רותי", "דני"], "אבי! רותי! דני!", true), (["אבי", "רותי", "דני"], "אבי, רותי, דני.", false),
+    ])
+    func listedWordsCalled(names: [String], said: String, shown: Bool) async throws {
+        let dropped = DroppedLines()
+        let engine = CloudSpeechEngine(http: FakeCloudHTTP(answers: [.text(said)]), droppedLines: dropped, failedSegmentPauseSeconds: 0.001, apiKey: { "sk-test" })
+        await engine.setVocabulary(names)
+        let finals = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1)).filter(\.isFinal)
+        #expect(finals.map(\.text) == (shown ? [said] : []))
+        #expect(dropped.count(.namesList) == (shown ? 0 : 1))
+    }
+
+    @Test("a service that takes the names as terms to listen for has no text to read back, so the whole list in order is a line")
+    func termsAreNotReadBack() async throws {
+        let http = FakeCloudHTTP(answers: [.status(200, #"{"text":"אבי, רותי, דני."}"#)])
+        let engine = CloudSpeechEngine(provider: .elevenLabs, http: http, failedSegmentPauseSeconds: 0.001, apiKey: { "k" })
+        await engine.setVocabulary(["אבי", "רותי", "דני"])
+        let finals = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1)).filter(\.isFinal)
+        #expect(finals.map(\.text) == ["אבי, רותי, דני."])
+    }
+
     @Test("a names list set while a request is out leaves the line that request heard")
     func namesSetDuringRequest() async throws {
         let http = NamesDuringRequest(FakeCloudHTTP(answers: [.text("דנה, יוסי, מרים")]), names: ["דנה", "יוסי", "מרים"])

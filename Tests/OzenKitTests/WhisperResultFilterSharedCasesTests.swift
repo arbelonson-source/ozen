@@ -18,6 +18,10 @@ struct WhisperResultFilterSharedCasesTests {
         let noSpeechProb: Float?
         let avgLogprob: Float?
         let compressionRatio: Float?
+        let scoredOverTokens: Bool?
+        let names: [String]?
+        let voicedChunks: Int?
+        let score: Float?
         let expected: String?
     }
 
@@ -60,6 +64,21 @@ struct WhisperResultFilterSharedCasesTests {
                 )
                 let filter = filters[try #require(item.language)]!
                 #expect(filter.acceptedText(from: [segment]) == item.expected, "text: \(segment.text), scores: \(segment.noSpeechProb) \(segment.avgLogprob) \(segment.compressionRatio)")
+            case "passText":
+                let segment = WhisperSegmentSummary(
+                    text: try #require(item.text),
+                    noSpeechProb: try #require(item.noSpeechProb),
+                    avgLogprob: try #require(item.avgLogprob),
+                    compressionRatio: try #require(item.compressionRatio),
+                    scoredOverTokens: item.scoredOverTokens ?? false
+                )
+                let filter = filters[try #require(item.language)]!
+                let shown = filter.passText(from: [segment], voicedChunks: item.voicedChunks, echo: item.names.map { PromptEchoDetector(terms: $0) }).text
+                #expect(shown == item.expected, "text: \(segment.text), names: \(item.names ?? []), voiced: \(item.voicedChunks ?? -1), scores: \(segment.noSpeechProb) \(segment.avgLogprob) \(segment.compressionRatio)")
+            case "repetitionScore":
+                let input = try #require(item.input)
+                let wanted = try #require(item.score)
+                #expect(abs(TextRepetition.score(input) - wanted) < 0.001, "input: \(input), score: \(TextRepetition.score(input))")
             default:
                 Issue.record("bad case: \(item.kind)")
             }

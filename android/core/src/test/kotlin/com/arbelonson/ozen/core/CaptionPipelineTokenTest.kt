@@ -89,6 +89,25 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
+    fun `a listed name that is also the word for singing shows each time it is called, also when it is listed mid-conversation`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val settings = AppSettings.default
+        settings.keywordAlerts = emptyList()
+        pipeline.start(settings)
+        val call = { text: String ->
+            engine.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = text, isFinal = true, timestamp = 1.0, voicedChunks = 6))
+        }
+        call("שירה, שירה!")
+        call("מישהו בבית?")
+        assertTrue(eventually { pipeline.segments.map { it.text } == listOf("מישהו בבית?") })
+        pipeline.setVocabulary(listOf("שירה"))
+        call("שירה, שירה!")
+        call("שירה!")
+        assertTrue(eventually { pipeline.segments.map { it.text } == listOf("מישהו בבית?", "שירה, שירה!", "שירה!") })
+    }
+
+    @Test
     fun `a saved fix that rewrites a clearly voiced repeated thanks keeps its voice count, so the line still shows`() = runTest {
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))

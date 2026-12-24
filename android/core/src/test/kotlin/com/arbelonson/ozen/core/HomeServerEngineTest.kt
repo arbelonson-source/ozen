@@ -567,6 +567,21 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `two listed words called in the list's order are a line from the home computer too, unless the model was unsure`() = runTest {
+        val socket = socket(READY)
+        val server = engine(socket)
+        server.setVocabulary(listOf("דנה", "הצילו"))
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver("""{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}""")
+        socket.deliver("""{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}""")
+        feed.finish()
+        collected.job.join()
+        assertEquals(listOf("דנה, הצילו!"), collected.tokens.map { it.text })
+    }
+
+    @Test
     fun `stopping captions mid-sentence closes the connection, even though the server never hangs up`() = runTest {
         val socket = socket(READY)
         val feed = AudioFeed()

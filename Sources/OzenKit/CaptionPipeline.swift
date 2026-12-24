@@ -3391,7 +3391,9 @@ public final class CaptionPipeline {
     /// alert list changing (a word added, removed or toggled) also needs
     /// this to be resent, not just the plain vocabulary list changing.
     private func primedVocabulary(userVocabulary: [String]) -> [String] {
-        VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        let terms = VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        silencePhraseGuard.setListedWords(terms)
+        return terms
     }
 
     private func trackDownload(_ progress: EnginePreparationProgress, at time: TimeInterval) {

@@ -61,9 +61,9 @@ struct WhisperPassTextTests {
             let echo = echoes.randomElement(using: &random)!
             let voicedChunks = voiced.randomElement(using: &random)!
 
-            let dropped = filter.isUnvoicedPhrase(filter.acceptedText(from: segments, echo: echo), voicedChunks: voicedChunks, echo: echo)
-            let segmentsBefore = dropped ? [] : filter.accepted(from: segments, echo: echo)
-            let textBefore = dropped ? "" : filter.acceptedText(from: segments, echo: echo)
+            let dropped = filter.isUnvoicedPhrase(filter.acceptedText(from: segments, voicedChunks: voicedChunks, echo: echo), voicedChunks: voicedChunks, echo: echo)
+            let segmentsBefore = dropped ? [] : filter.accepted(from: segments, voicedChunks: voicedChunks, echo: echo)
+            let textBefore = dropped ? "" : filter.acceptedText(from: segments, voicedChunks: voicedChunks, echo: echo)
 
             let pass = filter.passText(from: segments, voicedChunks: voicedChunks, echo: echo)
             let same = pass.text == textBefore && pass.segments == segmentsBefore
@@ -74,11 +74,11 @@ struct WhisperPassTextTests {
                 return
             }
 
-            let kept = filter.accepted(from: segments, echo: echo)
+            let kept = filter.accepted(from: segments, voicedChunks: voicedChunks, echo: echo)
             if !textBefore.isEmpty { shown += 1 }
             if dropped && !kept.isEmpty { unvoiced += 1 }
             if !kept.isEmpty && kept.count < segments.count { partly += 1 }
-            if echo != nil && kept.count < filter.accepted(from: segments).count { echoed += 1 }
+            if echo != nil && kept.count < filter.accepted(from: segments, voicedChunks: voicedChunks).count { echoed += 1 }
         }
         #expect(shown > 450 && unvoiced > 6 && partly > 350 && echoed > 12, "shown \(shown), unvoiced \(unvoiced), partly \(partly), echoed \(echoed)")
     }

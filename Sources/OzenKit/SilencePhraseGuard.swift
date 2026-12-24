@@ -10,18 +10,31 @@ public struct SilencePhraseGuard: Sendable {
     private var lastPhraseAt: TimeInterval?
     private var shownPhraseLine: UUID?
     private var waitingForVoice: UUID?
+    private var listedTags: Set<String> = []
+    private let dropped: DroppedLines
 
-    public init(phrases: Set<String> = WhisperResultFilter.defaultAmbiguousHallucinations) {
+    public init(phrases: Set<String> = WhisperResultFilter.defaultAmbiguousHallucinations, dropped: DroppedLines = .shared) {
+        self.dropped = dropped
         self.phrases = phrases
             .map { WhisperResultFilter.normalize($0).split(separator: " ") }
             .filter { !$0.isEmpty }
             .sorted { $0.count > $1.count }
     }
 
+    public mutating func setListedWords(_ words: [String]) {
+        listedTags = Self.soundTags.intersection(words.map(WhisperResultFilter.normalize))
+    }
+
     public mutating func admits(_ token: TranscriptToken, at time: TimeInterval) -> Bool {
+        let shown = lets(token, at: time)
+        if !shown, token.isFinal { dropped.add([.cameBack]) }
+        return shown
+    }
+
+    private mutating func lets(_ token: TranscriptToken, at time: TimeInterval) -> Bool {
         var words = WhisperResultFilter.NormalizedWords(token.text)
         guard words.has(0) else { return true }
-        guard let matched = phrases(in: &words), Set(matched.map(Self.soundTags.contains)).count == 1 else {
+        guard let matched = phrases(in: &words), Set(matched.map(Self.soundTags.contains)).count == 1, !namesSomeone(matched, in: token.text) else {
             lastPhraseAt = nil
             shownPhraseLine = nil
             waitingForVoice = nil
@@ -46,6 +59,11 @@ public struct SilencePhraseGuard: Sendable {
         waitingForVoice = nil
         shownPhraseLine = token.utteranceID
         return true
+    }
+
+    private func namesSomeone(_ matched: [String], in text: String) -> Bool {
+        !listedTags.isEmpty && matched.allSatisfy(listedTags.contains)
+            && !WhisperResultFilter.isBracketed(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private static func isVoicedRepeat(_ matched: [String], voicedChunks: Int?) -> Bool {

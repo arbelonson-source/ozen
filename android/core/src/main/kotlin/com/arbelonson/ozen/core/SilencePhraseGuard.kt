@@ -2,7 +2,10 @@ package com.arbelonson.ozen.core
 
 import java.util.UUID
 
-class SilencePhraseGuard(phrases: Set<String> = WhisperResultFilter.defaultAmbiguousHallucinations) {
+class SilencePhraseGuard(
+    phrases: Set<String> = WhisperResultFilter.defaultAmbiguousHallucinations,
+    private val dropped: DroppedLines = DroppedLines.shared,
+) {
     private val phrases: List<List<String>> = phrases
         .map { wordsOf(it) }
         .filter { it.isNotEmpty() }
@@ -11,11 +14,23 @@ class SilencePhraseGuard(phrases: Set<String> = WhisperResultFilter.defaultAmbig
     private var shownPhraseLine: UUID? = null
     private var waitingForVoice: UUID? = null
 
+    private var listedTags: Set<String> = emptySet()
+
+    fun setListedWords(words: List<String>) {
+        listedTags = soundTags intersect words.map { WhisperResultFilter.normalize(it) }.toSet()
+    }
+
     fun admits(token: TranscriptToken, time: Double): Boolean {
+        val shown = lets(token, time)
+        if (!shown && token.isFinal) dropped.add(listOf(DropReason.CameBack))
+        return shown
+    }
+
+    private fun lets(token: TranscriptToken, time: Double): Boolean {
         val words = Words(token.text)
         if (!words.has(0)) return true
         val matched = phrases(words)
-        if (matched == null || matched.map { it in soundTags }.toSet().size != 1) {
+        if (matched == null || matched.map { it in soundTags }.toSet().size != 1 || namesSomeone(matched, token.text)) {
             lastPhraseAt = null
             shownPhraseLine = null
             waitingForVoice = null
@@ -41,6 +56,9 @@ class SilencePhraseGuard(phrases: Set<String> = WhisperResultFilter.defaultAmbig
         shownPhraseLine = token.utteranceID
         return true
     }
+
+    private fun namesSomeone(matched: List<String>, text: String): Boolean =
+        listedTags.isNotEmpty() && matched.all { it in listedTags } && !WhisperResultFilter.isBracketed(text.trim())
 
     private fun phrases(words: Words): List<String>? {
         var index = 0

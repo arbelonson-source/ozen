@@ -55,6 +55,24 @@ struct WordFixesReviewTests {
         #expect(await eventually { pipeline.segments.map(\.text) == ["Thanks.", "מה שלומך היום?"] })
     }
 
+    @Test("a listed name that is also the word for singing shows and alerts each time it is called, also when it is listed mid-conversation")
+    func listedSingingNameIsSomeone() async {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.keywordAlerts = []
+        await pipeline.start(settings: settings)
+        func call(_ text: String) { engine.emit(TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: 1, voicedChunks: 6)) }
+        call("שירה, שירה!")
+        call("מישהו בבית?")
+        #expect(await eventually { pipeline.segments.map(\.text) == ["מישהו בבית?"] })
+        await pipeline.setVocabulary(["שירה"])
+        call("שירה, שירה!")
+        call("שירה!")
+        #expect(await eventually { pipeline.segments.map(\.text) == ["מישהו בבית?", "שירה, שירה!", "שירה!"] })
+    }
+
     @Test("a saved fix that rewrites a clearly voiced repeated thanks keeps its voice count, so the line still shows")
     func fixKeepsTheVoiceCount() async {
         let engine = FakeEngine()

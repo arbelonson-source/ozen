@@ -56,6 +56,7 @@ class CloudSpeechEngine(
      * megabytes of that every request.
      */
     private val audioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
     private val apiKey: () -> String?,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.Cloud
@@ -255,7 +256,7 @@ class CloudSpeechEngine(
                 val started = timeSource.markNow()
                 for (attempt in 1..(if (isFinal) 2 else 1)) {
                     try {
-                        turns = transcribe(window, key, languageCode)
+                        turns = transcribe(window, key, languageCode, isFinal)
                         lastFailure = null
                         renewApproval(key)
                         break
@@ -364,7 +365,7 @@ class CloudSpeechEngine(
         }
     }
 
-    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String): List<String> {
+    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String, isFinal: Boolean): List<String> {
         // The echo check matches the names this request was sent with,
         // even if the list changes while it is out.
         val (names, echo) = synchronized(lock) { vocabulary to echo }
@@ -391,8 +392,16 @@ class CloudSpeechEngine(
             if (!currentCoroutineContext().isActive) throw CancellationException("cancelled")
             throw CloudSpeechError.classifying(error)
         }
-        return CloudSpeech.turns(provider.transcript(response), filter)
-            .filter { !(echo?.isEcho(it) ?: false) }
+        val dropped = ArrayList<DropReason>()
+        // No score and no voice count comes with the words here, so only a
+        // line that can hardly be anything else is taken for the list.
+        val heard = CloudSpeech.turns(provider.transcript(response), filter, dropped).filter {
+            val readBack = provider.readsNamesAsText && echo?.isLikelyReadBack(it) == true
+            if (readBack) dropped.add(DropReason.NamesList)
+            !readBack
+        }
+        if (isFinal) droppedLines.add(dropped)
+        return heard
     }
 
     companion object {

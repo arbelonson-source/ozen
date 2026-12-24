@@ -34,6 +34,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     private var vocabulary: [String] = []
     private var echo: PromptEchoDetector?
     private let filter = WhisperResultFilter()
+    private let droppedLines: DroppedLines
     private var liveSocket: (any HomeServerSocket)?
     /// Which run `liveSocket` belongs to, so only that run unhooks it.
     private var liveSocketRun: UUID?
@@ -74,6 +75,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         beam: Int? = nil,
         approvalSeconds: Double = HomeServerEngine.defaultApprovalSeconds,
         certificatePin: String? = nil,
+        droppedLines: DroppedLines = .shared,
         onRelease: @escaping @Sendable (_ address: String, _ release: String?) -> Void = { _, _ in },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -83,6 +85,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         self.heartbeatSleep = heartbeatSleep
         self.handshakeSleep = handshakeSleep
         self.certificatePin = certificatePin
+        self.droppedLines = droppedLines
         self.approvalSeconds = approvalSeconds
         self.address = address
         self.token = token
@@ -338,10 +341,13 @@ public actor HomeServerEngine: TranscriptionEngine {
             // read back in a quiet moment, a TV sign-off, a "thanks" the
             // model barely heard. A server that sends no segments gets its
             // whole text checked as one, without Whisper's numbers.
-            let text = filter.acceptedText(
+            let pass = filter.passText(
                 from: segments ?? [WhisperSegmentSummary(text: received, noSpeechProb: 0, avgLogprob: 0, compressionRatio: 1)],
+                voicedChunks: nil,
                 echo: echo
             )
+            let text = pass.text
+            if isFinal { droppedLines.add(pass.dropped) }
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             let words = text.isEmpty ? (shown[number] ?? "") : text

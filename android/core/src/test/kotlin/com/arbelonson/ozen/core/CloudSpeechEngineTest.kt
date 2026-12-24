@@ -492,6 +492,40 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `somebody calling two listed words, or three names with a call mark, is a line though it is the list in order, and what was dropped is counted by reason`() = runTest {
+        val pair = listOf("דנה", "הצילו")
+        val children = listOf("אבי", "רותי", "דני")
+        val cases = listOf(
+            Triple(pair, "דנה, הצילו!", true), Triple(pair, "דנה, הצילו.", true),
+            Triple(children, "אבי! רותי! דני!", true), Triple(children, "אבי, רותי, דני.", false),
+        )
+        for ((names, said, shown) in cases) {
+            val dropped = DroppedLines()
+            val engine = CloudSpeechEngine(
+                http = http(listOf(FakeCloudHTTP.Answer.Text(said))),
+                failedSegmentPauseSeconds = 0.001,
+                timeSource = testScheduler.timeSource,
+                audioDispatcher = StandardTestDispatcher(testScheduler),
+                droppedLines = dropped,
+                apiKey = { "sk-test" },
+            )
+            engine.setVocabulary(names)
+            val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+            assertEquals(if (shown) listOf(said) else emptyList(), finals.map { it.text })
+            assertEquals(if (shown) 0 else 1, dropped.count(DropReason.NamesList), said)
+        }
+    }
+
+    @Test
+    fun `a service that takes the names as terms to listen for has no text to read back, so the whole list in order is a line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"אבי, רותי, דני."}""")))
+        val engine = providerEngine(CloudProvider.ElevenLabs, http, "k")
+        engine.setVocabulary(listOf("אבי", "רותי", "דני"))
+        val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+        assertEquals(listOf("אבי, רותי, דני."), finals.map { it.text })
+    }
+
+    @Test
     fun `a names list set while a request is out leaves the line that request heard`() = runTest {
         val fake = http(listOf(FakeCloudHTTP.Answer.Text("דנה, יוסי, מרים")))
         lateinit var engine: CloudSpeechEngine

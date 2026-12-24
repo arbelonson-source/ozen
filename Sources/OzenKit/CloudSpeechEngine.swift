@@ -35,6 +35,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
     private let http: any CloudHTTP
     private let apiKey: @Sendable () -> String?
     private let filter: WhisperResultFilter
+    private let droppedLines: DroppedLines
     private var vocabulary: [String] = []
     private var echo: PromptEchoDetector?
     private var phoneModelCheck: (@Sendable () async -> Bool)?
@@ -63,6 +64,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         model: String? = nil,
         http: any CloudHTTP = URLSessionCloudHTTP(),
         filter: WhisperResultFilter = WhisperResultFilter(),
+        droppedLines: DroppedLines = .shared,
         failedSegmentPauseSeconds: Double = 1,
         approvalSeconds: Double = CloudSpeechEngine.defaultApprovalSeconds,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -75,6 +77,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         self.model = model ?? provider.defaultModel
         self.http = http
         self.filter = filter
+        self.droppedLines = droppedLines
         self.apiKey = apiKey
     }
 
@@ -257,7 +260,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             let started = ContinuousClock.now
             for attempt in 1...(isFinal ? 2 : 1) {
                 do {
-                    turns = try await transcribe(window, key: key, languageCode: languageCode)
+                    turns = try await transcribe(window, key: key, languageCode: languageCode, isFinal: isFinal)
                     lastFailure = nil
                     if approvedKey == key { approvedAt = now() }
                     break
@@ -356,7 +359,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         }
     }
 
-    private func transcribe(_ window: [Float], key: String, languageCode: String) async throws -> [String] {
+    private func transcribe(_ window: [Float], key: String, languageCode: String, isFinal: Bool) async throws -> [String] {
         // The echo check matches the names this request was sent with,
         // even if the list changes while it is out.
         let echo = self.echo
@@ -381,8 +384,14 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             if error is CancellationError || Task.isCancelled { throw CancellationError() }
             throw CloudSpeechError.classifying(error)
         }
-        return CloudSpeech.turns(in: try provider.transcript(from: response), filter: filter)
-            .filter { !(echo?.isEcho($0) ?? false) }
+        var dropped: [DropReason] = []
+        let turns = CloudSpeech.turns(in: try provider.transcript(from: response), filter: filter, dropped: &dropped)
+        // No score and no voice count comes with the words here, so only a
+        // line that can hardly be anything else is taken for the list.
+        let heard = turns.filter { !(provider.readsNamesAsText && echo?.isLikelyReadBack($0) == true) }
+        dropped += Array(repeating: .namesList, count: turns.count - heard.count)
+        if isFinal { droppedLines.add(dropped) }
+        return heard
     }
 }
 
