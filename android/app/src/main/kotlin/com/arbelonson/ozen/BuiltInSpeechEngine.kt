@@ -52,8 +52,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BuiltInSpeechEngine(private val context: Context, private val refusal: BuiltInRefusal = BuiltInRefusal()) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.AppleSpeech
 
-    /** The recognizer's own name for the spoken language, from those installed on the phone; set by [prepare]. */
-    private var languageTag: String? = null
+    /** The recognizer's own names for the spoken languages [prepare] found installed on the phone, the latest last. */
+    @Volatile
+    private var languageTags: List<String> = emptyList()
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.CheckingSupport))
@@ -64,12 +65,12 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
             ?: return EngineAvailability.unavailable(EngineUnavailability.Kind.LanguageNotSupportedOnDevice, "no recognition on the phone alone")
         val tag = installed.firstOrNull { BuiltInRecognition.matches(it, languageCode) }
             ?: return EngineAvailability.unavailable(EngineUnavailability.Kind.LanguageNotSupportedOnDevice, "$languageCode is not installed for recognition on the phone")
-        languageTag = tag
+        languageTags = languageTags.filterNot { BuiltInRecognition.matches(it, tag) } + tag
         return EngineAvailability.Available
     }
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> = callbackFlow {
-        val tag = languageTag ?: languageCode
+        val tag = BuiltInRecognition.streamTag(languageCode, languageTags)
         val writing = AtomicReference<OutputStream?>(null)
         val audioEnded = AtomicBoolean(false)
         var reading: ParcelFileDescriptor? = null
