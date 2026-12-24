@@ -366,6 +366,7 @@ class StrictModeSessionDeviceTest {
         val samples = DeviceClips.readWav(clip)
         val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
         val saved = savedConversations()
+        val before = app.settings.current.value.copy()
         val alertsBefore = app.settings.current.value.keywordAlerts
         val hideBefore = app.settings.current.value.display.autoHideControls
         watched(
@@ -375,6 +376,7 @@ class StrictModeSessionDeviceTest {
                 app.settings.change {
                     it.keywordAlerts = alertsBefore
                     it.display = it.display.copy(autoHideControls = hideBefore)
+                    it.takeMeasuredSpeedFrom(before)
                 }
             },
         ) {

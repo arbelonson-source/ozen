@@ -487,6 +487,30 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning`() = runTest {
+        val socket = socket(READY)
+        val feed = AudioFeed()
+        val collected = collecting(engine(socket).stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver(scriptedText(0, "shalom", final = false))
+        socket.deliver("""{"type":"behind","seconds":24}""")
+        socket.deliver("""{"type":"skipped","seconds":95,"end_s":102.0}""")
+        socket.deliver(scriptedText(0, "shalom", final = true))
+        socket.deliver(scriptedText(1, "ma nishma", final = false))
+        socket.deliver("""{"type":"behind","seconds":0}""")
+        socket.deliver(scriptedText(1, "ma nishma savta", final = true))
+        assertTrue(waitUntil { collected.tokens.size == 4 })
+        val tokens = collected.tokens.toList()
+        assertEquals(listOf("shalom", "shalom", "ma nishma", "ma nishma savta"), tokens.map { it.text })
+        assertEquals(listOf(false, true, false, true), tokens.map { it.isFinal })
+        assertTrue(tokens.none { it.isCutOff })
+        assertTrue(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        assertTrue(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        socket.drop()
+    }
+
+    @Test
     fun `replies become tokens - one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly`() = runTest {
         val socket = socket(READY, afterEnd = listOf(scriptedText(1, "", final = true)))
         val feed = AudioFeed()
@@ -564,6 +588,21 @@ class HomeServerEngineTest {
         collected.job.join()
         assertNull(collected.error)
         assertEquals(listOf("תודה רבה, אבי", "תודה"), collected.tokens.map { it.text })
+    }
+
+    @Test
+    fun `two listed words called in the list's order are a line from the home computer too, unless the model was unsure`() = runTest {
+        val socket = socket(READY)
+        val server = engine(socket)
+        server.setVocabulary(listOf("דנה", "הצילו"))
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver("""{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}""")
+        socket.deliver("""{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}""")
+        feed.finish()
+        collected.job.join()
+        assertEquals(listOf("דנה, הצילו!"), collected.tokens.map { it.text })
     }
 
     @Test

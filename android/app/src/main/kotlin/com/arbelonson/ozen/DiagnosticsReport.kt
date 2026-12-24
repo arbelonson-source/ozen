@@ -4,6 +4,7 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.ClockFormat
+import com.arbelonson.ozen.core.DroppedLines
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PipelinePhase
@@ -187,6 +188,7 @@ object DiagnosticsReport {
             "memory: used ${ByteSize.text(facts.memoryInUseBytes)} left ${facts.memoryAvailableBytes?.let(ByteSize::text) ?: "-"} phone ${facts.memoryTotalBytes?.let(ByteSize::text) ?: "-"}",
             "built-in recognition: ${facts.builtInRecognition}",
             "device: ${facts.device} app ${facts.appVersion}",
+            "finished lines dropped, by reason: ${DroppedLines.shared.summary}",
         )
         val exits = if (facts.recentExits.isEmpty()) emptyList() else listOf("recent app exits (newest first):") + facts.recentExits
         val journal = listOf("journal, previous runs included (oldest first):") + facts.journal.ifEmpty { listOf("-") }

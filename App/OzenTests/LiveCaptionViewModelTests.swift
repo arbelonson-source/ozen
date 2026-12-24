@@ -1364,11 +1364,16 @@ struct LiveCaptionViewModelOnboardingTests {
     @Test("a Siri start / stop drives the pipeline like the buttons do")
     func appActions() async {
         let (viewModel, _) = makeViewModel()
+        #expect(!viewModel.captionsAskedToFront)
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
-        // Starting again while listening is a no-op, not a restart.
+        #expect(viewModel.captionsAskedToFront)
+        viewModel.captionsAskedToFront = false
+        // Starting again while listening is a no-op, not a restart, but
+        // still brings the captions to the front.
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
+        #expect(viewModel.captionsAskedToFront)
         await viewModel.perform(.stopCaptions)
         #expect(viewModel.phase == .idle)
         // Without a synthesizer wired in, "say" is harmless.

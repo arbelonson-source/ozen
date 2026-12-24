@@ -3504,7 +3504,9 @@ public final class CaptionPipeline {
     /// alert list changing (a word added, removed or toggled) also needs
     /// this to be resent, not just the plain vocabulary list changing.
     private func primedVocabulary(userVocabulary: [String]) -> [String] {
-        VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        let terms = VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        silencePhraseGuard.setListedWords(terms)
+        return terms
     }
 
     private func trackDownload(_ progress: EnginePreparationProgress, at time: TimeInterval) {
@@ -4070,9 +4072,20 @@ public final class CaptionPipeline {
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
                 await server.forgetApproval()
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
-                else {
+                let answer = await server.checkAvailability(languageCode: chosen.languageCode)
+                let waitingFor = self.coverReason.map { EngineUnavailability(kind: $0, detail: self.coverDetail ?? "") }
+                if Self.refusedAfterWaiting(waitingFor, answer: answer), !Task.isCancelled, self.isCoveringForCloud,
+                   let covered = self.coveredSettings, self.engineCacheKey(covered) == self.engineCacheKey(chosen) {
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, the phone's model carries on"))
+                    self.coverReason = .homeServerRejected
+                    self.coverDetail = answer.unavailability?.detail
+                    self.homeServerRecheck = nil
+                    self.onCaptionsChanged?()
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced else {
                     answered = 0
                     continue
                 }
@@ -4093,6 +4106,13 @@ public final class CaptionPipeline {
                 return
             }
         }
+    }
+
+    /// Captions waited, stopped or on the phone's model, for a home computer that did not
+    /// answer, and a later check found it refusing the pairing (the code, or a changed
+    /// certificate): from then on only a person can help, as with a pairing refused from the start.
+    private static func refusedAfterWaiting(_ waitingFor: EngineUnavailability?, answer: EngineAvailability) -> Bool {
+        waitingFor?.kind == .homeServerUnreachable && answer.unavailability?.kind == .homeServerRejected
     }
 
     private func isHurryingHome(_ sinceFallBack: Duration) -> Bool {
@@ -4912,12 +4932,13 @@ public final class CaptionPipeline {
     /// chosen. `settings` are the live ones, for a pipeline that never
     /// started in this run: without them the sounds went by the app's
     /// default sound settings and microphone, not the person's.
-    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false) async {
+    /// `forRecording`: nobody asked for it on a screen that should now close.
+    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false, forRecording: Bool = false) async {
         if activeSettings == nil, let settings {
             activeSettings = settings
             soundPolicy.preferences = settings.soundAlerts
         }
-        await openSoundsOnly(answering: !broughtBack, retrying: broughtBack)
+        await openSoundsOnly(answering: !broughtBack && !forRecording, retrying: broughtBack)
     }
 
     private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {
@@ -5161,8 +5182,22 @@ public final class CaptionPipeline {
                 // would be over. It waits for the recording instead.
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
                 let server = self.cachedEngine(for: chosen)
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
+                let answer = await server.checkAvailability(languageCode: chosen.languageCode)
+                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), let refusal = answer.unavailability,
+                   !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice, !self.isTranscribingRecording,
+                   case .failed(let still) = self.phase, still == failure {
+                    // The computer answers now and refuses the pairing: only a person can fix
+                    // that, so the refusal it just gave is shown, as a start would show it.
+                    // Not by connecting again: only an approval is remembered, and a second
+                    // connection that failed put captions back to waiting without a word.
+                    // Not while a recording is transcribed either: the phone's model taking
+                    // over would load beside the recording's, so the wait asks again after it.
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, showing it"))
+                    self.homeServerRecheck = nil
+                    self.fail(.engineUnavailable, detail: refusal.detail, engineUnavailability: refusal)
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
                       case .failed(let still) = self.phase, still == failure
                 else {
                     if await self.coverWithReadyBackup(after: failure) { return }

@@ -49,10 +49,10 @@ class FileLinePass(
                 compressionRatio = WhisperPassScoring.compressionRatio(it, passes.specialTokenBegin),
                 uncertainWords = emptyList(),
                 temperature = it.temperature ?: 0f,
+                scoredOverTokens = true,
             )
         }
-        val text = speechFilter.acceptedText(summaries, echo)
-        return if (speechFilter.isUnvoicedPhrase(text, voicedChunks, echo)) "" else text
+        return speechFilter.passText(summaries, voicedChunks, echo).text
     }
 
     private suspend fun run(audio: FloatArray): List<WhisperSegment> {

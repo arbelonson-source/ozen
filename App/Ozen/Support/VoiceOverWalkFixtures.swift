@@ -97,6 +97,7 @@ enum VoiceOverWalkFixtures {
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast
         }
+        takeStepsOnDemand(viewModel)
         let later = steps.intersection(["alarm", "monoxideAlarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed", "homeBusy"])
         guard !later.isEmpty else { return }
         Task { @MainActor in
@@ -110,6 +111,36 @@ enum VoiceOverWalkFixtures {
             if later.contains("monoxideAlarm") { viewModel.pipeline.hearSoundForScreenshots("carbon_monoxide_alarm") }
             if later.contains("homeBusy") { viewModel.pipeline.failHomeBusyForScreenshots() }
         }
+    }
+
+    /// Takes a step at the moment the test asks for it, once the screen it
+    /// needs is up: the test writes the step's name into a file, and it is
+    /// removed when the step is taken.
+    private static func takeStepsOnDemand(_ viewModel: LiveCaptionViewModel) {
+        guard let path = ProcessInfo.processInfo.environment["OZEN_STEP_FILE"] else { return }
+        Task { @MainActor in
+            while !Task.isCancelled {
+                if let step = try? String(contentsOfFile: path, encoding: .utf8) {
+                    switch step {
+                    case "alarm": viewModel.pipeline.hearSoundForScreenshots("smoke_detector")
+                    case "startCaptions": PendingAppAction.shared.post(.startCaptions)
+                    case "showBigText": PendingAppAction.shared.post(.showBigText)
+                    case "sharedRecording": RecordingScreenPresenter.openSeededForScreenshots(viewModel: viewModel)
+                    default: log("unknown step: \(step)")
+                    }
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    static func recordingModel(_ viewModel: LiveCaptionViewModel, partway: Bool) -> TranscribeRecordingModel {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walk.m4a")
+        let file = RecordingFile(url: url, displayName: tr("בוקר טוב, איך ישנת הלילה?", "Good morning, how did you sleep?"), cleanups: [])
+        let model = TranscribeRecordingModel(file: file, host: LiveRecordingHost(viewModel: viewModel))
+        model.seedForScreenshots(partway: partway)
+        return model
     }
 
     private static func longConversation() -> TranscriptSessionRecord {
@@ -148,10 +179,7 @@ struct VoiceOverWalkRecordingScreen: View {
     @State private var model: TranscribeRecordingModel
 
     init(viewModel: LiveCaptionViewModel) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walk.m4a")
-        let file = RecordingFile(url: url, displayName: tr("בוקר טוב, איך ישנת הלילה?", "Good morning, how did you sleep?"), cleanups: [])
-        let model = TranscribeRecordingModel(file: file, host: LiveRecordingHost(viewModel: viewModel))
-        model.seedForScreenshots(partway: VoiceOverWalkFixtures.steps.contains("recordingPartway"))
+        let model = VoiceOverWalkFixtures.recordingModel(viewModel, partway: VoiceOverWalkFixtures.steps.contains("recordingPartway"))
         _model = State(initialValue: model)
     }
 

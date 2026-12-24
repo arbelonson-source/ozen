@@ -1020,7 +1020,8 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(worked).assertDoesNotExist()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithText("Connect to the home computer?").assertDoesNotExist()
-        compose.onNodeWithText(worked).assertExists()
+        // The new link closed the last pairing's message: "Connected" right after Cancel would read as if Cancel had connected.
+        compose.onNodeWithText(worked, substring = true).assertDoesNotExist()
     }
 
     @Test

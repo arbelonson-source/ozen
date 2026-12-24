@@ -35,6 +35,7 @@ struct DiagnosticsReportTests {
             .text.components(separatedBy: "\n")
         #expect(lines.first == "Ozen diagnostics")
         #expect(lines.dropFirst().first == "phase: idle")
+        #expect(lines.contains(where: { $0.hasPrefix("finished lines dropped, by reason: names list ") && $0.contains(", loop ") }))
         #expect(lines.contains(where: { $0.hasPrefix("settings save error: -") && $0.contains(" notifications allowed: yes ") }))
         #expect(lines.contains(where: { $0.hasPrefix("model state: missing tokenizer cached: false vocabulary: ") }))
         #expect(Array(lines.suffix(2)) == ["journal, previous runs included (oldest first):", journal[0]])

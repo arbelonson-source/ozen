@@ -21,14 +21,18 @@ public struct WhisperSegmentSummary: Sendable, Equatable {
     /// Above 0 when the plain decode failed the model's own checks and this
     /// is a retry with sharpened odds (see `CaptionConfidence.retriedLine`).
     public var temperature: Float
+    /// Whether `compressionRatio` was measured over the token numbers, as
+    /// the phone's engine does, and not over the text (see `TextRepetition`).
+    public var scoredOverTokens: Bool
 
-    public init(text: String, noSpeechProb: Float, avgLogprob: Float, compressionRatio: Float, uncertainWords: [String] = [], temperature: Float = 0) {
+    public init(text: String, noSpeechProb: Float, avgLogprob: Float, compressionRatio: Float, uncertainWords: [String] = [], temperature: Float = 0, scoredOverTokens: Bool = false) {
         self.text = text
         self.noSpeechProb = noSpeechProb
         self.avgLogprob = avgLogprob
         self.compressionRatio = compressionRatio
         self.uncertainWords = uncertainWords
         self.temperature = temperature
+        self.scoredOverTokens = scoredOverTokens
     }
 
     /// The words' token scores summed, over their count plus one for the
@@ -244,7 +248,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// "music", "applause" and "laughter" are words people say as well as
     /// its sound tags, so there they only go when the model was also
     /// unsure, like "thank you" (and in brackets, see `isBracketed`); in
-    /// any other language they can only be the filler.
+    /// any other language they can only be the filler. The same goes for
+    /// the Hebrew words for "captions" and "translation" in Hebrew, one-word
+    /// answers in a deaf person's home as much as credits.
     ///
     /// Speech in a language with its own list in
     /// Resources/WhisperLanguageLines.json, shared with the Android app,
@@ -255,12 +261,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     public func forSpeech(in languageCode: String) -> WhisperResultFilter {
         let language = UILanguage.match(languageTag: languageCode)
         var filter = self
-        if language == .english {
-            for word in Self.englishWordsAlsoSaid.map(Self.normalize) {
-                if filter.knownHallucinations.remove(word) != nil {
-                    filter.ambiguousHallucinations.insert(word)
-                }
-            }
+        let said = language.flatMap { Self.wordsAlsoSaid[$0] } ?? []
+        for word in said.map(Self.normalize) where filter.knownHallucinations.remove(word) != nil {
+            filter.ambiguousHallucinations.insert(word)
         }
         if let lines = WhisperLanguageLines.lines(for: language) {
             filter.knownHallucinations.formUnion(lines.known.map(Self.normalize))
@@ -271,7 +274,10 @@ public struct WhisperResultFilter: Sendable, Equatable {
     }
 
     /// See `forSpeech(in:)`.
-    static let englishWordsAlsoSaid = ["you", "music", "applause", "laughter"]
+    static let wordsAlsoSaid: [UILanguage: [String]] = [
+        .english: ["you", "music", "applause", "laughter"],
+        .hebrew: ["כתוביות", "תרגום"],
+    ]
 
     /// The text worth showing from one decoding pass, with junk segments
     /// dropped. Empty when nothing survives — the caller should then emit
@@ -279,8 +285,8 @@ public struct WhisperResultFilter: Sendable, Equatable {
     ///
     /// `echo` drops segments that are just the vocabulary prompt read back
     /// (see `PromptEchoDetector`).
-    public func acceptedText(from segments: [WhisperSegmentSummary], echo: PromptEchoDetector? = nil) -> String {
-        joinedText(of: accepted(from: segments, echo: echo))
+    public func acceptedText(from segments: [WhisperSegmentSummary], voicedChunks: Int? = nil, echo: PromptEchoDetector? = nil) -> String {
+        joinedText(of: accepted(from: segments, voicedChunks: voicedChunks, echo: echo))
     }
 
     /// What one pass of the phone's engine shows: `accepted(from:echo:)`
@@ -289,25 +295,28 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// (`isUnvoicedPhrase`). Each segment is checked once for both, where
     /// asking for the two separately checks them twice.
     public func passText(from segments: [WhisperSegmentSummary], voicedChunks: Int?, echo: PromptEchoDetector? = nil) -> PassText {
-        let kept = accepted(from: segments, echo: echo)
+        let (kept, dropped) = sorted(segments, voicedChunks: voicedChunks, echo: echo)
         let text = joinedText(of: kept)
-        return isUnvoicedPhrase(text, voicedChunks: voicedChunks, echo: echo) ? .nothing : PassText(segments: kept, text: text)
+        guard isUnvoicedPhrase(text, voicedChunks: voicedChunks, echo: echo) else { return PassText(segments: kept, text: text, dropped: dropped) }
+        return PassText(segments: [], text: "", dropped: dropped + [echo?.isWholePrompt(text) == true ? .namesList : .unsurePhrase])
     }
 
     /// See `passText(from:voicedChunks:echo:)`.
     public struct PassText: Sendable, Equatable {
         public let segments: [WhisperSegmentSummary]
         public let text: String
+        /// Why each segment that isn't shown was dropped, for the counts in
+        /// Diagnostics (`DroppedLines`): never the words.
+        public let dropped: [DropReason]
 
-        public static let nothing = PassText(segments: [], text: "")
+        public static let nothing = PassText(segments: [], text: "", dropped: [])
     }
 
     private func joinedText(of segments: [WhisperSegmentSummary]) -> String {
         let joined = segments
             .map { segment in
                 let text = withoutNotes(Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines))
-                guard segment.compressionRatio > compressionRatioThreshold else { return text }
-                return Self.repeatedSentence(text) ?? text
+                return segment.compressionRatio > compressionRatioThreshold ? Self.withoutExactCopies(text) : text
             }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -347,16 +356,72 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// ambiguous phrase (see `PromptEchoDetector.isWholePrompt`); said
     /// with confidence it stays. With other speech in the same pass it
     /// stays too: the name was most likely said, as part of the line.
-    public func accepted(from segments: [WhisperSegmentSummary], echo: PromptEchoDetector? = nil) -> [WhisperSegmentSummary] {
-        let candidates = segments.filter { segment in
-            accepts(segment) && echo?.isEcho(Self.stripSpecialTokens(segment.text)) != true
-        }
-        guard let echo, candidates.allSatisfy({ echo.isWholePrompt(Self.stripSpecialTokens($0.text)) }) else { return candidates }
-        return candidates.filter { segment in
-            segment.noSpeechProb <= ambiguousNoSpeechThreshold && segment.avgLogprob >= ambiguousLogprobThreshold
-        }
+    ///
+    /// `voicedChunks` is how much voice the whole pass held, so with other
+    /// speech in the pass it can speak against a list read back, and not
+    /// for one (`isReadBack`).
+    public func accepted(from segments: [WhisperSegmentSummary], voicedChunks: Int? = nil, echo: PromptEchoDetector? = nil) -> [WhisperSegmentSummary] {
+        sorted(segments, voicedChunks: voicedChunks, echo: echo).kept
     }
 
+    private func sorted(_ segments: [WhisperSegmentSummary], voicedChunks: Int?, echo: PromptEchoDetector?) -> (kept: [WhisperSegmentSummary], dropped: [DropReason]) {
+        var dropped: [DropReason] = []
+        var candidates: [WhisperSegmentSummary] = []
+        for segment in segments {
+            switch verdict(on: segment, voicedChunks: voicedChunks) {
+            case .kept: candidates.append(segment)
+            case .blank: break
+            case .dropped(let reason): dropped.append(reason)
+            }
+        }
+        guard let echo else { return (candidates, dropped) }
+        let entries = candidates.map { echo.entriesReadBack(Self.stripSpecialTokens($0.text)) }
+        let alone = !entries.contains { $0 == nil }
+        let said = entries.reduce(0) { $0 + ($1 ?? 0) }
+        var kept: [WhisperSegmentSummary] = []
+        for (segment, count) in zip(candidates, entries) {
+            if count != nil, isReadBack(segment, entries: said, alone: alone, voicedChunks: voicedChunks, echo: echo) {
+                dropped.append(.namesList)
+            } else {
+                kept.append(segment)
+            }
+        }
+        guard kept.allSatisfy({ echo.isWholePrompt(Self.stripSpecialTokens($0.text)) }) else { return (kept, dropped) }
+        let sure = kept.filter(isSure)
+        return (sure, dropped + Array(repeating: .namesList, count: kept.count - sure.count))
+    }
+
+    /// Neither a guess nor written over what the model took for silence.
+    private func isSure(_ segment: WhisperSegmentSummary) -> Bool {
+        segment.noSpeechProb <= ambiguousNoSpeechThreshold && segment.avgLogprob >= ambiguousLogprobThreshold
+    }
+
+    /// Whether a segment made only of entries of the names list, in the
+    /// list's order, is the prompt read back and not somebody calling
+    /// ("Dana, help!" with "Dana" and "help" on the list). `said` is how
+    /// many entries the whole pass named, `alone` whether it wrote nothing
+    /// else.
+    ///
+    /// Being sure isn't enough: on faint hiss ivrit.ai's Turbo wrote a
+    /// three-name list back, commas, full stop and all, at -0.72 to -0.76,
+    /// with no voiced chunk under it. In 45 minutes of kitchen, living-room
+    /// and laundry noise 9 of 2,700 windows held any voice, and none more
+    /// than one chunk. A chunk for each entry and one more is above that
+    /// and below what a quick call takes; a line with a "!" or "?", which
+    /// the prompt has none of, needs only what a lone phrase does
+    /// (`isUnvoicedPhrase`), and with the longer count it stays even from
+    /// an unsure model, as any other shout in a noisy room does.
+    private func isReadBack(_ segment: WhisperSegmentSummary, entries said: Int, alone: Bool, voicedChunks: Int?, echo: PromptEchoDetector) -> Bool {
+        let text = Self.stripSpecialTokens(segment.text)
+        let calledOut = PromptEchoDetector.isCalledOut(text)
+        if alone, calledOut, let voicedChunks, voicedChunks > said { return false }
+        guard isSure(segment) else { return true }
+        if let voicedChunks {
+            if voicedChunks < (calledOut ? minimumPhraseVoicedChunks : said + 1) { return true }
+            if alone { return false }
+        }
+        return echo.isLikelyReadBack(text)
+    }
     /// A decoding loop that stays short enough to pass the compression check
     /// still puts "lavo lavo lavo lavo lavo lavo" ("come come come...") on
     /// screen. Any word or short phrase repeated back to back more than
@@ -545,6 +610,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// prefix, but it is an ordinal: repeated, it is a loop, not a count.
     private static func isSpokenNumber(_ key: String) -> Bool {
         guard !key.isEmpty else { return false }
+        if key.unicodeScalars.allSatisfy({ $0 == " " || isUnspacedNumeral($0.value) }) { return true }
         if key.allSatisfy({ $0.isNumber || $0 == " " }) { return true }
         if NumberEmphasis.numberReading(of: key) != nil && !NumberEmphasis.otherOneWords.contains(key) { return true }
         return key.split(separator: " ").allSatisfy { NumberWordProfile.isCountingWordInAnyLanguage(String($0)) }
@@ -574,6 +640,10 @@ public struct WhisperResultFilter: Sendable, Equatable {
             }
         }
         guard let best else { return nil }
+        // "Get out now!" five times over is not a sentence of eight words
+        // said twice: shown as one, it ended in half a copy.
+        if let said = TextRepetition.saidOver(keys), said.size < best.size { return nil }
+        if TextRepetition.saidOver(Array(keys[..<best.size])) != nil { return nil }
         let sentence = tokens[..<best.size].joined(separator: " ")
         // Two copies of two copies is a loop of four, and a "sentence"
         // that is itself a word or short phrase over again is a loop cut
@@ -621,43 +691,78 @@ public struct WhisperResultFilter: Sendable, Equatable {
         return Double(2 * previous[b.count]) / Double(a.count + b.count)
     }
 
-    public func accepts(_ segment: WhisperSegmentSummary) -> Bool {
+    public func accepts(_ segment: WhisperSegmentSummary, voicedChunks: Int? = nil) -> Bool {
+        if case .kept = verdict(on: segment, voicedChunks: voicedChunks) { return true }
+        return false
+    }
+
+    private enum Verdict {
+        case kept
+        case blank
+        case dropped(DropReason)
+    }
+
+    private func verdict(on segment: WhisperSegmentSummary, voicedChunks: Int?) -> Verdict {
         let text = withoutNotes(Self.stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines))
-        if text.isEmpty { return false }
+        if text.isEmpty { return .blank }
         // A lone "...", "-" or "♪" is a well-known Whisper hallucination on a
         // quiet or noisy window that doesn't trip the noSpeech/logprob
         // thresholds together; normalize() already strips exactly
         // punctuation and symbols, so an empty result means no real word
         // survived.
-        if Self.normalize(text).isEmpty { return false }
+        if Self.normalize(text).isEmpty { return .blank }
         // "toda raba toda raba": a decoding loop over a known phrase is
         // judged as the phrase itself.
         let once = Self.collapsingRepeats(text, maxRepeats: 1)
-        if isKnownHallucination(text) || isKnownHallucination(once) { return false }
+        if isKnownHallucination(text) || isKnownHallucination(once) { return .dropped(.stockPhrase) }
         if ambiguousHallucinations.contains(Self.normalize(once)),
-           Self.isBracketed(text) || segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold {
-            return false
+           Self.isBracketed(text) || !isSure(segment) {
+            return .dropped(.unsurePhrase)
         }
         // The reference implementation only treats "no speech" as decisive
         // when the model was *also* unsure of its tokens; a confident
         // transcript in a window the VAD thought was quiet is kept.
         if segment.noSpeechProb > noSpeechThreshold && segment.avgLogprob < logprobThreshold {
-            return false
+            return .dropped(.unsureLine)
         }
         // A sentence that merely opens like a credit ("Subtitles by default
         // are off") is kept when the model was sure of it; an unsure one is
         // the made-up credit it so often writes on quiet.
-        if segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold,
+        if !isSure(segment),
            [{ text }, { once }, { Self.repeatedSentence(text) ?? text }].contains(where: {
                let line = $0()
                return isCreditLine(raw: line, normalized: Self.normalize(line), anyRemainder: true)
            }) {
-            return false
+            return .dropped(.stockPhrase)
         }
         if segment.compressionRatio > compressionRatioThreshold {
+            // A credit or an outro written over is still one, however few
+            // its letters' repeats score.
+            let sentence = Self.repeatedSentence(text)
+            if let sentence, isKnownHallucination(sentence) { return .dropped(.stockPhrase) }
+            // "There's a fire! There's a fire! There's a fire!": people say a
+            // short sentence over exactly like this in an emergency, and to
+            // someone who didn't catch it. Three copies from a model that was
+            // sure are speech; four or five also need two voiced chunks each,
+            // because that is as many as a loop on silence was seen to write
+            // ("hitkadem banose haze" four times). Those are shown cut to three.
+            if isSure(segment), let said = Self.phraseSaidOver(text),
+               !isKnownHallucination(said.phrase), !ambiguousHallucinations.contains(Self.normalize(said.phrase)) {
+                if said.copies <= 3 { return .kept }
+                if said.copies <= 5, let voicedChunks, voicedChunks >= Self.voicedChunksPerCopy * said.copies { return .kept }
+            }
             // Two or three copies of a sentence measured 2.5 to 3.6; the
             // loops Whisper wrote on household noise 11 to 25.
-            guard segment.compressionRatio <= 2 * compressionRatioThreshold else { return false }
+            guard segment.compressionRatio <= 2 * compressionRatioThreshold else { return .dropped(.loop) }
+            // Over the token numbers, a script the model splits into two or
+            // three pieces a letter (Amharic) looks like a loop when nothing
+            // in it is said twice: five of six ordinary sentences scored 2.5
+            // to 3.4 and were dropped. The home computer goes by the letters,
+            // where they score 0.7 to 1.4, so the smaller of the two decides.
+            // Not for "toda toda toda...", which is a loop on either scale, nor
+            // for a line with a phrase said over: "hitkadem banose haze" three
+            // times, written on silence, scores under 2.4 over its letters too.
+            if segment.scoredOverTokens, !Self.saysAPhraseOver(text), !ambiguousHallucinations.contains(Self.normalize(once)), TextRepetition.score(text) <= compressionRatioThreshold { return .kept }
             // "di di di di!" (enough!) and nothing else: the phone's engine
             // scores repetition over its token numbers, where a word said
             // four or five times on its own already measures 2.5 to 3.3
@@ -665,18 +770,57 @@ public struct WhisperResultFilter: Sendable, Equatable {
             // back empty. Kept, it is cut to three like any repeat; a longer
             // phrase over again, or "toda toda toda...", is still a loop.
             let word = Self.normalize(once)
-            if once != text, word.split(separator: " ").count <= 2, !ambiguousHallucinations.contains(word) { return true }
+            if once != text, word.split(separator: " ").count <= 2, !ambiguousHallucinations.contains(word) { return .kept }
             // "Come on, come on, come on, come on, let's go!": a phrase said
             // over for emphasis with real words around it, from a model that
             // was sure of it, is shown cut to three. At least two words
             // outside the phrase, or it is a loop.
-            if let beside = Self.wordsBesideEmphasis(text), beside >= 2,
-               segment.noSpeechProb <= ambiguousNoSpeechThreshold,
-               segment.avgLogprob >= ambiguousLogprobThreshold,
-               !isKnownHallucination(Self.collapsingRepeats(text)) { return true }
-            guard let sentence = Self.repeatedSentence(text), !isKnownHallucination(sentence) else { return false }
+            if let beside = Self.wordsBesideEmphasis(text), beside >= 2, isSure(segment),
+               !isKnownHallucination(Self.collapsingRepeats(text)) { return .kept }
+            if sentence == nil { return .dropped(.loop) }
         }
-        return true
+        return .kept
+    }
+
+    static let voicedChunksPerCopy = 2
+
+    /// `text` when it is nothing but one phrase of three words or more said
+    /// over, its last copy perhaps cut off, and how many whole copies.
+    static func phraseSaidOver(_ text: String) -> (phrase: String, copies: Int)? {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
+        guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 3 else { return nil }
+        return (tokens[..<said.size].joined(separator: " "), said.copies)
+    }
+
+    /// Whether something in `text` comes back to back: two words or more
+    /// twice, or one word three times. One word twice ("very very") is
+    /// ordinary speech, and so is a number read out ("zero five zero five").
+    static func saysAPhraseOver(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }.filter { !$0.isEmpty }
+        guard words.count >= 3 else { return false }
+        for size in 1...(words.count / 2) {
+            let compared = size == 1 ? 2 : size
+            guard words.count >= compared + size else { continue }
+            for start in 0...(words.count - compared - size)
+            where (start..<(start + compared)).allSatisfy({ words[$0] == words[$0 + size] })
+                && !words[start..<(start + size)].allSatisfy(isSpokenNumber) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// A sentence written two or three times over, each copy the same word
+    /// for word, is shown once. Copies that only look alike stay as they
+    /// are: "Sunday I take the white pill after food, Monday I take the blue
+    /// pill after food" is alike to 70% too, and showing the first part alone
+    /// read as complete while a dose was missing. Four or five copies are cut
+    /// to three, as `collapsingRepeats` does for phrases up to four words.
+    static func withoutExactCopies(_ text: String) -> String {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
+        guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 5 else { return text }
+        if said.copies <= 3 { return said.rest == 0 ? tokens[..<said.size].joined(separator: " ") : text }
+        return (tokens[..<(2 * said.size)] + tokens[((said.copies - 1) * said.size)...]).joined(separator: " ")
     }
 
     private nonisolated(unsafe) static let squareNote = /\[[\p{L}\p{M} _-]*\]/

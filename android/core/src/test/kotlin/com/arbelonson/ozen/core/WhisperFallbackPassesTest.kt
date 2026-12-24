@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import kotlin.math.exp
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
 class WhisperFallbackPassesTest {
@@ -54,6 +55,15 @@ class WhisperFallbackPassesTest {
         val kept = runBlocking { WhisperFallbackPasses(pass).run(FloatArray(16_000), final) }
         assertEquals(listOf(0f, 0.2f, 0.4f), pass.temperatures.map { Math.round(it * 10) / 10f })
         assertEquals(1, kept.size)
+    }
+
+    @Test
+    fun `a sure final pass whose letters repeat nothing is not read again, though its token numbers repeat, as Amharic's do`() {
+        val pieces = List(24) { WhisperToken(id = listOf(156, 233)[it % 2] + it / 6, text = "", probability = 0.9f) }
+        val spoken = { text: String -> listOf(WhisperSegment(text = text, noSpeechProbability = 0f, tokens = pieces)) }
+        assertTrue(WhisperPassScoring.compressionRatio(spoken("").first(), eot) in 2.4f..4.8f)
+        assertEquals(1, temperatures(final) { spoken("እሺ ነገ ጠዋት እንገናኝ") }.size)
+        assertEquals(3, temperatures(final) { spoken(List(6) { "התקדם בנושא הזה" }.joinToString(" ")) }.size)
     }
 
     @Test

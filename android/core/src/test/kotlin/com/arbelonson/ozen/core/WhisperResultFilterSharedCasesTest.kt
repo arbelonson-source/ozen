@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.int
@@ -58,6 +59,25 @@ class WhisperResultFilterSharedCasesTest {
                     )
                     val actual = filters.getValue(item.text("language")!!).acceptedText(listOf(segment))
                     if (actual != expected) failures += "acceptedText \"${segment.text}\" ${item.text("language")} $segment: table \"$expected\", Kotlin \"$actual\""
+                }
+                "passText" -> {
+                    val segment = WhisperSegmentSummary(
+                        text = item.text("text")!!,
+                        noSpeechProb = item.getValue("noSpeechProb").jsonPrimitive.float,
+                        avgLogprob = item.getValue("avgLogprob").jsonPrimitive.float,
+                        compressionRatio = item.getValue("compressionRatio").jsonPrimitive.float,
+                        scoredOverTokens = item["scoredOverTokens"]?.jsonPrimitive?.boolean == true,
+                    )
+                    val listed = item["names"]?.jsonArray?.map { it.jsonPrimitive.content }
+                    val voicedChunks = item["voicedChunks"]?.jsonPrimitive?.int
+                    val before = item.text("before")?.let { WhisperSegmentSummary(text = it, noSpeechProb = 0f, avgLogprob = -0.2f, compressionRatio = 1f) }
+                    val actual = filters.getValue(item.text("language")!!).passText(listOfNotNull(before, segment), voicedChunks, listed?.let(::PromptEchoDetector)).text
+                    if (actual != expected) failures += "passText \"${segment.text}\" before \"${before?.text}\" names $listed voiced $voicedChunks $segment: table \"$expected\", Kotlin \"$actual\""
+                }
+                "repetitionScore" -> {
+                    val input = item.text("input")!!
+                    val actual = TextRepetition.score(input)
+                    if (kotlin.math.abs(actual - item.getValue("score").jsonPrimitive.float) >= 0.001f) failures += "repetitionScore \"$input\": table ${item["score"]}, Kotlin $actual"
                 }
                 else -> failures += "bad case: $kind"
             }

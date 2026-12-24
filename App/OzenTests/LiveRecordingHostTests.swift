@@ -25,4 +25,18 @@ struct LiveRecordingHostTests {
         #expect(saved.title == "Voice")
         #expect(saved.segments.map(\.text) == ["שלום"])
     }
+
+    @Test("keeping sound alerts on for a recording doesn't close Settings, where the recording's own screen is open from History")
+    func soundsKeptForARecordingLeaveSettingsOpen() async {
+        let store = TranscriptHistoryStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-host-\(UUID())"))
+        let settings = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-host-settings-\(UUID()).json"))
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder(), soundDetector: FakeSoundDetector())
+        let viewModel = LiveCaptionViewModel(settingsStore: settings, pipeline: pipeline, historyStore: store)
+        await LiveRecordingHost(viewModel: viewModel).keepSoundsListening()
+        #expect(viewModel.pipeline.isListeningForSoundsOnly)
+        #expect(viewModel.soundsOnlyStarts == 0)
+        await viewModel.listenForSoundsOnly()
+        #expect(viewModel.soundsOnlyStarts == 1)
+        pipeline.stop()
+    }
 }

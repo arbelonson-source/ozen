@@ -51,7 +51,7 @@ struct DiagnosticsView: View {
                 }
                 Button {
                     reportText = report
-                    UIPasteboard.general.string = reportText
+                    PrivateClipboard.copy(reportText)
                     copied = true
                 } label: {
                     Label(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"), systemImage: copied ? "checkmark" : "doc.on.doc")

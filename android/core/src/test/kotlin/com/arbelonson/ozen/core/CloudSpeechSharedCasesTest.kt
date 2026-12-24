@@ -17,7 +17,8 @@ class CloudSpeechSharedCasesTest {
         val failures = cases.mapNotNull { item ->
             val transcript = item.getValue("transcript").jsonPrimitive.content
             val wanted = item.getValue("turns").jsonArray.map { it.jsonPrimitive.content }
-            val actual = CloudSpeech.turns(transcript)
+            val filter = item["language"]?.let { WhisperResultFilter().forSpeech(it.jsonPrimitive.content) } ?: WhisperResultFilter()
+            val actual = CloudSpeech.turns(transcript, filter)
             if (actual == wanted) null else "\"$transcript\": table $wanted, Kotlin $actual"
         }
         assertTrue(cases.size > 50)

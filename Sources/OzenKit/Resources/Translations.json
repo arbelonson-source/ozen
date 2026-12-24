@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "ትላልቅ ፊደላት በዚህ ስክሪን ላይ ሊከፈቱ አይችሉም። መጀመሪያ እዚህ ይጨርሱ፣ ከዚያ እንደገና ይሞክሩ።",
   "No sound from the microphone": "ከማይክሮፎኑ ድምፅ አይመጣም",
   "Check the microphone or its mute switch": "ማይክሮፎኑን ወይም ድምፅ ማጥፊያውን ያረጋግጡ",
   "Check the mute switch, then tap to retry or choose another microphone below": "ድምፅ ማጥፊያውን ያረጋግጡ፣ ከዚያ እንደገና ለመሞከር ይንኩ ወይም ከታች ሌላ ማይክሮፎን ይምረጡ",
@@ -1279,6 +1280,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "لا يمكن فتح الحروف الكبيرة فوق هذه الشاشة. أنهوا هنا أولًا، ثم حاولوا مرة أخرى.",
   "No sound from the microphone": "لا يصل صوت من الميكروفون",
   "Check the microphone or its mute switch": "تحققوا من الميكروفون أو مفتاح كتم الصوت",
   "Check the mute switch, then tap to retry or choose another microphone below": "تحققوا من مفتاح كتم الصوت، ثم اضغطوا لإعادة المحاولة أو اختاروا ميكروفونًا آخر أدناه",
@@ -2558,6 +2560,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "无法在此页面上打开大字体。请先完成这里的操作，然后再试一次。",
   "No sound from the microphone": "麦克风没有传来声音",
   "Check the microphone or its mute switch": "请检查麦克风或静音开关",
   "Check the mute switch, then tap to retry or choose another microphone below": "请检查静音开关，然后轻点重试或在下方选择其他麦克风",
@@ -3837,6 +3840,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Les grandes lettres ne peuvent pas s’ouvrir par-dessus cet écran. Terminez d’abord ici, puis réessayez.",
   "No sound from the microphone": "Aucun son du micro",
   "Check the microphone or its mute switch": "Vérifiez le micro ou son bouton de coupure du son",
   "Check the mute switch, then tap to retry or choose another microphone below": "Vérifiez le bouton de coupure du son, puis touchez pour réessayer ou choisissez un autre micro en bas",
@@ -5116,6 +5120,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Die großen Buchstaben können sich nicht über diesem Bildschirm öffnen. Schließen Sie zuerst hier ab und versuchen Sie es dann erneut.",
   "No sound from the microphone": "Kein Ton vom Mikrofon",
   "Check the microphone or its mute switch": "Mikrofon oder Stummschalter prüfen",
   "Check the mute switch, then tap to retry or choose another microphone below": "Stummschalter prüfen, dann zum Wiederholen tippen oder unten ein anderes Mikrofon auswählen",
@@ -6395,6 +6400,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "बड़े अक्षर इस स्क्रीन के ऊपर नहीं खुल सकते। पहले यहाँ का काम पूरा करें, फिर दोबारा कोशिश करें।",
   "No sound from the microphone": "माइक्रोफ़ोन से कोई आवाज़ नहीं आ रही है",
   "Check the microphone or its mute switch": "माइक्रोफ़ोन या उसका म्यूट स्विच जाँचें",
   "Check the mute switch, then tap to retry or choose another microphone below": "म्यूट स्विच जाँचें, फिर दोबारा कोशिश करने के लिए टैप करें या नीचे कोई दूसरा माइक्रोफ़ोन चुनें",
@@ -7674,6 +7680,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "As letras grandes não podem abrir por cima deste ecrã. Termine primeiro aqui e depois tente de novo.",
   "No sound from the microphone": "O microfone não envia som",
   "Check the microphone or its mute switch": "Verifique o microfone ou o botão de silenciar",
   "Check the mute switch, then tap to retry or choose another microphone below": "Verifique o botão de silenciar e toque para tentar de novo ou escolha outro microfone abaixo",
@@ -8953,6 +8960,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Крупные буквы не могут открыться поверх этого экрана. Сначала закончите здесь, затем попробуйте снова.",
   "No sound from the microphone": "С микрофона не поступает звук",
   "Check the microphone or its mute switch": "Проверьте микрофон или выключатель звука",
   "Check the mute switch, then tap to retry or choose another microphone below": "Проверьте выключатель звука, затем коснитесь для повтора или выберите другой микрофон внизу",
@@ -10232,6 +10240,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Las letras grandes no se pueden abrir encima de esta pantalla. Termina primero aquí y vuelve a intentarlo.",
   "No sound from the microphone": "No llega sonido del micrófono",
   "Check the microphone or its mute switch": "Revisa el micrófono o el botón de silencio",
   "Check the mute switch, then tap to retry or choose another microphone below": "Revisa el botón de silencio y toca para volver a intentarlo o elige otro micrófono abajo",
@@ -11511,6 +11520,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Великі літери не можуть відкритися поверх цього екрана. Спершу закінчіть тут, а потім спробуйте знову.",
   "No sound from the microphone": "З мікрофона не надходить звук",
   "Check the microphone or its mute switch": "Перевірте мікрофон або вимикач звуку",
   "Check the mute switch, then tap to retry or choose another microphone below": "Перевірте вимикач звуку, потім торкніться, щоб повторити спробу, або виберіть інший мікрофон унизу",

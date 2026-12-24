@@ -30,6 +30,9 @@ public final class LiveCaptionViewModel {
     /// A Shortcut or the Action button asked for the big-letters pad (see
     /// `BigTextView`). The caption screen opens it and clears this.
     public var isShowingBigText = false
+    /// "Start captions" came from outside the app: the caption screen closes
+    /// what covers the captions (see `CaptionCover`) and clears this.
+    public var captionsAskedToFront = false
     /// Why the last settings save failed, for the diagnostics screen; nil
     /// when the last save worked.
     public private(set) var settingsSaveError: String?
@@ -1347,6 +1350,7 @@ public final class LiveCaptionViewModel {
     public func perform(_ action: AppAction) async {
         switch action {
         case .startCaptions:
+            captionsAskedToFront = true
             captionsHeldForRecording = false
             modelLoadCrash = nil
             forgetHandPause()
@@ -1539,7 +1543,7 @@ public final class LiveCaptionViewModel {
         }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
-        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
+        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
@@ -2934,9 +2938,9 @@ public final class LiveCaptionViewModel {
 
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
-    /// Savta). Separate prints per recording, not one average: on the Hebrew
-    /// speaker bench, three separate short prints named the right person 84%
-    /// of the time against 71% for the same audio averaged into one.
+    /// Savta). Separate prints per recording, not one average: a voice
+    /// recorded in two places gives two different prints, and their average
+    /// matches neither as well as its own.
     public func enroll(
         recordings urls: [URL],
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
