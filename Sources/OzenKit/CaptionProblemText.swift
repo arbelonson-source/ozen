@@ -25,6 +25,12 @@ public enum CaptionProblemText {
 
     public static var transcriptionStopped: String { tr("התמלול נעצר", "Transcription stopped") }
 
+    public static var speechRecognitionBlocked: String { tr("זיהוי הדיבור חסום בטלפון הזה", "Speech recognition is blocked on this phone") }
+
+    public static var whoCanAllowSpeechRecognition: String {
+        tr("אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון", "Allow it in Screen Time, or ask whoever manages the phone")
+    }
+
     public static func languageNotAvailable(engine: TranscriptionEngineKind?, language: UILanguage) -> String {
         let name = engineName(engine)
         let spoken = language.spokenName

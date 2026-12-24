@@ -344,6 +344,21 @@ struct PhasePresentationTests {
         #expect(presentation.action == .openSystemSettings)
     }
 
+    @Test("speech recognition blocked by Screen Time or whoever manages the phone says so, and is not sent to Settings where it can't be allowed")
+    func speechRecognitionBlocked() {
+        let blocked = PhasePresentation(phase: failure(EngineUnavailability.speechRecognitionRestricted), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(blocked.action == .retry)
+        #expect(blocked.title == "זיהוי הדיבור חסום בטלפון הזה")
+        #expect(blocked.detail == "אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון · הקישו כדי לנסות שוב")
+        #expect(!blocked.isBusy)
+
+        let turnedDown = EngineUnavailability(kind: .permissionDenied, detail: "Speech recognition authorization status: 1")
+        let denied = PhasePresentation(phase: failure(turnedDown), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(denied.action == .openSystemSettings)
+        #expect(denied.title == "אין אישור לזיהוי דיבור")
+        #expect(denied.detail == "הקישו כדי לפתוח את הגדרות המכשיר ולאשר גישה")
+    }
+
     @Test("listening pauses on tap, a download shows its progress")
     func everydayStates() {
         #expect(PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false).action == .pause)

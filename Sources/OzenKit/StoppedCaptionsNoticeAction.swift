@@ -5,6 +5,7 @@ extension StoppedCaptionsNotice {
         case openToContinue
         case allowMicrophone
         case allowSpeechRecognition
+        case askToUnblockSpeechRecognition
         case freeSpace
         case checkMicrophone
         case checkConnection
@@ -31,6 +32,7 @@ extension StoppedCaptionsNotice {
         switch (failure.kind, unavailability?.kind) {
         case (.microphonePermissionDenied, _): return .allowMicrophone
         case (_, .permissionDenied?): return .allowSpeechRecognition
+        case (_, .speechRecognitionRestricted?): return .askToUnblockSpeechRecognition
         case (_, .notEnoughStorage?): return .freeSpace
         case (.noAudioInputs, _): return .checkMicrophone
         case (_, .cloudKeyNeeded?), (_, .cloudLanguageNotCovered?), (_, .cloudOutOfCredit?): return .fixCloudService
