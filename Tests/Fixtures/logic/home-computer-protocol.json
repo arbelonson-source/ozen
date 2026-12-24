@@ -1,5 +1,5 @@
 {
- "about": "One table for the home-computer protocol (server/ozen_server.py docstring, version 1), read by three tests: OzenKitTests HomeServerProtocolSharedCasesTests (iPhone, Swift), core HomeServerProtocolSharedCasesTest (Android, Kotlin) and server/test_protocol_shared_cases.py (Python). Every JSON value is compared as parsed JSON, never as text. hellos: what the server does with each first frame (answer ready, or an error code; language, vocabulary, beam as the session gets them; purpose and client as its log line says them, client '' meaning none). phoneHellos: what HomeServer.hello encodes for the arguments. phoneMessages: what the phone encodes mid-session. sessionMessages: what the server does with a frame after ready. audio: PCM16 bytes the phones encode for samples (a string sample is a non-finite number) and the floats the server decodes from them. serverFrames: the exact frames the server sends for a scenario (end_s is a timing and only has to be a number), and what each phone decodes from them. oddFrames: frames the server never sends today that a phone still has to read, or ignore, the same way. handshake: what each phone's engine does with the first reply to its hello. decoded is {kind: ready|refused|reportSaved|text, ...} or null when the phone does not understand the frame; outOfDate is HomeServerRelease.isOutOfDate of the release. A swift or kotlin key replaces decoded for that phone alone, and always comes with a reason; a risk of 'stops captions' marks a difference that could keep a person from reading captions. Nothing in version 1 names a speaker. No phone reads end_s. The server ignores the version in the hello and the phones ignore the version in ready, so the version is stamped but never negotiated.",
+ "about": "One table for the home-computer protocol (server/ozen_server.py docstring, version 1), read by three tests: OzenKitTests HomeServerProtocolSharedCasesTests (iPhone, Swift), core HomeServerProtocolSharedCasesTest (Android, Kotlin) and server/test_protocol_shared_cases.py (Python). Every JSON value is compared as parsed JSON, never as text. hellos: what the server does with each first frame (answer ready, or an error code; language, vocabulary, beam as the session gets them; purpose and client as its log line says them, client '' meaning none). phoneHellos: what HomeServer.hello encodes for the arguments. phoneMessages: what the phone encodes mid-session. sessionMessages: what the server does with a frame after ready. audio: PCM16 bytes the phones encode for samples (a string sample is a non-finite number) and the floats the server decodes from them. serverFrames: the exact frames the server sends for a scenario (end_s is a timing and only has to be a number), and what each phone decodes from them. oddFrames: frames the server never sends today that a phone still has to read, or ignore, the same way. handshake: what each phone's engine does with the first reply to its hello. decoded is {kind: ready|refused|reportSaved|text, ...} or null when the phone does not understand the frame; outOfDate is HomeServerRelease.isOutOfDate of the release. A swift or kotlin key replaces decoded for that phone alone, and always comes with a reason; a risk of 'stops captions' marks a difference that could keep a person from reading captions. Nothing in version 1 names a speaker. No phone reads end_s. No phone reads skipped or behind yet: both are ignored, as any type a phone does not know; waiting in their scenarios is how many seconds of speech lie unread. The server ignores the version in the hello and the phones ignore the version in ready, so the version is stamped but never negotiated.",
  "hellos": [
   {
    "name": "every field",
@@ -263,6 +263,20 @@
    "scenario": {"kind": "text", "final": true, "gpu": {"text": "", "confidence": null, "segments": []}},
    "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []},
    "decoded": {"kind": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []}
+  },
+  {
+   "name": "speech dropped because the computer is too slow",
+   "scenario": {"kind": "skipped", "waiting": 130},
+   "json": {"type": "skipped", "seconds": 100, "end_s": 100.0},
+   "decoded": null,
+   "reason": "no phone reads it yet: it is ignored, and the line's own final and the next number keep captions right"
+  },
+  {
+   "name": "speech waiting because the computer is slow",
+   "scenario": {"kind": "behind", "waiting": 24},
+   "json": {"type": "behind", "seconds": 24},
+   "decoded": null,
+   "reason": "no phone reads it yet: it is ignored"
   }
  ],
  "oddFrames": [

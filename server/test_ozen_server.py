@@ -4130,6 +4130,76 @@ class Backlog(unittest.TestCase):
         self.assertGreaterEqual(first["end_s"], 100)
         self.assertLessEqual(sum(n for _, n in windows), self.seconds(30))
 
+    def after_a_live_line(self, *later, gpu=None):
+        """A line on screen from 7 s of talk, then each stretch of `later`
+        arriving at once, as it piles up during a slow pass. The frames sent."""
+        session = self.session(gpu or SlowGPU(0.05))
+
+        async def go():
+            worker = asyncio.ensure_future(session.run())
+            session.add_audio(pcm(7, 0.3))
+            while not session.ws.sent:
+                await asyncio.sleep(0.01)
+            for seconds in later:
+                before = len(session.ws.sent)
+                session.add_audio(pcm(seconds, 0.3))
+                while len(session.ws.sent) == before:
+                    await asyncio.sleep(0.01)
+            session.finished = True
+            session.changed.set()
+            await asyncio.wait_for(worker, 10)
+
+        async def limited():
+            await asyncio.wait_for(go(), 15)
+
+        logging.disable(logging.WARNING)
+        try:
+            asyncio.run(limited())
+        finally:
+            logging.disable(logging.NOTSET)
+        return [json.loads(text) for text in session.ws.sent]
+
+    def test_a_line_on_screen_is_ended_at_a_skip_and_the_next_words_get_a_new_number(self):
+        frames = self.after_a_live_line(125)
+        kinds = [frame["type"] for frame in frames]
+        self.assertIn("skipped", kinds)
+        at = kinds.index("skipped")
+        shown = [frame for frame in frames[:at] if frame["type"] == "text"]
+        # 132 s waited and the newest 30 are kept; the first 7 were read.
+        self.assertEqual(frames[at], {"type": "skipped", "seconds": 95, "end_s": 102.0})
+        self.assertEqual(frames[at + 1], {**shown[-1], "final": True})
+        after = [frame for frame in frames[at + 2:] if frame["type"] == "text"]
+        self.assertEqual(after[0]["utterance"], shown[-1]["utterance"] + 1)
+        self.assertGreater(after[0]["end_s"], 102)
+
+    def test_words_are_never_changed_after_a_skip_under_the_same_number(self):
+        texts = [frame for frame in self.after_a_live_line(125) if frame["type"] == "text"]
+        for number in {frame["utterance"] for frame in texts}:
+            ends = [frame["end_s"] for frame in texts if frame["utterance"] == number]
+            self.assertLessEqual(max(ends) - min(ends), S.Session.max_utterance, "line %d" % number)
+
+    def test_a_skip_with_nothing_on_screen_says_only_what_was_skipped(self):
+        session = self.session()
+        session.add_audio(pcm(130, 0.3))
+        session.finished = True
+        logging.disable(logging.WARNING)
+        try:
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        finally:
+            logging.disable(logging.NOTSET)
+        frames = [json.loads(text) for text in session.ws.sent]
+        self.assertEqual(frames[0], {"type": "skipped", "seconds": 100, "end_s": 100.0})
+        self.assertEqual(next(frame for frame in frames if frame["type"] == "text")["utterance"], 0)
+
+    def test_a_computer_20_seconds_behind_says_so_and_says_when_it_has_caught_up(self):
+        behind = [frame for frame in self.after_a_live_line(40, 3, 3, 3, 3) if frame["type"] == "behind"]
+        self.assertEqual(behind[0], {"type": "behind", "seconds": 40})
+        self.assertEqual(behind[-1], {"type": "behind", "seconds": 0})
+
+    def test_a_computer_that_keeps_up_never_says_it_is_behind(self):
+        frames = self.after_a_live_line(*[3] * 12)
+        self.assertEqual({frame["type"] for frame in frames}, {"text"})
+
 
 class Goodbye(unittest.TestCase):
     class Phone:
