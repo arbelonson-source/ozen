@@ -57,7 +57,7 @@ enum RecordingScreenPresenter {
     }
     #endif
 
-    private static func alert(_ message: String) {
+    static func alert(_ message: String) {
         guard let top = topController(), !(top is UIAlertController) else {
             UIAccessibility.post(notification: .announcement, argument: message)
             return

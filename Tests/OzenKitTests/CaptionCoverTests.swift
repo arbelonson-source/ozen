@@ -28,4 +28,17 @@ struct CaptionCoverTests {
         #expect(closing([.bigLetters], written: false) == [.bigLetters])
         #expect(closing([.settings], written: true) == [.settings])
     }
+
+    @Test("the big-letters pad closes what is open, but over a recording whose text would be lost, or an unanswered question, it closes nothing and stays shut")
+    func openingBigLetters() {
+        func closing(_ open: Set<CaptionCover>, keeps: Bool) -> Set<CaptionCover>? {
+            CaptionCover.closingForBigLetters(open, recordingKeepsItsScreen: keeps)
+        }
+        #expect(closing([.settings, .recording], keeps: true) == nil)
+        #expect(closing([.recording], keeps: true) == nil)
+        #expect(closing([.backupQuestion], keeps: false) == nil)
+        #expect(closing([.settings, .recording], keeps: false) == [.settings, .recording])
+        #expect(closing([.settings], keeps: false) == [.settings])
+        #expect(closing([], keeps: false) == [])
+    }
 }

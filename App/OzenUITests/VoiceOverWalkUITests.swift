@@ -821,4 +821,31 @@ final class VoiceOverWalkUITests: XCTestCase {
             }
         }
     }
+
+    /// "Write to me" over a recording whose text is saved nowhere else: the
+    /// text stays, a message says why no pad opened, and the next press,
+    /// with nothing in the way, opens it.
+    func testWalkBigLettersOverUnsavedTextSaysWhy() {
+        let name = "big-letters-over-recording"
+        let app = launch(Self.english.variant, name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 20), "\(name): no captions")
+        take("sharedRecording", name)
+        let close = app.buttons["transcribeCloseButton"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "\(name): no recording screen")
+        Thread.sleep(forTimeInterval: 1)
+        take("showBigText", name)
+        let message = app.alerts.firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5), "\(name): nothing on the screen says why the pad did not open")
+        XCTAssertTrue(message.staticTexts.allElementsBoundByIndex.contains { $0.label.hasPrefix("Big letters can’t open") }, "\(name): the message says something else")
+        message.buttons.firstMatch.tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5) && close.exists, "\(name): the recording's unsaved text was thrown away")
+        close.tap()
+        let discard = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Close", "transcribeCloseButton")).firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "\(name): closing did not ask first")
+        discard.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name): the recording never closed")
+        Thread.sleep(forTimeInterval: 1)
+        take("showBigText", name)
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 10), "\(name): the pad does not open once nothing is in the way")
+    }
 }

@@ -70,6 +70,8 @@ struct LiveCaptionView: View {
     /// What was typed on the big-letters pad opened by a Shortcut.
     @State private var bigText = ""
     @State private var showingBigText = false
+    /// The pad is really on the screen, not only asked for.
+    @State private var bigTextIsUp = false
     /// When screens over the captions were last closed from outside: the
     /// next one can't open before they are gone.
     @State private var coversClosedAt: TimeInterval = 0
@@ -760,6 +762,8 @@ struct LiveCaptionView: View {
                 canSpeak: viewModel.canSay(bigText),
                 onSpeak: { viewModel.speak($0) }
             )
+            .onAppear { bigTextIsUp = true }
+            .onDisappear { bigTextIsUp = false }
             .alertOverlay(for: viewModel)
         }
         .sheet(item: $namingSegment) { segment in
@@ -2210,17 +2214,26 @@ struct LiveCaptionView: View {
     private func presentBigText() {
         viewModel.isShowingBigText = false
         // Already open: someone is writing on it, and a second press of the
-        // Action button mustn't wipe what they have written so far.
-        guard !showingBigText else { return }
+        // Action button mustn't wipe what they have written so far. Seen on
+        // the screen, not only asked for: a pad that could not open would
+        // make every later press do nothing.
+        guard !bigTextIsUp else { return }
+        // Over a recording whose text would be lost, or the question after
+        // pairing, nothing closes and the pad stays shut: said in writing,
+        // since whoever pressed the button may not hear an announcement.
+        guard let closing = CaptionCover.closingForBigLetters(openCovers, recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen) else {
+            showingBigText = false
+            RecordingScreenPresenter.alert(tr(
+                "אי אפשר לפתוח אותיות גדולות מעל המסך הזה. סיימו קודם כאן ונסו שוב.",
+                "Big letters can’t open over this screen. Finish here first, then try again."
+            ))
+            return
+        }
         // Opened from Siri or the Action button, the pad is for someone new;
         // what the last person wrote on it is not theirs to read.
         bigText = ""
-        // Every sheet the screen can show, the pad itself ruled out above:
-        // the name alert's was missed, and under it the pad never opened.
-        // The question after pairing waits for its answer, and a recording
-        // whose text would be lost keeps its screen.
-        var closing = openCovers.subtracting([.backupQuestion])
-        if RecordingOnScreen.shared.keepsItsScreen { closing.remove(.recording) }
+        // Every sheet the screen can show: the name alert's was missed, and
+        // under it the pad never opened.
         close(closing)
         let sheetIsClosing = Date().timeIntervalSince1970 - coversClosedAt < 0.7
         Task {

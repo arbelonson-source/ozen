@@ -124,6 +124,7 @@ enum VoiceOverWalkFixtures {
                     switch step {
                     case "alarm": viewModel.pipeline.hearSoundForScreenshots("smoke_detector")
                     case "startCaptions": PendingAppAction.shared.post(.startCaptions)
+                    case "showBigText": PendingAppAction.shared.post(.showBigText)
                     case "sharedRecording": RecordingScreenPresenter.openSeededForScreenshots(viewModel: viewModel)
                     default: log("unknown step: \(step)")
                     }

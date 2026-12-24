@@ -8,4 +8,8 @@ public enum CaptionCover: CaseIterable, Sendable {
         if bigLettersWritten { closing.remove(.bigLetters) }
         return closing
     }
+
+    public static func closingForBigLetters(_ open: Set<CaptionCover>, recordingKeepsItsScreen: Bool) -> Set<CaptionCover>? {
+        recordingKeepsItsScreen || open.contains(.backupQuestion) ? nil : open
+    }
 }
