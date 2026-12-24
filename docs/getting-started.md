@@ -5,7 +5,7 @@ For the person who will use Ozen, and anyone helping to set up the phone.
 Ozen for iPhone and iPad is free in the [App Store](https://apps.apple.com/app/id6821325968)
 (iOS 17 or newer). This guide follows the iPhone and iPad.
 
-On Android (see [Installing on Android](../README.md#installing-on-android)),
+On Android (see [Installing on Android](install.md#android)),
 the app asks the same things in nearly the same words. It also opens with
 short pages, seven of them: **Ozen**, **How it works**, the language, **The
 speech model**, **The microphone**, **When you're called** and **Ready**.
@@ -352,4 +352,4 @@ screen.
   model.
 - [Troubleshooting](troubleshooting.md): what each message on the status
   button means, and what to do when something looks wrong.
-- [The README](../README.md): everything Ozen does, and how it is built.
+- [Everything Ozen does](features.md), and [how it is built](building.md).
