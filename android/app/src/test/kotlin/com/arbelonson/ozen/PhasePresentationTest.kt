@@ -458,6 +458,29 @@ class PhasePresentationTest {
     }
 
     @Test
+    fun `a saved code that would not open is named on the screen and in the cover line, with no talk of the computer or pairing again`() {
+        val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.CODE_NOT_OPENED)
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(failure(why), TranscriptionEngineKind.HomeServer)
+            assertEquals("The phone couldn’t open its saved pairing code", shown.title)
+            assertEquals("If this keeps happening, restart the phone · Tap to try again", shown.detail)
+            assertEquals(Action.Retry, shown.action)
+            val covering = present(
+                PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit,
+                coveringForCloud = true, coveredEngine = TranscriptionEngineKind.HomeServer,
+                coverReason = EngineUnavailability.Kind.HomeServerUnreachable, coverDetail = why.detail,
+            )
+            assertEquals("The phone couldn’t open its saved pairing code · Tap to pause", covering.detail)
+            val backup = present(failure(why), TranscriptionEngineKind.HomeServer, offerBackup = true)
+            assertEquals(Action.OpenBackupSettings, backup.action)
+            assertEquals("If this keeps happening, restart the phone · Tap to add a backup on the phone", backup.detail)
+            val retrying = present(failure(why), TranscriptionEngineKind.HomeServer, scheduledRetry = ScheduledRetry(0.0, 1), offerBackup = true)
+            assertEquals(Action.OpenBackupSettings, retrying.action)
+            assertEquals("If this keeps happening, restart the phone · Trying again on its own · Tap to add a backup on the phone", retrying.detail)
+        }
+    }
+
+    @Test
     fun `a computer that answered wrongly is named on the screen and in the cover line, and still retried`() {
         val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said bad_request hello expected")
         val shown = present(failure(why), TranscriptionEngineKind.HomeServer)

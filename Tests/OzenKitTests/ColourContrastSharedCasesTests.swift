@@ -54,17 +54,21 @@ struct ColourContrastSharedCasesTests {
     static func iPhonePairs() -> [String: Pair] {
         var pairs: [String: Pair] = [:]
         let looks: [(String, CaptionColors.Look)] = [("dark", CaptionColors.look(for: .dark)), ("highContrast", CaptionColors.look(for: .highContrast)), ("light", CaptionColors.look(for: .light))]
+        let highlight = CaptionColors.keywordHighlight
         for (name, look) in looks {
             pairs["caption.\(name).text"] = Pair(look.text, on: look.background)
             pairs["caption.\(name).pending"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: look.background)
             pairs["caption.\(name).number"] = Pair(look.numberText, on: look.background)
             pairs["caption.\(name).chrome"] = Pair(look.chrome, on: look.background)
+            let field = name == "light" ? CaptionColors.keywordHighlightAlphaOnLight : CaptionColors.keywordHighlightAlphaOnDark
+            pairs["caption.\(name).text.onHighlight"] = Pair(look.text, on: highlight, bgAlpha: field, over: look.background)
+            pairs["caption.\(name).pending.onHighlight"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: highlight, bgAlpha: field, over: look.background)
+            pairs["caption.\(name).number.onHighlight"] = Pair(look.numberText, on: highlight, bgAlpha: field, over: look.background)
         }
         for (slot, colour) in CaptionColors.speakerOnDark.enumerated() { pairs["speaker.onDark.\(slot)"] = Pair(colour, on: CaptionColors.black) }
         for (slot, colour) in CaptionColors.speakerOnLight.enumerated() { pairs["speaker.onLight.\(slot)"] = Pair(colour, on: CaptionColors.white) }
         pairs["speaker.unnamed.onDark"] = Pair(CaptionColors.unnamedSpeakerOnDark, on: CaptionColors.black)
         pairs["speaker.unnamed.onLight"] = Pair(CaptionColors.unnamedSpeakerOnLight, on: CaptionColors.white)
-        let highlight = CaptionColors.keywordHighlight
         for (slot, colour) in CaptionColors.speakerOnDark.enumerated() {
             pairs["speaker.onDark.\(slot).onHighlight"] = Pair(colour, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnDark, over: CaptionColors.black)
         }
@@ -73,6 +77,13 @@ struct ColourContrastSharedCasesTests {
         }
         pairs["speaker.unnamed.onDark.onHighlight"] = Pair(CaptionColors.unnamedSpeakerOnDark, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnDark, over: CaptionColors.black)
         pairs["speaker.unnamed.onLight.onHighlight"] = Pair(CaptionColors.unnamedSpeakerOnLight, on: highlight, bgAlpha: CaptionColors.keywordHighlightAlphaOnLight, over: CaptionColors.white)
+        for (place, onDark, colours, unnamed) in [("onDark", true, CaptionColors.speakerOnDark, CaptionColors.unnamedSpeakerOnDark), ("onLight", false, CaptionColors.speakerOnLight, CaptionColors.unnamedSpeakerOnLight)] {
+            let field = CaptionColors.highlightField(onDark: onDark)
+            for (slot, colour) in colours.enumerated() { pairs["found.speaker.\(place).\(slot)"] = Pair(colour, on: field) }
+            pairs["found.speaker.unnamed.\(place)"] = Pair(unnamed, on: field)
+        }
+        pairs["keywordPill.onBlack"] = Pair(CaptionColors.black, on: highlight, bgAlpha: CaptionColors.keywordPillAlpha, over: CaptionColors.black)
+        pairs["keywordPill.onWhite"] = Pair(CaptionColors.black, on: highlight, bgAlpha: CaptionColors.keywordPillAlpha, over: CaptionColors.white)
         let tints: [(String, BannerPalette.Components)] = [
             ("orange", BannerPalette.orange), ("red", BannerPalette.red), ("yellow", BannerPalette.yellow), ("green", BannerPalette.green),
             ("purple", BannerPalette.purple), ("blue", BannerPalette.blue), ("grey", BannerPalette.grey),

@@ -68,6 +68,7 @@ struct HistoryDetailView: View {
     @State private var fixingLine: SavedSegment?
     @State private var newTitle = ""
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     /// The jumps to a line land without a long animated scroll, as on the
     /// caption screen.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -177,7 +178,10 @@ struct HistoryDetailView: View {
                             isMatch: isMatch,
                             languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
                         )
-                        .listRowBackground(isMatch || segment.id == arrivedLineID ? Color.yellow.opacity(0.3) : nil)
+                        // The caption screen's highlight yellow, drawn solid so the
+                        // speaker colours keep their contrast on it whatever the
+                        // list draws behind (colour-contrast.json, found.* rows).
+                        .listRowBackground(isMatch || segment.id == arrivedLineID ? Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)) : nil)
                         .accessibilityFocused($focusedLineID, equals: segment.id)
                         .id(segment.id)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in

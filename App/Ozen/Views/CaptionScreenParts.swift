@@ -456,7 +456,7 @@ struct KeywordHitPill: View {
                 .font(.headline)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color.yellow.opacity(0.9), in: Capsule())
+                .background(Color(rgb: CaptionColors.keywordHighlight).opacity(CaptionColors.keywordPillAlpha), in: Capsule())
                 .foregroundStyle(.black)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
