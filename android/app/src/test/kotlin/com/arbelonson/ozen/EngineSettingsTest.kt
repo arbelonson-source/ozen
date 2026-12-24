@@ -641,6 +641,29 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a saved code that opens again while Settings stays open is shown as saved after Test connection`() = runBlocking<Unit> {
+        val file = File(folder, "reopened-code")
+        val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(pairing))
+        var opens = false
+        val flaky = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray =
+                if (opens) ReversingCipher().open(sealed) else throw IOException("the key store did not answer")
+        }
+        val engine = EngineSettings(settings, keys, HomeServerCodeStore(file, flaky, settings), { HomeServerCheck.Connected(12) }, scope) {}
+        engine.loadKeyState()
+        assertTrue(engine.pairingCodeUnopened.value)
+        engine.testConnection("")
+        assertFalse(engine.pairingCodeHeld.value)
+        assertTrue(engine.pairingCodeUnopened.value, "a code that still won't open lost its Test connection")
+        opens = true
+        assertEquals(HomeServerCheck.Connected(12), engine.testConnection(""))
+        assertTrue(engine.pairingCodeHeld.value, "the code the test just used is not shown as saved")
+        assertFalse(engine.pairingCodeUnopened.value)
+        assertTrue(CredentialRowState(engine.pairingCodeHeld.value, engine.pairingCodeDeleteFailed.value).showSaved)
+    }
+
+    @Test
     fun `a code sealed with a key the phone no longer has offers no Test connection`() = runBlocking<Unit> {
         val file = File(folder, "lost-key-code")
         val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))

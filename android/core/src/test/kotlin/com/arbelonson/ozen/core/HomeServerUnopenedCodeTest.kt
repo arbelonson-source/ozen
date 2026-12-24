@@ -167,6 +167,34 @@ class HomeServerUnopenedCodeTest {
     }
 
     @Test
+    fun `a refusal found while waiting for a code to open is shown even if the next connection fails`() = runTest {
+        val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer, availability = unopened)
+        val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { pendingDownload = 819 }
+        val captions = waiting(server, onPhone)
+        captions.start(AppSettings.default.onTheComputer())
+        assertTrue(eventually { HomeServer.codeNotOpened(captions.phase.failure?.engineUnavailability) && captions.scheduledRetry == null })
+        delay(200.milliseconds)
+        var refusedOnce = false
+        server.duringPrepare = {
+            if (refusedOnce) {
+                server.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.HomeServerUnreachable, "connection reset")
+            }
+            refusedOnce = true
+        }
+        server.availability = refused
+        assertTrue(
+            eventually { captions.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerRejected },
+            "still ${captions.phase.failure?.engineUnavailability}",
+        )
+        val asked = server.prepareCount
+        delay(500.milliseconds)
+        assertEquals(EngineUnavailability.Kind.HomeServerRejected, captions.phase.failure?.engineUnavailability?.kind)
+        assertEquals("pairing code refused bad_token", captions.phase.failure?.engineUnavailability?.detail)
+        assertEquals(asked, server.prepareCount, "the refused code was asked again by itself")
+        captions.stop()
+    }
+
+    @Test
     fun `the phone's model covering for a code that would not open says the computer refused it, and keeps captioning`() = runTest {
         val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer)
         val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
