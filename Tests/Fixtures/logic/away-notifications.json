@@ -1,0 +1,44 @@
+{
+ "about": "Cases for BackgroundAlertPolicy with the app away (not on screen) and the default settings, read by OzenKitTests (AwayNotificationsSharedCasesTests, Swift) and core AwayNotificationsSharedCasesTest (Kotlin). Each sequence replays one policy from a fresh start: every step hears a sound (catalog identifier) at a second after a fixed start, and notification is the identifier of the phone notification made (each one buzzes), or null when none is made. The labels one passing siren flips between (siren, ambulance_siren, police_siren, fire_engine_siren) are one sound event and share one notice; any other sound still notifies, and a critical sound is never held back by another sound.",
+ "sequences": [
+  {"note": "a passing siren the classifier calls siren, police siren, ambulance siren and fire engine siren notifies once", "steps": [
+   {"sound": "siren", "second": 0, "notification": "sound-siren"},
+   {"sound": "police_siren", "second": 5, "notification": null},
+   {"sound": "ambulance_siren", "second": 10, "notification": null},
+   {"sound": "fire_engine_siren", "second": 15, "notification": null}
+  ]},
+  {"note": "a siren still sounding notifies again on the 20-second beat, under the same notice", "steps": [
+   {"sound": "police_siren", "second": 0, "notification": "sound-siren"},
+   {"sound": "siren", "second": 18.99, "notification": null},
+   {"sound": "ambulance_siren", "second": 19, "notification": "sound-siren"}
+  ]},
+  {"note": "a smoke alarm after a siren still notifies", "steps": [
+   {"sound": "siren", "second": 0, "notification": "sound-siren"},
+   {"sound": "smoke_detector", "second": 5, "notification": "sound-smoke_detector"},
+   {"sound": "police_siren", "second": 6, "notification": null}
+  ]},
+  {"note": "the air-raid siren is never taken for a passing siren", "steps": [
+   {"sound": "police_siren", "second": 0, "notification": "sound-siren"},
+   {"sound": "civil_defense_siren", "second": 3, "notification": "sound-civil_defense_siren"},
+   {"sound": "siren", "second": 4, "notification": null}
+  ]},
+  {"note": "an ordinary sound never holds back a siren, and a siren never holds back the doorbell", "steps": [
+   {"sound": "door_bell", "second": 0, "notification": "sound-door_bell"},
+   {"sound": "siren", "second": 2, "notification": "sound-siren"},
+   {"sound": "door_bell", "second": 4, "notification": null},
+   {"sound": "fire_engine_siren", "second": 6, "notification": null}
+  ]},
+  {"note": "two different alarms both notify", "steps": [
+   {"sound": "smoke_detector", "second": 0, "notification": "sound-smoke_detector"},
+   {"sound": "carbon_monoxide_alarm", "second": 4, "notification": "sound-carbon_monoxide_alarm"}
+  ]},
+  {"note": "a ringtone and a phone ringing are one sound, as before", "steps": [
+   {"sound": "ringtone", "second": 0, "notification": "sound-telephone_bell_ringing"},
+   {"sound": "telephone_bell_ringing", "second": 5, "notification": null}
+  ]},
+  {"note": "the same siren label alone also notifies once per beat", "steps": [
+   {"sound": "ambulance_siren", "second": 0, "notification": "sound-siren"},
+   {"sound": "ambulance_siren", "second": 10, "notification": null}
+  ]}
+ ]
+}

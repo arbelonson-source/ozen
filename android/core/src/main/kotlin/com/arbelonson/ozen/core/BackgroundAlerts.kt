@@ -38,9 +38,10 @@ class BackgroundAlertPolicy(
         if (!critical && quietHours.isQuiet(now, utcOffsetSeconds)) return null
         // By the same key as SoundEventPolicy's own cooldown, not the
         // identifier or the name: two classifier labels for one sound (a
-        // ringtone and a phone ringing) must share it, or the classifier
-        // flipping labels notifies twice. The names only match in Hebrew.
-        val key = "sound-${alert.event.cooldownKey}"
+        // ringtone and a phone ringing, a siren and a police siren) must
+        // share it, or the classifier flipping labels notifies and buzzes
+        // once per label. The names only match in Hebrew.
+        val key = "sound-${SoundEventCatalog.alertKey(alert.event)}"
         // A siren that keeps sounding repeats on screen every
         // DEFAULT_COOLDOWN_SECONDS; the full cooldown swallowed every other
         // repeat, so a smoke alarm notified at 0 s and then at 40 s. One

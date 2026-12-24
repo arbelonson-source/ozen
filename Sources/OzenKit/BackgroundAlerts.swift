@@ -106,9 +106,10 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         }
         // By the same key as SoundEventPolicy's own cooldown, not the
         // identifier or the name: two classifier labels for one sound (a
-        // ringtone and a phone ringing) must share it, or the classifier
-        // flipping labels notifies twice. The names only match in Hebrew.
-        let key = "sound-\(alert.event.cooldownKey)"
+        // ringtone and a phone ringing, a siren and a police siren) must
+        // share it, or the classifier flipping labels notifies and buzzes
+        // once per label. The names only match in Hebrew.
+        let key = "sound-\(SoundEventCatalog.alertKey(for: alert.event))"
         let urgent = alert.event.importance == .critical
         // A continuing critical sound repeats on screen every
         // `defaultCooldownSeconds`; one second less here keeps that repeat
