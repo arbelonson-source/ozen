@@ -24,6 +24,130 @@ struct CoverThroughRestartTests {
         }
     }
 
+    @Test("every shared case of something happening while the restart asks the built-in recognition", .timeLimit(.minutes(3)))
+    func sharedCasesDuringTheCheck() async throws {
+        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
+        let cases = table["duringTheCheck"] as! [[String: Any]]
+        #expect(cases.count >= 3)
+        for entry in cases {
+            await runDuringTheCheck(entry)
+        }
+    }
+
+    private func runDuringTheCheck(_ entry: [String: Any]) async {
+        let name = entry["name"] as! String
+        let language = UILanguage(rawValue: entry["language"] as! String)!
+        let meanwhile = entry["meanwhile"] as! String
+        let expect = entry["expect"] as! [String: Any]
+        let builtIn = FakeEngine(kind: .appleSpeech)
+        let modelGate = PrepareGate()
+        let model = FakeEngine(kind: .whisperKit)
+        model.pendingDownload = 626
+        model.duringPrepare = { model.pendingDownload = nil }
+        model.prepareGate = modelGate
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio,
+            engineFactory: { settings in settings.engine == .appleSpeech ? builtIn : model },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            network: FakeNetworkMonitor(.wifi)
+        )
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        pipeline.handOverCheckSeconds = 0.02
+        pipeline.switchBackBreathWaitSeconds = 0.3
+        pipeline.builtInCoversFirstDownload = true
+
+        await pipeline.start(settings: chosen(.english))
+        let covered = await eventually { pipeline.phase == .listening && pipeline.isCoveringForCloud && model.heldPrepares == 1 }
+        #expect(covered, "\(name): the built-in recognition never covered")
+        let checkGate = PrepareGate()
+        builtIn.prepareGate = checkGate
+        let restarting = Task { await pipeline.restart(settings: chosen(language)) }
+        #expect(await eventually { builtIn.heldPrepares == 1 }, "\(name): the restart never asked the built-in recognition")
+        builtIn.prepareGate = nil
+        var recording: Task<[Float], Never>?
+        switch meanwhile {
+        case "pause":
+            pipeline.pause(releasingAudio: true)
+        case "voiceSample":
+            let captures = audio.calls.filter { $0 == "startCapture" }.count
+            recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
+            let started = await eventually { pipeline.isRecordingVoice && audio.calls.filter { $0 == "startCapture" }.count > captures }
+            #expect(started, "\(name): the recording never started")
+        default:
+            await pipeline.restart(settings: chosen(.german))
+            #expect(pipeline.activeSettings?.spokenLanguage == .german, "\(name): the newer change never ran")
+        }
+        await checkGate.open()
+        await restarting.value
+        if let recording {
+            audio.push([Float](repeating: 0.1, count: 8_000))
+            _ = await recording.value
+        }
+
+        if expect["after"] as! String == "paused" {
+            #expect(pipeline.phase == .paused, "\(name): the pause was undone: \(pipeline.phase)")
+        } else {
+            let wanted = UILanguage(rawValue: expect["language"] as! String)!
+            let captions = await eventually(within: .seconds(3)) {
+                pipeline.phase == .listening && pipeline.isCoveringForCloud && pipeline.activeEngineKind == .appleSpeech &&
+                    pipeline.activeSettings?.spokenLanguage == wanted
+            }
+            #expect(captions, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
+        }
+        #expect(model.heldPrepares <= 1, "\(name): the same model was prepared twice at once")
+        await modelGate.open()
+        pipeline.stop()
+    }
+
+    @Test("the starter starting again for a new language holds off the chosen model's retry until it is done", .timeLimit(.minutes(1)))
+    func starterRestartHoldsOffTheModel() async throws {
+        let model = FakeEngine(kind: .whisperKit, availability: .unavailable(.modelDownloadFailed, "the connection dropped"))
+        model.pendingDownload = 626
+        let starter = FakeEngine(kind: .whisperKit)
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio,
+            engineFactory: { settings in
+                if settings.engine == .appleSpeech { return FakeEngine(kind: .appleSpeech, availability: .unavailable(.languageNotSupportedOnDevice, "not here")) }
+                return settings.whisperModelVariant == StarterModel.variant ? starter : model
+            },
+            embedder: FakeEmbedder(),
+            recovery: .disabled,
+            audioWatchdog: .disabled,
+            network: FakeNetworkMonitor(.wifi)
+        )
+        defer { pipeline.stop() }
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        pipeline.starterCoversFirstDownload = true
+        pipeline.builtInCoversFirstDownload = true
+
+        await pipeline.start(settings: chosen(.english))
+        let failed = await eventually {
+            pipeline.phase == .listening && pipeline.coversWithStarter &&
+                pipeline.eventLog.events.contains { $0.description.contains("the waiting model didn't get ready") }
+        }
+        #expect(failed, "the starter never covered a failed download: \(pipeline.phase)")
+        #expect(model.prepareCount == 1)
+        model.availability = .available
+        let gate = PrepareGate()
+        model.prepareGate = gate
+        audio.holdPrepare = true
+        let restarting = Task { await pipeline.restart(settings: chosen(.french)) }
+        #expect(await eventually { audio.isHoldingPrepare }, "the starter never started again")
+        await pipeline.setAllowCellularModelDownload(false)
+        let early = await eventually(within: .milliseconds(500)) { model.prepareCount > 1 }
+        #expect(!early, "the chosen model began loading while the starter was still starting")
+        audio.holdPrepare = false
+        audio.releasePrepare()
+        #expect(await eventually { model.heldPrepares == 1 }, "the chosen model never got ready after the starter started")
+        #expect(await eventually { pipeline.phase == .listening && pipeline.coversWithStarter && pipeline.activeSettings?.spokenLanguage == .french })
+        await gate.open()
+        await restarting.value
+    }
+
     private func run(_ entry: [String: Any]) async {
         let name = entry["name"] as! String
         let cover = entry["cover"] as! String

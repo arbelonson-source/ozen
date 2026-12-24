@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -18,9 +19,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 class CoverThroughRestartTest {
-    private val cases = Json.parseToJsonElement(
+    private val table = Json.parseToJsonElement(
         File(System.getProperty("ozen.fixtures"), "logic/cover-through-restart.json").readText(Charsets.UTF_8),
-    ).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+    ).jsonObject
+    private val cases = table.getValue("cases").jsonArray.map { it.jsonObject }
+    private val duringTheCheck = table.getValue("duringTheCheck").jsonArray.map { it.jsonObject }
 
     private fun chosen(language: UILanguage) = AppSettings.default.apply {
         engine = TranscriptionEngineKind.WhisperKit
@@ -33,6 +36,129 @@ class CoverThroughRestartTest {
     fun `every shared case of captions starting again behind the cover`() = runTest {
         assertTrue(cases.size >= 6)
         for (entry in cases) run(entry, this)
+    }
+
+    @Test
+    fun `every shared case of something happening while the restart asks the built-in recognition`() = runTest {
+        assertTrue(duringTheCheck.size >= 3)
+        for (entry in duringTheCheck) runDuringTheCheck(entry, this)
+    }
+
+    private suspend fun runDuringTheCheck(entry: JsonObject, scope: TestScope) {
+        val name = entry.getValue("name").jsonPrimitive.content
+        val language = UILanguage.fromRawValue(entry.getValue("language").jsonPrimitive.content)!!
+        val meanwhile = entry.getValue("meanwhile").jsonPrimitive.content
+        val expect = entry.getValue("expect").jsonObject
+        val builtIn = FakeEngine(TranscriptionEngineKind.AppleSpeech)
+        val modelGate = PrepareGate()
+        val model = FakeEngine(TranscriptionEngineKind.WhisperKit).apply {
+            pendingDownload = 574
+            duringPrepare = { pendingDownload = null }
+            prepareGate = modelGate
+        }
+        val audio = FakeAudioCapturer()
+        val pipeline = scope.captionPipeline(
+            audio = audio,
+            engineFactory = { settings -> if (settings.engine == TranscriptionEngineKind.AppleSpeech) builtIn else model },
+            recovery = AutoRecoveryPolicy.disabled(),
+            network = FakeNetworkMonitor(NetworkConditions.wifi),
+        )
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        pipeline.handOverCheckSeconds = 0.02
+        pipeline.switchBackBreathWaitSeconds = 0.3
+        pipeline.builtInCoversFirstDownload = true
+
+        pipeline.start(chosen(UILanguage.English))
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.isCoveringForCloud && model.heldPrepares == 1 }, "$name: the built-in recognition never covered")
+        val checkGate = PrepareGate()
+        builtIn.prepareGate = checkGate
+        val restarting = scope.async { pipeline.restart(chosen(language)) }
+        assertTrue(eventually { builtIn.heldPrepares == 1 }, "$name: the restart never asked the built-in recognition")
+        builtIn.prepareGate = null
+        var recording: kotlinx.coroutines.Deferred<FloatArray>? = null
+        when (meanwhile) {
+            "pause" -> pipeline.pause()
+            "voiceSample" -> {
+                val captures = audio.calls.count { it == "startCapture" }
+                recording = scope.async { pipeline.captureEnrollmentSamples(0.5) }
+                val started = eventually { pipeline.isRecordingVoice && audio.calls.count { it == "startCapture" } > captures }
+                assertTrue(started, "$name: the recording never started")
+            }
+            else -> {
+                pipeline.restart(chosen(UILanguage.fromRawValue("german")!!))
+                assertEquals("german", pipeline.activeSettings?.spokenLanguage?.rawValue, "$name: the newer change never ran")
+            }
+        }
+        checkGate.open()
+        restarting.await()
+        if (recording != null) {
+            audio.push(FloatArray(8_000) { 0.1f })
+            recording.await()
+        }
+
+        if (expect.getValue("after").jsonPrimitive.content == "paused") {
+            assertEquals(PipelinePhase.Paused, pipeline.phase, "$name: the pause was undone")
+        } else {
+            val wanted = expect.getValue("language").jsonPrimitive.content
+            val captions = eventually(3.seconds) {
+                pipeline.phase == PipelinePhase.Listening && pipeline.isCoveringForCloud &&
+                    pipeline.activeEngineKind == TranscriptionEngineKind.AppleSpeech && pipeline.activeSettings?.spokenLanguage?.rawValue == wanted
+            }
+            assertTrue(captions, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
+        }
+        assertTrue(model.heldPrepares <= 1, "$name: the same model was prepared twice at once")
+        modelGate.open()
+        pipeline.stop()
+    }
+
+    @Test
+    fun `the starter starting again for a new language holds off the chosen model's retry until it is done`() = runTest {
+        val model = FakeEngine(
+            TranscriptionEngineKind.WhisperKit,
+            availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "the connection dropped"),
+        ).apply { pendingDownload = 574 }
+        val starter = FakeEngine(TranscriptionEngineKind.WhisperKit)
+        val builtIn = FakeEngine(TranscriptionEngineKind.AppleSpeech, availability = refusal())
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { settings ->
+                when {
+                    settings.engine == TranscriptionEngineKind.AppleSpeech -> builtIn
+                    settings.phoneModel.file == StarterModel.BASE_FILE -> starter
+                    else -> model
+                }
+            },
+            recovery = AutoRecoveryPolicy.disabled(),
+            network = FakeNetworkMonitor(NetworkConditions.wifi),
+        )
+        pipeline.networkFirstReportWaitSeconds = 0.3
+        pipeline.starterCoversFirstDownload = true
+        pipeline.builtInCoversFirstDownload = true
+
+        pipeline.start(chosen(UILanguage.English))
+        val failed = eventually {
+            pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter &&
+                pipeline.eventLog.events.any { (it.kind as? PipelineEvent.Kind.Note)?.text?.contains("the waiting model didn't get ready") == true }
+        }
+        assertTrue(failed, "the starter never covered a failed download: ${pipeline.phase}")
+        assertEquals(1, model.prepareCount)
+        model.availability = EngineAvailability.Available
+        val gate = PrepareGate()
+        model.prepareGate = gate
+        audio.holdPrepare = true
+        val restarting = async { pipeline.restart(chosen(UILanguage.French)) }
+        assertTrue(eventually { audio.isHoldingPrepare }, "the starter never started again")
+        pipeline.setAllowCellularModelDownload(false)
+        val early = eventually(500.milliseconds) { model.prepareCount > 1 }
+        assertFalse(early, "the chosen model began loading while the starter was still starting")
+        audio.holdPrepare = false
+        audio.releasePrepare()
+        assertTrue(eventually { model.heldPrepares == 1 }, "the chosen model never got ready after the starter started")
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter && pipeline.activeSettings?.spokenLanguage == UILanguage.French })
+        gate.open()
+        restarting.await()
+        pipeline.stop()
     }
 
     private suspend fun run(entry: JsonObject, scope: TestScope) {

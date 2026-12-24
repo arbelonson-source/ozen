@@ -43,5 +43,25 @@
       "language": "arabic",
       "expect": {"during": "waiting", "modelPrepares": 1}
     }
+  ],
+  "duringTheCheck": [
+    {
+      "name": "captions are paused (the notification's Stop) while a language change asks whether the built-in recognition can caption it: captions stay paused",
+      "language": "french",
+      "meanwhile": "pause",
+      "expect": {"after": "paused"}
+    },
+    {
+      "name": "a voice sample starts recording while a language change asks whether the built-in recognition can caption it: captions come back in the new language once the recording ends",
+      "language": "french",
+      "meanwhile": "voiceSample",
+      "expect": {"after": "builtIn", "language": "french"}
+    },
+    {
+      "name": "the language changes again, to German, while the change to French asks whether the built-in recognition can caption it: captions go on in German",
+      "language": "french",
+      "meanwhile": "restartInGerman",
+      "expect": {"after": "builtIn", "language": "german"}
+    }
   ]
 }

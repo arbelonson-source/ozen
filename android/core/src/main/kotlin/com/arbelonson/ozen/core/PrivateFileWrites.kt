@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 object PrivateFileWrites {
-    fun write(file: File, bytes: ByteArray) = write(file, bytes, {}, { it.fd.sync() }, ::syncDirectory)
+    fun write(file: File, bytes: ByteArray, beforeMove: (File) -> Unit = {}) = write(file, bytes, beforeMove, { it.fd.sync() }, ::syncDirectory)
 
     internal fun write(file: File, bytes: ByteArray, beforeMove: (File) -> Unit, sync: (FileOutputStream) -> Unit, syncParent: (File) -> Unit) {
         val target = file.absoluteFile

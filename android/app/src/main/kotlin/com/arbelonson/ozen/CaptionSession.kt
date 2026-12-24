@@ -235,7 +235,13 @@ class CaptionSession(
         pipeline.starterCoversFirstDownload = true
     }
 
-    private val historyStore = TranscriptHistoryStore(historyFolder)
+    // Made on the main thread as the app starts: the leftovers of a save cut
+    // short are looked for and removed on a disk thread instead, or by the
+    // store's first save, edit, delete or listing if that comes sooner.
+    private val historyStore = TranscriptHistoryStore(historyFolder, sweepsOnOpen = false)
+    init {
+        scope.launch(Dispatchers.IO) { historyStore.sweepStrayTemporaries() }
+    }
     internal val fileKeeper = FileTranscriptKeeper(
         historyStore,
         File(historyFolder.absoluteFile.parentFile, "file-transcription-in-progress.txt"),

@@ -685,8 +685,9 @@ struct LiveCaptionView: View {
                 // Coming back from the system Settings app after granting
                 // a permission: try again without making them tap. A full
                 // phone is rechecked by the view model, which only retries
-                // once there is room.
-                Task { await viewModel.retry() }
+                // once there is room. Not the person's start, so it leaves a
+                // pause by hand alone.
+                Task { await viewModel.retryComingBack() }
             }
             if phase == .background {
                 viewModel.persistHistory(ended: false)
