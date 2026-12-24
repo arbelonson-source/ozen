@@ -679,8 +679,8 @@ class CaptionPipeline(
     private var utteranceClusterAssignments = HashMap<UUID, Int>()
     private var correctedUtterances = HashSet<UUID>()
 
-    /** The newest voice print heard for each recent line, so a line said to be someone else can seed that person's voice. */
-    private var utteranceEmbeddings = HashMap<UUID, FloatArray>()
+    /** The voice print heard for each recent line, so a line said to be someone else can seed that person's voice (see [keepPrint]). */
+    private var utteranceEmbeddings = HashMap<UUID, VoicePrint>()
     private var utteranceEmbeddingOrder = ArrayDeque<UUID>()
 
     /**
@@ -707,7 +707,8 @@ class CaptionPipeline(
     private var silencePhraseGuard = SilencePhraseGuard()
     private val handFixes = HashMap<UUID, List<WordFix>>()
 
-    private class RecentSpeechCluster(val id: Int, val at: Double)
+    /** [print] is null when the window may be the end of that person's own line: the reply after it can be anybody's. */
+    private class RecentSpeechCluster(val id: Int, val at: Double, val print: VoicePrint?)
 
     /**
      * What the voice windows have said about the line being written: the
@@ -723,6 +724,9 @@ class CaptionPipeline(
         var suspectCluster: Int? = null
         var suspectWindows = 0
         var suspectEmbedding: FloatArray? = null
+
+        /** The newest clear window of each voice heard on the line. */
+        val clearPrints = HashMap<Int, FloatArray>()
         var suspectKnown = false
         var claimedLate = false
 
@@ -1807,6 +1811,7 @@ class CaptionPipeline(
             incomingText.keys.retainAll(stillChanging)
             stabilizer = CaptionStabilizer(silenceCommitThreshold = stabilizer.silenceCommitThreshold)
             startNewConversation()
+            clusterer.linesCleared()
             keywordHits = emptyList()
             keywordHitSegmentIDs = emptySet()
             handFixes.clear()
@@ -2572,20 +2577,33 @@ class CaptionPipeline(
      * when the name looks like a spelling fix: the person said it was
      * someone else (Noa and Noam).
      */
-    fun nameSpeaker(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): FloatArray? {
-        val clusterID = of.speakerClusterID ?: return null
+    fun nameSpeaker(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): FloatArray? =
+        (nameLine(of, name, onlyThisLine) as? NamedLine.Voice)?.print
+
+    /**
+     * [nameSpeaker], telling a line moved to a person the phone already
+     * knows, with no voice print of its own to save, from one that couldn't
+     * be named at all.
+     */
+    fun nameLine(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): NamedLine {
+        val clusterID = of.speakerClusterID ?: return NamedLine.NotNamed
         val cluster = clusterer.clusters.firstOrNull { it.id == clusterID }
-        if (cluster != null && (onlyThisLine || !isRespelling(name, of))) return moveLine(of, name, cluster)
+        if (cluster != null && (onlyThisLine || !isRespelling(name, of))) return moveLine(of, name)
         clusterer.nameCluster(clusterID, name)
         speakerClusters = clusterer.clusters
-        return clusterer.clusters.firstOrNull { it.id == clusterID }?.centroid
+        return clusterer.clusters.firstOrNull { it.id == clusterID }?.let { NamedLine.Voice(it.centroid) } ?: NamedLine.NotNamed
     }
 
-    private fun moveLine(line: TranscriptSegment, name: String, from: SpeakerCluster): FloatArray? {
-        val ownVoice = utteranceEmbeddings[line.id] ?: if (utteranceClusterAssignments[line.id] == from.id) from.centroid else null
+    /**
+     * Gives back the line's own voice only, never the average of the person
+     * it was taken for. Saved under the new name, that average had the wrong
+     * person called by it from then on, after a restart too.
+     */
+    private fun moveLine(line: TranscriptSegment, name: String): NamedLine {
+        val ownVoice = utteranceEmbeddings[line.id]?.embedding
         val target = clusterer.clusters.firstOrNull { it.name == name }?.id
             ?: ownVoice?.let { clusterer.enrollWithoutMerging(name, it) }
-            ?: return null
+            ?: return NamedLine.NotNamed
         utteranceClusterAssignments[line.id] = target
         correctedUtterances.add(line.id)
         val index = segments.indexOfLast { it.id == line.id }
@@ -2594,7 +2612,7 @@ class CaptionPipeline(
             onCaptionsChanged?.invoke()
         }
         speakerClusters = clusterer.clusters
-        return ownVoice
+        return ownVoice?.let { NamedLine.Voice(it) } ?: NamedLine.MovedWithoutVoice
     }
 
     /**
@@ -2957,16 +2975,18 @@ class CaptionPipeline(
             if (assigned != null) {
                 enriched = enriched.copy(speakerClusterID = assigned)
             } else if (!token.startsNewSpeakerTurn) {
-                val voice = if (span != null) {
-                    if (stabilizer.line(token.utteranceID)?.speakerClusterID == null) heardVoices.voice(span) else null
+                val voice: Pair<Int, VoicePrint?>? = if (span != null) {
+                    if (stabilizer.line(token.utteranceID)?.speakerClusterID == null) heardVoices.voice(span)?.let { it.cluster to it.print } else null
                 } else if (!isKnown) {
-                    recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.id
+                    recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.let { it.id to it.print }
                 } else {
                     null
                 }
                 if (voice != null) {
-                    enriched = enriched.copy(speakerClusterID = voice)
-                    utteranceClusterAssignments[token.utteranceID] = voice
+                    val (cluster, print) = voice
+                    enriched = enriched.copy(speakerClusterID = cluster)
+                    if (print != null) keepPrint(print, token.utteranceID)
+                    utteranceClusterAssignments[token.utteranceID] = cluster
                 }
             }
         }
@@ -3092,7 +3112,8 @@ class CaptionPipeline(
                     statsData.speakerClustersOpened += 1
                 }
                 speakerClusters = clusterer.clusters
-                heardVoices.add(clusterID, speech)
+                val print = VoicePrint(computed, isClear = !doubtful)
+                heardVoices.add(clusterID, speech, print)
 
                 val read = voiceBeingRead
                 voiceBeingRead = null
@@ -3126,7 +3147,8 @@ class CaptionPipeline(
                         lineVoices[openedLine.id]?.claimedLate = true
                         recentSpeechCluster = null
                     } else {
-                        recentSpeechCluster = RecentSpeechCluster(clusterID, now())
+                        val lineBefore = lastBefore?.let { id -> segments.lastOrNull { it.id == id } }
+                        recentSpeechCluster = RecentSpeechCluster(clusterID, now(), if (lineBefore?.speakerClusterID == clusterID) null else print)
                     }
                     return@collect
                 }
@@ -3207,12 +3229,13 @@ class CaptionPipeline(
             }
         }
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
+        if (!doubtful) voice.clearPrints[cluster] = embedding
         if (wordless && cluster != voice.speaker) {
             voice.wordless[cluster] = (voice.wordless[cluster] ?: 0) + 1
             voice.wordlessFrom = wordsBefore
         }
         if (line in correctedUtterances) {
-            giveVoice(embedding, cluster, line)
+            giveVoice(embedding, cluster, line, isClear = !doubtful)
             return
         }
         val speaker = voice.speaker
@@ -3234,7 +3257,7 @@ class CaptionPipeline(
                 voice.suspectEmbedding = null
             }
             if (voice.speaker == null) voice.speaker = cluster
-            giveVoice(embedding, cluster, line)
+            giveVoice(embedding, cluster, line, isClear = !doubtful)
             return
         }
         // Once a change is confirmed and waiting for the engine's words, a window
@@ -3315,7 +3338,7 @@ class CaptionPipeline(
             val top = votes.maxByOrNull { it.value } ?: return
             if (top.key != still.speaker && top.value > (votes[still.speaker ?: -1] ?: 0)) {
                 still.speaker = top.key
-                giveVoice(embedding, top.key, line)
+                giveVoice(still.clearPrints[top.key] ?: embedding.takeIf { top.key == still.confirmedCluster }, top.key, line)
             }
             return
         }
@@ -3433,6 +3456,7 @@ class CaptionPipeline(
         lineVoices.remove(line)
         lineVoices[tailID] = LineVoice(tailID).also {
             it.windows[cluster] = maxOf(1, voice.suspectWindows)
+            it.clearPrints[cluster] = embedding
             it.speaker = cluster
             it.boundaryWords = engineWords.size - cut
             it.boundaryText = comparableWords(engineWords.drop(cut).joinToString(" "))
@@ -3447,14 +3471,32 @@ class CaptionPipeline(
         return true
     }
 
-    private fun giveVoice(embedding: FloatArray, clusterID: Int, line: UUID) {
-        if (utteranceEmbeddings.put(line, embedding) == null) {
+    /**
+     * Keeps the newest voice print of a line. A doubtful window never
+     * replaces a clear one: it can be the next person starting to talk. Nor
+     * does any window once the person said whose line it is.
+     */
+    private fun keepPrint(print: VoicePrint, line: UUID) {
+        if (utteranceEmbeddings[line]?.isClear == true && (!print.isClear || line in correctedUtterances)) return
+        if (utteranceEmbeddings.put(line, print) == null) {
             utteranceEmbeddingOrder.addLast(line)
             if (utteranceEmbeddingOrder.size > UTTERANCE_EMBEDDING_LIMIT) {
                 val evicted = utteranceEmbeddingOrder.removeFirst()
                 utteranceEmbeddings.remove(evicted)
                 utteranceClusterAssignments.remove(evicted)
             }
+        }
+    }
+
+    /**
+     * [embedding] is null when none of [clusterID]'s own windows was clear:
+     * the print of the voice the line had before is not theirs either.
+     */
+    private fun giveVoice(embedding: FloatArray?, clusterID: Int, line: UUID, isClear: Boolean = true) {
+        if (embedding != null) {
+            keepPrint(VoicePrint(embedding, isClear), line)
+        } else if (utteranceEmbeddings.remove(line) != null) {
+            utteranceEmbeddingOrder.remove(line)
         }
         // A line the person moved to someone else stays there.
         if (line in correctedUtterances) return
@@ -3501,13 +3543,11 @@ class CaptionPipeline(
         val segment = withHandFixes(shown)
         val index = segments.indexOfLast { it.id == segment.id }
         if (index >= 0) {
-            // The voice analysis names the speaker on the shown line only;
-            // the stabilizer's copy, committed after a pause, doesn't carry it.
-            var merged = segment
-            if (merged.speakerClusterID == null) {
-                merged = merged.copy(speakerClusterID = segments[index].speakerClusterID)
-            }
-            setSegment(index, merged)
+            // The voice analysis and the person name the speaker on the shown
+            // line only; the stabilizer's copy, committed after a pause,
+            // has none or the one from before, and put that one back.
+            val speaker = utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
+            setSegment(index, if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker))
         } else {
             shownLines = shownLines.adding(segment)
         }

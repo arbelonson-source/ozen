@@ -8,11 +8,45 @@ public struct SpeakerProfile: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var name: String
     public var embedding: [Float]
+    /// The person asked not to be captioned (they read the captions aloud).
+    /// Kept on each print, and written only when on: a file with nobody
+    /// hidden is the same as before the choice existed.
+    public var hidden: Bool
 
-    public init(id: UUID = UUID(), name: String, embedding: [Float]) {
+    public init(id: UUID = UUID(), name: String, embedding: [Float], hidden: Bool = false) {
         self.id = id
         self.name = name
         self.embedding = embedding
+        self.hidden = hidden
+    }
+
+    /// One more print of the person called `name`, hidden when they are.
+    public static func another(of name: String, embedding: [Float], among profiles: [SpeakerProfile]) -> SpeakerProfile {
+        let isHidden = SavedSpeaker.grouping(profiles).contains { $0.name == name && $0.isHidden }
+        return SpeakerProfile(name: name, embedding: embedding, hidden: isHidden)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, embedding, hidden
+    }
+
+    /// By hand: a required `hidden` made every voice saved before it fail to
+    /// read, and the list then dropped them all without a word. Missing or
+    /// unreadable, it is off and the voice stays.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        embedding = try container.decode([Float].self, forKey: .embedding)
+        hidden = container.lenient(Bool.self, forKey: .hidden) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(embedding, forKey: .embedding)
+        if hidden { try container.encode(true, forKey: .hidden) }
     }
 }
 
@@ -25,17 +59,22 @@ public struct SpeakerProfile: Codable, Sendable, Equatable, Identifiable {
 public struct SavedSpeaker: Sendable, Equatable, Identifiable {
     public let name: String
     public let profileIDs: [UUID]
+    /// Every print is hidden. One that isn't (a hidden and a shown person
+    /// joined into one) shows them: hiding somebody else's words is worse.
+    public let isHidden: Bool
     public var id: String { name }
 
     /// The profiles grouped by name, in the order each name was first saved.
     public static func grouping(_ profiles: [SpeakerProfile]) -> [SavedSpeaker] {
         var order: [String] = []
         var ids: [String: [UUID]] = [:]
+        var shown: Set<String> = []
         for profile in profiles {
             if ids[profile.name] == nil { order.append(profile.name) }
             ids[profile.name, default: []].append(profile.id)
+            if !profile.hidden { shown.insert(profile.name) }
         }
-        return order.map { SavedSpeaker(name: $0, profileIDs: ids[$0] ?? []) }
+        return order.map { SavedSpeaker(name: $0, profileIDs: ids[$0] ?? [], isHidden: !shown.contains($0)) }
     }
 }
 

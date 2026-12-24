@@ -11,16 +11,21 @@ struct AudioSpan: Equatable {
     }
 }
 
+struct VoicePrint: Equatable {
+    let embedding: [Float]
+    let isClear: Bool
+}
+
 struct HeardVoices {
     private static let limit = 128
-    private var heard: [(cluster: Int, speech: AudioSpan)] = []
+    private var heard: [(cluster: Int, speech: AudioSpan, print: VoicePrint)] = []
 
-    mutating func add(_ cluster: Int, speech: AudioSpan) {
-        heard.append((cluster, speech))
+    mutating func add(_ cluster: Int, speech: AudioSpan, print: VoicePrint) {
+        heard.append((cluster, speech, print))
         if heard.count > Self.limit { heard.removeFirst() }
     }
 
-    func voice(during span: AudioSpan) -> Int? {
+    func voice(during span: AudioSpan) -> (cluster: Int, print: VoicePrint)? {
         let inside = heard.filter { span.holds($0.speech) }
         var samples: [Int: Int] = [:]
         for one in inside { samples[one.cluster, default: 0] += span.shared(one.speech) }
@@ -28,6 +33,8 @@ struct HeardVoices {
         for one in inside.reversed() where best.map({ samples[one.cluster, default: 0] > samples[$0, default: 0] }) ?? true {
             best = one.cluster
         }
-        return best
+        guard let best else { return nil }
+        let own = inside.filter { $0.cluster == best }
+        return (own.last { $0.print.isClear } ?? own.last).map { (best, $0.print) }
     }
 }
