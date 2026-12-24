@@ -2932,9 +2932,9 @@ public final class LiveCaptionViewModel {
 
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
-    /// Savta). Separate prints per recording, not one average: on the Hebrew
-    /// speaker bench, three separate short prints named the right person 84%
-    /// of the time against 71% for the same audio averaged into one.
+    /// Savta). Separate prints per recording, not one average: a voice
+    /// recorded in two places gives two different prints, and their average
+    /// matches neither as well as its own.
     public func enroll(
         recordings urls: [URL],
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }

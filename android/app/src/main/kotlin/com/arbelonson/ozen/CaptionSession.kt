@@ -2006,9 +2006,9 @@ class CaptionSession(
     }
 
     /**
-     * Separate prints per recording, not one average, as on the iPhone: on
-     * the Hebrew speaker bench three separate short prints named the right
-     * person 84% of the time against 71% for the same audio averaged.
+     * Separate prints per recording, not one average, as on the iPhone: a
+     * voice recorded in two places gives two different prints, and their
+     * average matches neither as well as its own.
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
         val added = LinkedHashMap<String, Int>()
