@@ -3991,12 +3991,12 @@ class CaptionPipeline(
                 (server as? HomeServerEngine)?.forgetVerified()
                 val answer = server.checkAvailability(chosen.languageCode)
                 val covered = coveredSettings
-                if (refusedOnceOpened(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
+                if (refusedAfterWaiting(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
                     isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
                 ) {
-                    // As when the computer refuses the code from the start: the phone's model
-                    // carries on, the screen says the code was refused, and nothing asks again.
-                    logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, the phone's model carries on"))
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, the phone's model carries on"))
                     coverReason = EngineUnavailability.Kind.HomeServerRejected
                     coverDetail = answer.unavailability?.detail
                     homeServerRecheck = null
@@ -4030,12 +4030,14 @@ class CaptionPipeline(
     }
 
     /**
-     * Captions waited, stopped or on the phone's model, for a saved code that would not open,
-     * and a later check found it opens but the computer refuses it: from then on only a
-     * person can help, as with a code refused from the start.
+     * Captions waited, stopped or on the phone's model, for a home computer that did not
+     * answer or a saved code that would not open, and a later check found the computer
+     * refusing the pairing (the code, or a changed certificate): from then on only a
+     * person can help, as with a pairing refused from the start.
      */
-    private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
-        HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
+    private fun refusedAfterWaiting(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
+        waitingFor?.kind == EngineUnavailability.Kind.HomeServerUnreachable &&
+            answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
         homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
@@ -5303,12 +5305,12 @@ class CaptionPipeline(
                     val server = cachedEngine(chosen)
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
+                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
                         still is PipelinePhase.Failed && still.reason == failure
                     ) {
-                        // The code opens now and the computer refuses it: only a person can
-                        // fix that, so a try shows the refusal, not the advice to restart the phone.
-                        logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
+                        // The computer answers now and refuses the pairing: only a person can fix
+                        // that, so a try shows the refusal instead of waiting on without a word.
+                        logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
                         retry()
                         return@launch
