@@ -68,6 +68,42 @@ case "$1" in
     echo "◇ Test \"frozen number $n\" started."
     sleep 300
     ;;
+  stall-ends-on-stop)
+    echo "◇ Test \"stopped number $n\" started."
+    exec perl -e '$SIG{TERM} = "DEFAULT"; exec @ARGV or die' sleep 300
+    ;;
+  fail-then-stall|issue-then-stall|xctest-fail-then-stall|crash-then-stall|known-then-stall)
+    if [ "$n" -eq 1 ]; then
+      case "$1" in
+        fail-then-stall)
+          echo '◇ Test "broken" started.'
+          echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom'
+          echo '✘ Test "broken" failed after 0.1 seconds with 1 issue.' ;;
+        issue-then-stall)
+          echo '◇ Test "half broken" started.'
+          echo '✘ Test "half broken" recorded an issue with 1 argument size → 5 at Broken.swift:1:2: boom' ;;
+        xctest-fail-then-stall)
+          echo "Test Case '-[OzenUITests.WalkUITests testOne]' started."
+          echo "Test Case '-[OzenUITests.WalkUITests testOne]' failed (3.1 seconds)." ;;
+        crash-then-stall)
+          echo '◇ Test "crasher" started.'
+          echo 'Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.' ;;
+        known-then-stall)
+          echo '◇ Test "expected" started.'
+          echo '━ Test "expected" recorded a known issue at Expected.swift:1:2: Issue recorded'
+          echo '━ Test "expected" passed after 0.1 seconds with 1 known issue.'
+          echo '━ Suite "Expected" passed after 0.1 seconds with 1 known issue.'
+          # Swift 6.1 marks the same three lines with the sign of a failure.
+          echo '✘ Test "expected too" recorded a known issue at Expected.swift:1:2: Issue recorded'
+          echo '✘ Test "expected too" passed after 0.1 seconds with 1 known issue.'
+          echo '✘ Suite "Expected" passed after 0.1 seconds with 1 known issue.' ;;
+      esac
+      echo '◇ Test "frozen" started.'
+      sleep 300
+    fi
+    echo '✔ Test "frozen" passed after 0.1 seconds.'
+    echo "Executed 1 test, with 0 failures"
+    ;;
   orphan)
     echo '◇ Test "orphaned" started.'
     sleep 300 &
@@ -108,7 +144,7 @@ case "$1" in
     echo "$!" > "$d/child.pid"
     wait
     ;;
-  pass-hang|known-hang|known-failure|pass-exit|issue-hang|fail-hang|partial-hang)
+  pass-hang|known-hang|known-failure|pass-exit|issue-hang|fail-hang|partial-hang|crash-hang|fatal-hang|terminated-hang)
     echo "Test Suite 'Selected tests' started at 2026-12-18 10:01:28.344."
     echo "Test Suite 'Selected tests' passed at 2026-12-18 10:01:28.347."
     echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds"
@@ -119,6 +155,10 @@ case "$1" in
       issue-hang|known-failure) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom' ;;
       fail-hang) echo '✘ Test "broken" recorded an issue at Broken.swift:1:2: boom'
                  echo '✘ Test run with 5 tests in 2 suites failed after 0.2 seconds with 1 issue.' ;;
+      crash-hang) echo '◇ Test "crasher" started.'
+                  echo 'Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.' ;;
+      fatal-hang) echo 'OzenKit/CaptionLine.swift:41: Fatal error: Index out of range' ;;
+      terminated-hang) echo "2026-12-18 10:01:28.500 Ozen[1:2] *** Terminating app due to uncaught exception 'NSRangeException'" ;;
       partial-hang) echo "Test Suite 'Second.xctest' started at 2026-12-18 10:01:29.000." ;;
     esac
     case "$1" in
@@ -315,6 +355,38 @@ run stall-other
 grep -q "stalled in all 2 attempts" "$tmp/out" || fail "giving up not reported"
 if grep -q "Unfinished in both attempts" "$tmp/out"; then fail "different tests called a real hang"; fi
 
+# On a Mac the stop signal reaches the stopped run one process at a time, so the test command can die and
+# its exit code can be written before the shell around it is stopped too. Here that shell ignores the stop
+# signal, so the exit code always comes after the stop, and the stall must still be called a stall.
+trap '' TERM
+run stall-ends-on-stop
+trap - TERM
+[ "$code" -ne 0 ] || fail "two stalls that ended on the stop passed"
+[ "$runs" -eq 2 ] || fail "a stall whose exit code came after the stop started $runs times, not 2"
+grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "a stall whose exit code came after the stop was not called stalled"
+grep -q "stalled in all 2 attempts" "$tmp/out" || fail "giving up after two stalls that ended on the stop not reported"
+grep -q "stall capture skipped: it is turned off" "$tmp/raw.log" || fail "a capture turned off was not reported as turned off"
+
+# Only a silent run with no failed test gets its second attempt: the second one passing would hide the failure.
+failed_then_stalled() {
+  run "$1"
+  [ "$code" -eq 65 ] || fail "$1: a failure followed by a stall exited $code, not 65"
+  [ "$runs" -eq 1 ] || fail "$1: a failure followed by a stall was run again ($runs runs)"
+  [ ! -s "$tmp/simctl.calls" ] || fail "$1: a failure followed by a stall touched the simulator"
+  grep -q "attempt 1 stalled" "$tmp/raw.log" || fail "$1: the run never stalled, so the case proves nothing"
+  grep -q "not run again: a test had already failed" "$tmp/raw.log" || fail "$1: the reason for not running again is not in the raw log"
+  grep -qF -- "  $2" "$tmp/out" || fail "$1: the failed test is not named"
+}
+failed_then_stalled fail-then-stall '"broken"'
+failed_then_stalled issue-then-stall '"half broken"'
+failed_then_stalled xctest-fail-then-stall "'-[OzenUITests.WalkUITests testOne]'"
+failed_then_stalled crash-then-stall 'the test app crashed or ran out of time'
+grep -q '^  "crasher"$' "$tmp/out" || fail "the test that was running at the crash is not named"
+
+run known-then-stall
+[ "$code" -eq 0 ] || fail "a stall after a known issue was called a failure (exit $code)"
+[ "$runs" -eq 2 ] || fail "a stall after a known issue started $runs times, not 2"
+
 run stall-once FAKE_HANG=create
 [ "$code" -ne 0 ] || fail "a run passed although the simulator could not be created"
 [ "$runs" -eq 1 ] || fail "run started again with no fresh simulator ($runs runs)"
@@ -416,6 +488,12 @@ run issue-hang "$synced" SYNC_LINE='✔ Test run with 5 tests' WATCHDOG_GRACE_SE
 [ "$code" -eq 65 ] || fail "a run with a recorded issue and a passed summary exited $code, not 65 as a failed run"
 grep -q "the tests ran to the end with failures" "$tmp/raw.log" || fail "a run with a recorded issue was not called failed at its summary"
 if grep -q "all tests passed" "$tmp/raw.log"; then fail "a run with a recorded issue was called passed"; fi
+
+for crash in crash-hang fatal-hang terminated-hang; do
+  run "$crash" "$synced" SYNC_LINE='✔ Test run with 5 tests' WATCHDOG_GRACE_SECONDS=3
+  [ "$code" -eq 65 ] || fail "$crash: a run whose test app crashed and whose other tests passed exited $code, not 65"
+  [ "$runs" -eq 1 ] || fail "$crash: a run whose test app crashed was started $runs times"
+done
 
 run partial-hang "$synced" SYNC_LINE='✔ Test run with 5 tests' WATCHDOG_GRACE_SECONDS=3
 [ "$code" -ne 0 ] || fail "a run whose last test bundle had not finished was accepted"

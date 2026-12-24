@@ -176,6 +176,10 @@ host_app_pid() {
 capture_stall() {
   local budget=$CAPTURE pid held="$work/stall-capture.txt"
   if [ "$TOTAL" -gt 0 ] && [ "$(time_left)" -lt "$budget" ]; then budget=$(time_left); fi
+  if [ "$CAPTURE" -le 0 ]; then
+    note "===== stall capture skipped: it is turned off (WATCHDOG_CAPTURE_SECONDS=$CAPTURE) ====="
+    return
+  fi
   if [ "$budget" -le 0 ]; then
     note "===== stall capture skipped: the time budget is used up ====="
     return
@@ -205,8 +209,12 @@ capture_stall() {
   tail -n 1 "$held"
 }
 
+# How a crash of the test app looks in the log. xcodebuild starts the app again and runs the other tests,
+# so their summary says "passed", and only the exit code of an xcodebuild that does exit would tell.
+CRASHED='function crashed() { return /^Restarting after unexpected exit|^([^ ]+\.swift:[0-9]+: )?Fatal error|Terminating app due to/ }'
+
 finished_verdict() {
-  tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk -v xct="$XCTEST_ONLY" '
+  tail -n +"$((ATTEMPT_START + 1))" "$LOG" | awk -v xct="$XCTEST_ONLY" "$CRASHED"'
     /^Test Suite .* started at/ { open++ }
     /^Test Case .* (passed|failed)/ { cases++ }
     xct == 1 && /^Test Suite .(All|Selected) tests. (passed|failed) at/ { xsummary = 1 }
@@ -215,9 +223,10 @@ finished_verdict() {
     /^━ Test run with [1-9][0-9]* tests? .*passed after .* with [1-9][0-9]* known issues?\.$/ { summary = 1 }
     /^✘ Test run with/ { summary = 1 }
     /^✘/ { bad = 1 }
-    /recorded an issue at/ { bad = 1 }
+    /recorded an issue/ { bad = 1 }
     /Executed [0-9]+ tests?, with [1-9][0-9]* failures?/ { bad = 1 }
     /^Test (Case|Suite) .* failed/ { bad = 1 }
+    crashed() { bad = 1 }
     END {
       if (xsummary && (cases > 0 || bad)) summary = 1
       if (summary && open <= 0) print (bad ? "fail" : "pass")
@@ -225,7 +234,7 @@ finished_verdict() {
 }
 
 run_attempt() {
-  local n=$1 args=() a pid pgid producer last size quiet tick gap pause_note i verdict="" finished_at=0 changed=1 v
+  local n=$1 args=() a pid pgid producer last size quiet tick gap pause_note i verdict="" finished_at=0 changed=1 v stopped=0
   for a in "$@"; do a=${a//@ATTEMPT@/$n}; args+=("${a//@UDID@/$UDID}"); done
   args=("${args[@]:1}")
   rm -f "$work/rc"
@@ -283,6 +292,9 @@ run_attempt() {
     [ "$TOTAL" -gt 0 ] && [ "$SECONDS" -ge "$TOTAL" ] && STALLED=2
     if [ "$STALLED" -ne 0 ]; then
       [ "$STALLED" -eq 1 ] && capture_stall
+      # An exit code written after this stop is the stop's, not the test command's: on a Mac the signal
+      # can end the command and let its shell write that code before the shell itself is stopped.
+      [ -e "$work/rc" ] || stopped=1
       [ -n "$pgid" ] && stop_group "$pgid"
       break
     fi
@@ -299,7 +311,7 @@ run_attempt() {
     STALLED=0
     STATUS=0
     [ "$FINISHED" = pass ] || STATUS=65
-  elif [ -s "$work/rc" ]; then
+  elif [ "$stopped" -eq 0 ] && [ -s "$work/rc" ]; then
     STATUS=$(cat "$work/rc")
     STALLED=0
   else
@@ -309,6 +321,31 @@ run_attempt() {
 
 first_unfinished() {
   awk '/never finished \(latest first\)/ { getline; sub(/^  /, ""); sub(/  \(x[0-9]+\)$/, ""); print; exit }' "$1"
+}
+
+# Every failure in a stopped attempt's log, one name a line. A known issue is not one: its lines say
+# "recorded a known issue" and "passed after ... with 1 known issue".
+failed_tests() {
+  awk "$CRASHED"'
+    function add(s) { if (s != "" && !(s in seen)) { seen[s] = 1; print s } }
+    /recorded an issue/ {
+      s = $0; sub(/ recorded an issue.*/, "", s); sub(/.*✘ Test /, "", s); add(s); next
+    }
+    /✘ (Test|Suite) .* failed after/ {
+      s = $0; sub(/ failed after.*/, "", s); sub(/.*✘ (Test )?/, "", s)
+      if (s !~ /^run with/) add(s)
+      next
+    }
+    /Test Case .* failed \(/ {
+      s = $0; sub(/ failed \(.*/, "", s); sub(/.*Test Case /, "", s); add(s); next
+    }
+    /\.swift:[0-9]+: error: -\[/ {
+      s = $0; sub(/.*: error: /, "", s); sub(/\] : .*/, "]", s); add("\047" s "\047"); next
+    }
+    crashed() { add("the test app crashed or ran out of time") }
+    /^✘/ && !/known issue/ { other = 1 }
+    /Executed [0-9]+ tests?, with [1-9][0-9]* failures?/ { other = 1 }
+    END { for (s in seen) exit; if (other) print "a failure whose test the log does not name" }' "$1"
 }
 
 previous=""
@@ -328,6 +365,12 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
   bash "$here/unfinished-tests.sh" "$work/attempt.log" > "$work/unfinished.txt"
   head -n 12 "$work/unfinished.txt"
   current=$(first_unfinished "$work/unfinished.txt")
+  failed_tests "$work/attempt.log" > "$work/failed.txt"
+  if [ -s "$work/failed.txt" ]; then
+    note "===== not run again: a test had already failed when attempt $attempt was stopped ====="
+    head -n 20 "$work/failed.txt" | sed 's/^/  /' | tee -a "$LOG"
+    exit 65
+  fi
   [ "$STALLED" -eq 2 ] && giveup "the time budget of ${TOTAL}s ran out in attempt $attempt (last unfinished: ${current:-none started}); stopped here so the log is kept and named"
   if [ -n "$current" ] && [ "$current" = "$previous" ]; then
     echo "Unfinished in both attempts: $current" >&2
