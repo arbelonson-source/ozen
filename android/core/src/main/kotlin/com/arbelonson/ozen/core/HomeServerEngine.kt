@@ -57,6 +57,7 @@ class HomeServerEngine(
     private val approvalSeconds: Double = DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val certificatePin: String? = null,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
     /** Told what release the computer says it runs, at each hello it answers. */
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
     /** True while a pairing code is saved on the phone, also when [token] gives none because it would not open just now. */
@@ -372,10 +373,13 @@ class HomeServerEngine(
             // model barely heard. A server that sends no segments gets its
             // whole text checked as one, without Whisper's numbers.
             val echo = synchronized(lock) { echo }
-            val text = speechFilter.acceptedText(
+            val pass = speechFilter.passText(
                 message.segments ?: listOf(WhisperSegmentSummary(message.text, 0f, 0f, 1f)),
+                null,
                 echo,
             )
+            val text = pass.text
+            if (message.isFinal) droppedLines.add(pass.dropped)
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             val words = if (text.isEmpty()) (shown[number] ?: "") else text

@@ -51,9 +51,9 @@ class WhisperPassTextTest {
             val echo = echoes.random(random)
             val voicedChunks = voiced.random(random)
 
-            val dropped = filter.isUnvoicedPhrase(filter.acceptedText(segments, echo), voicedChunks, echo)
-            val segmentsBefore = if (dropped) emptyList() else filter.accepted(segments, echo)
-            val textBefore = if (dropped) "" else filter.acceptedText(segments, echo)
+            val dropped = filter.isUnvoicedPhrase(filter.acceptedText(segments, echo, voicedChunks), voicedChunks, echo)
+            val segmentsBefore = if (dropped) emptyList() else filter.accepted(segments, echo, voicedChunks)
+            val textBefore = if (dropped) "" else filter.acceptedText(segments, echo, voicedChunks)
 
             val pass = filter.passText(segments, voicedChunks, echo)
             val what = "case $case: ${segments.map { it.text }} echo ${echo != null} voiced $voicedChunks"
@@ -63,11 +63,11 @@ class WhisperPassTextTest {
             assertEquals(CaptionConfidence.whisperConfidence(segmentsBefore), CaptionConfidence.whisperConfidence(pass.segments), what)
             assertEquals(segmentsBefore.flatMap { it.uncertainWords }, pass.segments.flatMap { it.uncertainWords }, what)
 
-            val kept = filter.accepted(segments, echo)
+            val kept = filter.accepted(segments, echo, voicedChunks)
             if (textBefore.isNotEmpty()) shown += 1
             if (dropped && kept.isNotEmpty()) unvoiced += 1
             if (kept.isNotEmpty() && kept.size < segments.size) partly += 1
-            if (echo != null && kept.size < filter.accepted(segments).size) echoed += 1
+            if (echo != null && kept.size < filter.accepted(segments, voicedChunks = voicedChunks).size) echoed += 1
         }
         assertTrue(shown > 2_000 && unvoiced > 50 && partly > 1_000 && echoed > 50, "shown $shown, unvoiced $unvoiced, partly $partly, echoed $echoed")
     }

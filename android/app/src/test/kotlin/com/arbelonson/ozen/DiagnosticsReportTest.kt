@@ -147,6 +147,7 @@ class DiagnosticsReportTest {
         assertEquals("memory: used ${ByteSize.text(412_000_000)} left ${ByteSize.text(1_800_000_000)} phone ${ByteSize.text(3_900_000_000)}", lines[17])
         assertEquals("built-in recognition: -", lines[18])
         assertEquals("device: Google Pixel 8, Android 16 app 0.2.40 (40)", lines[19])
+        assertTrue(Regex("finished lines dropped, by reason: names list \\d+, stock phrase \\d+, unsure thanks \\d+, unsure line \\d+, loop \\d+, came back \\d+").matches(lines[20]), lines[20])
         assertEquals(
             listOf(
                 "events (oldest first):",
@@ -156,7 +157,7 @@ class DiagnosticsReportTest {
                 "10-10 21:02:11 APP STARTED: 0.2.40 Android 16",
                 "10-10 21:40:03 PROBLEM MARKED: engine whisperKit",
             ),
-            lines.drop(20),
+            lines.drop(21),
         )
         assertEquals(listOf("journal, previous runs included (oldest first):", "-"), DiagnosticsReport.text(facts()).lines().takeLast(2))
         Localization.withLanguage(UILanguage.Hebrew) {

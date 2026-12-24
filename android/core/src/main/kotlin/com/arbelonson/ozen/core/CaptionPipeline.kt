@@ -3589,7 +3589,7 @@ class CaptionPipeline(
      * this to be resent, not just the plain vocabulary list changing.
      */
     private fun primedVocabulary(userVocabulary: List<String>): List<String> =
-        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts)
+        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts).also(silencePhraseGuard::setListedWords)
 
     private fun trackDownload(progress: EnginePreparationProgress, time: Double) {
         downloadQuiet?.cancel()

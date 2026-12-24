@@ -432,7 +432,10 @@ struct WhisperResultFilterTests {
             #expect(!filter.forSpeech(in: language).accepts(segment(line, logprob: -0.2)), "\(language)")
             #expect(filter.forSpeech(in: "he").accepts(segment(line, logprob: -0.2)), "\(language)")
         }
-        #expect(filter.forSpeech(in: "he") == filter)
+        let hebrew = filter.forSpeech(in: "he")
+        #expect(filter.knownHallucinations.subtracting(hebrew.knownHallucinations) == ["כתוביות", "תרגום"])
+        #expect(hebrew.ambiguousHallucinations.subtracting(filter.ambiguousHallucinations) == ["כתוביות", "תרגום"])
+        #expect(hebrew.hallucinatedCreditPrefixes == filter.hallucinatedCreditPrefixes)
         #expect(filter.forSpeech(in: "hi") == filter)
         #expect(filter.forSpeech(in: "am") == filter)
     }
@@ -638,12 +641,12 @@ struct WhisperRepeatedSentenceTests {
         #expect(filter.acceptedText(from: [twice]) == cave)
     }
 
-    @Test("a second copy heard a word differently still counts as the same sentence")
+    @Test("a second copy heard a word differently still counts as the same sentence, and both copies show: which word was right isn't known")
     func nearRepeatKeptOnce() {
         let other = cave.replacingOccurrences(of: "ההרים", with: "הערים")
         let twice = segment("\(cave) \(other)", compression: 2.6)
         #expect(filter.accepts(twice))
-        #expect(filter.acceptedText(from: [twice]) == cave)
+        #expect(filter.acceptedText(from: [twice]) == "\(cave) \(other)")
         #expect(filter.acceptedText(from: [segment("\(cave) \(cave) \(cave)", compression: 4.1)]) == cave)
     }
 
@@ -663,13 +666,19 @@ struct WhisperRepeatedSentenceTests {
     @Test("a loop of four or more copies, a short phrase looped, or repetitive text that is not copies is still dropped")
     func loopsStillDropped() {
         #expect(!filter.accepts(segment(Array(repeating: cave, count: 4).joined(separator: " "), compression: 5.4)))
-        #expect(!filter.accepts(segment("אני לא יודע אני לא יודע אני לא יודע", compression: 3.0)))
         #expect(!filter.accepts(segment("\(cave) והיא מבודדת לחלוטין והיא מבודדת לחלוטין והיא מבודדת", compression: 2.9)))
         #expect(!filter.accepts(segment("Subtitles by the Amara.org community. Subtitles by the Amara.org community.", compression: 2.5)))
         // Loops the models wrote on dripping water and on silence.
         #expect(!filter.accepts(segment(Array(repeating: "פאק", count: 75).joined(separator: " "), compression: 21.9)))
         #expect(!filter.accepts(segment(Array(repeating: "התקדם בנושא הזה", count: 4).joined(separator: " "), compression: 2.9)))
         #expect(!filter.accepts(segment(Array(repeating: "התקדם בנושא הזה", count: 20).joined(separator: " "), compression: 13.2)))
+    }
+
+    @Test("a short sentence a person says three times over is kept, from a model that was sure of it")
+    func shortSentenceThreeTimes() {
+        let said = "אני לא יודע אני לא יודע אני לא יודע"
+        #expect(filter.acceptedText(from: [segment(said, compression: 3.0)]) == said)
+        #expect(!filter.accepts(WhisperSegmentSummary(text: said, noSpeechProb: 0, avgLogprob: -1, compressionRatio: 3)))
     }
 
     @Test("a sentence said once is shown exactly as written")
