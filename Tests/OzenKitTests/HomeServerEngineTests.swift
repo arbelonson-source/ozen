@@ -711,6 +711,10 @@ struct HomeServerEngineTests {
         while clock.time < .seconds(60) {
             guard await clock.step(until: { await socket.isClosed }, when: { await socket.pings == 1 }) else { break }
         }
+        // An engine that never gave the connection up waits on a clock
+        // nobody moves now: without the end of the audio, which closes the
+        // connection, the wait below held the whole run for good.
+        feed.finish()
         let error = await ended.value
         if error == nil { Issue.record("the connection was kept") }
         #expect((error as? EngineUnavailability)?.kind == .homeServerUnreachable)

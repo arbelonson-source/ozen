@@ -16,9 +16,9 @@ struct CrashDiagnosticsTests {
     )
 
     @Test("a crash becomes one plain English line with its details and only the top frames")
-    func crashLine() {
+    func crashLine() throws {
         let lines = CrashDiagnosticsText.lines([crash], utcOffsetAt: { _ in 0 })
-        #expect(lines.count == 1)
+        try #require(lines.count == 1)
         let line = lines[0]
         #expect(line.contains("crash"))
         #expect(line.contains("app 0.4.0 (57)"))

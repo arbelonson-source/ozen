@@ -121,14 +121,14 @@ struct CaptionStabilizerTests {
     }
 
     @Test("two different utterances are tracked as two independent segments")
-    func independentUtterancesStayIndependent() {
+    func independentUtterancesStayIndependent() throws {
         var stabilizer = CaptionStabilizer()
         let first = UUID()
         let second = UUID()
         stabilizer.ingest(TranscriptToken(utteranceID: first, text: "היי", isFinal: true, timestamp: 0, speakerClusterID: 0))
         stabilizer.ingest(TranscriptToken(utteranceID: second, text: "מה קורה", isFinal: true, timestamp: 1, speakerClusterID: 1))
 
-        #expect(stabilizer.segments.count == 2)
+        try #require(stabilizer.segments.count == 2)
         #expect(stabilizer.segments[0].speakerClusterID == 0)
         #expect(stabilizer.segments[1].speakerClusterID == 1)
     }

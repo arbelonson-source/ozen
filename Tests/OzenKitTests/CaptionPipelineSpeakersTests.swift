@@ -193,7 +193,7 @@ struct CaptionPipelineEnrollmentTests {
         audio.push(glitched)
         let samples = await recording.value
 
-        #expect(samples.count == 8_000)
+        try #require(samples.count == 8_000)
         #expect(samples.allSatisfy { $0.isFinite })
         #expect(samples[100] == 0 && samples[101] == 0.1)
     }
