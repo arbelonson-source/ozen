@@ -887,7 +887,7 @@ object HebrewText {
      */
     fun stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, stem: String): Boolean {
         if (stripAttachedPrefix(normalizedWord, stem)) return true
-        if (rawWord.any { it in '\u05DA'..'\u05E6' }) {
+        if (splittingPresentationForms(rawWord).any { it in '\u05DA'..'\u05E6' }) {
             val typed = typedSpelling(rawWord)
             if (typed != normalizedWord && stripAttachedPrefix(typed, stem)) return true
         }

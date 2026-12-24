@@ -1,0 +1,10 @@
+{
+  "rows": [
+    { "name": "a speed measured on this phone counts here", "measuredOn": "Pixel 8", "thisPhone": "Pixel 8", "counts": true },
+    { "name": "a speed that came over with the settings from another phone does not count here", "measuredOn": "Pixel 6a", "thisPhone": "Pixel 8", "counts": false },
+    { "name": "a speed from a slower phone moved to a faster one does not count here", "measuredOn": "iPhone11,8", "thisPhone": "iPhone16,2", "counts": false },
+    { "name": "a speed from a faster phone moved to a slower one does not count here", "measuredOn": "iPhone16,2", "thisPhone": "iPhone11,8", "counts": false },
+    { "name": "a phone name that differs only in capitals is another phone", "measuredOn": "pixel 8", "thisPhone": "Pixel 8", "counts": false },
+    { "name": "a phone name that differs only in a trailing space is another phone", "measuredOn": "Pixel 8 ", "thisPhone": "Pixel 8", "counts": false }
+  ]
+}
