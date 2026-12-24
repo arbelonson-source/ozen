@@ -15,6 +15,9 @@ public struct PipelineFailure: Sendable, Equatable, Error {
     }
 
     public var kind: Kind
+    /// A refused sounds-only start must never retry as speech transcription.
+    enum SoundsOnlyRetry: Sendable, Equatable { case idle, paused }
+    var soundsOnlyRetry: SoundsOnlyRetry?
     /// Technical detail (underlying error text, model name) for the
     /// diagnostics screen. Never shown as the primary message.
     public var detail: String
@@ -22,6 +25,11 @@ public struct PipelineFailure: Sendable, Equatable, Error {
     /// The person's own picked microphone that stopped sending sound, when
     /// it was one, so the status line can name it.
     public var inputName: String?
+    public enum SilentInput: Sendable, Equatable {
+        case builtIn
+        case externalOrUnknown
+    }
+    public var silentInput: SilentInput?
 
     public init(kind: Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
         self.kind = kind

@@ -59,6 +59,9 @@ class SessionJournal(
      * full phone refused are listed from where they wait, or the report
      * sent from Diagnostics left out the problem she had just marked.
      */
+    /** Goes up each time lines leave this journal's file, so a copy read before can be told stale. */
+    val removalCount: Long get() = synchronized(lock) { removals[file] ?: 0 }
+
     fun entries(): List<Entry> = synchronized(lock) {
         flush(file)
         read(file) + parse(pendingLines[file].orEmpty().joinToString(""))
@@ -144,16 +147,19 @@ class SessionJournal(
             }
             val kept = entries.filter { !shouldRemove(it.at, it.text) }
             pendingLines[file]?.let { pending ->
-                pendingLines[file] = pending.filter { line ->
+                val left = pending.filter { line ->
                     val tab = line.indexOf('\t')
                     val at = if (tab > 0) timeOrNull(line.substring(0, tab)) else null
                     at == null || !shouldRemove(at, line.substring(tab + 1).dropLast(1))
-                }.toMutableList()
+                }
+                if (left.size < pending.size) removals[file] = (removals[file] ?: 0) + 1
+                pendingLines[file] = left.toMutableList()
             }
             if (kept.size >= entries.size) return@synchronized true
             val text = kept.joinToString("") { "${formatted(it.at)}\t${it.text}\n" }
             try {
                 rewrite(file, text.toByteArray(Charsets.UTF_8))
+                removals[file] = (removals[file] ?: 0) + 1
                 true
             } catch (_: Exception) {
                 false
@@ -202,6 +208,7 @@ class SessionJournal(
         // relaunch).
         private val lock = Any()
         private val pendingLines = HashMap<File, MutableList<String>>()
+        private val removals = HashMap<File, Long>()
         private val flushScheduled = HashSet<File>()
         private val flusher by lazy {
             Executors.newSingleThreadScheduledExecutor { task ->

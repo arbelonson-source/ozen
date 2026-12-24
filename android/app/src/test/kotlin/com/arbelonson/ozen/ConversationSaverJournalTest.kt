@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.HistoryRetention
+import com.arbelonson.ozen.core.PrivateFileWrites
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptHistoryStore
@@ -9,6 +10,7 @@ import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSessionRecord
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.coroutines.EmptyCoroutineContext
@@ -29,7 +31,9 @@ class ConversationSaverJournalTest {
     private val settings = AppSettings.default
     private val clock = 1_800_000_000.0
     private var changed = 0
-    private val saver = ConversationSaver(
+    private val saver = saver(journal)
+
+    private fun saver(journal: SessionJournal) = ConversationSaver(
         writer = writer,
         lines = { emptyList() },
         isListening = { false },
@@ -64,7 +68,7 @@ class ConversationSaverJournalTest {
         return record.id
     }
 
-    private fun markProblem(at: Double, words: String) {
+    private fun markProblem(at: Double, words: String, journal: SessionJournal = this.journal) {
         journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone -", at)
         journal.append("  line (1): $words", at + 1)
     }
@@ -108,5 +112,29 @@ class ConversationSaverJournalTest {
         assertEquals(1, runBlocking { saver.deleteExpired(clock + 30 * 86_400) })
         assertTrue("  line (1): words from yesterday" !in lines())
         assertEquals(1, changed)
+    }
+
+    @Test
+    fun `a sweep that only finishes an earlier journal cleanup drops the copy read before it`() {
+        var refuse = true
+        val flaky = SessionJournal(File(folder, "flaky.log"), rewrite = { file, bytes ->
+            if (refuse) throw IOException("no room")
+            PrivateFileWrites.write(file, bytes)
+        })
+        val saver = saver(flaky)
+        settings.historyRetention = HistoryRetention.Week
+        val old = clock - 30 * 86_400
+        conversation(old)
+        markProblem(old + 10, "words from a month ago", flaky)
+
+        assertEquals(1, runBlocking { saver.deleteExpired(clock) })
+        assertTrue("  line (1): words from a month ago" in flaky.entries().map { it.text })
+        assertEquals(1, changed)
+
+        refuse = false
+        settings.historyRetention = HistoryRetention.Forever
+        assertEquals(0, runBlocking { saver.deleteExpired(clock) })
+        assertTrue("  line (1): words from a month ago" !in flaky.entries().map { it.text })
+        assertEquals(2, changed)
     }
 }

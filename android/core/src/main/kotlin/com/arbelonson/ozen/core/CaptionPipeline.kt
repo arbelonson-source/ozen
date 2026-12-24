@@ -960,6 +960,10 @@ class CaptionPipeline(
      */
     private var systemInterrupted = false
     private var soundsOnlyAskedDuringCall = false
+    private var soundsOnlyAskedBack = false
+
+    /** Sounds alone were asked for during a call and start when it ends: not chosen yet, and not given up either. */
+    val soundsOnlyWaitsForCall: Boolean get() = soundsOnlyAskedDuringCall
 
     /**
      * A retry that came due while a voice sample was recording, with the
@@ -1202,7 +1206,7 @@ class CaptionPipeline(
         // dropped out), the phone's model can take seconds to load; the
         // microphone listens from now, and what is said meanwhile waits in
         // its stream for the model instead of being lost.
-        val earlySource: Flow<FloatArray>? = if (isCoveringForCloud) startCaptureOrNull() else null
+        val earlySource = if (isCoveringForCloud) startTaggedCaptureOrNull() else null
         earlyCaptureRun = if (earlySource == null) null else run
         // The real microphone only starts recording when its flow is first
         // collected: collected from here, what is said while the model
@@ -1286,7 +1290,7 @@ class CaptionPipeline(
             fan = earlyFan
         } else {
             try {
-                fan = audioFanOut(audio.startCapture(), run)
+                fan = audioFanOut(audio.startTaggedCapture(), run)
             } catch (error: Exception) {
                 fail(PipelineFailure.Kind.AudioSessionFailed, describe(error))
                 return
@@ -1338,7 +1342,7 @@ class CaptionPipeline(
         if (runID != run) return abandon(fan)
         finalsHandled = 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
-        val embedderAudio = fan.outputs[1]
+        val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
         if (!awaitsConnection) publishListening()
@@ -2522,9 +2526,9 @@ class CaptionPipeline(
         return startCaptureOrNull()
     }
 
-    private fun audioFanOut(source: Flow<FloatArray>, run: UUID) = FlowAudioFanOut(
-        scope,
+    private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
         source,
+        scope,
         count = if (soundDetector == null) 2 else 3,
         onGlitch = { if (runID == run) statsData.glitchedAudioChunks += 1 },
         onFailure = { error ->
@@ -2544,6 +2548,12 @@ class CaptionPipeline(
 
     private fun startCaptureOrNull(): Flow<FloatArray>? = try {
         audio.startCapture()
+    } catch (error: Exception) {
+        null
+    }
+
+    private fun startTaggedCaptureOrNull(): Flow<CapturedChunk>? = try {
+        audio.startTaggedCapture()
     } catch (error: Exception) {
         null
     }
@@ -2987,7 +2997,7 @@ class CaptionPipeline(
     private class StopLoop : RuntimeException(null, null, false, false)
 
 
-    private suspend fun consumeEmbeddings(audioStream: Flow<FloatArray>, run: UUID) {
+    private suspend fun consumeEmbeddings(audioStream: Flow<CapturedChunk>, run: UUID) {
         var buffer = FloatList()
         var speechSamples = 0
         var silentSamples = 0
@@ -2996,13 +3006,16 @@ class CaptionPipeline(
         var speechTo = 0L
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         try {
-            audioStream.collect { chunk ->
+            audioStream.collect { captured ->
                 if (runID != run) throw StopLoop()
+                val chunk = captured.samples
                 statsData.audioChunksReceived += 1
                 // Exact zeros are what a captured phone sound delivers while nothing plays
                 // (a paused video, a quiet stretch of a call): only chunks that stop coming
-                // are a failure there, and those still reach the stall check.
-                audioWatchdog.heard(chunk, systemInterrupted || audio.capturingPlayback)
+                // are a failure there, and those still reach the stall check. Each chunk says
+                // what it was recorded from: one that waited here through a switch back to
+                // the microphone is still phone sound.
+                audioWatchdog.heard(chunk, systemInterrupted || captured.playback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
@@ -3598,6 +3611,16 @@ class CaptionPipeline(
         }
     }
 
+    private fun reusableEngine(key: String): TranscriptionEngine? {
+        val engine = engineCache[key] ?: return null
+        if (engine is HomeServerEngine && !engine.hasCurrentCode()) {
+            engineCache.remove(key)
+            engine.release()
+            return null
+        }
+        return engine
+    }
+
     private fun cachedEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
         // Only the engine in use is kept. A Whisper engine holds its loaded
@@ -3606,7 +3629,7 @@ class CaptionPipeline(
         // until the system ended the app for using too much memory. Going back to
         // an earlier one loads it again, which takes seconds; restarts and
         // retries on the same settings still reuse it.
-        val cached = engineCache[key]
+        val cached = reusableEngine(key)
         if (cached != null) {
             dropEngines(keeping = cached)
             engineCache[key] = cached
@@ -3664,7 +3687,7 @@ class CaptionPipeline(
      */
     private fun probeEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
-        engineCache[key]?.let { return it }
+        reusableEngine(key)?.let { return it }
         val engine = engineFactory(settings)
         engineCache[key] = engine
         return engine
@@ -3675,7 +3698,7 @@ class CaptionPipeline(
     // file kept captioning with the old language's model, or downloaded it.
     private fun engineCacheKey(settings: AppSettings): String =
         "${settings.engine.rawValue}|${settings.whisperModelVariant}|${settings.allowServerFallbackForAppleSpeech}|" +
-            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerBeam}|" +
+            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerCodeId}|${settings.homeServerBeam}|" +
             settings.phoneModel.file
 
     /**
@@ -3693,8 +3716,10 @@ class CaptionPipeline(
         // Chunks that are all exact zeros (a Bluetooth or USB microphone
         // that is not routed, a blocked microphone on older Android) count
         // as arriving above, yet carry nothing; the recovery limits stop a
-        // microphone that stays silent from restarting for ever.
-        val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
+        // microphone that stays silent from restarting for ever. The silence is
+        // counted from the microphone's own chunks; ones still waiting when the
+        // recorder moved to the phone's sound say nothing about what records now.
+        val silent = !stalled && !systemInterrupted && !audio.capturingPlayback && audioWatchdog.isSilent
         if (!stalled && !silent) return
         // Before Android 10 a call turns the recording to zeros without a
         // word: asked, the capture reports it as the call, and captions come
@@ -4727,7 +4752,7 @@ class CaptionPipeline(
                 scope.launch {
                     if (!soundsOnlyAskedDuringCall) return@launch
                     soundsOnlyAskedDuringCall = false
-                    listenForSoundsOnly()
+                    listenForSoundsOnly(broughtBack = soundsOnlyAskedBack)
                 }
                 return
             }
@@ -4889,9 +4914,13 @@ class CaptionPipeline(
      * short. Not during a call or a voice sample. A start still loading,
      * or a failure, is stopped for it: the button did nothing there before.
      * Starting captions again (or stopping) ends it. [settings] are the
-     * live ones, for a pipeline that never started.
+     * live ones, for a pipeline that never started. [broughtBack]: the
+     * night choice coming back after the app was ended, not a tap. A
+     * microphone that will not open is then tried again like any coming
+     * back, and running out of tries stops the sounds by themselves
+     * ([soundsOnlyStoppedByItself]) instead of leaving nothing chosen.
      */
-    suspend fun listenForSoundsOnly(settings: AppSettings? = null) {
+    suspend fun listenForSoundsOnly(settings: AppSettings? = null, broughtBack: Boolean = false) {
         if (runID in soundsOnlyOpening) return
         if (settings != null) {
             settingsInUse = settings.copy()
@@ -4900,6 +4929,7 @@ class CaptionPipeline(
         if (isRecordingVoice || soundDetector == null || !soundPolicy.preferences.isEnabled) return
         if (systemInterrupted) {
             soundsOnlyAskedDuringCall = true
+            soundsOnlyAskedBack = broughtBack
             return
         }
         val loading = phase.isTransitioning
@@ -4927,7 +4957,7 @@ class CaptionPipeline(
                 if (soundsOnlyChosen) dropEngines()
             }
         }
-        openSoundsOnly(retrying = false)
+        openSoundsOnly(retrying = broughtBack)
     }
 
     /**

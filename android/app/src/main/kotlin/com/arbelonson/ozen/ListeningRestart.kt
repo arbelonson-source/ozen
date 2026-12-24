@@ -37,7 +37,7 @@ object ListeningRestart {
     fun isRestartAction(action: String?): Boolean =
         action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED
 
-    fun resumesListening(sdk: Int): Boolean = sdk < Build.VERSION_CODES.R
+    fun resumesListening(sdk: Int, pausedByHand: Boolean = false): Boolean = sdk < Build.VERSION_CODES.R && !pausedByHand
 
     fun asksWhenThePhoneStarted(action: String?, sdk: Int): Boolean =
         action == Intent.ACTION_BOOT_COMPLETED && sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM
@@ -50,11 +50,13 @@ object ListeningRestart {
         now: Double = System.currentTimeMillis() / 1_000.0,
         sdk: Int = Build.VERSION.SDK_INT,
         action: String? = null,
+        pausedByHand: () -> Boolean = { FirstAppearanceStart.pauseHolds(PreferencesHandPauseStore(context).pausedAt, (now * 1_000).toLong()) },
         resume: (Context) -> Unit = ListeningService::resumeAfterRestart,
     ) {
         val booted = if (asksWhenThePhoneStarted(action, sdk)) bootedAt(now) else null
         val notice = notice(runCatching { store.read() }.getOrNull(), now, booted) ?: return
-        if (resumesListening(sdk) && runCatching { resume(context) }.isSuccess) return
+        val paused = runCatching { pausedByHand() }.getOrDefault(false)
+        if (resumesListening(sdk, paused) && runCatching { resume(context) }.isSuccess) return
         val app = context.applicationContext as OzenApplication
         if (!app.settings.current.value.notifyWhenInBackground) return
         StartCaptionsRequest.applyAppLanguage(app.settings)

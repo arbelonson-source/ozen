@@ -65,6 +65,14 @@ class ListeningRestartDeviceTest {
     }
 
     @Test
+    fun listeningPausedByHandIsNotTakenUpAgainBeforeAndroid11AndTheNoticeIsPosted() {
+        ListeningRestart.tell(context, live(), now, sdk = 29, pausedByHand = { true }) { resumed += it }
+        assertEquals(0, resumed.size)
+        waitFor { noticesUp() == 1 }
+        assertEquals(1, noticesUp())
+    }
+
+    @Test
     fun listeningStoppedBeforeTheRestartIsNotTakenUp() {
         ListeningRestart.tell(context, Store(null), now, sdk = 29) { resumed += it }
         assertEquals(0, resumed.size)

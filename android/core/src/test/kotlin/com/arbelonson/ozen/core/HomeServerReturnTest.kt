@@ -102,6 +102,45 @@ class HomeServerReturnTest {
     }
 
     @Test
+    fun `restarting at the same computer replaces an engine holding a changed or deleted code`() = runTest {
+        var credential: String? = UUID.randomUUID().toString()
+        var built = 0
+        val captions = captionPipeline(
+            audio = audio,
+            engineFactory = { settings ->
+                if (settings.engine == TranscriptionEngineKind.HomeServer) {
+                    built++
+                    HomeServerEngine(settings.homeServerAddress, { credential }, computer, timeSource = testScheduler.timeSource)
+                } else {
+                    phone
+                }
+            },
+            embedder = FakeEmbedder(),
+            recovery = AutoRecoveryPolicy.disabled(),
+            timeSource = testScheduler.timeSource,
+        )
+        val settings = AppSettings.default.apply {
+            engine = TranscriptionEngineKind.HomeServer
+            homeServerAddress = "10.0.0.5"
+        }
+        try {
+            captions.start(settings)
+            captions.restart(settings)
+            assertEquals(1, built)
+            credential = UUID.randomUUID().toString()
+            captions.restart(settings)
+            assertEquals(2, built)
+            val asked = computer.asked
+            credential = null
+            captions.restart(settings)
+            assertEquals(3, built)
+            assertEquals(asked, computer.asked)
+        } finally {
+            captions.close()
+        }
+    }
+
+    @Test
     fun `a computer back soon after dying has the captions again within seconds`() = runTest {
         val captions = captionsAtHome()
         computer.kill()

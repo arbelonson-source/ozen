@@ -416,11 +416,11 @@ struct LiveCaptionView: View {
             // the sounds heard just now (which last seconds), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
-            if viewModel.awayAlertsBlocked {
-                AwayAlertsBlockedBanner(claim: viewModel.claimAwayAlertsWarningAnnouncement)
+            if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
+                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
@@ -685,8 +685,9 @@ struct LiveCaptionView: View {
                 // Coming back from the system Settings app after granting
                 // a permission: try again without making them tap. A full
                 // phone is rechecked by the view model, which only retries
-                // once there is room.
-                Task { await viewModel.retry() }
+                // once there is room. Not the person's start, so it leaves a
+                // pause by hand alone.
+                Task { await viewModel.retryComingBack() }
             }
             if phase == .background {
                 viewModel.persistHistory(ended: false)

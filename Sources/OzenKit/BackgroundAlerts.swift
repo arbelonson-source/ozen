@@ -54,6 +54,15 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     public var quietHours: QuietHours
     private var lastNotified: [String: TimeInterval] = [:]
 
+    public enum ListeningMode: Equatable, Sendable {
+        case stopped, captions, soundsOnly
+    }
+
+    public static func listeningMode(isListening: Bool, isListeningForSoundsOnly: Bool) -> ListeningMode {
+        if isListeningForSoundsOnly { return .soundsOnly }
+        return isListening ? .captions : .stopped
+    }
+
     /// Whether to ask iOS for notification permission now. Alerts with the
     /// screen off are on by default, but the only ask was a skippable
     /// onboarding button: skipped, iOS never asked, and every locked-phone
@@ -61,6 +70,26 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     /// nil while nobody has answered; a "no" is never asked again.
     public static func shouldAskPermission(alertsWhenScreenOff: Bool, allowed: Bool?) -> Bool {
         alertsWhenScreenOff && allowed == nil
+    }
+
+    public static func shouldAskPermission(
+        alertsWhenScreenOff: Bool, allowed: Bool?, isListening: Bool, isListeningForSoundsOnly: Bool
+    ) -> Bool {
+        let mode = listeningMode(isListening: isListening, isListeningForSoundsOnly: isListeningForSoundsOnly)
+        return mode != .stopped && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
+    }
+
+    @MainActor
+    public static func shouldAskPermission(
+        readPermission: @MainActor () async -> Bool?,
+        currentState: @MainActor () -> (alertsWhenScreenOff: Bool, isListening: Bool, isListeningForSoundsOnly: Bool, isActive: Bool)
+    ) async -> Bool {
+        let allowed = await readPermission()
+        let state = currentState()
+        return state.isActive && shouldAskPermission(
+            alertsWhenScreenOff: state.alertsWhenScreenOff, allowed: allowed,
+            isListening: state.isListening, isListeningForSoundsOnly: state.isListeningForSoundsOnly
+        )
     }
 
     public init(isEnabled: Bool = true, cooldownSeconds: Double = 30, quietHours: QuietHours = .default) {

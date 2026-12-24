@@ -399,6 +399,8 @@ class AppSettings(
      * Ozen is listening away from the screen; see `TorchFlash`. Off by default.
      */
     var flashCameraLight: Boolean = false,
+    /** Selects the encrypted code file committed with this address. Older installations use the original file. */
+    var homeServerCodeId: UUID? = null,
 ) {
     var homeServerBeam: Int = minOf(maxOf(homeServerBeam, homeServerBeamRange.first), homeServerBeamRange.last)
 
@@ -575,6 +577,7 @@ class AppSettings(
             phoneLiveMeasurement = phoneLiveMeasurement,
             modelFitDismissed = modelFitDismissed,
             homeServerCertificatePin = homeServerCertificatePin,
+            homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
         )
         other.homeServerBeam = homeServerBeam
@@ -590,7 +593,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, flashCameraLight, handPickedModelFile,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -645,6 +648,7 @@ class AppSettings(
         phoneSpeed?.let { put("phoneSpeed", it.toJsonObject()) }
         phoneLiveMeasurement?.let { put("phoneLiveMeasurement", it.toJsonObject()) }
         put("modelFitDismissed", JsonArray(modelFitDismissed.map { JsonPrimitive(it) }))
+        homeServerCodeId?.let { put("homeServerCodeId", it.toString()) }
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
     }.toString()
@@ -821,6 +825,7 @@ class AppSettings(
                 phoneSpeed = container.lenientObject("phoneSpeed") { PhoneSpeed.fromJsonObject(it as JsonObject) ?: error("not a usable speed") },
                 phoneLiveMeasurement = container.lenientObject("phoneLiveMeasurement") { LiveMeasurement.fromJsonObject(it as JsonObject) ?: error("not a usable measurement") },
                 modelFitDismissed = container.lenientStrings("modelFitDismissed") ?: emptyList(),
+                homeServerCodeId = container.lenientString("homeServerCodeId")?.takeIf { settingsUuidPattern.matches(it) }?.let(UUID::fromString),
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
             )
@@ -859,8 +864,9 @@ class SettingsStore(private val file: File) {
      * at the last [save] that had to read it first: the settings in use then
      * stand in for it, and the caption screen says so before anything is
      * saved. A missing file (a first run) or a damaged one is not that. It
-     * stays so until a later [save] or [load] finds the file readable. The
-     * iPhone's store says the same.
+     * stays so until a later [save] or [load] finds the file readable.
+     * With [saveTakingUp] the caller still holds defaults until the write
+     * succeeds and it can take up the recovered settings.
      */
     @Volatile
     var isUnreadable: Boolean = false
@@ -964,6 +970,20 @@ class SettingsStore(private val file: File) {
     @Synchronized
     fun saveTakingUp(settings: AppSettings): AppSettings = write(settings, takingUp = true)
 
+    /** Cleanup must not guess which file to keep from defaults or a stale in-memory copy. */
+    @Synchronized
+    fun confirmsHomeServerCode(id: UUID?): Boolean {
+        if (standIn != null) return false
+        val bytes = (read() as? FileRead.Bytes)?.data ?: return false
+        val json = try {
+            Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject ?: return false
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val saved = json["homeServerCodeId"] ?: return id == null
+        return id != null && id.toString().equals(saved.settingsString(), ignoreCase = true)
+    }
+
     private fun write(settings: AppSettings, takingUp: Boolean): AppSettings {
         val base = standIn
         if (base == null) {
@@ -974,10 +994,13 @@ class SettingsStore(private val file: File) {
         }
         val mine = settingsJson(settings)
         val read = read()
-        isUnreadable = read is FileRead.Unreadable
+        if (!takingUp) isUnreadable = read is FileRead.Unreadable
         val written = when (read) {
             FileRead.Missing -> mine
-            is FileRead.Unreadable -> throw SettingsFileUnreadableException(read.error)
+            is FileRead.Unreadable -> {
+                isUnreadable = true
+                throw SettingsFileUnreadableException(read.error)
+            }
             is FileRead.Bytes -> {
                 val saved = decoded(read.data)
                 if (saved == null) {
@@ -990,6 +1013,7 @@ class SettingsStore(private val file: File) {
             }
         }
         PrivateFileWrites.write(file, written.toString().toByteArray(Charsets.UTF_8))
+        isUnreadable = false
         if (written == mine) {
             standIn = null
             return settings

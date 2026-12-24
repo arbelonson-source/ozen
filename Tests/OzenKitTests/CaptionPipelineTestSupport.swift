@@ -30,6 +30,7 @@ final class FakeAudioCapturer: AudioCapturing {
     /// Kept out of `calls` on purpose: tests read `calls.last` to see that
     /// capture was stopped, and handing the session back comes after that.
     private(set) var endSessionCalls = 0
+    private(set) var firstSessionEnd: ContinuousClock.Instant?
     /// The real system refuses to end a session while capture still runs,
     /// and the session would then stay active: such calls are counted.
     private(set) var endSessionWhileCapturing = 0
@@ -86,6 +87,7 @@ final class FakeAudioCapturer: AudioCapturing {
     }
 
     func endSession() {
+        if endSessionCalls == 0 { firstSessionEnd = .now }
         endSessionCalls += 1
         if continuation != nil { endSessionWhileCapturing += 1 }
         isPrepared = false

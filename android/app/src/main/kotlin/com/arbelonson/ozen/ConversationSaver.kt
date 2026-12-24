@@ -366,7 +366,8 @@ class ConversationSaver(
         val onScreen = protectedHistoryIDs()
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen, journal).also(::afterExpiry)
+            val removalsBefore = journalRemovals()
+            writer.deleteExpiredNow(retention, now, onScreen, journal).also { afterExpiry(it, removalsBefore) }
         }
     }
 
@@ -790,13 +791,17 @@ class ConversationSaver(
         val onScreen = protectedHistoryIDs()
         scope.launch(io) {
             deleteOldClips(retention, at)
-            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal))
+            val removalsBefore = journalRemovals()
+            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal), removalsBefore)
         }
     }
 
-    private fun afterExpiry(deleted: Int) {
+    private fun journalRemovals() = journal?.removalCount ?: 0
+
+    /** A sweep can finish an earlier journal cleanup without deleting anything itself: a copy read before is stale then too. */
+    private fun afterExpiry(deleted: Int, removalsBefore: Long) {
+        if (deleted > 0 || journalRemovals() != removalsBefore) journalChanged()
         if (deleted == 0) return
-        journalChanged()
         sharedCopies?.let(SharedFile::pruneAfterExpiry)
     }
 
