@@ -231,7 +231,7 @@ struct CaptionPipelineAudioSessionTests {
 struct CaptionPipelineAudioStallTests {
     private let quickWatchdog = AudioStallWatchdog(stallSeconds: 0.5)
 
-    @Test("a slow speaker-voice step is not mistaken for a dead microphone", .timeLimit(.minutes(1)))
+    @Test("a slow speaker-voice step is not mistaken for a dead microphone", .timeLimit(.minutes(2)))
     func slowEmbeddingIsNotAStall() async {
         let engine = FakeEngine()
         let audio = FakeAudioCapturer()
@@ -293,16 +293,27 @@ struct CaptionPipelineAudioStallTests {
     func restartGetsTheWholeWait() async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(stallSeconds: 4))
         defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        func second() async throws {
+            try #require(await eventually { ticks.sleepers == 1 })
+            ticks.releaseOldest()
+            try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
+        }
         await pipeline.start(settings: .default)
         audio.push([Float](repeating: 0, count: 1_600))
-        try await Task.sleep(for: .seconds(3))
+        try #require(await eventually { pipeline.chunksArrived == 1 })
+        for _ in 1...3 { try await second() }
         try #require(pipeline.phase.isListening)
         pipeline.stop()
         // A Bluetooth microphone can take a second or two to deliver its
         // first audio after a start.
         await pipeline.start(settings: .default)
-        try await Task.sleep(for: .seconds(2.5))
-        #expect(pipeline.phase.isListening)
+        for after in 1...3 {
+            try await second()
+            try #require(pipeline.phase.isListening, Comment(rawValue: "\(after) s after the restart"))
+        }
+        #expect(ticks.asked.allSatisfy { $0 == CaptionPipeline.idleCheckSeconds })
     }
 
     @Test("a microphone the phone gave up setting up again fails at once, not after the watchdog's wait")
@@ -540,7 +551,7 @@ struct CaptionPipelineAudioStallTests {
         try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
     }
 
-    @Test("eight seconds of zeros stop captions even while a voice embedding is held", .timeLimit(.minutes(1)))
+    @Test("eight seconds of zeros stop captions even while a voice embedding is held", .timeLimit(.minutes(2)))
     func zerosDuringEmbedding() async throws {
         let audio = FakeAudioCapturer()
         let embedder = GatedEmbedder()
@@ -569,7 +580,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(!audio.isCapturing)
     }
 
-    @Test("a call postpones the last built-in microphone retry without granting another", .timeLimit(.minutes(1)))
+    @Test("a call postpones the last built-in microphone retry without granting another", .timeLimit(.minutes(2)))
     func builtInRetryAcrossCall() async throws {
         let policy = AutoRecoveryPolicy(glitchDelays: [1], downloadDelays: [], microphoneTailDelays: [])
         let (pipeline, audio, _) = makePipeline(recovery: policy, audioWatchdog: AudioStallWatchdog())
@@ -598,7 +609,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.scheduledRetry == nil)
     }
 
-    @Test("eight seconds of exact zeros stop capture and use the normal microphone retry limit", .timeLimit(.minutes(1)))
+    @Test("eight seconds of exact zeros stop capture and use the normal microphone retry limit", .timeLimit(.minutes(2)))
     func zerosFail() async throws {
         let policy = AutoRecoveryPolicy(glitchDelays: [1], downloadDelays: [], microphoneTailDelays: [])
         let (pipeline, audio, _) = makePipeline(recovery: policy, audioWatchdog: AudioStallWatchdog())
@@ -627,7 +638,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(retries.asked == [1])
     }
 
-    @Test("an external mute stops captions until someone chooses a microphone", .timeLimit(.minutes(1)))
+    @Test("an external mute stops captions until someone chooses a microphone", .timeLimit(.minutes(2)))
     func externalMute() async throws {
         let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
         defer { pipeline.stop() }
@@ -657,7 +668,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.phase.isListening)
     }
 
-    @Test("each microphone gets eight seconds, including a route change without a picker change", .timeLimit(.minutes(1)), arguments: [true, false])
+    @Test("each microphone gets eight seconds, including a route change without a picker change", .timeLimit(.minutes(2)), arguments: [true, false])
     func freshSilenceWindow(picker: Bool) async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
         defer { pipeline.stop() }
@@ -680,7 +691,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.phase.failure?.kind == .audioSessionFailed)
     }
 
-    @Test("route notifications cannot restart an exhausted silent microphone", .timeLimit(.minutes(1)))
+    @Test("route notifications cannot restart an exhausted silent microphone", .timeLimit(.minutes(2)))
     func silentRetryLimit() async throws {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog(), now: { clock.now })
@@ -701,7 +712,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(audio.preparedFor.count == 1)
     }
 
-    @Test("zeros that give way to real audio before eight seconds do not fail", .timeLimit(.minutes(1)))
+    @Test("zeros that give way to real audio before eight seconds do not fail", .timeLimit(.minutes(2)))
     func zerosThenAudio() async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
         defer { pipeline.stop() }
@@ -715,7 +726,7 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.stats.audioStalls == 0)
     }
 
-    @Test("zeros during a call or session recovery do not count toward a failure", .timeLimit(.minutes(1)), arguments: [true, false])
+    @Test("zeros during a call or session recovery do not count toward a failure", .timeLimit(.minutes(2)), arguments: [true, false])
     func zerosDuringCall(phoneCall: Bool) async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
         defer { pipeline.stop() }

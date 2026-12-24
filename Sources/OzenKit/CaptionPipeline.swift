@@ -715,7 +715,7 @@ public final class CaptionPipeline {
     }
     private var soundsOnlyAttempts = 0
     private var soundsOnlySince: TimeInterval?
-    private var soundsOnlyRetryTask: Task<Void, Never>?
+    private(set) var soundsOnlyRetryTask: Task<Void, Never>?
     /// Free space on the phone in bytes, or nil when it can't be read.
     private let availableStorageBytes: (@Sendable () -> Int64?)?
 
