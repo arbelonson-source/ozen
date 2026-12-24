@@ -59,6 +59,7 @@ class BackgroundAlertPolicy(
             },
             threadIdentifier = "sounds",
             isUrgent = critical,
+            importance = alert.event.importance,
         )
     }
 
@@ -124,6 +125,7 @@ class BackgroundAlertPolicy(
                 ),
                 threadIdentifier = "sounds",
                 isUrgent = false,
+                importance = SoundEvent.Importance.High,
             )
 
         /**
@@ -142,6 +144,7 @@ class BackgroundAlertPolicy(
                 ),
                 threadIdentifier = "sounds",
                 isUrgent = true,
+                importance = SoundEvent.Importance.Critical,
             )
 
         private fun rightToLeft(text: String): String =

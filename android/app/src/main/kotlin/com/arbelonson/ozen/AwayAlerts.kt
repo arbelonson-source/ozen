@@ -53,8 +53,20 @@ class AwayAlerts(private val policy: BackgroundAlertPolicy = BackgroundAlertPoli
 
         fun isShowing(activeTags: List<String?>, identifier: String): Boolean = identifier in activeTags
 
-        fun vibrationFor(content: AlertNotificationContent): AlertVibration =
-            if (content.isUrgent && content.threadIdentifier == AlertNotifier.SOUNDS_THREAD) AlertVibration.pattern(SoundEvent.Importance.Critical) else AlertVibration.keyword
+        /** A sound buzzes away as it does on screen, so the hand tells a doorbell from a name; everything else buzzes as a word does. */
+        fun vibrationFor(content: AlertNotificationContent): AlertVibration = content.importance?.let(AlertVibration::pattern) ?: AlertVibration.keyword
+
+        /**
+         * The phone fixes a channel's buzz when the channel is made, so every
+         * buzz has a channel of its own: urgent sounds, important ones
+         * (doorbell, baby), the rest, and words with Ozen's own notices.
+         */
+        fun channelFor(content: AlertNotificationContent): String = when (content.importance) {
+            SoundEvent.Importance.Critical -> AlertNotifier.ALARM_CHANNEL_ID
+            SoundEvent.Importance.High -> AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID
+            SoundEvent.Importance.Medium, SoundEvent.Importance.Low -> AlertNotifier.OTHER_SOUNDS_CHANNEL_ID
+            null -> AlertNotifier.CHANNEL_ID
+        }
     }
 }
 
@@ -85,14 +97,17 @@ class AlertNotifier(private val context: Context) {
 
     fun deliver(content: AlertNotificationContent, quiet: Boolean = false, showing: List<Pair<String?, Long>> = emptyList(), keepTime: Boolean = quiet): Delivery {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val alarm = content.isUrgent && content.threadIdentifier == SOUNDS_THREAD
+        val channelId = AwayAlerts.channelFor(content)
+        val alarm = channelId == ALARM_CHANNEL_ID
         val vibration = AwayAlerts.vibrationFor(content)
-        val shown = if (alarm) alarmsPostable(context) else allowed(context)
+        // Alerts turned off in the phone's settings turns the sounds' own
+        // channels off with it, as when they all went through that one.
+        val shown = if (alarm) alarmsPostable(context) else allowed(context) && manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE
         if (!shown) return Delivery(false)
-        val channel = if (alarm) {
-            alarmChannel()
-        } else {
-            alertsChannel(vibration)
+        val channel = when (channelId) {
+            ALARM_CHANNEL_ID -> alarmChannel()
+            CHANNEL_ID -> alertsChannel(vibration)
+            else -> manager.getNotificationChannel(channelId) ?: soundsChannel(channelId, manager.getNotificationChannel(CHANNEL_ID))
         }
         manager.createNotificationChannel(channel)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -174,6 +189,8 @@ class AlertNotifier(private val context: Context) {
     companion object {
         const val CHANNEL_ID = "alerts"
         const val ALARM_CHANNEL_ID = "alarms"
+        const val IMPORTANT_SOUNDS_CHANNEL_ID = "sounds-important"
+        const val OTHER_SOUNDS_CHANNEL_ID = "sounds-other"
         const val SOUNDS_THREAD = "sounds"
         const val KEYWORDS_THREAD = "keywords"
         const val TEST_DELAY_MILLIS = 10_000L
@@ -207,6 +224,27 @@ class AlertNotifier(private val context: Context) {
                 enableVibration(true)
                 vibrationPattern = vibration.waveform().first
             }
+
+        /**
+         * The channel of the sounds that aren't urgent. These used to go
+         * through Alerts: when first made, one takes over how loud the person
+         * set [alerts] in the phone's settings, so what they silenced there
+         * doesn't start to ring again. On a channel already made, Android
+         * keeps the person's own choices and takes only the name.
+         */
+        fun soundsChannel(id: String, alerts: NotificationChannel? = null): NotificationChannel {
+            val important = id == IMPORTANT_SOUNDS_CHANNEL_ID
+            val name = if (important) {
+                tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying")
+            } else {
+                tr("צליל אחר בבית", "Other sound at home")
+            }
+            return NotificationChannel(id, name, alerts?.importance ?: NotificationManager.IMPORTANCE_HIGH).apply {
+                if (alerts != null) setSound(alerts.sound, alerts.audioAttributes)
+                vibrationPattern = AlertVibration.pattern(if (important) SoundEvent.Importance.High else SoundEvent.Importance.Medium).waveform().first
+                enableVibration(alerts?.shouldVibrate() ?: true)
+            }
+        }
 
         fun alarmChannel(): NotificationChannel =
             NotificationChannel(ALARM_CHANNEL_ID, tr("חירום", "Emergency"), NotificationManager.IMPORTANCE_HIGH).apply {

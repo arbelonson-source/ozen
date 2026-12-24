@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
+import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.KeywordHit
 import com.arbelonson.ozen.core.KeywordMatch
 import com.arbelonson.ozen.core.Localization
@@ -10,7 +11,13 @@ import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.UILanguage
+import java.io.File
 import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -70,7 +77,7 @@ class AwayAlertsTest {
         val door = AwayAlerts().forSound(sound("door_bell"), appIsActive = false, AppSettings.default, now, 0)!!
         val word = AwayAlerts().forWords(listOf(hit(UUID.randomUUID())), "סבתא", appIsActive = false, AppSettings.default, now, 0).first()
         assertEquals(AlertVibration.pattern(SoundEvent.Importance.Critical), AwayAlerts.vibrationFor(smoke))
-        assertEquals(AlertVibration.keyword, AwayAlerts.vibrationFor(door))
+        assertEquals(AlertVibration.pattern(SoundEvent.Importance.High), AwayAlerts.vibrationFor(door))
         assertEquals(AlertVibration.keyword, AwayAlerts.vibrationFor(word))
     }
 
@@ -141,5 +148,36 @@ class AwayAlertsTest {
         assertEquals(9_000L, AwayAlerts.timeToShow(showing, "captions-stopped", now = 9_000L, revising = false))
         assertEquals(9_000L, AwayAlerts.timeToShow(emptyList(), "captions-stopped", now = 9_000L, revising = true))
         assertEquals(9_000L, AwayAlerts.timeToShow(listOf<Pair<String?, Long>>("sound-1" to 7L), "captions-stopped", now = 9_000L, revising = true))
+    }
+
+    @Test
+    fun `away, every sound buzzes as the shared table says it does on screen`() {
+        val table = Json.parseToJsonElement(File(System.getProperty("ozen.fixtures"), "logic/alert-channels.json").readText(Charsets.UTF_8)).jsonObject
+        val rows = table.getValue("rows").jsonArray.map { it.jsonObject }.filter { it.getValue("channel").jsonPrimitive.content == "vibration" }
+        assertTrue(rows.size >= 4)
+        val wrong = rows.mapNotNull { row ->
+            val name = row.getValue("alert").jsonPrimitive.content
+            val expected = row.getValue("expected").jsonObject.getValue("pulses").jsonPrimitive.int
+            val away = AwayAlerts().forSound(sound(name), appIsActive = false, AppSettings.default, now, 0)!!
+            val pulses = AwayAlerts.vibrationFor(away).pulses.size
+            if (pulses == expected) null else "$name: table $expected pulses, away $pulses"
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test
+    fun `the test alert, a doorbell, buzzes as a doorbell does`() {
+        assertEquals(AlertVibration.pattern(SoundEvent.Importance.High), AwayAlerts.vibrationFor(BackgroundAlertPolicy.testNotification))
+        assertEquals(AlertVibration.pattern(SoundEvent.Importance.Critical), AwayAlerts.vibrationFor(BackgroundAlertPolicy.nightTestNotification))
+    }
+
+    @Test
+    fun `sounds that buzz differently never share a channel, whose buzz the phone fixes once, nor do sounds and words`() {
+        val away = SoundEventCatalog.events.map { AwayAlerts().forSound(SoundAlert(event = it, confidence = 0.9, timestamp = now), appIsActive = false, AppSettings.default, now, 0)!! } +
+            AwayAlerts().forWords(listOf(hit(UUID.randomUUID())), "סבתא", appIsActive = false, AppSettings.default, now, 0)
+        val buzzes = away.groupBy(AwayAlerts::channelFor).mapValues { (_, contents) -> contents.map(AwayAlerts::vibrationFor).distinct() }
+        assertEquals(setOf("alarms", "sounds-important", "sounds-other", "alerts"), buzzes.keys)
+        for ((channel, played) in buzzes) assertEquals(1, played.size, channel)
+        assertEquals(4, buzzes.values.flatten().distinct().size)
     }
 }

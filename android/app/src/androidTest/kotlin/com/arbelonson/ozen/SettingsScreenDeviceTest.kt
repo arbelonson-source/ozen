@@ -1504,7 +1504,7 @@ class SettingsScreenDeviceTest {
             while (tests().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
             val posted = tests().single().notification
             assertEquals("Test: doorbell", posted.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(AlertNotifier.CHANNEL_ID, posted.channelId)
+            assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, posted.channelId)
 
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
