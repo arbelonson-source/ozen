@@ -98,6 +98,12 @@
       "language": "french",
       "meanwhile": "builtInStopsThenModelReady",
       "expect": {"after": "model", "language": "french", "modelStarts": 1}
+    },
+    {
+      "name": "a voice sample starts recording while the change to French asks whether the built-in recognition can caption it, the check answers, then the settings change again while captions are paused: the old change to French does not come back once the recording ends",
+      "language": "french",
+      "meanwhile": "voiceSampleThenChangedWhilePaused",
+      "expect": {"after": "listening", "notLanguage": "french"}
     }
   ]
 }

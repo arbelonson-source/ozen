@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -84,7 +85,7 @@ class CoverThroughRestartTest {
         var resuming: kotlinx.coroutines.Deferred<Unit>? = null
         when (meanwhile) {
             "pause" -> pipeline.pause()
-            "voiceSample", "pauseThenVoiceSample" -> {
+            "voiceSample", "pauseThenVoiceSample", "voiceSampleThenChangedWhilePaused" -> {
                 if (meanwhile == "pauseThenVoiceSample") pipeline.pause()
                 val captures = audio.calls.count { it == "startCapture" }
                 recording = scope.async { pipeline.captureEnrollmentSamples(0.5) }
@@ -126,6 +127,10 @@ class CoverThroughRestartTest {
             resuming.await()
         }
         restarting.await()
+        if (meanwhile == "voiceSampleThenChangedWhilePaused") {
+            pipeline.settingsChangedWhilePaused()
+            modelGate.open()
+        }
         if (recording != null) {
             audio.push(FloatArray(8_000) { 0.1f })
             recording.await()
@@ -145,9 +150,14 @@ class CoverThroughRestartTest {
                 assertEquals(starts, model.streamsStarted, "$name: the model started ${model.streamsStarted} times")
             }
         } else if (after == "listening") {
-            val wanted = expect.getValue("language").jsonPrimitive.content
-            val captions = eventually(3.seconds) { pipeline.phase == PipelinePhase.Listening && pipeline.activeSettings?.spokenLanguage?.rawValue == wanted }
+            val wanted = expect["language"]?.jsonPrimitive?.content
+            val captions = eventually(3.seconds) {
+                pipeline.phase == PipelinePhase.Listening && (wanted == null || pipeline.activeSettings?.spokenLanguage?.rawValue == wanted)
+            }
             assertTrue(captions, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
+            expect["notLanguage"]?.jsonPrimitive?.content?.let { unwanted ->
+                assertNotEquals(unwanted, pipeline.activeSettings?.spokenLanguage?.rawValue, "$name: captions came back in $unwanted")
+            }
         } else {
             val wanted = expect.getValue("language").jsonPrimitive.content
             val captions = eventually(3.seconds) {

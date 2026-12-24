@@ -1704,11 +1704,14 @@ class CaptionPipeline(
      * address or code, the engine, a model). The phone's model covering
      * for the computer or the cloud is let go, so resuming tries what she
      * chose now: kept, the cover carried on and its recheck kept trying
-     * the address from before the change, never switching over.
+     * the address from before the change, never switching over. A restart
+     * held for a voice sample's end predates the change and is let go too:
+     * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
         if (phase != PipelinePhase.Paused) return
         restartCount += 1
+        restartAfterRecording = null
         if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false

@@ -76,7 +76,7 @@ struct CoverThroughRestartTests {
         switch meanwhile {
         case "pause":
             pipeline.pause(releasingAudio: true)
-        case "voiceSample", "pauseThenVoiceSample":
+        case "voiceSample", "pauseThenVoiceSample", "voiceSampleThenChangedWhilePaused":
             if meanwhile == "pauseThenVoiceSample" { pipeline.pause(releasingAudio: true) }
             let captures = audio.calls.filter { $0 == "startCapture" }.count
             recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
@@ -114,6 +114,10 @@ struct CoverThroughRestartTests {
             await resuming.value
         }
         await restarting.value
+        if meanwhile == "voiceSampleThenChangedWhilePaused" {
+            pipeline.settingsChangedWhilePaused()
+            await modelGate.open()
+        }
         if let recording {
             audio.push([Float](repeating: 0.1, count: 8_000))
             _ = await recording.value
@@ -133,9 +137,14 @@ struct CoverThroughRestartTests {
                 #expect(model.streamsStarted == starts, "\(name): the model started \(model.streamsStarted) times")
             }
         } else if after == "listening" {
-            let wanted = UILanguage(rawValue: expect["language"] as! String)!
-            let captions = await eventually(within: .seconds(3)) { pipeline.phase == .listening && pipeline.activeSettings?.spokenLanguage == wanted }
+            let wanted = (expect["language"] as? String).flatMap(UILanguage.init(rawValue:))
+            let captions = await eventually(within: .seconds(3)) {
+                pipeline.phase == .listening && (wanted == nil || pipeline.activeSettings?.spokenLanguage == wanted)
+            }
             #expect(captions, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
+            if let unwanted = (expect["notLanguage"] as? String).flatMap(UILanguage.init(rawValue:)) {
+                #expect(pipeline.activeSettings?.spokenLanguage != unwanted, "\(name): captions came back in \(unwanted.rawValue)")
+            }
         } else {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
             let captions = await eventually(within: .seconds(3)) {
