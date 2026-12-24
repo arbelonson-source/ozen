@@ -80,6 +80,24 @@
       "language": "french",
       "meanwhile": "cellularDownloadsOff",
       "expect": {"after": "builtIn", "language": "french", "cellularDownloads": false}
+    },
+    {
+      "name": "captions are paused, then a voice sample starts recording, while a language change asks whether the built-in recognition can caption it: captions stay paused once the recording ends",
+      "language": "french",
+      "meanwhile": "pauseThenVoiceSample",
+      "expect": {"after": "paused"}
+    },
+    {
+      "name": "captions are paused, the language changes to German and captions resume, while the change to French asks whether the built-in recognition can caption it: captions go on in German, without starting over once the check answers",
+      "language": "french",
+      "meanwhile": "pauseGermanResume",
+      "expect": {"after": "listening", "language": "german", "resumedKept": true}
+    },
+    {
+      "name": "the built-in recognition stops and the chosen model gets ready while the change to French asks whether the built-in recognition can caption it: the model takes over in French and starts only once",
+      "language": "french",
+      "meanwhile": "builtInStopsThenModelReady",
+      "expect": {"after": "model", "language": "french", "modelStarts": 1}
     }
   ]
 }

@@ -80,15 +80,29 @@ class CoverThroughRestartTest {
         assertTrue(eventually { builtIn.heldPrepares == 1 }, "$name: the restart never asked the built-in recognition")
         builtIn.prepareGate = null
         var recording: kotlinx.coroutines.Deferred<FloatArray>? = null
+        var restartsAtResume = -1
+        var resuming: kotlinx.coroutines.Deferred<Unit>? = null
         when (meanwhile) {
             "pause" -> pipeline.pause()
-            "voiceSample" -> {
+            "voiceSample", "pauseThenVoiceSample" -> {
+                if (meanwhile == "pauseThenVoiceSample") pipeline.pause()
                 val captures = audio.calls.count { it == "startCapture" }
                 recording = scope.async { pipeline.captureEnrollmentSamples(0.5) }
                 val started = eventually { pipeline.isRecordingVoice && audio.calls.count { it == "startCapture" } > captures }
                 assertTrue(started, "$name: the recording never started")
             }
-            "modelReady" -> {
+            "pauseGermanResume" -> {
+                pipeline.pause()
+                pipeline.settingsChangedWhilePaused()
+                restartsAtResume = pipeline.stats.engineRestarts
+                resuming = scope.async { pipeline.resume(chosen(UILanguage.fromRawValue("german")!!)) }
+                assertTrue(eventually { pipeline.phase != PipelinePhase.Paused }, "$name: the resume never began")
+            }
+            "modelReady", "builtInStopsThenModelReady" -> {
+                if (meanwhile == "builtInStopsThenModelReady") {
+                    builtIn.endStream(IllegalStateException("the built-in recognition stopped with error 13"))
+                    assertTrue(eventually { pipeline.phase.failure != null }, "$name: the built-in recognition never stopped")
+                }
                 modelGate.open()
                 val handedOver = eventually {
                     pipeline.phase == PipelinePhase.Listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit
@@ -103,6 +117,14 @@ class CoverThroughRestartTest {
             }
         }
         checkGate.open()
+        if (resuming != null) {
+            if (expect["resumedKept"]?.jsonPrimitive?.boolean == true) {
+                val startedOver = eventually(500.milliseconds) { pipeline.stats.engineRestarts != restartsAtResume }
+                assertFalse(startedOver, "$name: the resumed captions started over")
+            }
+            modelGate.open()
+            resuming.await()
+        }
         restarting.await()
         if (recording != null) {
             audio.push(FloatArray(8_000) { 0.1f })
@@ -119,6 +141,13 @@ class CoverThroughRestartTest {
                     pipeline.activeSettings?.spokenLanguage?.rawValue == wanted
             }
             assertTrue(onModel, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
+            expect["modelStarts"]?.jsonPrimitive?.int?.let { starts ->
+                assertEquals(starts, model.streamsStarted, "$name: the model started ${model.streamsStarted} times")
+            }
+        } else if (after == "listening") {
+            val wanted = expect.getValue("language").jsonPrimitive.content
+            val captions = eventually(3.seconds) { pipeline.phase == PipelinePhase.Listening && pipeline.activeSettings?.spokenLanguage?.rawValue == wanted }
+            assertTrue(captions, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
         } else {
             val wanted = expect.getValue("language").jsonPrimitive.content
             val captions = eventually(3.seconds) {

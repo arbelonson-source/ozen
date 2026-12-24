@@ -947,8 +947,15 @@ class CaptionPipeline(
     private var waitingShown: EnginePreparationProgress? = null
     private var stopCount = 0
 
-    /** Counts [restart] calls: one asked again while it was still asking what covers for the model gives way to the newer one. */
+    /**
+     * Counts [restart] calls and what else replaces one (the model taking
+     * over, settings changed while paused): a restart still asking what
+     * covers for the model gives way to the newer one.
+     */
     private var restartCount = 0
+
+    /** Counts [pause] calls: one asked while a restart was still asking what covers for the model wins, also over a voice sample after it. */
+    private var pauseCount = 0
     private var recovery: AutoRecoveryPolicy = recovery.copy()
 
     /** Notices capture that died while the screen still says "listening". */
@@ -1611,6 +1618,7 @@ class CaptionPipeline(
 
     fun pause() {
         if (!phase.isListening) return
+        pauseCount += 1
         listeningSince = null
         saveFitMeasurements()
         tearDownSession()
@@ -1699,7 +1707,9 @@ class CaptionPipeline(
      * the address from before the change, never switching over.
      */
     fun settingsChangedWhilePaused() {
-        if (phase != PipelinePhase.Paused || !isCoveringForCloud) return
+        if (phase != PipelinePhase.Paused) return
+        restartCount += 1
+        if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
         coverReason = null
@@ -1731,6 +1741,7 @@ class CaptionPipeline(
         cancelScheduledRetry()
         recovery.reset()
         val stops = stopCount
+        val pauses = pauseCount
         val pausedBefore = phase == PipelinePhase.Paused
         // The request is what the cover covers for from now on: the model
         // getting ready while the cover is asked takes over in the new
@@ -1743,11 +1754,13 @@ class CaptionPipeline(
             covers = coverThroughRestart(settings)
         }
         // What happened while the cover was asked wins: a stop, a newer
-        // restart (the model taking over among them), a pause (the
-        // notification's Stop), or a voice sample that took the microphone,
+        // restart (the model taking over and settings changed while paused
+        // among them), a pause (the notification's Stop, also when a voice
+        // sample follows it), or a voice sample that took the microphone,
         // which runs this restart once it ends.
         if (stopCount != stops || restartCount != mine) return
         val requested = if (asks) coveredSettings?.copy() ?: settings else settings
+        if (phase == PipelinePhase.Paused && pauseCount != pauses) return
         if (isRecordingVoice) {
             restartAfterRecording = requested.copy()
             return
@@ -4565,6 +4578,7 @@ class CaptionPipeline(
             if (moment && currentCoroutineContext().isActive && isCoveringForCloud && latest != null && engineCacheKey(latest) == key) {
                 waitingModelJob = null
                 logEvent(PipelineEvent.Kind.Note("the model is ready, captions go over to it from the built-in recognition"))
+                restartCount += 1
                 switchBack(latest.copy())
                 if (phase.isListening && activeEngineKind == latest.engine) builtInHandOvers += 1
                 return

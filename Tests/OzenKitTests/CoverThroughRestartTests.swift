@@ -71,15 +71,28 @@ struct CoverThroughRestartTests {
         #expect(await eventually { builtIn.heldPrepares == 1 }, "\(name): the restart never asked the built-in recognition")
         builtIn.prepareGate = nil
         var recording: Task<[Float], Never>?
+        var restartsAtResume = -1
+        var resuming: Task<Void, Never>?
         switch meanwhile {
         case "pause":
             pipeline.pause(releasingAudio: true)
-        case "voiceSample":
+        case "voiceSample", "pauseThenVoiceSample":
+            if meanwhile == "pauseThenVoiceSample" { pipeline.pause(releasingAudio: true) }
             let captures = audio.calls.filter { $0 == "startCapture" }.count
             recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
             let started = await eventually { pipeline.isRecordingVoice && audio.calls.filter { $0 == "startCapture" }.count > captures }
             #expect(started, "\(name): the recording never started")
-        case "modelReady":
+        case "pauseGermanResume":
+            pipeline.pause(releasingAudio: true)
+            pipeline.settingsChangedWhilePaused()
+            restartsAtResume = pipeline.stats.engineRestarts
+            resuming = Task { await pipeline.resume(settings: chosen(.german)) }
+            #expect(await eventually { pipeline.phase != .paused }, "\(name): the resume never began")
+        case "modelReady", "builtInStopsThenModelReady":
+            if meanwhile == "builtInStopsThenModelReady" {
+                builtIn.endStream(throwing: NSError(domain: "kAFAssistantErrorDomain", code: 1101))
+                #expect(await eventually { pipeline.phase.failure != nil }, "\(name): the built-in recognition never stopped")
+            }
             await modelGate.open()
             let handedOver = await eventually { pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit }
             #expect(handedOver, "\(name): the model never took over while the check was held")
@@ -92,6 +105,14 @@ struct CoverThroughRestartTests {
             #expect(pipeline.activeSettings?.spokenLanguage == .german, "\(name): the newer change never ran")
         }
         await checkGate.open()
+        if let resuming {
+            if expect["resumedKept"] as? Bool == true {
+                let startedOver = await eventually(within: .milliseconds(500)) { pipeline.stats.engineRestarts != restartsAtResume }
+                #expect(!startedOver, "\(name): the resumed captions started over")
+            }
+            await modelGate.open()
+            await resuming.value
+        }
         await restarting.value
         if let recording {
             audio.push([Float](repeating: 0.1, count: 8_000))
@@ -103,11 +124,18 @@ struct CoverThroughRestartTests {
             #expect(pipeline.phase == .paused, "\(name): the pause was undone: \(pipeline.phase)")
         } else if after == "model" {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
-            let model = await eventually(within: .seconds(3)) {
+            let onModel = await eventually(within: .seconds(3)) {
                 pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit &&
                     pipeline.activeSettings?.whisperModelVariant == Self.variant && pipeline.activeSettings?.spokenLanguage == wanted
             }
-            #expect(model, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
+            #expect(onModel, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
+            if let starts = expect["modelStarts"] as? Int {
+                #expect(model.streamsStarted == starts, "\(name): the model started \(model.streamsStarted) times")
+            }
+        } else if after == "listening" {
+            let wanted = UILanguage(rawValue: expect["language"] as! String)!
+            let captions = await eventually(within: .seconds(3)) { pipeline.phase == .listening && pipeline.activeSettings?.spokenLanguage == wanted }
+            #expect(captions, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
         } else {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
             let captions = await eventually(within: .seconds(3)) {
