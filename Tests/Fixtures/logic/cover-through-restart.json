@@ -1,0 +1,109 @@
+{
+  "cases": [
+    {
+      "name": "the spoken language changes while the model downloads behind the built-in recognition: the built-in goes on in the new language",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "french",
+      "expect": {"during": "builtIn", "modelPrepares": 1}
+    },
+    {
+      "name": "captions start again with nothing changed while the model downloads behind the built-in recognition: the built-in goes on",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "english",
+      "expect": {"during": "builtIn", "modelPrepares": 1}
+    },
+    {
+      "name": "the spoken language changes while the model downloads behind the starter model: the starter goes on in the new language",
+      "cover": "starter",
+      "network": "wifi",
+      "language": "french",
+      "expect": {"during": "starter", "modelPrepares": 1}
+    },
+    {
+      "name": "the spoken language changes while the built-in recognition captions on mobile data: the built-in goes on and nothing downloads",
+      "cover": "builtIn",
+      "network": "cellular",
+      "language": "french",
+      "expect": {"during": "builtIn", "modelPrepares": 0}
+    },
+    {
+      "name": "a language the built-in recognition can't caption on the phone: captions wait for the download, as before",
+      "cover": "builtIn",
+      "network": "wifi",
+      "language": "french",
+      "builtInRefuses": true,
+      "expect": {"during": "waiting", "modelPrepares": 1}
+    },
+    {
+      "name": "a language the starter model can't write: captions wait for the download, as before",
+      "cover": "starter",
+      "network": "wifi",
+      "language": "arabic",
+      "expect": {"during": "waiting", "modelPrepares": 1}
+    }
+  ],
+  "duringTheCheck": [
+    {
+      "name": "captions are paused (the notification's Stop) while a language change asks whether the built-in recognition can caption it: captions stay paused",
+      "language": "french",
+      "meanwhile": "pause",
+      "expect": {"after": "paused"}
+    },
+    {
+      "name": "a voice sample starts recording while a language change asks whether the built-in recognition can caption it: captions come back in the new language once the recording ends",
+      "language": "french",
+      "meanwhile": "voiceSample",
+      "expect": {"after": "builtIn", "language": "french"}
+    },
+    {
+      "name": "the language changes again, to German, while the change to French asks whether the built-in recognition can caption it: captions go on in German",
+      "language": "french",
+      "meanwhile": "restartInGerman",
+      "expect": {"after": "builtIn", "language": "german"}
+    },
+    {
+      "name": "the chosen model gets ready while the change to French asks whether the built-in recognition can caption it: the model takes over in French",
+      "language": "french",
+      "meanwhile": "modelReady",
+      "expect": {"after": "model", "language": "french"}
+    },
+    {
+      "name": "sound alerts are turned on while the change to French asks whether the built-in recognition can caption it: they stay on, also once the model takes over",
+      "language": "french",
+      "meanwhile": "soundAlertsOn",
+      "expect": {"after": "builtIn", "language": "french", "soundAlerts": true}
+    },
+    {
+      "name": "downloads over mobile data are turned off while the change to French asks whether the built-in recognition can caption it: they stay off, also once the model takes over",
+      "language": "french",
+      "meanwhile": "cellularDownloadsOff",
+      "expect": {"after": "builtIn", "language": "french", "cellularDownloads": false}
+    },
+    {
+      "name": "captions are paused, then a voice sample starts recording, while a language change asks whether the built-in recognition can caption it: captions stay paused once the recording ends",
+      "language": "french",
+      "meanwhile": "pauseThenVoiceSample",
+      "expect": {"after": "paused"}
+    },
+    {
+      "name": "captions are paused, the language changes to German and captions resume, while the change to French asks whether the built-in recognition can caption it: captions go on in German, without starting over once the check answers",
+      "language": "french",
+      "meanwhile": "pauseGermanResume",
+      "expect": {"after": "listening", "language": "german", "resumedKept": true}
+    },
+    {
+      "name": "the built-in recognition stops and the chosen model gets ready while the change to French asks whether the built-in recognition can caption it: the model takes over in French and starts only once",
+      "language": "french",
+      "meanwhile": "builtInStopsThenModelReady",
+      "expect": {"after": "model", "language": "french", "modelStarts": 1}
+    },
+    {
+      "name": "a voice sample starts recording while the change to French asks whether the built-in recognition can caption it, the check answers, then the settings change again while captions are paused: the old change to French does not come back once the recording ends",
+      "language": "french",
+      "meanwhile": "voiceSampleThenChangedWhilePaused",
+      "expect": {"after": "listening", "notLanguage": "french"}
+    }
+  ]
+}

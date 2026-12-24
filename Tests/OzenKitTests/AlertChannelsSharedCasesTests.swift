@@ -71,7 +71,7 @@ struct AlertChannelsSharedCasesTests {
             let pattern = AlertVibration.pattern(for: row.alert.importance)
             #expect(pattern.pulses.count == expected["pulses"] as! Int, "\(row.label)")
             #expect(Self.same(pattern.totalSeconds, expected["seconds"]), "\(row.label)")
-            #expect(pattern.pulses[0].sharpness == Float(Self.number(expected["sharpness"])), "\(row.label)")
+            #expect(pattern.pulses.first?.sharpness == Float(Self.number(expected["sharpness"])), "\(row.label)")
         }
     }
 

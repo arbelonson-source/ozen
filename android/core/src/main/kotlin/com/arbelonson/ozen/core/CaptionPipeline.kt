@@ -946,6 +946,16 @@ class CaptionPipeline(
      */
     private var waitingShown: EnginePreparationProgress? = null
     private var stopCount = 0
+
+    /**
+     * Counts [restart] calls and what else replaces one (the model taking
+     * over, settings changed while paused): a restart still asking what
+     * covers for the model gives way to the newer one.
+     */
+    private var restartCount = 0
+
+    /** Counts [pause] calls: one asked while a restart was still asking what covers for the model wins, also over a voice sample after it. */
+    private var pauseCount = 0
     private var recovery: AutoRecoveryPolicy = recovery.copy()
 
     /** Notices capture that died while the screen still says "listening". */
@@ -1610,6 +1620,7 @@ class CaptionPipeline(
 
     fun pause() {
         if (!phase.isListening) return
+        pauseCount += 1
         listeningSince = null
         saveFitMeasurements()
         tearDownSession()
@@ -1695,10 +1706,15 @@ class CaptionPipeline(
      * address or code, the engine, a model). The phone's model covering
      * for the computer or the cloud is let go, so resuming tries what she
      * chose now: kept, the cover carried on and its recheck kept trying
-     * the address from before the change, never switching over.
+     * the address from before the change, never switching over. A restart
+     * held for a voice sample's end predates the change and is let go too:
+     * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
-        if (phase != PipelinePhase.Paused || !isCoveringForCloud) return
+        if (phase != PipelinePhase.Paused) return
+        restartCount += 1
+        restartAfterRecording = null
+        if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
         coverReason = null
@@ -1717,6 +1733,8 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings) {
+        restartCount += 1
+        val mine = restartCount
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -1727,10 +1745,78 @@ class CaptionPipeline(
         }
         cancelScheduledRetry()
         recovery.reset()
+        val stops = stopCount
+        val pauses = pauseCount
+        val pausedBefore = phase == PipelinePhase.Paused
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        val asks = coversSameModel(settings)
+        var covers = false
+        if (asks) {
+            coveredSettings = settings.copy()
+            covers = coverThroughRestart(settings)
+        }
+        // What happened while the cover was asked wins: a stop, a newer
+        // restart (the model taking over and settings changed while paused
+        // among them), a pause (the notification's Stop, also when a voice
+        // sample follows it), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
+        if (stopCount != stops || restartCount != mine) return
+        val requested = if (asks) coveredSettings?.copy() ?: settings else settings
+        if (phase == PipelinePhase.Paused && pauseCount != pauses) return
+        if (isRecordingVoice) {
+            restartAfterRecording = requested.copy()
+            return
+        }
+        if (phase == PipelinePhase.Paused && !pausedBefore) return
         tearDownSession()
         phase = PipelinePhase.Idle
         statsData.engineRestarts += 1
-        start(settings)
+        val cover = if (covers && coversSameModel(requested)) {
+            if (starterCover) StarterModel.settingsFor(requested) else BuiltInWhileWaiting.captionSettings(requested)
+        } else {
+            null
+        }
+        if (cover == null) {
+            start(requested)
+            return
+        }
+        logEvent(PipelineEvent.Kind.Note("captions start again on what covers for the model while it gets ready"))
+        coveredSettings = requested.copy()
+        nextStartCoversCloud = true
+        // The starter loading again counts as a model getting ready: a
+        // retry of the chosen model meanwhile would load both at once.
+        val startsStarter = starterCover
+        if (startsStarter) starterStarting += 1
+        try {
+            start(cover)
+        } finally {
+            if (startsStarter) starterStarting -= 1
+        }
+        getWaitingModelReadyIfAllowed()
+    }
+
+    /**
+     * A restart on the same model while it gets ready behind the built-in
+     * recognition or the starter (the spoken language changed, say) goes
+     * on with that cover in the new settings: waiting for the model's
+     * preparation instead turned captions off until the download ended,
+     * minutes on a slow connection. False where the cover can't caption
+     * the new settings; the start then waits for the model, as before.
+     */
+    private suspend fun coverThroughRestart(settings: AppSettings): Boolean {
+        if (starterCover) return StarterModel.settingsFor(settings) != null
+        val builtIn = BuiltInWhileWaiting.captionSettings(settings)
+        val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
+        return answer.unavailability == null
+    }
+
+    private fun coversSameModel(settings: AppSettings): Boolean {
+        val covered = coveredSettings ?: return false
+        if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || waitingModelReady) return false
+        return settings.engine == TranscriptionEngineKind.WhisperKit && engineCacheKey(covered) == engineCacheKey(settings)
     }
 
     /**
@@ -4040,6 +4126,19 @@ class CaptionPipeline(
     private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
         HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
+    /**
+     * The refusal a wait's check just brought, shown as captions failing with it, the same way
+     * as a refusal when captions start. Not by trying again: the engine remembers only an
+     * approval, so the new try asks the computer once more, and a connection lost on that
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
+     * recording is transcribed, either: a phone model taking over would load beside its copy,
+     * so the wait asks again once the recording is done.
+     */
+    private fun showRefusal(answer: EngineAvailability) {
+        val why = answer.unavailability ?: return
+        fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
+    }
+
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
         homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
 
@@ -4556,6 +4655,7 @@ class CaptionPipeline(
             if (moment && currentCoroutineContext().isActive && isCoveringForCloud && latest != null && engineCacheKey(latest) == key) {
                 waitingModelJob = null
                 logEvent(PipelineEvent.Kind.Note("the model is ready, captions go over to it from the built-in recognition"))
+                restartCount += 1
                 switchBack(latest.copy())
                 if (phase.isListening && activeEngineKind == latest.engine) builtInHandOvers += 1
                 return
@@ -5348,13 +5448,13 @@ class CaptionPipeline(
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
                     if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
-                        still is PipelinePhase.Failed && still.reason == failure
+                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         // The code opens now and the computer refuses it: only a person can
-                        // fix that, so a try shows the refusal, not the advice to restart the phone.
+                        // fix that, so the refusal is shown, not the advice to restart the phone.
                         logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
                         homeServerRecheck = null
-                        retry()
+                        showRefusal(answer)
                         return@launch
                     }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||

@@ -854,7 +854,7 @@ struct LiveCaptionViewModelAlertTests {
     }
 
     @Test("keyword alerts round-trip through settings and reach the pipeline without a restart; adding a listed word switches it back on")
-    func keywordAlertsCRUD() async {
+    func keywordAlertsCRUD() async throws {
         let store = SettingsStore(fileURL: temporaryURL("vm").appendingPathExtension("json"))
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
@@ -863,7 +863,7 @@ struct LiveCaptionViewModelAlertTests {
 
         viewModel.addKeywordAlert(phrase: " סבתא ")
         viewModel.addKeywordAlert(phrase: "סבתא")   // duplicate, ignored
-        #expect(viewModel.keywordAlerts.count == 1)
+        try #require(viewModel.keywordAlerts.count == 1)
         #expect(store.load().keywordAlerts.first?.phrase == "סבתא")
         #expect(viewModel.stats.engineRestarts == 0)
 

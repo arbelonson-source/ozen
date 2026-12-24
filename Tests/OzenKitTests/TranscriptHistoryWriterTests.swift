@@ -452,7 +452,7 @@ struct TranscriptHistoryWriterTests {
 
         #expect(starred == true)
         let saved = try #require(store.load(id: early.id))
-        #expect(saved.segments.count == 4)
+        try #require(saved.segments.count == 4)
         #expect(saved.segments[0].isStarred)
     }
 

@@ -1,16 +1,5 @@
 import Foundation
 
-/// A sound heard while the caption screen wasn't in front of her, kept
-/// for when she comes back.
-///
-/// Its notification is taken away as the app returns, and its banner lasts
-/// seconds: someone who unlocked the phone to see what buzzed found
-/// nothing. The sound is kept instead and, back on the screen, stays until
-/// closed or until a new sound is heard. It is read to a screen reader
-/// once, with no buzz and no flash: it isn't happening now.
-///
-/// One sound is kept: the most important heard while away, and of those
-/// the newest, so a dog barking after the smoke alarm doesn't hide it.
 public struct AwaySound: Sendable, Equatable {
     public struct Heard: Sendable, Equatable {
         public let alert: SoundAlert
@@ -22,41 +11,49 @@ public struct AwaySound: Sendable, Equatable {
         }
     }
 
-    private var waiting: Heard?
-    /// What the caption screen shows now.
-    public private(set) var shown: Heard?
+    public static let keptAtMost = 3
+
+    private var waiting: [Heard] = []
+    public private(set) var shownSounds: [Heard] = []
+    public var shown: Heard? { shownSounds.first }
 
     public init() {}
 
-    /// A sound alert was raised. Heard on the screen, it is news of its own
-    /// and takes the place of the one kept from before.
     public mutating func heard(_ alert: SoundAlert, at time: TimeInterval, appIsActive: Bool) {
         guard !appIsActive else {
-            shown = nil
+            shownSounds = []
             return
         }
-        if let waiting, waiting.alert.event.importance > alert.event.importance { return }
-        waiting = Heard(alert: alert, at: time)
+        let key = SoundEventCatalog.alertKey(for: alert.event)
+        waiting.removeAll { SoundEventCatalog.alertKey(for: $0.alert.event) == key }
+        waiting = Self.kept(waiting + [Heard(alert: alert, at: time)])
     }
 
-    /// Back on the screen. A sound whose own banner is still up shows
-    /// there as it would have, buzz and all, rather than here.
     public mutating func screenReturned(bannerStillUp: (SoundAlert) -> Bool) {
-        defer { waiting = nil }
-        guard let waiting, !bannerStillUp(waiting.alert) else { return }
-        shown = Heard(alert: waiting.alert.inCurrentLanguage, at: waiting.at)
+        defer { waiting = [] }
+        let missed = waiting.filter { !bannerStillUp($0.alert) }
+        guard !missed.isEmpty else { return }
+        shownSounds = missed.map { Heard(alert: $0.alert.inCurrentLanguage, at: $0.at) }
     }
 
     public mutating func close() {
-        shown = nil
+        shownSounds = []
+    }
+
+    public mutating func close(id: UUID) {
+        shownSounds.removeAll { $0.alert.id == id }
     }
 
     public var waitingRecord: String? {
-        waiting.map(AwaySoundRecord.encode)
+        waiting.isEmpty ? nil : AwaySoundRecord.encode(waiting)
     }
 
     public mutating func restore(_ record: String?, now: TimeInterval) {
-        guard waiting == nil, let heard = AwaySoundRecord.decode(record, now: now) else { return }
-        waiting = heard
+        guard waiting.isEmpty else { return }
+        waiting = Self.kept(AwaySoundRecord.decodeAll(record, now: now))
+    }
+
+    static func kept(_ heard: [Heard]) -> [Heard] {
+        Array(heard.sorted { ($0.alert.event.importance, $0.at) > ($1.alert.event.importance, $1.at) }.prefix(keptAtMost))
     }
 }

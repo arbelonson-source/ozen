@@ -84,15 +84,17 @@ public final class LiveCaptionViewModel {
     #endif
     /// Where the lines said while the screen was away begin.
     var awayCatchUp = AwayCatchUp()
-    /// The sound heard while the screen was away, shown when she is back.
+    /// The sounds heard while the screen was away, each shown when the
+    /// person is back.
     private var awaySound = AwaySound()
-    /// Where that sound is kept meanwhile: the system may end the app
-    /// before she is back, and coming back takes its notification away.
+    /// Where those sounds are kept meanwhile: the system may end the app
+    /// before the person is back, and coming back takes their
+    /// notifications away.
     @ObservationIgnored private let awaySoundStore: (any AwaySoundRecordStore)?
-    public var awaySoundShown: AwaySound.Heard? { awaySound.shown }
+    public var awaySoundsShown: [AwaySound.Heard] { awaySound.shownSounds }
 
-    public func closeAwaySound() {
-        awaySound.close()
+    public func closeAwaySound(id: UUID) {
+        awaySound.close(id: id)
     }
 
     private func keepAwaySound() {

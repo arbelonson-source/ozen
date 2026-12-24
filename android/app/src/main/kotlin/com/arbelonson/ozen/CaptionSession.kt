@@ -26,7 +26,7 @@ import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AwaySoundRecord
+import com.arbelonson.ozen.core.AwaySounds
 import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionPipeline
@@ -547,11 +547,9 @@ class CaptionSession(
             awayAlerts.takePostedIdentifiers().forEach(notifier::withdraw)
             notifier.withdrawAwayAlerts()
             notifier.withdraw(BatteryWarning.NOTIFICATION_IDENTIFIER)
-            heardWhileAway?.let { missed ->
-                heardWhileAway = null
-                awaySoundStore.record = null
-                if (pipeline.currentBannerSoundAlert?.id != missed.id) showMissedSound(AwaySoundRecord.inCurrentLanguage(missed))
-            }
+            val missed = heardWhileAway.returned { it.id == pipeline.currentBannerSoundAlert?.id }
+            awaySoundStore.record = heardWhileAway.record
+            if (missed.isNotEmpty()) showMissedSounds(missed)
             stopAnnouncer.comingBack(pipeline.phase)?.let { announceStopOrReturn(it, pipeline.phase) }
             untold?.let { word ->
                 untold = null
@@ -2138,23 +2136,27 @@ class CaptionSession(
      * screen shows its banner; with the app away it is a notification.
      */
     /**
-     * The most important sound heard while the app was away, the newest of
-     * equals, as on the iPhone: a dog barking after the smoke alarm must not
-     * hide the alarm. Coming back takes its
-     * notification away (old alerts must not pass for new ones), and its
-     * banner time is over by then, so without this someone who unlocked the
-     * phone to see what buzzed found nothing at all.
+     * The different sounds heard while the app was away (see AwaySounds), as
+     * on the iPhone: a doorbell after a baby crying must not hide the baby,
+     * and a dog barking after the smoke alarm must not hide the alarm.
+     * Coming back takes their notifications away (old alerts must not pass
+     * for new ones), and their banner time is over by then, so without this
+     * someone who unlocked the phone to see what buzzed found nothing at all.
      */
-    private var heardWhileAway: SoundAlert? = AwaySoundRecord.decode(awaySoundStore.record, System.currentTimeMillis() / 1_000.0)
+    private val heardWhileAway = AwaySounds(awaySoundStore.record, System.currentTimeMillis() / 1_000.0)
 
-    /** Shown and read out once, with the clock time it was heard, and never buzzed or flashed: it isn't new. */
-    private fun showMissedSound(alert: SoundAlert) {
-        val missed = MissedSound(alert, clockTime(alert.timestamp))
-        CaptionState.missedSound(missed)
-        if (ScreenReader.isOn(context)) announce("${alert.event.name}. ${missedSoundNote(missed.at)}", SoundAlertSpeech.isUrgent(alert.event))
+    /** Shown and read out once, each with the clock time it was heard, and never buzzed or flashed: they aren't new. */
+    private fun showMissedSounds(alerts: List<SoundAlert>) {
+        val missed = alerts.map { MissedSound(it, clockTime(it.timestamp)) }
+        CaptionState.missedSounds(missed)
+        if (ScreenReader.isOn(context)) {
+            announce(missed.joinToString(". ") { "${it.alert.event.name}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
+        }
     }
 
-    fun dismissMissedSound() = CaptionState.missedSound(null)
+    fun dismissMissedSound() = CaptionState.missedSounds(emptyList())
+
+    fun dismissMissedSound(id: UUID) = CaptionState.dismissMissedSound(id)
 
     private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
 
@@ -2164,10 +2166,10 @@ class CaptionSession(
 
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
-            heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
-            awaySoundStore.record = heardWhileAway?.let(AwaySoundRecord::encode)
+            heardWhileAway.heard(alert)
+            awaySoundStore.record = heardWhileAway.record
         }
-        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
+        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))

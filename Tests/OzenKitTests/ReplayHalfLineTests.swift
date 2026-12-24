@@ -320,7 +320,7 @@ struct ReplayHalfLineTests {
         phone.emit(TranscriptToken(utteranceID: replayLine, text: "line A is done", isFinal: true, timestamp: 2_001))
         phone.emit(TranscriptToken(utteranceID: UUID(), text: "new words", isFinal: true, timestamp: 2_002))
         #expect(await eventually { pipeline.segments.last?.text == "new words" })
-        #expect(pipeline.segments.count == 3)
+        try #require(pipeline.segments.count == 3)
         #expect(pipeline.segments.first?.text == "line A is done")
         #expect(pipeline.segments[1].text.hasPrefix("line B starts") == true)
     }

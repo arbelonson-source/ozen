@@ -62,6 +62,20 @@ struct AwaySoundTests {
         #expect(away.shown == nil)
     }
 
+    @Test("closing one sound heard while away leaves the others up")
+    func closingOneLeavesTheOthers() throws {
+        var away = AwaySound()
+        let baby = try alert("baby_crying")
+        let doorbell = try alert("door_bell")
+        away.heard(baby, at: 1_000, appIsActive: false)
+        away.heard(doorbell, at: 1_600, appIsActive: false)
+        away.screenReturned { _ in false }
+        away.close(id: doorbell.id)
+        #expect(away.shownSounds == [AwaySound.Heard(alert: baby, at: 1_000)])
+        away.close(id: baby.id)
+        #expect(away.shownSounds.isEmpty)
+    }
+
     @Test("a sound kept while away survives the app being ended: restored, it shows on return with its time")
     func survivesRestart() throws {
         var away = AwaySound()

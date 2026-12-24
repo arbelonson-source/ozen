@@ -9,11 +9,11 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("an exact word match is found")
-    func exactMatch() {
+    func exactMatch() throws {
         let grandma = alert("סבתא")
         let matcher = KeywordAlertMatcher(alerts: [grandma])
         let matches = matcher.matches(in: "היום סבתא באה לבקר")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].alertID == grandma.id)
         #expect(matches[0].phrase == "סבתא")
         #expect(matches[0].matchedText == "סבתא")
@@ -90,10 +90,10 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("a geresh-marked affectionate nickname ending on the configured word matches")
-    func gereshNicknameEndingMatches() {
+    func gereshNicknameEndingMatches() throws {
         let matcher = KeywordAlertMatcher(alerts: [alert("סבתא")])
         let matches = matcher.matches(in: "היום סבתא'לה הגיעה")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].matchedText == "סבתא'לה")
     }
 
@@ -104,10 +104,10 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("an attached preposition still applies before a nickname ending")
-    func prefixBeforeNicknameEndingMatches() {
+    func prefixBeforeNicknameEndingMatches() throws {
         let matcher = KeywordAlertMatcher(alerts: [alert("סבתא")])
         let matches = matcher.matches(in: "דיברתי לסבתא'לה אתמול")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].matchedText == "לסבתא'לה")
     }
 
@@ -179,10 +179,10 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("a Latin phrase matches regardless of case")
-    func latinPhraseIsCaseInsensitive() {
+    func latinPhraseIsCaseInsensitive() throws {
         let matcher = KeywordAlertMatcher(alerts: [alert("dana")])
         let matches = matcher.matches(in: "I saw Dana today")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].matchedText == "Dana")
     }
 
@@ -194,19 +194,19 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("a multi-word phrase matches across a standalone punctuation token")
-    func multiWordPhraseMatchesAcrossStandalonePunctuation() {
+    func multiWordPhraseMatchesAcrossStandalonePunctuation() throws {
         let matcher = KeywordAlertMatcher(alerts: [alert("בית חולים")])
         let matches = matcher.matches(in: "נסענו לבית , חולים דחוף")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].matchedText == "לבית חולים")
         #expect(matches[0].wordIndex == 1)
     }
 
     @Test("an attached prefix on the first word of a multi-word phrase still matches")
-    func prefixOnFirstWordOfMultiWordPhraseMatches() {
+    func prefixOnFirstWordOfMultiWordPhraseMatches() throws {
         let matcher = KeywordAlertMatcher(alerts: [alert("בית חולים")])
         let matches = matcher.matches(in: "נסענו לבית חולים דחוף")
-        #expect(matches.count == 1)
+        try #require(matches.count == 1)
         #expect(matches[0].matchedText == "לבית חולים")
         #expect(matches[0].wordIndex == 1)
     }
@@ -219,11 +219,11 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("two occurrences of the same keyword yield two matches in caption order")
-    func twoOccurrencesYieldTwoMatches() {
+    func twoOccurrencesYieldTwoMatches() throws {
         let grandma = alert("סבתא")
         let matcher = KeywordAlertMatcher(alerts: [grandma])
         let matches = matcher.matches(in: "סבתא אמרה לסבתא שלום")
-        #expect(matches.count == 2)
+        try #require(matches.count == 2)
         #expect(matches[0].wordIndex == 0)
         #expect(matches[0].matchedText == "סבתא")
         #expect(matches[1].wordIndex == 2)
@@ -243,12 +243,12 @@ struct KeywordAlertMatcherTests {
     }
 
     @Test("matches from two different alerts in one caption are both reported in caption order")
-    func twoDifferentAlertsBothMatch() {
+    func twoDifferentAlertsBothMatch() throws {
         let grandma = alert("סבתא")
         let ambulance = alert("אמבולנס")
         let matcher = KeywordAlertMatcher(alerts: [ambulance, grandma])
         let matches = matcher.matches(in: "סבתא קראה לאמבולנס")
-        #expect(matches.count == 2)
+        try #require(matches.count == 2)
         #expect(matches[0].alertID == grandma.id)
         #expect(matches[0].wordIndex == 0)
         #expect(matches[1].alertID == ambulance.id)
@@ -416,7 +416,7 @@ struct KeywordAlertDeduplicatorTests {
     }
 
     @Test("a genuinely new occurrence later in the same utterance still fires")
-    func newOccurrenceLaterInSameUtteranceFires() {
+    func newOccurrenceLaterInSameUtteranceFires() throws {
         let alert = KeywordAlert(phrase: "סבתא")
         let matcher = KeywordAlertMatcher(alerts: [alert])
         var deduplicator = KeywordAlertDeduplicator()
@@ -428,7 +428,7 @@ struct KeywordAlertDeduplicatorTests {
 
         let secondMatches = matcher.matches(in: "סבתא הגיעה וגם סבתא התקשרה")
         let secondReported = deduplicator.newMatches(utteranceID: utteranceID, matches: secondMatches)
-        #expect(secondReported.count == 1)
+        try #require(secondReported.count == 1)
         #expect(secondReported[0].wordIndex == 3)
     }
 

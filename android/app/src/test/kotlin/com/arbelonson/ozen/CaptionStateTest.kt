@@ -362,6 +362,21 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `a sound heard while away keeps the banners of the sounds before it, and one heard on screen takes them down`() {
+        CaptionState.clear()
+        fun heard(sound: String) = SoundAlert(event = SoundEventCatalog.event(sound)!!, confidence = 0.9, timestamp = 100.0)
+        val baby = MissedSound(heard("baby_crying"), "10:00")
+        val doorbell = MissedSound(heard("door_bell"), "10:10")
+        CaptionState.missedSounds(listOf(doorbell, baby))
+        val knock = heard("knock")
+        CaptionState.soundHeard(knock, knock, appIsActive = false)
+        assertEquals(listOf(doorbell, baby), CaptionState.screen.value.missedSounds)
+        CaptionState.soundHeard(knock, knock, appIsActive = true)
+        assertEquals(emptyList(), CaptionState.screen.value.missedSounds)
+        CaptionState.clear()
+    }
+
+    @Test
     fun `each line on screen opens the saved conversation of its place in the whole transcript`() {
         val segments = (1..205).map { line("line $it", committed = true) }
         val conversations = segments.indices.map { if (it % 3 == 0) null else UUID.randomUUID() }

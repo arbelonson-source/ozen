@@ -24,6 +24,14 @@ class BuiltInRecognitionTest {
     }
 
     @Test
+    fun `captions listen in the language they start in, not one a later check asked about`() {
+        assertEquals("de-DE", BuiltInRecognition.streamTag("de", listOf("de-DE", "fr-FR")))
+        assertEquals("iw-IL", BuiltInRecognition.streamTag("he", listOf("iw-IL")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", listOf("fr-FR")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", emptyList()))
+    }
+
+    @Test
     fun `each language says how far the phone has it, best first`() {
         assertEquals("on device he can download, en installed", BuiltInRecognition.describe(listOf("he", "en"), true, languages))
         assertEquals("on device fr downloading, ar online only, ru no", BuiltInRecognition.describe(listOf("fr", "ar", "ru"), true, languages))
