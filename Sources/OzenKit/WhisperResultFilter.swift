@@ -248,7 +248,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// "music", "applause" and "laughter" are words people say as well as
     /// its sound tags, so there they only go when the model was also
     /// unsure, like "thank you" (and in brackets, see `isBracketed`); in
-    /// any other language they can only be the filler.
+    /// any other language they can only be the filler. The same goes for
+    /// the Hebrew words for "captions" and "translation" in Hebrew, one-word
+    /// answers in a deaf person's home as much as credits.
     ///
     /// Speech in a language with its own list in
     /// Resources/WhisperLanguageLines.json, shared with the Android app,
@@ -259,12 +261,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     public func forSpeech(in languageCode: String) -> WhisperResultFilter {
         let language = UILanguage.match(languageTag: languageCode)
         var filter = self
-        if language == .english {
-            for word in Self.englishWordsAlsoSaid.map(Self.normalize) {
-                if filter.knownHallucinations.remove(word) != nil {
-                    filter.ambiguousHallucinations.insert(word)
-                }
-            }
+        let said = language.flatMap { Self.wordsAlsoSaid[$0] } ?? []
+        for word in said.map(Self.normalize) where filter.knownHallucinations.remove(word) != nil {
+            filter.ambiguousHallucinations.insert(word)
         }
         if let lines = WhisperLanguageLines.lines(for: language) {
             filter.knownHallucinations.formUnion(lines.known.map(Self.normalize))
@@ -275,7 +274,10 @@ public struct WhisperResultFilter: Sendable, Equatable {
     }
 
     /// See `forSpeech(in:)`.
-    static let englishWordsAlsoSaid = ["you", "music", "applause", "laughter"]
+    static let wordsAlsoSaid: [UILanguage: [String]] = [
+        .english: ["you", "music", "applause", "laughter"],
+        .hebrew: ["כתוביות", "תרגום"],
+    ]
 
     /// The text worth showing from one decoding pass, with junk segments
     /// dropped. Empty when nothing survives — the caller should then emit
@@ -604,6 +606,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// prefix, but it is an ordinal: repeated, it is a loop, not a count.
     private static func isSpokenNumber(_ key: String) -> Bool {
         guard !key.isEmpty else { return false }
+        if key.unicodeScalars.allSatisfy({ $0 == " " || isUnspacedNumeral($0.value) }) { return true }
         if key.allSatisfy({ $0.isNumber || $0 == " " }) { return true }
         if NumberEmphasis.numberReading(of: key) != nil && !NumberEmphasis.otherOneWords.contains(key) { return true }
         return key.split(separator: " ").allSatisfy { NumberWordProfile.isCountingWordInAnyLanguage(String($0)) }

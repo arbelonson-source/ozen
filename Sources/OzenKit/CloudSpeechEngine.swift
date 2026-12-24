@@ -385,7 +385,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             throw CloudSpeechError.classifying(error)
         }
         var dropped: [DropReason] = []
-        let turns = CloudSpeech.turns(in: try provider.transcript(from: response), filter: filter, dropped: &dropped)
+        let turns = CloudSpeech.turns(in: try provider.transcript(from: response), filter: filter.forSpeech(in: languageCode), dropped: &dropped)
         // No score and no voice count comes with the words here, so only a
         // line that can hardly be anything else is taken for the list.
         let heard = turns.filter { !(provider.readsNamesAsText && echo?.isLikelyReadBack($0) == true) }

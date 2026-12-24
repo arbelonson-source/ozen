@@ -55,7 +55,7 @@ struct WordFixesReviewTests {
         #expect(await eventually { pipeline.segments.map(\.text) == ["Thanks.", "מה שלומך היום?"] })
     }
 
-    @Test("a listed name that is also the word for singing shows and alerts each time it is called, also when it is listed mid-conversation")
+    @Test("a listed name that is also the word for singing shows each time it is called once it is listed mid-conversation")
     func listedSingingNameIsSomeone() async {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
@@ -71,6 +71,20 @@ struct WordFixesReviewTests {
         call("שירה, שירה!")
         call("שירה!")
         #expect(await eventually { pipeline.segments.map(\.text) == ["מישהו בבית?", "שירה, שירה!", "שירה!"] })
+    }
+
+    @Test("a listed name that is also the word for singing sets off its alert when it is called twice")
+    func listedSingingNameAlerts() async {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.keywordAlerts = [KeywordAlert(phrase: "שירה")]
+        await pipeline.start(settings: settings)
+        let id = UUID()
+        engine.emit(TranscriptToken(utteranceID: id, text: "שירה, שירה!", isFinal: true, timestamp: 1, voicedChunks: 6))
+        #expect(await eventually { !pipeline.keywordHits.isEmpty })
+        #expect(pipeline.keywordHits.first?.segmentID == id)
     }
 
     @Test("a saved fix that rewrites a clearly voiced repeated thanks keeps its voice count, so the line still shows")

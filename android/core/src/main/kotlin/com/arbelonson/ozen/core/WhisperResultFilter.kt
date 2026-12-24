@@ -412,7 +412,9 @@ class WhisperResultFilter(
      * "applause" and "laughter" are words people say as well as its sound
      * tags, so there they only go when the model was also unsure, like "thank
      * you" (and in brackets, see [isBracketed]); in any other language they
-     * can only be the filler.
+     * can only be the filler. The same goes for the Hebrew words for
+     * "captions" and "translation" in Hebrew, one-word answers in a deaf
+     * person's home as much as credits.
      *
      * Speech in a language with its own list in
      * Sources/OzenKit/Resources/WhisperLanguageLines.json, shared with the
@@ -426,8 +428,8 @@ class WhisperResultFilter(
         var known = knownHallucinations
         var ambiguous = ambiguousHallucinations
         var prefixes = hallucinatedCreditPrefixes
-        if (language == UILanguage.English) {
-            val said = englishWordsAlsoSaid.map { normalize(it) }.filter { it in known }
+        val said = wordsAlsoSaid[language].orEmpty().map { normalize(it) }.filter { it in known }
+        if (said.isNotEmpty()) {
             known = known - said
             ambiguous = ambiguous + said
         }
@@ -656,7 +658,10 @@ class WhisperResultFilter(
         )
 
         /** See [forSpeech]. */
-        internal val englishWordsAlsoSaid: List<String> = listOf("you", "music", "applause", "laughter")
+        internal val wordsAlsoSaid: Map<UILanguage, List<String>> = mapOf(
+            UILanguage.English to listOf("you", "music", "applause", "laughter"),
+            UILanguage.Hebrew to listOf("כתוביות", "תרגום"),
+        )
 
         val defaultCreditLabels: List<String> = listOf(
             "כתוביות", "תרגום", "תמלול", "הפקה", "עריכה", "סנכרון", "subtitles", "translation", "captions", "ترجمة",
@@ -872,7 +877,7 @@ class WhisperResultFilter(
          */
         private fun isSpokenNumber(key: String): Boolean {
             if (key.isEmpty()) return false
-            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) } || NumberEmphasis.isNumberWord(key) ||
+            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) || isUnspacedNumeral(it) } || NumberEmphasis.isNumberWord(key) ||
                 key.split(' ').all { NumberWordProfile.isCountingWordInAnyLanguage(it) }
         }
 

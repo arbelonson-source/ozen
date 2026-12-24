@@ -432,7 +432,10 @@ struct WhisperResultFilterTests {
             #expect(!filter.forSpeech(in: language).accepts(segment(line, logprob: -0.2)), "\(language)")
             #expect(filter.forSpeech(in: "he").accepts(segment(line, logprob: -0.2)), "\(language)")
         }
-        #expect(filter.forSpeech(in: "he") == filter)
+        let hebrew = filter.forSpeech(in: "he")
+        #expect(filter.knownHallucinations.subtracting(hebrew.knownHallucinations) == ["כתוביות", "תרגום"])
+        #expect(hebrew.ambiguousHallucinations.subtracting(filter.ambiguousHallucinations) == ["כתוביות", "תרגום"])
+        #expect(hebrew.hallucinatedCreditPrefixes == filter.hallucinatedCreditPrefixes)
         #expect(filter.forSpeech(in: "hi") == filter)
         #expect(filter.forSpeech(in: "am") == filter)
     }

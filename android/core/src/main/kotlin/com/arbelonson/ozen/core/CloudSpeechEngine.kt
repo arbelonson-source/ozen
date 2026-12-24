@@ -395,7 +395,7 @@ class CloudSpeechEngine(
         val dropped = ArrayList<DropReason>()
         // No score and no voice count comes with the words here, so only a
         // line that can hardly be anything else is taken for the list.
-        val heard = CloudSpeech.turns(provider.transcript(response), filter, dropped).filter {
+        val heard = CloudSpeech.turns(provider.transcript(response), filter.forSpeech(languageCode), dropped).filter {
             val readBack = provider.readsNamesAsText && echo?.isLikelyReadBack(it) == true
             if (readBack) dropped.add(DropReason.NamesList)
             !readBack

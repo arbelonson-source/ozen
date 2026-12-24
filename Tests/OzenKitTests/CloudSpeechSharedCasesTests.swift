@@ -12,7 +12,8 @@ struct CloudSpeechSharedCasesTests {
         let cases = table["cases"] as! [[String: Any]]
         for item in cases {
             let transcript = item["transcript"] as! String
-            #expect(CloudSpeech.turns(in: transcript) == item["turns"] as! [String], "\(transcript.debugDescription)")
+            let filter = (item["language"] as? String).map { WhisperResultFilter().forSpeech(in: $0) } ?? WhisperResultFilter()
+            #expect(CloudSpeech.turns(in: transcript, filter: filter) == item["turns"] as! [String], "\(transcript.debugDescription)")
         }
         #expect(cases.count > 50)
     }

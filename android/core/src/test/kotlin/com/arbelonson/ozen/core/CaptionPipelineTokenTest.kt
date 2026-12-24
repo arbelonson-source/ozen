@@ -89,7 +89,7 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
-    fun `a listed name that is also the word for singing shows each time it is called, also when it is listed mid-conversation`() = runTest {
+    fun `a listed name that is also the word for singing shows each time it is called once it is listed mid-conversation`() = runTest {
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
         val settings = AppSettings.default
@@ -105,6 +105,19 @@ class CaptionPipelineTokenTest {
         call("שירה, שירה!")
         call("שירה!")
         assertTrue(eventually { pipeline.segments.map { it.text } == listOf("מישהו בבית?", "שירה, שירה!", "שירה!") })
+    }
+
+    @Test
+    fun `a listed name that is also the word for singing sets off its alert when it is called twice`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val settings = AppSettings.default
+        settings.keywordAlerts = listOf(KeywordAlert(phrase = "שירה"))
+        pipeline.start(settings)
+        val id = UUID.randomUUID()
+        engine.emit(TranscriptToken(utteranceID = id, text = "שירה, שירה!", isFinal = true, timestamp = 1.0, voicedChunks = 6))
+        assertTrue(eventually { pipeline.keywordHits.isNotEmpty() })
+        assertEquals(id, pipeline.keywordHits.first().segmentID)
     }
 
     @Test

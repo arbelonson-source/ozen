@@ -389,7 +389,10 @@ class WhisperResultFilterTest {
             assertFalse(filter.forSpeech(language).accepts(segment(line, logprob = -0.2f)), language)
             assertTrue(filter.forSpeech("he").accepts(segment(line, logprob = -0.2f)), language)
         }
-        assertEquals(filter, filter.forSpeech("he"))
+        val hebrew = filter.forSpeech("he")
+        assertEquals(setOf("כתוביות", "תרגום"), filter.knownHallucinations - hebrew.knownHallucinations)
+        assertEquals(setOf("כתוביות", "תרגום"), hebrew.ambiguousHallucinations - filter.ambiguousHallucinations)
+        assertEquals(filter.hallucinatedCreditPrefixes, hebrew.hallucinatedCreditPrefixes)
         assertEquals(filter, filter.forSpeech("hi"))
         assertEquals(filter, filter.forSpeech("am"))
     }

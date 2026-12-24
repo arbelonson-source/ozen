@@ -526,6 +526,17 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `the answer You is a line in English, and still the model's filler in Hebrew`() = runTest {
+        for ((language, lines) in listOf("en" to listOf("You."), "he" to emptyList())) {
+            val feed = AudioFeed()
+            feed.add(speech(1.0) + silence(1.0))
+            feed.finish()
+            val tokens = engine(http(listOf(FakeCloudHTTP.Answer.Text("You.")))).stream(language, feed.flow).toList()
+            assertEquals(lines, tokens.filter { it.isFinal }.map { it.text }, language)
+        }
+    }
+
+    @Test
     fun `a names list set while a request is out leaves the line that request heard`() = runTest {
         val fake = http(listOf(FakeCloudHTTP.Answer.Text("דנה, יוסי, מרים")))
         lateinit var engine: CloudSpeechEngine

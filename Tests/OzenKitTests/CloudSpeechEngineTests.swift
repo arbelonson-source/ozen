@@ -562,6 +562,17 @@ struct CloudSpeechEngineTests {
         #expect(finals.map(\.text) == ["אבי, רותי, דני."])
     }
 
+    @Test("the answer \"You.\" is a line in English, and still the model's filler in Hebrew", arguments: [("en", ["You."]), ("he", [String]())])
+    func answerInTheSpokenLanguage(language: String, lines: [String]) async throws {
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(FakeCloudHTTP(answers: [.text("You.")])).stream(languageCode: language, audio: audio)
+        for chunk in speech(seconds: 1) + silence(seconds: 1) { input.yield(chunk) }
+        input.finish()
+        var finals: [String] = []
+        for try await token in tokens where token.isFinal { finals.append(token.text) }
+        #expect(finals == lines)
+    }
+
     @Test("a names list set while a request is out leaves the line that request heard")
     func namesSetDuringRequest() async throws {
         let http = NamesDuringRequest(FakeCloudHTTP(answers: [.text("דנה, יוסי, מרים")]), names: ["דנה", "יוסי", "מרים"])
