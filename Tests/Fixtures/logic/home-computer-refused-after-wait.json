@@ -1,0 +1,50 @@
+{
+  "about": "The home computer was off, so captions waited for it (stopped, or on the phone's own model). It comes back but refuses the pairing. Only the person can fix that: captions stop asking it, say why, and a covering phone model keeps captioning without going back to the computer by itself. The refusal the check received is the one shown: captions don't connect again to show it, so a next connection that would fail (nextConnection) changes nothing.",
+  "offline": {"kind": "homeServerUnreachable", "detail": "connection lost"},
+  "cases": [
+    {
+      "name": "stopped, the computer comes back and refuses the code",
+      "while": "stopped",
+      "answer": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"},
+      "expect": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"}
+    },
+    {
+      "name": "stopped, the computer comes back with another pairing",
+      "while": "stopped",
+      "answer": {"kind": "homeServerRejected", "detail": "certificate did not match"},
+      "expect": {"kind": "homeServerRejected", "detail": "certificate did not match"}
+    },
+    {
+      "name": "stopped, the computer refuses the code, then the next connection fails",
+      "while": "stopped",
+      "answer": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"},
+      "nextConnection": {"kind": "homeServerUnreachable", "detail": "connection lost"},
+      "expect": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"}
+    },
+    {
+      "name": "stopped, the computer comes back with another pairing, then the next connection fails",
+      "while": "stopped",
+      "answer": {"kind": "homeServerRejected", "detail": "certificate did not match"},
+      "nextConnection": {"kind": "homeServerUnreachable", "detail": "connection lost"},
+      "expect": {"kind": "homeServerRejected", "detail": "certificate did not match"}
+    },
+    {
+      "name": "stopped while a recording is being transcribed: no second speech model beside it, the refusal shows once the recording is done",
+      "while": "transcribing",
+      "answer": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"},
+      "expect": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"}
+    },
+    {
+      "name": "the phone's model covers, the computer comes back and refuses the code",
+      "while": "covering",
+      "answer": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"},
+      "expect": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"}
+    },
+    {
+      "name": "the phone's model covers, the computer comes back with another pairing",
+      "while": "covering",
+      "answer": {"kind": "homeServerRejected", "detail": "certificate did not match"},
+      "expect": {"kind": "homeServerRejected", "detail": "certificate did not match"}
+    }
+  ]
+}
