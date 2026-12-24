@@ -5305,14 +5305,20 @@ class CaptionPipeline(
                     val server = cachedEngine(chosen)
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
+                    val refusal = answer.unavailability
+                    if (refusal != null && refusedAfterWaiting(failure.engineUnavailability, answer) && isActive &&
+                        !systemInterrupted && !isRecordingVoice && !isTranscribingRecording &&
                         still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         // The computer answers now and refuses the pairing: only a person can fix
-                        // that, so a try shows the refusal instead of waiting on without a word.
+                        // that, so the refusal it just gave is shown, as a start would show it.
+                        // Not by connecting again: only an approval is remembered, and a second
+                        // connection that failed put captions back to waiting without a word.
+                        // Not while a recording is transcribed either: the phone's model taking
+                        // over would load beside the recording's, so the wait asks again after it.
                         logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
-                        retry()
+                        fail(PipelineFailure.Kind.EngineUnavailable, refusal.detail, refusal)
                         return@launch
                     }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||

@@ -5026,13 +5026,18 @@ public final class CaptionPipeline {
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
                 let server = self.cachedEngine(for: chosen)
                 let answer = await server.checkAvailability(languageCode: chosen.languageCode)
-                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), !Task.isCancelled,
-                   !self.systemInterrupted, !self.isRecordingVoice, case .failed(let still) = self.phase, still == failure {
+                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), let refusal = answer.unavailability,
+                   !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice, !self.isTranscribingRecording,
+                   case .failed(let still) = self.phase, still == failure {
                     // The computer answers now and refuses the pairing: only a person can fix
-                    // that, so a try shows the refusal instead of waiting on without a word.
+                    // that, so the refusal it just gave is shown, as a start would show it.
+                    // Not by connecting again: only an approval is remembered, and a second
+                    // connection that failed put captions back to waiting without a word.
+                    // Not while a recording is transcribed either: the phone's model taking
+                    // over would load beside the recording's, so the wait asks again after it.
                     self.logEvent(.note("the home computer answers again but refuses the pairing, showing it"))
                     self.homeServerRecheck = nil
-                    await self.retry()
+                    self.fail(.engineUnavailable, detail: refusal.detail, engineUnavailability: refusal)
                     return
                 }
                 guard answer == .available, !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,

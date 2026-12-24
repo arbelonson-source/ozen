@@ -44,19 +44,28 @@ class HomeServerRefusedAfterWaitSharedCasesTest {
         homeServerAddress = "10.0.0.5"
     }
 
-    private suspend fun TestScope.stopped(answer: EngineUnavailability, expected: EngineUnavailability, name: String) {
+    private suspend fun TestScope.stopped(answer: EngineUnavailability, next: EngineUnavailability?, expected: EngineUnavailability, name: String) {
         val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer, availability = EngineAvailability.Unavailable(offline))
         val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { pendingDownload = 819 }
         val captions = captions(server, onPhone)
         captions.start(onTheComputer())
         assertTrue(eventually { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == null }, name)
         delay(200.milliseconds)
+        var refusedAt: Int? = null
+        server.duringPrepare = {
+            val at = refusedAt
+            if (at == null) {
+                if (server.availability.unavailability == answer) refusedAt = server.prepareCount
+            } else if (next != null && server.prepareCount > at) {
+                server.availability = EngineAvailability.Unavailable(next)
+            }
+        }
         server.availability = EngineAvailability.Unavailable(answer)
         assertTrue(eventually { captions.phase.failure?.engineUnavailability == expected }, "$name: still ${captions.phase.failure?.engineUnavailability}")
         assertEquals(AutoRecoveryPolicy.Schedule.Never, AutoRecoveryPolicy.schedule(checkNotNull(captions.phase.failure)), name)
-        val asked = server.prepareCount
+        assertEquals(refusedAt, server.prepareCount, "$name: connected again to show the refusal it already had")
         delay(500.milliseconds)
-        assertEquals(asked, server.prepareCount, "$name: the refusal was asked again by itself")
+        assertEquals(refusedAt, server.prepareCount, "$name: the refusal was asked again by itself")
         captions.stop()
     }
 
@@ -82,13 +91,33 @@ class HomeServerRefusedAfterWaitSharedCasesTest {
         captions.stop()
     }
 
+    /** The phone's own model finishes downloading meanwhile, so nothing but the recording keeps it from taking over. */
+    private suspend fun TestScope.transcribing(answer: EngineUnavailability, expected: EngineUnavailability, name: String) {
+        val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer, availability = EngineAvailability.Unavailable(offline))
+        val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { pendingDownload = 819 }
+        val captions = captions(server, onPhone)
+        captions.start(onTheComputer())
+        assertTrue(eventually { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == null }, name)
+        captions.beginRecordingTranscription()
+        onPhone.pendingDownload = null
+        server.availability = EngineAvailability.Unavailable(answer)
+        delay(1_000.milliseconds)
+        assertEquals(0, onPhone.prepareCount, "$name: a second speech model was loaded beside the recording's")
+        assertEquals(offline, captions.phase.failure?.engineUnavailability, "$name: not left waiting")
+        captions.endRecordingTranscription()
+        assertTrue(eventually { captions.activeEngineKind == TranscriptionEngineKind.WhisperKit && captions.phase == PipelinePhase.Listening }, "$name: ${captions.phase}")
+        assertTrue(eventually { captions.coverReason == expected.kind && captions.coverDetail == expected.detail }, "$name: still covering for ${captions.coverReason} ${captions.coverDetail}")
+        captions.stop()
+    }
+
     @Test
     fun `a computer that comes back after a wait and refuses the pairing reaches the person`() = runTest {
         assertTrue(cases.size >= 4)
         for (case in cases) {
             val name = case.getValue("name").jsonPrimitive.content
             when (val mode = case.getValue("while").jsonPrimitive.content) {
-                "stopped" -> stopped(case.why("answer"), case.why("expect"), name)
+                "stopped" -> stopped(case.why("answer"), case["nextConnection"]?.let { case.why("nextConnection") }, case.why("expect"), name)
+                "transcribing" -> transcribing(case.why("answer"), case.why("expect"), name)
                 "covering" -> covering(case.why("answer"), case.why("expect"), name)
                 else -> error("unknown mode $mode")
             }

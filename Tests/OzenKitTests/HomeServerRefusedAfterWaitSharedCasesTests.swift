@@ -18,6 +18,7 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         let name: String
         let `while`: String
         let answer: Why
+        let nextConnection: Why?
         let expect: Why
     }
 
@@ -57,11 +58,26 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         let phone = FakeEngine(kind: .whisperKit)
         phone.pendingDownload = 819
         let captions = captions(server: server, phone: phone)
+        let waits = ManualTicks()
+        captions.waitingSleep = { await waits.sleep($0) }
         defer { captions.stop() }
         await captions.start(settings: serverSettings)
         #expect(await eventually { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == nil }, "\(item.name)")
-        try await Task.sleep(for: .milliseconds(200))
-        server.availability = .unavailable(item.answer.unavailability)
+        #expect(await eventually { waits.sleepers == 1 }, "\(item.name): the wait never paused before a check")
+        let refusal = item.answer.unavailability
+        var refusedAt: Int?
+        server.duringPrepare = {
+            if let refusedAt {
+                if let next = item.nextConnection, server.prepareCount > refusedAt {
+                    server.availability = .unavailable(next.unavailability)
+                }
+            } else if server.availability.unavailability == refusal {
+                refusedAt = server.prepareCount
+            }
+        }
+        server.availability = .unavailable(refusal)
+        let wantedBefore = waits.asked.count
+        waits.releaseOldest()
         let expected = item.expect.unavailability
         let reached = await eventually {
             captions.phase.failure?.engineUnavailability?.kind == expected.kind && captions.phase.failure?.engineUnavailability?.detail == expected.detail
@@ -69,9 +85,10 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         #expect(reached, "\(item.name): still \(String(describing: captions.phase.failure?.engineUnavailability))")
         guard reached, let failure = captions.phase.failure else { return }
         #expect(AutoRecoveryPolicy.schedule(for: failure) == .never, "\(item.name)")
-        let asked = server.prepareCount
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(server.prepareCount == asked, "\(item.name): the refusal was asked again by itself")
+        #expect(refusedAt != nil && server.prepareCount == refusedAt, "\(item.name): connected again to show the refusal it already had")
+        let waitsOn = await eventually(within: .seconds(2)) { waits.sleepers > 0 || waits.asked.count > wantedBefore }
+        #expect(!waitsOn, "\(item.name): the wait goes on after the refusal")
+        #expect(server.prepareCount == refusedAt, "\(item.name): the refusal was asked again by itself")
     }
 
     private func covering(_ item: Case, offline: EngineUnavailability) async throws {
@@ -98,6 +115,36 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         #expect(captions.phase == .listening, "\(item.name)")
     }
 
+    /// The phone's own model finishes downloading meanwhile, so nothing but the recording keeps it from taking over.
+    private func transcribing(_ item: Case, offline: EngineUnavailability) async throws {
+        let server = FakeEngine(kind: .homeServer, availability: .unavailable(offline))
+        let phone = FakeEngine(kind: .whisperKit)
+        phone.pendingDownload = 819
+        let captions = captions(server: server, phone: phone)
+        let waits = ManualTicks()
+        captions.waitingSleep = { await waits.sleep($0) }
+        defer { captions.stop() }
+        await captions.start(settings: serverSettings)
+        #expect(await eventually { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == nil }, "\(item.name)")
+        #expect(await eventually { waits.sleepers == 1 }, "\(item.name): the wait never paused before a check")
+        captions.beginRecordingTranscription()
+        phone.pendingDownload = nil
+        server.availability = .unavailable(item.answer.unavailability)
+        let wantedBefore = waits.asked.count
+        waits.releaseOldest()
+        let waitsOn = await eventually { waits.asked.count > wantedBefore && waits.sleepers == 1 }
+        #expect(waitsOn, "\(item.name): the wait did not go on after a check during the recording")
+        #expect(phone.prepareCount == 0, "\(item.name): a second speech model was loaded beside the recording's")
+        #expect(captions.phase.failure?.engineUnavailability == offline, "\(item.name): not left waiting: \(captions.phase)")
+        captions.endRecordingTranscription()
+        waits.releaseOldest()
+        let expected = item.expect.unavailability
+        let told = await eventually {
+            captions.phase == .listening && captions.activeEngineKind == .whisperKit && captions.coverReason == expected.kind && captions.coverDetail == expected.detail
+        }
+        #expect(told, "\(item.name): \(captions.phase), covering for \(String(describing: captions.coverReason)) \(String(describing: captions.coverDetail))")
+    }
+
     @Test("a computer that comes back after a wait and refuses the pairing reaches the person")
     func refusalAfterAWait() async throws {
         let table = try Self.table()
@@ -105,6 +152,7 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         for item in table.cases {
             switch item.while {
             case "stopped": try await stopped(item, offline: table.offline.unavailability)
+            case "transcribing": try await transcribing(item, offline: table.offline.unavailability)
             case "covering": try await covering(item, offline: table.offline.unavailability)
             default: Issue.record("unknown mode \(item.while)")
             }
