@@ -398,6 +398,14 @@ struct LiveCaptionView: View {
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
+            // The one warning that a smoke alarm may go unheard: first after
+            // the sound heard just now (which lasts seconds), and before what
+            // was heard while away (which stays until closed), so at large
+            // text it is never pushed below the visible part.
+            if viewModel.pipeline.soundAlertsNotWorking {
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
             // Each different sound heard while away has its own banner,
             // the most important first, so a baby crying isn't lost behind
             // the doorbell that came after it.
@@ -414,13 +422,6 @@ struct LiveCaptionView: View {
                     }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
-            }
-            // The one warning that a smoke alarm may go unheard: first after
-            // the sounds heard just now (which last seconds), so at large
-            // text it is never pushed below the visible part.
-            if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
-                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
                 AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)

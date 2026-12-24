@@ -548,8 +548,13 @@ object CaptionState {
         state.value = state.value.copy(sound = alert)
     }
 
-    fun soundHeard(banner: SoundAlert?, heard: SoundAlert) {
-        state.value = state.value.copy(sound = banner, heardSound = heard, missedSounds = emptyList())
+    /** A new sound takes the banners of what was heard while away down only while the screen shows, as on the iPhone. */
+    fun soundHeard(banner: SoundAlert?, heard: SoundAlert, appIsActive: Boolean = true) {
+        state.value = state.value.copy(
+            sound = banner,
+            heardSound = heard,
+            missedSounds = if (appIsActive) emptyList() else state.value.missedSounds,
+        )
     }
 
     fun missedSound(missed: MissedSound?) = missedSounds(listOfNotNull(missed))

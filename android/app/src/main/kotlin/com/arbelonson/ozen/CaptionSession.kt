@@ -2159,7 +2159,7 @@ class CaptionSession(
             heardWhileAway.heard(alert)
             awaySoundStore.record = heardWhileAway.record
         }
-        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
+        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))

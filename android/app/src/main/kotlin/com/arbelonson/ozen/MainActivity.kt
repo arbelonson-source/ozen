@@ -1370,6 +1370,11 @@ private fun CaptionScreen(
                             onDismissSound(alert.id)
                         }
                     }
+                    // The one warning that a smoke alarm may go unheard: first
+                    // after the sound heard just now (which lasts seconds), and
+                    // before what was heard while away (which stays until closed),
+                    // so at the largest text it is never below the scrolled-off part.
+                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     // Each different sound heard while away has its own
                     // banner, the most important first, so a baby crying
                     // isn't lost behind the doorbell that came after it.
@@ -1388,10 +1393,6 @@ private fun CaptionScreen(
                             }
                         }
                     }
-                    // The one warning that a smoke alarm may go unheard: first
-                    // after the sounds heard just now (which last seconds), so
-                    // at the largest text it is never below the scrolled-off part.
-                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }
