@@ -136,8 +136,8 @@ data class CaptionScreenState(
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
     val heardSound: SoundAlert? = null,
-    /** Shown once she is back, until closed or a new sound comes: the notification that told her went away as she came back. */
-    val missedSound: MissedSound? = null,
+    /** Shown once the person is back, each until closed or until a new sound comes: the notifications that told them went away as they came back. */
+    val missedSounds: List<MissedSound> = emptyList(),
     val downloadSecondsRemaining: Double? = null,
     /** Paused only while the phone says something aloud: a tap stops the voice, not opens the microphone onto it. */
     val pausedForSpeech: Boolean = false,
@@ -175,6 +175,9 @@ data class CaptionScreenState(
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
         )
+
+    /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
+    val missedSound: MissedSound? get() = missedSounds.firstOrNull()
 
     /**
      * The state with what changes at every word left out: the lines, how
@@ -546,11 +549,17 @@ object CaptionState {
     }
 
     fun soundHeard(banner: SoundAlert?, heard: SoundAlert) {
-        state.value = state.value.copy(sound = banner, heardSound = heard, missedSound = null)
+        state.value = state.value.copy(sound = banner, heardSound = heard, missedSounds = emptyList())
     }
 
-    fun missedSound(missed: MissedSound?) {
-        state.value = state.value.copy(missedSound = missed)
+    fun missedSound(missed: MissedSound?) = missedSounds(listOfNotNull(missed))
+
+    fun missedSounds(missed: List<MissedSound>) {
+        state.value = state.value.copy(missedSounds = missed)
+    }
+
+    fun dismissMissedSound(id: UUID) {
+        state.value = state.value.copy(missedSounds = state.value.missedSounds.filter { it.alert.id != id })
     }
 
     /** The phone started or stopped saying something for her: the caption screen's Say button stops it meanwhile. */
