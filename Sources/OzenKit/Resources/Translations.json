@@ -1269,7 +1269,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "የOzen ማሳወቂያዎች ያለ ድምፅና ንዝረት በጸጥታ ይደርሳሉ፤ ስለዚህ ማያ ገጹ ሲጠፋ ማንቂያን ማጣት ቀላል ነው።",
   "Allowed, but not shown on the lock screen or as banners": "ተፈቅደዋል፣ ግን በመቆለፊያ ማያ ገጽ ወይም እንደ ባነር አይታዩም",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "የOzen ማሳወቂያዎች ያለ ድምፅ በማሳወቂያ ማዕከል ብቻ ይታያሉ። በተቆለፈው ማያ ገጽ ላይ ወይም እንደ ባነር አይታዩም።",
-  "Allowed, but arrive quietly": "ተፈቅደዋል፣ ግን በጸጥታ ይደርሳሉ"
+  "Allowed, but arrive quietly": "ተፈቅደዋል፣ ግን በጸጥታ ይደርሳሉ",
+  "The phone couldn’t open its saved pairing code": "ስልኩ የተቀመጠውን የማጣመሪያ ኮድ መክፈት አልቻለም",
+  "If this keeps happening, restart the phone": "ይህ መደጋገሙን ከቀጠለ ስልኩን እንደገና ያስጀምሩ",
+  "Speech recognition is blocked on this phone": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል",
+  "Allow it in Screen Time, or ask whoever manages the phone": "በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
   "No sound from the microphone": "لا يصل صوت من الميكروفون",
@@ -2541,7 +2546,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "تصل إشعارات Ozen بصمت، دون صوت أو اهتزاز، لذا يسهل تفويت التنبيه عندما تكون الشاشة مطفأة.",
   "Allowed, but not shown on the lock screen or as banners": "مسموح بها، لكنها لا تظهر على شاشة القفل أو كلافتات",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "تظهر إشعارات Ozen بصمت في مركز الإشعارات فقط. لن تظهر على شاشة القفل أو على شكل لافتات.",
-  "Allowed, but arrive quietly": "مسموح بها، لكنها تصل بصمت"
+  "Allowed, but arrive quietly": "مسموح بها، لكنها تصل بصمت",
+  "The phone couldn’t open its saved pairing code": "تعذّر على الهاتف فتح رمز الإقران المحفوظ",
+  "If this keeps happening, restart the phone": "إذا تكرّر ذلك، أعيدوا تشغيل الهاتف",
+  "Speech recognition is blocked on this phone": "التعرف على الكلام محظور على هذا الهاتف",
+  "Allow it in Screen Time, or ask whoever manages the phone": "اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
   "No sound from the microphone": "麦克风没有传来声音",
@@ -3813,7 +3823,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Ozen 的通知会静默送达，没有声音和振动，因此屏幕关闭时很容易错过提醒。",
   "Allowed, but not shown on the lock screen or as banners": "已允许，但不会显示在锁定屏幕或以横幅形式出现",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Ozen 的通知只会静默显示在通知中心，不会显示在锁定屏幕上，也不会以横幅形式显示。",
-  "Allowed, but arrive quietly": "已允许，但会静默送达"
+  "Allowed, but arrive quietly": "已允许，但会静默送达",
+  "The phone couldn’t open its saved pairing code": "手机无法打开已保存的配对码",
+  "If this keeps happening, restart the phone": "如果一直这样，请重新启动手机",
+  "Speech recognition is blocked on this phone": "这部手机已禁止语音识别",
+  "Allow it in Screen Time, or ask whoever manages the phone": "请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
   "No sound from the microphone": "Aucun son du micro",
@@ -5085,7 +5100,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Les notifications d’Ozen arrivent discrètement, sans son ni vibration, donc une alerte est facile à manquer quand l’écran est éteint.",
   "Allowed, but not shown on the lock screen or as banners": "Autorisées, mais non affichées sur l’écran verrouillé ni en bannières",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Les notifications d’Ozen apparaissent en silence uniquement dans le centre de notifications. Elles ne s’affichent ni sur l’écran verrouillé ni sous forme de bannières.",
-  "Allowed, but arrive quietly": "Autorisées, mais elles arrivent discrètement"
+  "Allowed, but arrive quietly": "Autorisées, mais elles arrivent discrètement",
+  "The phone couldn’t open its saved pairing code": "Le téléphone n’a pas pu ouvrir le code de jumelage enregistré",
+  "If this keeps happening, restart the phone": "Si cela se reproduit, redémarrez le téléphone",
+  "Speech recognition is blocked on this phone": "La reconnaissance vocale est bloquée sur ce téléphone",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
   "No sound from the microphone": "Kein Ton vom Mikrofon",
@@ -6357,7 +6377,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Die Mitteilungen von Ozen kommen leise an, ohne Ton und Vibration, deshalb verpasst man bei ausgeschaltetem Bildschirm leicht eine Meldung.",
   "Allowed, but not shown on the lock screen or as banners": "Erlaubt, aber weder auf dem Sperrbildschirm noch als Banner sichtbar",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Mitteilungen von Ozen erscheinen lautlos und nur in der Mitteilungszentrale. Sie erscheinen weder auf dem Sperrbildschirm noch als Banner.",
-  "Allowed, but arrive quietly": "Erlaubt, kommen aber leise an"
+  "Allowed, but arrive quietly": "Erlaubt, kommen aber leise an",
+  "The phone couldn’t open its saved pairing code": "Das Telefon konnte den gespeicherten Kopplungscode nicht öffnen",
+  "If this keeps happening, restart the phone": "Wenn das weiter passiert, starten Sie das Telefon neu",
+  "Speech recognition is blocked on this phone": "Spracherkennung ist auf diesem Telefon gesperrt",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
   "No sound from the microphone": "माइक्रोफ़ोन से कोई आवाज़ नहीं आ रही है",
@@ -7629,7 +7654,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Ozen की सूचनाएँ बिना आवाज़ और कंपन के चुपचाप आती हैं, इसलिए स्क्रीन बंद होने पर अलर्ट छूट जाना आसान है।",
   "Allowed, but not shown on the lock screen or as banners": "अनुमति है, लेकिन लॉक स्क्रीन या बैनर के रूप में नहीं दिखतीं",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Ozen की सूचनाएँ बिना आवाज़ के सिर्फ़ सूचना केंद्र में दिखती हैं। वे लॉक स्क्रीन पर या बैनर के रूप में नहीं दिखेंगी।",
-  "Allowed, but arrive quietly": "अनुमति है, लेकिन चुपचाप आती हैं"
+  "Allowed, but arrive quietly": "अनुमति है, लेकिन चुपचाप आती हैं",
+  "The phone couldn’t open its saved pairing code": "फ़ोन सहेजा गया जोड़ने का कोड नहीं खोल सका",
+  "If this keeps happening, restart the phone": "अगर ऐसा बार-बार हो, तो फ़ोन को फिर से चालू करें",
+  "Speech recognition is blocked on this phone": "इस फ़ोन पर वाणी पहचान रोकी गई है",
+  "Allow it in Screen Time, or ask whoever manages the phone": "इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
   "No sound from the microphone": "O microfone não envia som",
@@ -8901,7 +8931,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "As notificações do Ozen chegam em silêncio, sem som nem vibração, por isso é fácil perder um alerta com o ecrã desligado.",
   "Allowed, but not shown on the lock screen or as banners": "Permitidas, mas não aparecem no ecrã de bloqueio nem como alertas em faixa",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "As notificações do Ozen aparecem em silêncio apenas na Central de notificações. Não aparecem no ecrã bloqueado nem como faixas.",
-  "Allowed, but arrive quietly": "Permitidas, mas chegam em silêncio"
+  "Allowed, but arrive quietly": "Permitidas, mas chegam em silêncio",
+  "The phone couldn’t open its saved pairing code": "O telemóvel não conseguiu abrir o código de emparelhamento guardado",
+  "If this keeps happening, restart the phone": "Se isto continuar a acontecer, reinicie o telemóvel",
+  "Speech recognition is blocked on this phone": "O reconhecimento de voz está bloqueado neste telemóvel",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
   "No sound from the microphone": "С микрофона не поступает звук",
@@ -10173,7 +10208,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Уведомления Ozen приходят тихо, без звука и вибрации, поэтому при выключенном экране оповещение легко пропустить.",
   "Allowed, but not shown on the lock screen or as banners": "Разрешены, но не показываются на экране блокировки и в виде баннеров",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Уведомления Ozen появляются без звука только в Центре уведомлений. Они не отображаются на экране блокировки или в виде баннеров.",
-  "Allowed, but arrive quietly": "Разрешены, но приходят тихо"
+  "Allowed, but arrive quietly": "Разрешены, но приходят тихо",
+  "The phone couldn’t open its saved pairing code": "Телефону не удалось открыть сохранённый код подключения",
+  "If this keeps happening, restart the phone": "Если это повторяется, перезапустите телефон",
+  "Speech recognition is blocked on this phone": "Распознавание речи заблокировано на этом телефоне",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
   "No sound from the microphone": "No llega sonido del micrófono",
@@ -11445,7 +11485,12 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Las notificaciones de Ozen llegan en silencio, sin sonido ni vibración, así que es fácil perderse una alerta con la pantalla apagada.",
   "Allowed, but not shown on the lock screen or as banners": "Permitidas, pero no se muestran en la pantalla de bloqueo ni como avisos emergentes",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Las notificaciones de Ozen aparecen en silencio solo en el centro de notificaciones. No se muestran en la pantalla bloqueada ni como tiras.",
-  "Allowed, but arrive quietly": "Permitidas, pero llegan en silencio"
+  "Allowed, but arrive quietly": "Permitidas, pero llegan en silencio",
+  "The phone couldn’t open its saved pairing code": "El teléfono no ha podido abrir el código de emparejamiento guardado",
+  "If this keeps happening, restart the phone": "Si sigue pasando, reinicia el teléfono",
+  "Speech recognition is blocked on this phone": "El reconocimiento de voz está bloqueado en este teléfono",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
   "No sound from the microphone": "З мікрофона не надходить звук",
@@ -12717,6 +12762,11 @@
   "Ozen’s notifications arrive quietly, without sound or vibration, so an alert is easy to miss when the screen is off.": "Сповіщення Ozen надходять тихо, без звуку й вібрації, тому коли екран вимкнено, сповіщення легко пропустити.",
   "Allowed, but not shown on the lock screen or as banners": "Дозволені, але не показуються на екрані блокування й у вигляді банерів",
   "Ozen’s notifications appear quietly in Notification Center only. They won’t show on the lock screen or as banners.": "Сповіщення Ozen з’являються без звуку лише в Центрі сповіщень. Вони не відображаються на замкненому екрані чи як банери.",
-  "Allowed, but arrive quietly": "Дозволені, але надходять тихо"
+  "Allowed, but arrive quietly": "Дозволені, але надходять тихо",
+  "The phone couldn’t open its saved pairing code": "Телефону не вдалося відкрити збережений код підключення",
+  "If this keeps happening, restart the phone": "Якщо це повторюється, перезапустіть телефон",
+  "Speech recognition is blocked on this phone": "Розпізнавання мовлення заблоковано на цьому телефоні",
+  "Allow it in Screen Time, or ask whoever manages the phone": "Дозвольте його в «Екранному часі» або попросіть того, хто керує телефоном",
+  "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Розпізнавання мовлення заблоковано на цьому телефоні. Дозвольте його в «Екранному часі» або попросіть того, хто керує телефоном."
  }
 }

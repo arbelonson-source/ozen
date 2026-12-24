@@ -528,7 +528,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
             )
         }
         PrimaryButton(
-            PhoneModelLanguage.keepModelTitle(recommendedPhoneModel(settings.spokenLanguage, settings.effectiveGflops, models.totalMemoryBytes).variant, settings.spokenLanguage),
+            PhoneModelLanguage.keepModelTitle(recommendedPhoneModel(settings.spokenLanguage, settings.gflopsOn(Build.MODEL.orEmpty()), models.totalMemoryBytes).variant, settings.spokenLanguage),
             onClick = {
                 // During the phone test the test's pick is the recommended
                 // model, as on the iPhone, where Keep is not counted as the
@@ -536,7 +536,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
                 if (models.followTheTest()) {
                     onKept()
                 } else {
-                    val recommended = recommendedPhoneModel(settings.spokenLanguage, settings.effectiveGflops, models.totalMemoryBytes).file
+                    val recommended = recommendedPhoneModel(settings.spokenLanguage, settings.gflopsOn(Build.MODEL.orEmpty()), models.totalMemoryBytes).file
                     models.choose(recommended, byHand = false)
                     if ((models.switching.value as? PhoneModelSwitch.NotEnoughRoom)?.file != recommended) onKept()
                 }

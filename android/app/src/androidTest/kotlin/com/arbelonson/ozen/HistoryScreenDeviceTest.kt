@@ -2932,6 +2932,9 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Device history line to delete")
         compose.onNodeWithText("Device history line to delete", substring = true).performClick()
+        // The conversation is read off the main thread, which waitForIdle
+        // doesn't wait for: its buttons appear once it has been read.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete this conversation?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
@@ -2939,8 +2942,14 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Delete").performClick()
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
-        // The file is deleted off the main thread, which waitForIdle doesn't wait for.
+        // The file is deleted off the main thread, the conversation closes a
+        // moment after, and the list then reads the conversations again off
+        // the main thread too: wait for that list, not for the file.
         compose.waitUntil(5_000) { store.load(id) == null }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("History").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Device history line to delete", substring = true).fetchSemanticsNodes().isEmpty()
+        }
         compose.waitForIdle()
         assertNull(store.load(id))
         compose.onNodeWithText("History").assertExists()

@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assert
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.LiveMeasurement
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneSpeed
@@ -64,6 +66,7 @@ class PhoneModelSettingsDeviceTest {
             it.languageCode = before.languageCode
             it.phoneModelFile = before.phoneModelFile
             it.phoneSpeed = before.phoneSpeed
+            it.phoneLiveMeasurement = before.phoneLiveMeasurement
             it.whisperModelVariant = before.whisperModelVariant
             it.engine = before.engine
         }
@@ -161,6 +164,30 @@ class PhoneModelSettingsDeviceTest {
             .sumOf { compose.onAllNodesWithText(it).fetchSemanticsNodes().size }
         assertEquals(PhoneModelCatalog.offered(UILanguage.Hebrew).size, rated)
         assertNull(app.settings.current.value.phoneModelFile)
+    }
+
+    // Settings moved to a new phone bring the old phone's test and live
+    // timing with them. Read as this phone's, they rated every model and
+    // recommended one for a phone the person no longer holds.
+    @Test
+    fun aSpeedMeasuredOnAnotherPhoneRatesNothingHereUntilThisPhoneIsTested() {
+        val now = System.currentTimeMillis() / 1_000.0
+        val shown = { text: String -> compose.onAllNodesWithText(text).fetchSemanticsNodes().size }
+        val rated = { listOf("Keeps up", "A little behind", "Too slow on this phone").sumOf(shown) }
+        app.settings.change {
+            it.phoneSpeed = PhoneSpeed(gflops = 2_000.0, threads = 4, measuredAt = now, device = "another phone")
+            it.phoneLiveMeasurement = LiveMeasurement("ggml-base-q5_1.bin", 0.1, 20, 2_000.0, now + 1, device = "another phone")
+        }
+        openSection()
+        assertEquals("the other phone's test counted as this phone's", 0, shown("Test this phone again"))
+        compose.onNodeWithText("Test this phone").performScrollTo().assertExists()
+        assertEquals("a model was recommended by the other phone's speed", 0, shown("Recommended for this phone"))
+        compose.onNodeWithText("Recommended").performScrollTo().assertExists()
+        assertEquals("models were rated by the other phone's speed", 0, rated())
+        app.settings.change { it.phoneSpeed = PhoneSpeed(gflops = 2_000.0, threads = 4, measuredAt = now + 2, device = Build.MODEL.orEmpty()) }
+        compose.waitUntil(5_000) { shown("Test this phone again") == 1 }
+        compose.waitUntil(5_000) { shown("Recommended for this phone") == 1 }
+        assertEquals(PhoneModelCatalog.offered(UILanguage.Hebrew).size, rated())
     }
 
     @Test

@@ -2240,6 +2240,7 @@ class CaptionSession(
             if (!HomeServerRelease.isOutOfDate(release)) ScreenReader.forgetSaid(homeUpdateSaidKey(address))
             CaptionState.homeComputerAnswered(address, release)
         },
+        codeKept = { homeServerCode.keptFor(settings) },
     )
 
     internal fun engine(settings: AppSettings): TranscriptionEngine = when (settings.engine) {

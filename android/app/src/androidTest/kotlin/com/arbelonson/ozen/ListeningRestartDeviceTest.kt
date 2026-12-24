@@ -5,8 +5,11 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,8 +89,28 @@ class ListeningRestartDeviceTest {
         assertEquals(1, noticesUp())
     }
 
-    private fun waitFor(done: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 3_000
+    @Test
+    fun aRestartRefusedBecauseListeningWasPausedByHandEndsTheServiceWithoutOzenCrashing() {
+        val hand = PreferencesHandPauseStore(context)
+        val pausedBefore = hand.pausedAt
+        hand.pausedAt = System.currentTimeMillis()
+        val journal = File(context.filesDir, CaptionSession.JOURNAL_FILE)
+        val refusals = { journal.takeIf { it.exists() }?.readLines()?.count { it.endsWith("Captions not started again: they were paused by hand") } ?: 0 }
+        val before = refusals()
+        try {
+            ListeningService.resumeAfterRestart(context)
+            waitFor(10_000) { refusals() > before }
+            assertTrue("the restart never reached the service", refusals() > before)
+            waitFor { !ListeningService.running }
+            Thread.sleep(2_000)
+            assertFalse("the service stayed up after the refused restart", ListeningService.running)
+        } finally {
+            hand.pausedAt = pausedBefore
+        }
+    }
+
+    private fun waitFor(millis: Long = 3_000, done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + millis
         while (!done() && System.currentTimeMillis() < deadline) Thread.sleep(50)
     }
 }

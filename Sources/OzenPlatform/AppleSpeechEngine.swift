@@ -63,8 +63,8 @@ public final class AppleSpeechEngine: TranscriptionEngine, @unchecked Sendable {
 
         progress(EnginePreparationProgress(stage: .requestingPermission, detail: "speech recognition"))
         let status = await Self.requestAuthorization()
-        guard status == .authorized else {
-            return .unavailable(.permissionDenied, "Speech recognition authorization status: \(status.rawValue)")
+        if let refusal = Self.refusal(for: status) {
+            return .unavailable(refusal)
         }
         guard recognizer.isAvailable else {
             return .unavailable(.temporarilyUnavailable, "SFSpeechRecognizer.isAvailable is false")
@@ -95,6 +95,19 @@ public final class AppleSpeechEngine: TranscriptionEngine, @unchecked Sendable {
             stateLock.withLock { activeSession = session }
             session.start(feeding: audio)
             continuation.onTermination = { _ in session.stop() }
+        }
+    }
+
+    /// Why captions can't use speech recognition with this permission
+    /// answer, or nil when it is allowed.
+    public static func refusal(for status: SFSpeechRecognizerAuthorizationStatus) -> EngineUnavailability? {
+        switch status {
+        case .authorized:
+            return nil
+        case .restricted:
+            return .speechRecognitionRestricted
+        default:
+            return EngineUnavailability(kind: .permissionDenied, detail: "Speech recognition authorization status: \(status.rawValue)")
         }
     }
 

@@ -619,6 +619,42 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a saved code that would not open is not shown as saved, yet Test connection is offered, says why and keeps the code`() = runBlocking<Unit> {
+        val file = File(folder, "unopened-code")
+        val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(pairing))
+        val refusing = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray = throw IOException("the key store did not answer")
+        }
+        var asked = 0
+        val engine = EngineSettings(settings, keys, HomeServerCodeStore(file, refusing, settings), { asked++; HomeServerCheck.CodeNotOpened }, scope) {}
+        engine.loadKeyState()
+        assertFalse(engine.pairingCodeHeld.value)
+        assertFalse(CredentialRowState(engine.pairingCodeHeld.value, engine.pairingCodeDeleteFailed.value).showSaved)
+        assertTrue(engine.pairingCodeUnopened.value)
+        assertTrue(engine.canTestConnection("", "", engine.pairingCodeHeld.value || engine.pairingCodeUnopened.value))
+        assertEquals(HomeServerCheck.CodeNotOpened, engine.testConnection(""))
+        assertEquals(1, asked)
+        assertEquals("code-one", HomeServerCodeStore(file, ReversingCipher(), settings).readFor(saved()))
+        assertTrue(engine.savePairingCode("code-two"))
+        assertFalse(engine.pairingCodeUnopened.value)
+    }
+
+    @Test
+    fun `a code sealed with a key the phone no longer has offers no Test connection`() = runBlocking<Unit> {
+        val file = File(folder, "lost-key-code")
+        val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(pairing))
+        val keyLost = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray = throw javax.crypto.AEADBadTagException("sealed with a key that is gone")
+        }
+        val engine = EngineSettings(settings, keys, HomeServerCodeStore(file, keyLost, settings), { HomeServerCheck.Unreachable }, scope) {}
+        engine.loadKeyState()
+        assertFalse(engine.pairingCodeUnopened.value)
+        assertFalse(engine.canTestConnection("", "", engine.pairingCodeHeld.value || engine.pairingCodeUnopened.value))
+    }
+
+    @Test
     fun `testing the connection first saves a typed address that could connect, so what is on screen is what gets tested`() = runBlocking {
         engineSettings.saveHomeComputerAddress("ws://192.168.1.20:8765")
         assertEquals(HomeServerCheck.Connected(12), engineSettings.testConnection(addressDraft = " ws://192.168.1.21:8765 "))

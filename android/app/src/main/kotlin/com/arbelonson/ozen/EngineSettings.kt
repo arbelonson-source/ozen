@@ -95,6 +95,13 @@ class EngineSettings(
 
     val pairingCodeHeld = MutableStateFlow(false)
 
+    /**
+     * A pairing code is saved for this computer but would not open when Settings last looked
+     * (the key store did not answer). Not shown as a saved, working code, yet Test connection
+     * is still offered for it, and its answer says why.
+     */
+    val pairingCodeUnopened = MutableStateFlow(false)
+
     /** Services whose key the last delete could not remove, until a delete, a save or a new pairing settles it. */
     val cloudKeyDeleteFailed = MutableStateFlow<Set<CloudProvider>>(emptySet())
 
@@ -117,9 +124,12 @@ class EngineSettings(
     }
 
     suspend fun loadKeyState() = credentialWork.withLock {
+        val target = settings.current.value
         val held = withContext(io) { CloudProvider.entries.filter { cloudKeys.hasKey(it) }.toSet() to (homeServerCode.read() != null) }
+        val unopened = !held.second && withContext(io) { homeServerCode.keptFor(target) }
         cloudKeysHeld.value = held.first
         pairingCodeHeld.value = held.second
+        pairingCodeUnopened.value = unopened
     }
 
     fun hasCloudKey(): Boolean = provider in cloudKeysHeld.value
@@ -247,6 +257,7 @@ class EngineSettings(
         credentialWork.withLock {
             if (!withContext(io) { homeServerCode.saveManual(target, address, code) }) return false
             pairingCodeHeld.value = true
+            pairingCodeUnopened.value = false
             pairingCodeDeleteFailed.value = false
         }
         return true
@@ -258,7 +269,10 @@ class EngineSettings(
             val removed = credentialWork.withLock {
                 withContext(io) {
                     homeServerCode.remove(id) { deleted ->
-                        if (deleted) pairingCodeHeld.value = false
+                        if (deleted) {
+                            pairingCodeHeld.value = false
+                            pairingCodeUnopened.value = false
+                        }
                         pairingCodeDeleteFailed.value = !deleted
                     }
                 }
@@ -286,6 +300,7 @@ class EngineSettings(
     /** A new computer paired from its code: captions start again on it. */
     fun pairedWithAComputer() {
         pairingCodeHeld.value = true
+        pairingCodeUnopened.value = false
         pairingCodeDeleteFailed.value = false
         computerPairings.value += 1
         restart()

@@ -478,6 +478,8 @@ class StoppedCaptionsNotice {
                         "The address or code is missing. Open Ozen to continue.",
                     )
                     HomeServer.languageNotCovered(failure.engineUnavailability) -> HomeServer.languageNotCoveredNoticeText()
+                    HomeServer.codeNotOpened(failure.engineUnavailability) ->
+                        HomeServer.codeNotOpenedText() + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
                     HomeServer.answeredWrongly(failure.engineUnavailability) ->
                         HomeServer.answeredWronglyText(failure.engineUnavailability?.detail) + " " + tr("פתחו את אוזן כדי להמשיך.", "Open Ozen to continue.")
                     why == EngineUnavailability.Kind.HomeServerUnreachable -> HomeServer.unreachableText(cause.homeServerAddress.orEmpty())
