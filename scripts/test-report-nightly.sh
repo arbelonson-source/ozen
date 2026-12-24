@@ -25,7 +25,7 @@ OTHER='{"number":9,"title":"The nightly iPhone tests failed on my phone"}'
 report() {
   : > "$tmp/said"
   env PATH="$tmp/bin:$PATH" NIGHTLY_TEST_DIR="$tmp" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r \
-    GITHUB_RUN_ID=55 GITHUB_RUN_ATTEMPT=1 RESULT="$1" "${@:2}" bash "$here/report-nightly.sh" > "$tmp/log" 2>&1 \
+    GITHUB_RUN_ID=55 GITHUB_RUN_ATTEMPT=1 TESTS=iPhone MACHINE=Mac JOB="Ozen app (iOS Simulator)" RESULT="$1" "${@:2}" bash "$here/report-nightly.sh" > "$tmp/log" 2>&1 \
     || fail "the report itself failed"
 }
 said() { [ "$(cat "$tmp/said")" = "$1" ] || fail "$2, wanted: $1"; }
@@ -71,5 +71,21 @@ said "" "a second green night"
 echo "[$OTHER]" > "$tmp/issues"
 report success
 said "" "a green night with nothing open"
+
+ANDROID='{"number":4,"title":"The nightly Android device tests failed"}'
+echo "[$FAILED,$ANDROID]" > "$tmp/issues"
+echo '{"jobs":[{"name":"Android device tests (emulator smoke subset)","runner_id":5,"steps":[{"name":"Count the tests that ran","conclusion":"failure"}]}]}' > "$tmp/jobs"
+android() { report "$1" TESTS="Android device" MACHINE="Linux machine" JOB="Android device tests (emulator smoke subset)"; }
+android failure
+said "issue comment 4 --body Did not pass: $url (stopped at: Count the tests that ran)" "a failed Android night beside the iPhone's issue"
+echo '{"comments":[]}' > "$tmp/comments"
+android success
+said "issue comment 4 --body Green again: every Android device test passed in $url" "a green Android night beside the iPhone's issue"
+
+workflows="$here/../.github/workflows"
+for f in ci android-device-tests; do
+  job=$(sed -n 's/^ *JOB: "\(.*\)"$/\1/p' "$workflows/$f.yml")
+  [ -n "$job" ] && grep -qxF "    name: $job" "$workflows/$f.yml" || fail "$f.yml reports on a job it does not have: $job"
+done
 
 echo "nightly report tests passed"

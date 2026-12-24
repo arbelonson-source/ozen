@@ -102,6 +102,7 @@ class OnboardingDeviceTest {
                 it.hasCompletedOnboarding = false
                 it.phoneModelFile = null
                 it.phoneSpeed = PhoneSpeed(1000.0, 4, 1.0)
+                it.phoneLiveMeasurement = null
             }
         }
     }
@@ -122,7 +123,7 @@ class OnboardingDeviceTest {
             it.languageCode = before.languageCode
             it.hasCompletedOnboarding = true
             it.phoneModelFile = before.phoneModelFile
-            it.phoneSpeed = before.phoneSpeed
+            it.takeMeasuredSpeedFrom(before)
             it.whisperModelVariant = before.whisperModelVariant
         }
     }

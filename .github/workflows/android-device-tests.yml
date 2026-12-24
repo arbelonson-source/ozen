@@ -235,3 +235,29 @@ jobs:
             android/app/build/logcat.txt
             android/app/build/stacks.txt
           if-no-files-found: ignore
+
+  # From 2026-12-17 to 12-24 every nightly run failed and nobody was told:
+  # GitHub's email goes to whoever last changed the cron line. Its own job,
+  # so it also runs when the tests never got a machine. Not for a run
+  # started by hand: whoever started it reads the result.
+  nightly-report:
+    name: Report the nightly Android device tests
+    needs: smoke
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open an issue or add to the open one, and say when it is green again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TESTS: Android device
+          MACHINE: Linux machine
+          JOB: "Android device tests (emulator smoke subset)"
+          RESULT: ${{ needs.smoke.result }}
+        run: bash scripts/report-nightly.sh
