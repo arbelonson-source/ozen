@@ -65,9 +65,9 @@ struct BannerIconLayoutTests {
         }
     }
 
-    private func height<V: View>(_ view: V, at size: DynamicTypeSize) -> CGFloat {
+    private func height<V: View>(_ view: V, at size: DynamicTypeSize, width: CGFloat? = nil) -> CGFloat {
         let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, size))
-        return host.sizeThatFits(in: CGSize(width: bannerWidth, height: .infinity)).height
+        return host.sizeThatFits(in: CGSize(width: width ?? bannerWidth, height: .infinity)).height
     }
 
     private func lineHeight(_ style: UIFont.TextStyle, category: UIContentSizeCategory) -> CGFloat {
@@ -93,6 +93,10 @@ struct BannerIconLayoutTests {
             #expect(height(cut, at: size) >= icon + 8 + note + 64, "listening cut banner \(size)")
             let again = RepeatNotHeardBanner(text: "Ok", onDismiss: {})
             #expect(height(again, at: size) >= icon + 8 + note + 64, "repeat not heard banner \(size)")
+            // Wide enough for its words on one line each, so only the icon
+            // above them can make it this tall.
+            let doorbell = SoundAlertBanner(alert: SoundAlert(event: SoundEventCatalog.events[0], confidence: 1, timestamp: 0), onDismiss: {})
+            #expect(height(doorbell, at: size, width: 2_000) >= 30 + 8 + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
         }
     }
 

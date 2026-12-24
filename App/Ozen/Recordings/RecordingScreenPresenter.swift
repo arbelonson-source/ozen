@@ -51,6 +51,12 @@ enum RecordingScreenPresenter {
         top.present(controller, animated: true)
     }
 
+    #if DEBUG
+    static func openSeededForScreenshots(viewModel: LiveCaptionViewModel) {
+        present(VoiceOverWalkFixtures.recordingModel(viewModel, partway: false), language: viewModel.uiLanguage)
+    }
+    #endif
+
     private static func alert(_ message: String) {
         guard let top = topController(), !(top is UIAlertController) else {
             UIAccessibility.post(notification: .announcement, argument: message)
