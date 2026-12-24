@@ -222,7 +222,8 @@ finished_verdict() {
     /^✔ Test run with [1-9][0-9]* tests? .*passed/ { summary = 1 }
     /^━ Test run with [1-9][0-9]* tests? .*passed after .* with [1-9][0-9]* known issues?\.$/ { summary = 1 }
     /^✘ Test run with/ { summary = 1 }
-    /^✘/ { bad = 1 }
+    # Swift 6.1 marks known issues, and what passed with them, with the sign of a failure.
+    /^✘/ && !/(recorded a|passed after .* with [1-9][0-9]*) known issues?/ { bad = 1 }
     /recorded an issue/ { bad = 1 }
     /Executed [0-9]+ tests?, with [1-9][0-9]* failures?/ { bad = 1 }
     /^Test (Case|Suite) .* failed/ { bad = 1 }

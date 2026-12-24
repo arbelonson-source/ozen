@@ -144,7 +144,7 @@ case "$1" in
     echo "$!" > "$d/child.pid"
     wait
     ;;
-  pass-hang|known-hang|known-failure|pass-exit|issue-hang|fail-hang|partial-hang|crash-hang|fatal-hang|terminated-hang)
+  pass-hang|known-hang|known-failure|known-61-hang|known-61-failure|pass-exit|issue-hang|fail-hang|partial-hang|crash-hang|fatal-hang|terminated-hang)
     echo "Test Suite 'Selected tests' started at 2026-12-18 10:01:28.344."
     echo "Test Suite 'Selected tests' passed at 2026-12-18 10:01:28.347."
     echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds"
@@ -160,10 +160,16 @@ case "$1" in
       fatal-hang) echo 'OzenKit/CaptionLine.swift:41: Fatal error: Index out of range' ;;
       terminated-hang) echo "2026-12-18 10:01:28.500 Ozen[1:2] *** Terminating app due to uncaught exception 'NSRangeException'" ;;
       partial-hang) echo "Test Suite 'Second.xctest' started at 2026-12-18 10:01:29.000." ;;
+      known-61-hang|known-61-failure)
+        echo '✘ Test "expected" recorded a known issue at Expected.swift:1:2: Issue recorded'
+        echo '✘ Test "expected" passed after 0.1 seconds with 1 known issue.'
+        echo '✘ Suite "Expected" passed after 0.1 seconds with 1 known issue.' ;;
     esac
     case "$1" in
       fail-hang) ;;
       known-hang|known-failure) echo '━ Test run with 3484 tests in 455 suites passed after 272.504 seconds with 2 known issues.' ;;
+      known-61-hang) echo '✘ Test run with 3484 tests in 455 suites passed after 272.504 seconds with 1 known issue.' ;;
+      known-61-failure) echo '✘ Test run with 3484 tests in 455 suites failed after 272.504 seconds with 2 issues (including 1 known issue).' ;;
       *) echo '✔ Test run with 5 tests in 2 suites passed after 0.2 seconds.' ;;
     esac
     if [ "$1" = pass-exit ]; then
@@ -472,6 +478,12 @@ grep -q "all tests passed; xcodebuild did not exit" "$tmp/raw.log" || fail "miss
 
 run known-failure "$synced" SYNC_LINE='━ Test run with 3484 tests' WATCHDOG_GRACE_SECONDS=3 WATCHDOG_TOTAL_SECONDS=6
 [ "$code" -eq 65 ] || fail "a summary with known issues hid a new failure (exit $code)"
+
+run known-61-hang "$synced" SYNC_LINE='✘ Test run with 3484 tests' WATCHDOG_GRACE_SECONDS=3 WATCHDOG_TOTAL_SECONDS=6
+[ "$code" -eq 0 ] || fail "a run that passed with known issues in Swift 6.1's words hung after its summary and exited $code"
+
+run known-61-failure "$synced" SYNC_LINE='✘ Test run with 3484 tests' WATCHDOG_GRACE_SECONDS=3 WATCHDOG_TOTAL_SECONDS=6
+[ "$code" -eq 65 ] || fail "a failed run with known issues in Swift 6.1's words exited $code, not 65"
 
 run pass-exit "$synced" SYNC_LINE='✔ Test run with 5 tests' SYNC_END_AT=2 WATCHDOG_GRACE_SECONDS=10
 [ "$code" -eq 0 ] || fail "a run that passed and exited by itself exited $code"
