@@ -487,6 +487,30 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning`() = runTest {
+        val socket = socket(READY)
+        val feed = AudioFeed()
+        val collected = collecting(engine(socket).stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver(scriptedText(0, "shalom", final = false))
+        socket.deliver("""{"type":"behind","seconds":24}""")
+        socket.deliver("""{"type":"skipped","seconds":95,"end_s":102.0}""")
+        socket.deliver(scriptedText(0, "shalom", final = true))
+        socket.deliver(scriptedText(1, "ma nishma", final = false))
+        socket.deliver("""{"type":"behind","seconds":0}""")
+        socket.deliver(scriptedText(1, "ma nishma savta", final = true))
+        assertTrue(waitUntil { collected.tokens.size == 4 })
+        val tokens = collected.tokens.toList()
+        assertEquals(listOf("shalom", "shalom", "ma nishma", "ma nishma savta"), tokens.map { it.text })
+        assertEquals(listOf(false, true, false, true), tokens.map { it.isFinal })
+        assertTrue(tokens.none { it.isCutOff })
+        assertTrue(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        assertTrue(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        socket.drop()
+    }
+
+    @Test
     fun `replies become tokens - one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly`() = runTest {
         val socket = socket(READY, afterEnd = listOf(scriptedText(1, "", final = true)))
         val feed = AudioFeed()

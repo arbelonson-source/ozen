@@ -989,6 +989,30 @@ struct HomeServerEngineTests {
         #expect(await engine(ScriptedSocket(helloReply: ready), address: "http://x").checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
     }
 
+    @Test("a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning", .timeLimit(.minutes(1)))
+    func slowComputerFramesAreIgnored() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine(socket).stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "shalom", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":24}"#)
+        await socket.deliver(#"{"type":"skipped","seconds":95,"end_s":102.0}"#)
+        await socket.deliver(text(0, "shalom", final: true))
+        await socket.deliver(text(1, "ma nishma", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":0}"#)
+        await socket.deliver(text(1, "ma nishma savta", final: true))
+        var tokens: [TranscriptToken] = []
+        while tokens.count < 4, let token = try await iterator.next() { tokens.append(token) }
+        #expect(tokens.map(\.text) == ["shalom", "shalom", "ma nishma", "ma nishma savta"])
+        #expect(tokens.map(\.isFinal) == [false, true, false, true])
+        #expect(tokens.allSatisfy { !$0.isCutOff })
+        #expect(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        #expect(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        await socket.close()
+    }
+
     @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly", .timeLimit(.minutes(1)))
     func streams() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(1, "", final: true)])
