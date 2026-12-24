@@ -4,11 +4,13 @@ public struct TranscribedLine: Sendable, Equatable {
     public var startSeconds: Double
     public var endSeconds: Double
     public var text: String
+    public var speaker: String?
 
-    public init(startSeconds: Double, endSeconds: Double, text: String) {
+    public init(startSeconds: Double, endSeconds: Double, text: String, speaker: String? = nil) {
         self.startSeconds = startSeconds
         self.endSeconds = endSeconds
         self.text = text
+        self.speaker = speaker
     }
 }
 
@@ -34,18 +36,27 @@ public enum TranscriptFormats {
     public static func srt(_ lines: [TranscribedLine], languageCode: String) -> String {
         lines.enumerated().map { index, line in
             let end = max(line.endSeconds, line.startSeconds + leastCueSeconds)
-            let cue = directed(paragraph(line.text), reading: line.text, languageCode: languageCode)
+            let cue = SpeakerLine.joined(speakerName(line.speaker), directed(paragraph(line.text), reading: line.text, languageCode: languageCode))
             return "\(index + 1)\n\(stamp(line.startSeconds)) --> \(stamp(end))\n\(cue)\n"
         }
         .joined(separator: "\n")
     }
 
     private static func paragraph(_ text: String) -> String {
-        let joined = text.components(separatedBy: .newlines)
+        CaptionLayout.copiedText(oneLine(text))
+    }
+
+    private static func speakerName(_ name: String?) -> String? {
+        guard let name else { return nil }
+        let flat = oneLine(name)
+        return flat.isEmpty ? nil : CaptionLayout.isolatingNumbers(flat)
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        return CaptionLayout.copiedText(joined)
     }
 
     private static func directed(_ line: String, reading text: String, languageCode: String) -> String {

@@ -265,9 +265,11 @@ struct CaptionLinesView: View {
             .foregroundColor(line.isFinal ? .white : .white.opacity(0.7))
         guard let speaker = line.speaker else { return words }
         // The line's own direction mark goes in front of the name: a name in
-        // Latin letters ("Avi") first would set the paragraph left to right.
-        let mark = line.readsRightToLeft ? "\u{200F}" : ""
-        return Text("\(mark)\(speaker): ").foregroundColor(.yellow) + words
+        // Latin letters ("Avi") first would set a Hebrew line left to right,
+        // and a Hebrew name an English one right to left. The app sends the
+        // name ready (`SpeakerLine`); a state from an older app has none.
+        let label = line.label ?? (line.readsRightToLeft ? "\u{200F}" : "") + "\(speaker): "
+        return Text(label).foregroundColor(.yellow) + words
     }
 }
 

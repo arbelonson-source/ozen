@@ -149,6 +149,21 @@ public struct LockScreenCaptionContent: Sendable, Equatable {
         self.textSize = textSize
         self.language = language
     }
+
+    /// What goes before each line on the lock screen: its speaker's name
+    /// with the line's own direction mark in front (`SpeakerLine`), so a
+    /// Hebrew name doesn't set an English line right to left. A line that
+    /// continues the speaker above gets that name, for when it is drawn
+    /// alone. `nil` for a line nobody was recognised on.
+    public var speakerLabels: [String?] {
+        lines.indices.map { index in
+            let line = lines[index]
+            let name = line.speaker ?? (line.sameSpeakerAsAbove && index > 0 ? lines[index - 1].speaker : nil)
+            guard let name, !name.isEmpty else { return nil }
+            let parts = SpeakerLine.parts(name, line.text)
+            return parts.mark + parts.name
+        }
+    }
 }
 
 extension LockScreenCaptions {

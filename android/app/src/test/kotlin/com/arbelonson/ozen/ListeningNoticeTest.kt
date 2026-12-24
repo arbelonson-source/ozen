@@ -117,6 +117,13 @@ class ListeningNoticeDirectionTest {
     }
 
     @Test
+    fun `a Hebrew name before an English line keeps the line left to right`() {
+        val content = LockScreenCaptionContent(listOf(line("how did you sleep?", "סבתא")))
+        assertEquals("\u200Eסבתא: how did you sleep?", ListeningNotice.glance(content))
+        assertEquals("\u200Eסבתא: how did you sleep?", ListeningNotice.opened(content))
+    }
+
+    @Test
     fun `an English line with a Latin name has no mark`() {
         val content = LockScreenCaptionContent(listOf(line("Take it tomorrow", "Avi")))
         assertEquals("Avi: Take it tomorrow", ListeningNotice.glance(content))
