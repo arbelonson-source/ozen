@@ -81,6 +81,18 @@ struct FileTranscriptionAnnouncementTests {
         }
     }
 
+    @Test("the screen is kept while a run is under way or its text is saved nowhere else, and not otherwise")
+    func keepsItsScreen() {
+        #expect(working(.loading).keepsItsScreen)
+        #expect(working(.transcribing, 0.5).keepsItsScreen)
+        #expect(done(.off).keepsItsScreen)
+        #expect(done(.failed).keepsItsScreen)
+        #expect(!done(.saved(UUID())).keepsItsScreen)
+        #expect(!ready.keepsItsScreen)
+        #expect(!FileTranscription.idle.keepsItsScreen)
+        #expect(!FileTranscription.failed(name: "a.m4a", problem: .noSpeech).keepsItsScreen)
+    }
+
     @Test("getting ready to start says nothing: the screen itself is what changed")
     func readyIsQuiet() {
         #expect(ready.announcement(after: .idle) == nil)

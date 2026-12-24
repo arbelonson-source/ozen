@@ -18,7 +18,7 @@ enum RecordingScreenPresenter {
                 return
             }
             let model = TranscribeRecordingModel(file: file, host: LiveRecordingHost(viewModel: viewModel))
-            present(model, language: viewModel.uiLanguage)
+            present(model, over: viewModel)
         } catch {
             alert(FileTranscriptionProblem.couldNotRead.message)
         }
@@ -35,7 +35,7 @@ enum RecordingScreenPresenter {
         }
     }
 
-    private static func present(_ model: TranscribeRecordingModel, language: UILanguage) {
+    private static func present(_ model: TranscribeRecordingModel, over viewModel: LiveCaptionViewModel) {
         guard let top = topController(), !(top is UIAlertController) else {
             UIAccessibility.post(notification: .announcement, argument: tr("סגרו קודם את המסך הזה ואז שתפו את הקובץ שוב.", "Close this screen first, then share the file again."))
             Task { await model.close() }
@@ -46,10 +46,16 @@ enum RecordingScreenPresenter {
             NavigationStack {
                 TranscribeRecordingView(model: model, onClose: { [weak controller] in controller?.dismiss(animated: true) })
             }
-            .readingDirection(of: language)
+            .alertOverlay(for: viewModel)
         )
         top.present(controller, animated: true)
     }
+
+    #if DEBUG
+    static func openSeededForScreenshots(viewModel: LiveCaptionViewModel) {
+        present(VoiceOverWalkFixtures.recordingModel(viewModel, partway: false), over: viewModel)
+    }
+    #endif
 
     private static func alert(_ message: String) {
         guard let top = topController(), !(top is UIAlertController) else {

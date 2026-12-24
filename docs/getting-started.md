@@ -264,7 +264,8 @@ Press and hold a line to open its menu:
 - **Fix a word** (tikun mila) corrects a word in the line and teaches Ozen
   the right spelling. Turn on **Fix it every time** to always write it that
   way from now on.
-- **Copy** (ha'atakah) copies the line.
+- **Copy** (ha'atakah) copies the line. Paste it within ten minutes, on the
+  same iPhone or iPad: it isn't shared with your other devices.
 - **Captions not good? Mark a problem** (ha-ktuviyot lo tovot? lesamen
   be'aya) saves the details on the phone, so that whoever helps you can see
   them. Its message has a **Send to whoever helps you** (shlicha le-mi

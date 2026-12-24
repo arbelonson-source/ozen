@@ -119,7 +119,7 @@ struct StarredLinesView: View {
 
     private func copyButton(_ text: String) -> some View {
         Button {
-            UIPasteboard.general.string = CaptionLayout.copiedText(text)
+            PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
             Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
         }

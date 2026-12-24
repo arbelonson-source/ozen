@@ -12,9 +12,20 @@ enum BannerIconLayout {
             : AnyLayout(HStackLayout(spacing: 12))
     }
 
-    static func titleFont(_ title: String, room: CGFloat, at size: DynamicTypeSize) -> Font {
-        let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size)))
-        return fitted(words(of: title), room: room, base: base) ?? .headline
+    enum TitleStyle {
+        case warning, sound
+
+        var usual: Font { self == .warning ? .headline : .title3.weight(.bold) }
+
+        func base(at size: DynamicTypeSize) -> UIFont {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+            guard self == .sound else { return .preferredFont(forTextStyle: .headline, compatibleWith: traits) }
+            return .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3, compatibleWith: traits).pointSize, weight: .bold)
+        }
+    }
+
+    static func titleFont(_ title: String, room: CGFloat, at size: DynamicTypeSize, style: TitleStyle = .warning) -> Font {
+        fitted(words(of: title), room: room, base: style.base(at: size)) ?? style.usual
     }
 
     static func fitted(_ words: [String], room: CGFloat, base: UIFont) -> Font? {
@@ -31,16 +42,18 @@ enum BannerIconLayout {
 
 struct BannerTitle: View {
     let text: String
+    let style: BannerIconLayout.TitleStyle
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var room: CGFloat = 0
 
-    init(_ text: String) {
+    init(_ text: String, style: BannerIconLayout.TitleStyle = .warning) {
         self.text = text
+        self.style = style
     }
 
     var body: some View {
         Text(text)
-            .font(BannerIconLayout.titleFont(text, room: room, at: dynamicTypeSize))
+            .font(BannerIconLayout.titleFont(text, room: room, at: dynamicTypeSize, style: style))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in room = width }

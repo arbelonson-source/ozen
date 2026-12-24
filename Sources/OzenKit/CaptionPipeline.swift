@@ -4758,12 +4758,13 @@ public final class CaptionPipeline {
     /// chosen. `settings` are the live ones, for a pipeline that never
     /// started in this run: without them the sounds went by the app's
     /// default sound settings and microphone, not the person's.
-    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false) async {
+    /// `forRecording`: nobody asked for it on a screen that should now close.
+    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false, forRecording: Bool = false) async {
         if activeSettings == nil, let settings {
             activeSettings = settings
             soundPolicy.preferences = settings.soundAlerts
         }
-        await openSoundsOnly(answering: !broughtBack, retrying: broughtBack)
+        await openSoundsOnly(answering: !broughtBack && !forRecording, retrying: broughtBack)
     }
 
     private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {

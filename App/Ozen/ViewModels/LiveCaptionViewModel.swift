@@ -30,6 +30,9 @@ public final class LiveCaptionViewModel {
     /// A Shortcut or the Action button asked for the big-letters pad (see
     /// `BigTextView`). The caption screen opens it and clears this.
     public var isShowingBigText = false
+    /// "Start captions" came from outside the app: the caption screen closes
+    /// what covers the captions (see `CaptionCover`) and clears this.
+    public var captionsAskedToFront = false
     /// Why the last settings save failed, for the diagnostics screen; nil
     /// when the last save worked.
     public private(set) var settingsSaveError: String?
@@ -1345,6 +1348,7 @@ public final class LiveCaptionViewModel {
     public func perform(_ action: AppAction) async {
         switch action {
         case .startCaptions:
+            captionsAskedToFront = true
             captionsHeldForRecording = false
             modelLoadCrash = nil
             forgetHandPause()
@@ -1537,7 +1541,7 @@ public final class LiveCaptionViewModel {
         }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
-        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
+        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
