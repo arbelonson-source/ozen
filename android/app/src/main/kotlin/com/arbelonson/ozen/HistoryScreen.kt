@@ -118,6 +118,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.ByteSize
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
@@ -1336,7 +1337,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp)
-            .background(if (isMatch || arrived) SEARCH_MATCH else Color.Transparent, RoundedCornerShape(8.dp))
+            .background(if (isMatch || arrived) foundField() else Color.Transparent, RoundedCornerShape(8.dp))
             // The line a jump landed on is ringed, so it stands out from the
             // other matches, which share its yellow.
             .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
@@ -1439,8 +1440,11 @@ internal fun Heading(text: String) {
     )
 }
 
-// The iPhone's mark for a line a search found: its yellow at 30%.
-private val SEARCH_MATCH = Color(red = 1f, green = 0.84f, blue = 0.04f, alpha = 0.3f)
+// The mark for a line a search found, as on the iPhone: the caption screen's
+// highlight yellow drawn solid, so the speaker colours keep their contrast on
+// it (colour-contrast.json, found.* rows).
+@Composable
+private fun foundField() = CaptionColours.highlightField(dark = !onLightScreen()).colour()
 
 /**
  * Android hands the share sheet everything in one message of about a
