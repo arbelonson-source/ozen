@@ -374,6 +374,14 @@ struct PhasePresentation {
 
     private init(engineFailure: EngineUnavailability?, engine: TranscriptionEngineKind?, spokenLanguage: UILanguage) {
         switch engineFailure?.kind {
+        case .speechRecognitionRestricted:
+            self.init(
+                title: CaptionProblemText.speechRecognitionBlocked,
+                detail: [CaptionProblemText.whoCanAllowSpeechRecognition, tr("הקישו כדי לנסות שוב", "Tap to try again")].joined(separator: " · "),
+                systemImage: "waveform.slash",
+                tint: .red,
+                action: .retry
+            )
         case .permissionDenied:
             self.init(
                 title: tr("אין אישור לזיהוי דיבור", "No speech recognition permission"),

@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,7 +71,10 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
     val busy by models.captionsBusy.collectAsStateWithLifecycle()
     val memory = models.totalMemoryBytes
     val language = settings.spokenLanguage
-    val speed = settings.effectiveGflops
+    // A speed that came over from another phone with the settings is not
+    // this phone's: it rated the models and recommended one for the old
+    // phone, and its test counted as already taken here.
+    val speed = settings.gflopsOn(Build.MODEL.orEmpty())
     // A model refused for too little memory is never used: the one in use
     // stays chosen, and the refusal shows under the refused model's row.
     val chosen = switching.takeIf { it !is PhoneModelSwitch.TooLittleMemory }?.fileOrNull ?: settings.phoneModel.file

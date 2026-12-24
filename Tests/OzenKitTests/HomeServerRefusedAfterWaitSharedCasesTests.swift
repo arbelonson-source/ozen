@@ -59,11 +59,11 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         let captions = captions(server: server, phone: phone)
         defer { captions.stop() }
         await captions.start(settings: serverSettings)
-        #expect(await eventually(within: .seconds(10)) { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == nil }, "\(item.name)")
+        #expect(await eventually { captions.phase.failure?.engineUnavailability == offline && captions.scheduledRetry == nil }, "\(item.name)")
         try await Task.sleep(for: .milliseconds(200))
         server.availability = .unavailable(item.answer.unavailability)
         let expected = item.expect.unavailability
-        let reached = await eventually(within: .seconds(5)) {
+        let reached = await eventually {
             captions.phase.failure?.engineUnavailability?.kind == expected.kind && captions.phase.failure?.engineUnavailability?.detail == expected.detail
         }
         #expect(reached, "\(item.name): still \(String(describing: captions.phase.failure?.engineUnavailability))")
@@ -80,15 +80,15 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         let captions = captions(server: server, phone: phone)
         defer { captions.stop() }
         await captions.start(settings: serverSettings)
-        #expect(await eventually(within: .seconds(10)) { captions.phase == .listening && captions.activeEngineKind == .homeServer }, "\(item.name)")
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer }, "\(item.name)")
         server.availability = .unavailable(offline)
         server.endStream(throwing: offline)
-        #expect(await eventually(within: .seconds(10)) { captions.phase == .listening && captions.activeEngineKind == .whisperKit }, "\(item.name)")
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit }, "\(item.name)")
         #expect(captions.coverReason == offline.kind, "\(item.name)")
         try await Task.sleep(for: .milliseconds(200))
         server.availability = .unavailable(item.answer.unavailability)
         let expected = item.expect.unavailability
-        let reached = await eventually(within: .seconds(5)) { captions.coverReason == expected.kind }
+        let reached = await eventually { captions.coverReason == expected.kind }
         #expect(reached, "\(item.name): still covering for \(String(describing: captions.coverReason)) \(String(describing: captions.coverDetail))")
         #expect(captions.coverDetail == expected.detail, "\(item.name)")
         server.availability = .available

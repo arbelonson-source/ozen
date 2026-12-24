@@ -664,7 +664,7 @@ public enum HebrewText {
     /// one of the attached prepositions ("le-savta'le", "to grandma'le").
     public static func stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, leaving stem: String) -> Bool {
         if stripAttachedPrefix(from: normalizedWord, leaving: stem) { return true }
-        if hasFinalLetterCandidate(rawWord) {
+        if hasFinalLetterCandidate(splittingPresentationForms(rawWord)) {
             let typed = typedSpelling(rawWord)
             if typed != normalizedWord, stripAttachedPrefix(from: typed, leaving: stem) { return true }
         }

@@ -27,7 +27,7 @@ public enum CaptionColors {
     public static let deepBlue: RGB = (red: 0, green: 0.25, blue: 0.7)
 
     public static let darkLook = Look(background: black, text: white, pendingText: white, pendingAlpha: 0.78, numberText: yellow, chrome: white)
-    public static let highContrastLook = Look(background: black, text: yellow, pendingText: yellow, pendingAlpha: 0.78, numberText: white, chrome: yellow)
+    public static let highContrastLook = Look(background: black, text: yellow, pendingText: yellow, pendingAlpha: 0.85, numberText: white, chrome: yellow)
     public static let lightLook = Look(background: white, text: black, pendingText: black, pendingAlpha: 0.7, numberText: deepBlue, chrome: black)
 
     public static func look(for theme: DisplayPreferences.Theme) -> Look {
@@ -60,4 +60,15 @@ public enum CaptionColors {
     public static let keywordHighlight: RGB = (red: 1, green: 1, blue: 0)
     public static let keywordHighlightAlphaOnDark: Double = 0.22
     public static let keywordHighlightAlphaOnLight: Double = 0.35
+    public static let keywordPillAlpha: Double = 0.9
+
+    public static func highlightField(onDark: Bool) -> RGB {
+        let alpha = onDark ? keywordHighlightAlphaOnDark : keywordHighlightAlphaOnLight
+        let screen = onDark ? black : white
+        return (
+            red: keywordHighlight.red * alpha + screen.red * (1 - alpha),
+            green: keywordHighlight.green * alpha + screen.green * (1 - alpha),
+            blue: keywordHighlight.blue * alpha + screen.blue * (1 - alpha)
+        )
+    }
 }

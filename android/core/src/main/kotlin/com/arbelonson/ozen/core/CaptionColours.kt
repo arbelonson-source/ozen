@@ -20,7 +20,7 @@ object CaptionColours {
     val deepBlue = Rgb(0.0, 0.25, 0.7)
 
     val darkLook = Look(black, white, white, 0.78, yellow, white)
-    val highContrastLook = Look(black, yellow, yellow, 0.78, white, yellow)
+    val highContrastLook = Look(black, yellow, yellow, 0.85, white, yellow)
     val lightLook = Look(white, black, black, 0.7, deepBlue, black)
 
     fun look(theme: DisplayPreferences.Theme): Look = when (theme) {
@@ -51,6 +51,16 @@ object CaptionColours {
     val keywordHighlight = Rgb(1.0, 1.0, 0.0)
     const val KEYWORD_HIGHLIGHT_ALPHA_ON_DARK = 0.22
     const val KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT = 0.35
+
+    fun highlightField(dark: Boolean): Rgb {
+        val alpha = if (dark) KEYWORD_HIGHLIGHT_ALPHA_ON_DARK else KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT
+        val screen = if (dark) black else white
+        return Rgb(
+            keywordHighlight.first * alpha + screen.first * (1 - alpha),
+            keywordHighlight.second * alpha + screen.second * (1 - alpha),
+            keywordHighlight.third * alpha + screen.third * (1 - alpha),
+        )
+    }
 
     fun flashTint(importance: SoundEvent.Importance): Rgb = hex(
         when (importance) {

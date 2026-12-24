@@ -367,6 +367,11 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
                     "לאוזן אין הרשאה להשתמש במיקרופון. פתחו את האפליקציה כדי לתקן את זה.",
                     "Ozen doesn’t have permission to listen. Open the app to fix it."
                 )
+            case (_, .speechRecognitionRestricted?):
+                return tr(
+                    "זיהוי הדיבור חסום בטלפון הזה. אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון.",
+                    "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone."
+                )
             case (_, .permissionDenied?):
                 return tr(
                     "לאוזן אין הרשאה לזיהוי דיבור. פתחו את האפליקציה כדי לתקן את זה.",
