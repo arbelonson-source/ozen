@@ -233,7 +233,11 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
 /// previous build saved, so anything absent from the file on disk takes
 /// its default instead of failing the whole decode.
 public struct AppSettings: Codable, Sendable, Equatable {
-    public var engine: TranscriptionEngineKind
+    public var engine: TranscriptionEngineKind {
+        get { storedEngine.value }
+        set { storedEngine.set(newValue) }
+    }
+    private var storedEngine: KeptText<TranscriptionEngineKind>
     public var languageCode: String
     public var preferredInputUID: String?
     public var speakerProfiles: [SpeakerProfile]
@@ -257,7 +261,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Which service cloud captions go to: Soniox, the recommended one,
     /// on a new install. Settings from before there was a choice meant
     /// OpenRouter, whose key they were set up with.
-    public var cloudProvider: CloudProvider
+    public var cloudProvider: CloudProvider {
+        get { storedCloudProvider.value }
+        set { storedCloudProvider.set(newValue) }
+    }
+    private var storedCloudProvider: KeptText<CloudProvider>
     /// Where the home server is ("192.168.1.20", "pc.example:8765",
     /// "wss://…"); the pairing code is kept in the Keychain, not here.
     public var homeServerAddress: String
@@ -317,7 +325,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var allowCellularModelDownload: Bool
     /// Saved conversations delete themselves after this long; see
     /// `HistoryRetention`.
-    public var historyRetention: HistoryRetention
+    public var historyRetention: HistoryRetention {
+        get { storedHistoryRetention.value }
+        set { storedHistoryRetention.set(newValue) }
+    }
+    private var storedHistoryRetention: KeptText<HistoryRetention>
     /// A daily window in which only a `.critical` sound still notifies in
     /// the background; see `QuietHours`.
     public var quietHours: QuietHours
@@ -477,7 +489,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     ) {
         self.deviceModelCheck = deviceModelCheck
         self.modelFitOfferDismissed = modelFitOfferDismissed
-        self.engine = engine
+        self.storedEngine = KeptText(engine)
         self.languageCode = languageCode
         self.preferredInputUID = preferredInputUID
         self.speakerProfiles = speakerProfiles
@@ -485,7 +497,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.whisperModelVariant = whisperModelVariant
         self.allowServerFallbackForAppleSpeech = allowServerFallbackForAppleSpeech
         self.cloudModel = cloudModel
-        self.cloudProvider = cloudProvider
+        self.storedCloudProvider = KeptText(cloudProvider)
         self.homeServerAddress = homeServerAddress
         self.homeServerCertificatePin = homeServerCertificatePin
         self.homeServerBeam = min(max(homeServerBeam, Self.homeServerBeamRange.lowerBound), Self.homeServerBeamRange.upperBound)
@@ -504,7 +516,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.appLanguage = appLanguage
         self.notifyWhenInBackground = notifyWhenInBackground
         self.allowCellularModelDownload = allowCellularModelDownload
-        self.historyRetention = historyRetention
+        self.storedHistoryRetention = KeptText(historyRetention)
         self.quietHours = quietHours
         self.nameAlertOfferDismissed = nameAlertOfferDismissed
         self.betterModelOfferDeclines = betterModelOfferDeclines
@@ -606,13 +618,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case engine, languageCode, preferredInputUID, speakerProfiles, creditLine
-        case whisperModelVariant, handPickedWhisperVariant, allowServerFallbackForAppleSpeech, cloudModel, cloudProvider, homeServerAddress, homeServerCertificatePin, homeServerBeam, display
+        case storedEngine = "engine", languageCode, preferredInputUID, speakerProfiles, creditLine
+        case whisperModelVariant, handPickedWhisperVariant, allowServerFallbackForAppleSpeech, cloudModel, storedCloudProvider = "cloudProvider", homeServerAddress, homeServerCertificatePin, homeServerBeam, display
         case flashCameraLight
         case hapticOnSpeechResume, speakerSimilarityThreshold, speakerThresholdScale
         case keywordAlerts, soundAlerts, saveHistory
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
-        case notifyWhenInBackground, allowCellularModelDownload, historyRetention
+        case notifyWhenInBackground, allowCellularModelDownload, storedHistoryRetention = "historyRetention"
         case quietHours
         case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed
     }
@@ -620,7 +632,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AppSettings.default
-        engine = container.lenient(TranscriptionEngineKind.self, forKey: .engine) ?? defaults.engine
+        storedEngine = container.kept(forKey: .storedEngine, standIn: defaults.engine)
         languageCode = container.lenient(String.self, forKey: .languageCode) ?? defaults.languageCode
         preferredInputUID = container.lenient(String.self, forKey: .preferredInputUID)
         speakerProfiles = container.lenientArray(of: SpeakerProfile.self, forKey: .speakerProfiles)?
@@ -633,7 +645,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         handPickedWhisperVariant = container.lenient(String.self, forKey: .handPickedWhisperVariant)
         allowServerFallbackForAppleSpeech = container.lenient(Bool.self, forKey: .allowServerFallbackForAppleSpeech) ?? defaults.allowServerFallbackForAppleSpeech
         cloudModel = container.lenient(String.self, forKey: .cloudModel).flatMap { $0.isEmpty ? nil : $0 } ?? defaults.cloudModel
-        cloudProvider = container.lenient(CloudProvider.self, forKey: .cloudProvider) ?? .openRouter
+        storedCloudProvider = container.kept(forKey: .storedCloudProvider, standIn: .openRouter)
         homeServerAddress = container.lenient(String.self, forKey: .homeServerAddress) ?? defaults.homeServerAddress
         homeServerCertificatePin = container.lenient(String.self, forKey: .homeServerCertificatePin).flatMap { CertificatePin.isWellFormed($0) ? $0 : nil }
         homeServerBeam = container.lenient(Int.self, forKey: .homeServerBeam)
@@ -664,7 +676,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         appLanguage = container.lenient(AppLanguage.self, forKey: .appLanguage) ?? defaults.appLanguage
         notifyWhenInBackground = container.lenient(Bool.self, forKey: .notifyWhenInBackground) ?? defaults.notifyWhenInBackground
         allowCellularModelDownload = container.lenient(Bool.self, forKey: .allowCellularModelDownload) ?? defaults.allowCellularModelDownload
-        historyRetention = container.lenient(HistoryRetention.self, forKey: .historyRetention) ?? defaults.historyRetention
+        storedHistoryRetention = container.kept(forKey: .storedHistoryRetention, standIn: defaults.historyRetention)
         quietHours = container.lenient(QuietHours.self, forKey: .quietHours) ?? defaults.quietHours
         nameAlertOfferDismissed = container.lenient(Bool.self, forKey: .nameAlertOfferDismissed) ?? defaults.nameAlertOfferDismissed
         betterModelOfferDeclines = max(0, container.lenient(Int.self, forKey: .betterModelOfferDeclines) ?? 0)
@@ -1049,11 +1061,48 @@ extension KeyedDecodingContainer {
         try? decodeIfPresent(type, forKey: key)
     }
 
+    /// The setting under `key`, or `standIn` when it's missing or can't be
+    /// read. Text this build doesn't know (a retention, engine or service
+    /// from a newer version) is kept to write back: see `KeptText`.
+    func kept<T: RawRepresentable & Equatable & Sendable>(forKey key: Key, standIn: T) -> KeptText<T> where T.RawValue == String {
+        guard let raw = lenient(String.self, forKey: key) else { return KeptText(standIn) }
+        guard let value = T(rawValue: raw) else { return KeptText(standIn, unread: raw) }
+        return KeptText(value)
+    }
+
     /// Like `lenient`, but for a list: an entry that can't be read is
     /// dropped and the rest are kept.
     func lenientArray<T: Decodable>(of type: T.Type, forKey key: Key) -> [T]? {
         guard let entries = try? decodeIfPresent([LenientEntry<T>].self, forKey: key) else { return nil }
         return entries.compactMap(\.value)
+    }
+}
+
+/// A setting's value, and the text a newer version saved for it that this
+/// one couldn't read. The app behaves as `value` (the stand-in) meanwhile,
+/// but the file keeps the newer version's text until the person changes
+/// the setting: going back to an older version, or from a test version to
+/// the store's, mustn't quietly turn "delete after a week" into "keep
+/// forever" at the next save of something else.
+struct KeptText<Value: RawRepresentable & Equatable & Sendable>: Encodable, Equatable, Sendable where Value.RawValue == String {
+    private(set) var value: Value
+    private var unread: String?
+
+    init(_ value: Value, unread: String? = nil) {
+        self.value = value
+        self.unread = unread
+    }
+
+    /// Setting what it already holds is no change and keeps the text.
+    mutating func set(_ newValue: Value) {
+        guard newValue != value else { return }
+        value = newValue
+        unread = nil
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(unread ?? value.rawValue)
     }
 }
 

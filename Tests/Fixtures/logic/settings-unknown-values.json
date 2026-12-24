@@ -1,0 +1,263 @@
+{
+ "note": "A setting value saved by a newer version that this version can't read (history retention, engine, cloud provider). The phone behaves as the stand-in in 'reads', but writes the saved text back unchanged until the person changes that setting, so a downgrade can't quietly turn auto-delete into keep forever. Each case: load 'file', check 'reads', apply 'changes' in order (key, raw value), save, and the saved file has the 'saved' values; loading and saving that file again keeps them.",
+ "cases": [
+  {
+   "note": "unknown retention value survives an unrelated save",
+   "file": {
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "fortnight",
+    "languageCode": "en"
+   }
+  },
+  {
+   "note": "changing retention replaces the unknown value",
+   "file": {
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "retention",
+     "week"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "week"
+   }
+  },
+  {
+   "note": "changing retention away and back writes the value chosen last",
+   "file": {
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "retention",
+     "week"
+    ],
+    [
+     "retention",
+     "forever"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "forever"
+   }
+  },
+  {
+   "note": "setting retention to what it already shows is no change: the unknown value stays",
+   "file": {
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "retention",
+     "forever"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "fortnight"
+   }
+  },
+  {
+   "note": "a known retention is written as it is",
+   "file": {
+    "historyRetention": "week"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "week"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "week"
+   }
+  },
+  {
+   "note": "a retention of the wrong type is not kept: the default is written",
+   "file": {
+    "historyRetention": 7
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "historyRetention": "forever"
+   }
+  },
+  {
+   "note": "unknown engine survives an unrelated save",
+   "file": {
+    "engine": "quantum",
+    "languageCode": "ar"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "engine": "quantum",
+    "languageCode": "en"
+   }
+  },
+  {
+   "note": "changing engine replaces the unknown value",
+   "file": {
+    "engine": "quantum"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "engine",
+     "cloud"
+    ]
+   ],
+   "saved": {
+    "engine": "cloud"
+   }
+  },
+  {
+   "note": "unknown cloud provider survives an unrelated save",
+   "file": {
+    "engine": "cloud",
+    "cloudProvider": "futureCloud"
+   },
+   "reads": {
+    "engine": "cloud",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "engine": "cloud",
+    "cloudProvider": "futureCloud"
+   }
+  },
+  {
+   "note": "changing cloud provider replaces the unknown value",
+   "file": {
+    "engine": "cloud",
+    "cloudProvider": "futureCloud"
+   },
+   "reads": {
+    "engine": "cloud",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "cloudProvider",
+     "soniox"
+    ]
+   ],
+   "saved": {
+    "cloudProvider": "soniox"
+   }
+  },
+  {
+   "note": "all three unknown: an unrelated save keeps every one",
+   "file": {
+    "engine": "quantum",
+    "cloudProvider": "futureCloud",
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "languageCode",
+     "en"
+    ]
+   ],
+   "saved": {
+    "engine": "quantum",
+    "cloudProvider": "futureCloud",
+    "historyRetention": "fortnight"
+   }
+  },
+  {
+   "note": "all three unknown: changing one leaves the other two unknown values",
+   "file": {
+    "engine": "quantum",
+    "cloudProvider": "futureCloud",
+    "historyRetention": "fortnight"
+   },
+   "reads": {
+    "engine": "whisperKit",
+    "cloudProvider": "openRouter",
+    "retention": "forever"
+   },
+   "changes": [
+    [
+     "retention",
+     "month"
+    ]
+   ],
+   "saved": {
+    "engine": "quantum",
+    "cloudProvider": "futureCloud",
+    "historyRetention": "month"
+   }
+  }
+ ]
+}

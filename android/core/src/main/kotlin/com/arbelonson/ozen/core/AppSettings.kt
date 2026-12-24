@@ -258,7 +258,7 @@ data class DisplayPreferences(
  * settings object, the way Swift's struct copies on assignment.
  */
 class AppSettings(
-    var engine: TranscriptionEngineKind,
+    engine: TranscriptionEngineKind,
     var languageCode: String,
     var preferredInputUID: String?,
     var speakerProfiles: List<SpeakerProfile>,
@@ -282,12 +282,7 @@ class AppSettings(
      * secret store, never in this file.
      */
     var cloudModel: String = CloudSpeech.ACCURATE_MODEL,
-    /**
-     * Which service cloud captions go to: Soniox, the recommended one,
-     * on a new install. Settings from before there was a choice meant
-     * OpenRouter, whose key they were set up with.
-     */
-    var cloudProvider: CloudProvider = CloudProvider.Soniox,
+    cloudProvider: CloudProvider = CloudProvider.Soniox,
     /**
      * The services the person agreed to send microphone sound and the word
      * lists to. A key is saved for a service only after this; keys saved
@@ -350,11 +345,7 @@ class AppSettings(
      * Off by default: a model is hundreds of megabytes.
      */
     var allowCellularModelDownload: Boolean = false,
-    /**
-     * Saved conversations delete themselves after this long; see
-     * `HistoryRetention`.
-     */
-    var historyRetention: HistoryRetention = HistoryRetention.Forever,
+    historyRetention: HistoryRetention = HistoryRetention.Forever,
     /**
      * A daily window in which only a critical sound still notifies in
      * the background; see `QuietHours`.
@@ -402,6 +393,45 @@ class AppSettings(
     /** Selects the encrypted code file committed with this address. Older installations use the original file. */
     var homeServerCodeId: UUID? = null,
 ) {
+    /**
+     * Text a newer version saved for [engine], [cloudProvider] or
+     * [historyRetention] that this one couldn't read, by key. The app
+     * behaves as the stand-in value meanwhile, but [toJson] writes the
+     * newer version's text back until the person changes that setting:
+     * going back to an older version, or from a test version to the
+     * store's, mustn't quietly turn "delete after a week" into "keep
+     * forever" at the next save of something else. Setting what a
+     * setting already holds is no change and keeps the text.
+     */
+    private val unread = mutableMapOf<String, String>()
+
+    var engine: TranscriptionEngineKind = engine
+        set(value) {
+            if (value != field) unread.remove("engine")
+            field = value
+        }
+
+    /**
+     * Which service cloud captions go to: Soniox, the recommended one,
+     * on a new install. Settings from before there was a choice meant
+     * OpenRouter, whose key they were set up with.
+     */
+    var cloudProvider: CloudProvider = cloudProvider
+        set(value) {
+            if (value != field) unread.remove("cloudProvider")
+            field = value
+        }
+
+    /**
+     * Saved conversations delete themselves after this long; see
+     * `HistoryRetention`.
+     */
+    var historyRetention: HistoryRetention = historyRetention
+        set(value) {
+            if (value != field) unread.remove("historyRetention")
+            field = value
+        }
+
     var homeServerBeam: Int = minOf(maxOf(homeServerBeam, homeServerBeamRange.first), homeServerBeamRange.last)
 
     var vocabulary: List<String> = VocabularyHints.normalized(vocabulary)
@@ -583,6 +613,7 @@ class AppSettings(
         other.homeServerBeam = homeServerBeam
         other.vocabulary = vocabulary
         other.wordFixes = wordFixes
+        other.unread += unread
         return other
     }
 
@@ -593,7 +624,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, unread,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -608,7 +639,7 @@ class AppSettings(
      * instead of writing a file nothing can read.
      */
     fun toJson(): String = buildJsonObject {
-        put("engine", engine.rawValue)
+        put("engine", unread["engine"] ?: engine.rawValue)
         put("languageCode", languageCode)
         preferredInputUID?.let { put("preferredInputUID", it) }
         put("speakerProfiles", JsonArray(speakerProfiles.map { it.toJsonObject() }))
@@ -616,7 +647,7 @@ class AppSettings(
         put("whisperModelVariant", whisperModelVariant)
         put("allowServerFallbackForAppleSpeech", allowServerFallbackForAppleSpeech)
         put("cloudModel", cloudModel)
-        put("cloudProvider", cloudProvider.rawValue)
+        put("cloudProvider", unread["cloudProvider"] ?: cloudProvider.rawValue)
         put("cloudSoundAcknowledged", JsonArray(CloudProvider.entries.filter { it in cloudSoundAcknowledged }.map { JsonPrimitive(it.rawValue) }))
         put("homeServerAddress", homeServerAddress)
         put("homeServerBeam", homeServerBeam)
@@ -638,7 +669,7 @@ class AppSettings(
         put("appLanguage", appLanguage.rawValue)
         put("notifyWhenInBackground", notifyWhenInBackground)
         put("allowCellularModelDownload", allowCellularModelDownload)
-        put("historyRetention", historyRetention.rawValue)
+        put("historyRetention", unread["historyRetention"] ?: historyRetention.rawValue)
         put("quietHours", Json.parseToJsonElement(quietHours.toJson()))
         put("nameAlertOfferDismissed", nameAlertOfferDismissed)
         put("betterModelOfferDeclines", betterModelOfferDeclines)
@@ -839,6 +870,14 @@ class AppSettings(
                 threshold = defaults.speakerSimilarityThreshold
             }
             settings.speakerSimilarityThreshold = threshold
+            val known = mapOf(
+                "engine" to TranscriptionEngineKind.entries.map { it.rawValue },
+                "cloudProvider" to CloudProvider.entries.map { it.rawValue },
+                "historyRetention" to HistoryRetention.entries.map { it.rawValue },
+            )
+            for ((key, names) in known) {
+                container.lenientString(key)?.takeIf { it !in names }?.let { settings.unread[key] = it }
+            }
             settings.speechRate = minOf(maxOf(container.lenientFloat("speechRate") ?: defaults.speechRate, 0.2f), 0.7f)
             return settings
         }
