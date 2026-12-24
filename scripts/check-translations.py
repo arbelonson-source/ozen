@@ -461,6 +461,27 @@ def check_permission_prompts():
     return problems
 
 
+def check_home_screen_name():
+    """The name under the icon on a phone set to Hebrew is the one the app
+    calls itself in Hebrew (its tr() for the English name), on both phones;
+    every other language keeps the English name."""
+    english = re.search(r'CFBundleDisplayName: "([^"]*)"', Path("project.yml").read_text(encoding="utf-8"))
+    english = english.group(1) if english else None
+    hebrew = hebrew_texts().get(english)
+    if not english or not hebrew:
+        return ["check_home_screen_name: project.yml's CFBundleDisplayName or the app's tr() for that name changed shape; update this check"]
+    catalog = json.loads(Path("App/Ozen/InfoPlist.xcstrings").read_text(encoding="utf-8"))["strings"]
+    names = {code: entry.get("stringUnit", {}).get("value") for code, entry in catalog.get("CFBundleDisplayName", {}).get("localizations", {}).items()}
+    problems = [f"App/Ozen/InfoPlist.xcstrings: CFBundleDisplayName ({code}) is {names.get(code)!r}, not {want!r}"
+                for code, want in [("he", hebrew)] + [(code, english) for code in SYSTEM_LANGUAGES] if names.get(code) != want]
+    for folder, want in [("values", english), ("values-iw", hebrew)]:
+        path = Path(f"android/app/src/main/res/{folder}/strings.xml")
+        found = re.search(r'<string name="app_name"[^>]*>([^<]*)</string>', path.read_text(encoding="utf-8")) if path.is_file() else None
+        if (found.group(1) if found else None) != want:
+            problems.append(f"{path}: app_name is {found.group(1) if found else None!r}, not {want!r}")
+    return problems
+
+
 CJK = "\u3400-\u9fff\u3000-\u303f\uff00-\uffef"
 ASCII_BESIDE_CHINESE = re.compile(f"(?<=[{CJK}])[,;:!?()]|[,;:!?()](?=[{CJK}])")
 
@@ -545,8 +566,9 @@ def check_quoted_labels(keys):
     button that isn't on the screen."""
     table = json.loads(TRANSLATIONS_PATH.read_text(encoding="utf-8"))
     languages = {"hebrew": hebrew_texts()} | {language: table[language] for language in TRANSLATED_LANGUAGES}
-    # iOS lists the app by this name in every language (searching Control
-    # Center for it, say), so it stays as it is inside any translation.
+    # iOS lists the app by this name (searching Control Center for it, say)
+    # in every language but Hebrew, where it shows the app's Hebrew name, so
+    # it stays as it is inside any other translation.
     display_name = re.search(r'CFBundleDisplayName: "([^"]*)"', Path("project.yml").read_text(encoding="utf-8"))
     display_name = display_name.group(1) if display_name else None
     # Hebrew writes its quotes, and the gershayim of an abbreviation, as a
@@ -556,9 +578,11 @@ def check_quoted_labels(keys):
                 for key, text in entries.items() if '"' in text]
     for key in sorted(keys):
         for quoted in re.findall(r'["\u201c]([^"\u201d]+)["\u201d]', key) + arrow_labels(key, keys):
-            if quoted not in keys or quoted == display_name:
+            if quoted not in keys:
                 continue
             for language, entries in languages.items():
+                if quoted == display_name and language != "hebrew":
+                    continue
                 if key in entries and quoted in entries and entries[quoted] not in entries[key]:
                     problems.append(f"{language}: {key[:50]!r} quotes {quoted!r}, not as that label reads there ({entries[quoted]!r}): {entries[key]!r}")
     return problems
@@ -779,6 +803,7 @@ def main():
         all_problems += check_system_strings()
         all_problems += check_siri_phrases()
         all_problems += check_permission_prompts()
+        all_problems += check_home_screen_name()
         all_problems += check_system_wording()
         all_problems += check_chinese_punctuation()
         all_problems += check_quoted_labels(keys)
