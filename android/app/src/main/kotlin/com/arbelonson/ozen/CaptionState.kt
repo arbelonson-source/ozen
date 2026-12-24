@@ -132,6 +132,8 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
+    val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
@@ -200,6 +202,7 @@ data class CaptionScreenState(
         keepAwakeWhileListening = keepAwakeWhileListening,
         lastActivityAt = lastActivityAt,
         now = maxOf(now, lastActivityAt ?: 0.0),
+        isOnCharger = onCharger,
     )
 
     fun hidesButtons(autoHide: Boolean, followingLatest: Boolean, screenReaderOn: Boolean, pointerAccessOn: Boolean = false, lastTouchAt: Double, now: Double): Boolean =
@@ -568,6 +571,10 @@ object CaptionState {
 
     fun phoneSoundStopped(show: Boolean) {
         state.value = state.value.copy(phoneSoundStopped = show)
+    }
+
+    fun onCharger(on: Boolean) {
+        if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
     }
 
     fun battery(warning: BatteryWarning?) {

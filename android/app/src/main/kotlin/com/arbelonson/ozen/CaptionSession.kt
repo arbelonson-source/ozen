@@ -1461,9 +1461,11 @@ class CaptionSession(
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        CaptionState.onCharger(pluggedIn)
         batteryWatch.reading(
             level = level.takeIf { it >= 0 && scale > 0 }?.let { it.toFloat() / scale },
-            pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+            pluggedIn = pluggedIn,
             listening = microphoneOn,
         )
     }

@@ -134,7 +134,8 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
-            now: max(awakeClock, viewModel.lastCaptionActivityAt ?? 0)
+            now: max(awakeClock, viewModel.lastCaptionActivityAt ?? 0),
+            isOnCharger: battery.isOnCharger
         )
     }
 

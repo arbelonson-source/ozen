@@ -417,6 +417,20 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `on the charger the screen stays on through a long quiet, and locks as usual once unplugged`() {
+        CaptionState.clear()
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        CaptionState.onCharger(true)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 8 * 3_600))
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+        CaptionState.onCharger(false)
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        CaptionState.clear()
+    }
+
+    @Test
     fun `around the lines the state stays the same from one word or line to the next and follows what the screen shows`() {
         CaptionState.clear()
         val finished = TranscriptSegment(id = UUID.randomUUID(), text = "We met", isCommitted = true, startTimestamp = 1.0, lastUpdateTimestamp = 1.0)
