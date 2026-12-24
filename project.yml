@@ -71,8 +71,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDevelopmentRegion: he
         CFBundleDisplayName: "Ozen"
-        # The home screen shows the English name; Siri still answers to the
-        # Hebrew one ("start captions in Ozen", said in Hebrew).
+        # The home screen shows this name, or the Hebrew one on a phone set
+        # to Hebrew (InfoPlist.xcstrings); Siri answers to the Hebrew name
+        # whatever the phone's language ("start captions in Ozen", said in
+        # Hebrew).
         INAlternativeAppNames:
           - INAlternativeAppName: "אוזן"
             INAlternativeAppNamePronunciationHint: "Ozen"
