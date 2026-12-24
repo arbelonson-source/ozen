@@ -49,6 +49,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -782,6 +783,21 @@ class OnboardingDeviceTest {
         compose.onNodeWithTag("model-page-keep").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("5 of 7").fetchSemanticsNodes().isNotEmpty() }
         assertEquals("Keep chose a model before the phone test said which", emptyList<Pair<String, Boolean>>(), models.chosen.toList())
+    }
+
+    // With settings moved from a slower phone and no test taken here yet,
+    // Keep chose the model that suited the old phone.
+    @Test
+    fun keepTheRecommendedModelIgnoresASpeedMeasuredOnAnotherPhone() {
+        app.settings.change { it.phoneSpeed = PhoneSpeed(gflops = 20.0, threads = 4, measuredAt = 1_000.0, device = "another phone") }
+        val models = FakePhoneModels(app.settings)
+        showTheWalkthroughWith(models)
+        toTheModelPage()
+        val untested = recommendedPhoneModel(UILanguage.Hebrew, null, models.totalMemoryBytes).file
+        assertNotEquals(untested, recommendedPhoneModel(UILanguage.Hebrew, 20.0, models.totalMemoryBytes).file)
+        compose.onNodeWithTag("model-page-keep").performScrollTo().performClick()
+        compose.waitUntil(5_000) { models.chosen.isNotEmpty() }
+        assertEquals("Keep chose by the other phone's speed", untested to false, models.chosen.last())
     }
 
     @Test

@@ -818,6 +818,9 @@ private fun HomeComputerSection(
     val saved = current.homeServerAddress
     var address by addressDraft
     val hasCode by engineSettings.pairingCodeHeld.collectAsStateWithLifecycle()
+    val codeUnopened by engineSettings.pairingCodeUnopened.collectAsStateWithLifecycle()
+    // A saved code that would not open is not shown as saved, but it can still be tested: the answer says why.
+    val codeToTest = hasCode || codeUnopened
     var code by codeDraft
     var codeSaveFailed by remember { mutableStateOf(false) }
     val codeDeleteFailed by engineSettings.pairingCodeDeleteFailed.collectAsStateWithLifecycle()
@@ -987,10 +990,10 @@ private fun HomeComputerSection(
                 if (codeSaveFailed) Warning(tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again."))
             }
         }
-        if (engineSettings.canTestConnection(address, code, hasCode) || check != null) {
+        if (engineSettings.canTestConnection(address, code, codeToTest) || check != null) {
             item {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                    if (engineSettings.canTestConnection(address, code, hasCode)) {
+                    if (engineSettings.canTestConnection(address, code, codeToTest)) {
                         val checkingText = tr("בודקים…", "Checking…")
                         PrimaryButton(
                             tr("בדיקת חיבור", "Test connection"),
@@ -1184,6 +1187,7 @@ internal fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lan
         HomeServerCheck.NeedsEncryptedAddress -> tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://") to cautionOrange()
         HomeServerCheck.AnsweredWrongly -> HomeServer.answeredWronglyText() to cautionOrange()
         HomeServerCheck.Busy -> HomeServer.busyText() to cautionOrange()
+        HomeServerCheck.CodeNotOpened -> HomeServer.codeNotOpenedText() to cautionOrange()
         HomeServerCheck.SecureMismatch -> HomeServer.secureMismatchText() to cautionOrange()
         HomeServerCheck.LanguageNotCovered -> HomeServer.languageNotCoveredTitle(language) to cautionOrange()
     }

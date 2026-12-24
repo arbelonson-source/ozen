@@ -193,6 +193,66 @@
         {"op": "sees", "what": "chosenDownload"},
         {"op": "tried", "starter": 1, "chosen": 2}
       ]
+    },
+    {
+      "name": "the starter's download failed over a damaged file, not the connection: it stays given up when the connection returns",
+      "steps": [
+        {"op": "starterDownload", "ends": "damaged"},
+        {"op": "chosenDownload", "ends": "cutOff"},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 1},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "connection", "to": "offline"},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 1, "chosen": 2}
+      ]
+    },
+    {
+      "name": "Retry brings a cut-off starter back, then it can't be loaded while the connection is gone: it stays given up when the connection returns",
+      "steps": [
+        {"op": "starterDownload", "ends": "cutOff"},
+        {"op": "chosenDownload", "ends": "cutOff"},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 1},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "starterDownload", "ends": "cannotLoad", "connectionMeanwhile": ["offline"]},
+        {"op": "retryTap"},
+        {"op": "tried", "starter": 2, "chosen": 1},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 2, "chosen": 2}
+      ]
+    },
+    {
+      "name": "the connection drops and returns while the starter's download is still being tried, then it reports the cut-off: the starter is tried once more, then the chosen model's own download",
+      "steps": [
+        {"op": "starterDownload", "ends": "cutOff", "connectionMeanwhile": ["offline", "wifi"]},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "start"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 2, "chosen": 1}
+      ]
+    },
+    {
+      "name": "the starter's download arrives damaged while the connection is gone: it stays given up when the connection returns",
+      "steps": [
+        {"op": "starterDownload", "ends": "damaged", "connectionMeanwhile": ["offline"]},
+        {"op": "chosenDownload", "ends": "cutOff"},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 0},
+        {"op": "sees", "what": "downloadFailed"},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 1, "chosen": 1}
+      ]
     }
   ]
 }

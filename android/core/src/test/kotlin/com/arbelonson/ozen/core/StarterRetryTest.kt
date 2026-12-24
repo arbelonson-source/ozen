@@ -32,7 +32,14 @@ class StarterRetryTest {
         allowCellularModelDownload = mobileData
     }
 
-    private fun cutOff() = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "the connection was lost")
+    private fun cutOff() = EngineAvailability.Unavailable(EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "the connection was lost", connectionLost = true))
+
+    private fun conditions(name: String) = when (name) {
+        "offline" -> NetworkConditions.offline
+        "wifi" -> NetworkConditions.wifi
+        "mobile" -> NetworkConditions.cellular
+        else -> null
+    }
 
     private suspend fun runCase(entry: JsonObject, scope: TestScope) {
         val name = entry.getValue("name").jsonPrimitive.content
@@ -76,20 +83,26 @@ class StarterRetryTest {
         try {
             for (step in entry.getValue("steps").jsonArray.map { it.jsonObject }) {
                 when (step.getValue("op").jsonPrimitive.content) {
-                    "starterDownload" -> when (step.getValue("ends").jsonPrimitive.content) {
-                        "works" -> {
-                            starter.availability = EngineAvailability.Available
-                            starter.duringPrepare = { starter.pendingDownload = null }
+                    "starterDownload" -> {
+                        var then: (() -> Unit)? = null
+                        when (step.getValue("ends").jsonPrimitive.content) {
+                            "works" -> {
+                                starter.availability = EngineAvailability.Available
+                                then = { starter.pendingDownload = null }
+                            }
+                            "cutOff" -> starter.availability = cutOff()
+                            "damaged" -> starter.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "the file did not arrive as published")
+                            "cannotLoad" -> starter.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelLoadFailed, "the file can't be read")
+                            else -> throw AssertionError("$name: unknown step $step")
                         }
-                        "cutOff" -> {
-                            starter.availability = cutOff()
-                            starter.duringPrepare = null
+                        val meanwhile = step["connectionMeanwhile"]?.jsonArray?.map { conditions(it.jsonPrimitive.content) ?: throw AssertionError("$name: unknown step $step") }.orEmpty()
+                        starter.duringPrepare = if (meanwhile.isEmpty()) then else {
+                            {
+                                starter.duringPrepare = then
+                                meanwhile.forEach { monitor.change(it) }
+                                then?.invoke()
+                            }
                         }
-                        "cannotLoad" -> {
-                            starter.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelLoadFailed, "the file can't be read")
-                            starter.duringPrepare = null
-                        }
-                        else -> throw AssertionError("$name: unknown step $step")
                     }
                     "chosenDownload" -> when (step.getValue("ends").jsonPrimitive.content) {
                         "goesOn" -> {
@@ -114,14 +127,7 @@ class StarterRetryTest {
                     "start" -> running += scope.async { pipeline.start(settings) }
                     "retryTap" -> running += scope.async { pipeline.retryAfterTap() }
                     "timedRetry" -> running += scope.async { pipeline.retry() }
-                    "connection" -> monitor.change(
-                        when (step.getValue("to").jsonPrimitive.content) {
-                            "offline" -> NetworkConditions.offline
-                            "wifi" -> NetworkConditions.wifi
-                            "mobile" -> NetworkConditions.cellular
-                            else -> throw AssertionError("$name: unknown step $step")
-                        },
-                    )
+                    "connection" -> monitor.change(conditions(step.getValue("to").jsonPrimitive.content) ?: throw AssertionError("$name: unknown step $step"))
                     "sees" -> {
                         val what = step.getValue("what").jsonPrimitive.content
                         assertTrue(eventually { sees(what) }, "$name: expected $what, got ${pipeline.phase}, starter cover ${pipeline.coversWithStarter}")
@@ -157,7 +163,7 @@ class StarterRetryTest {
     @Test
     fun `the starter comes back, or stays out, the same way in every shared case`() = runTest {
         val cases = table.getValue("cases").jsonArray.map { it.jsonObject }
-        assertTrue(cases.size >= 11)
+        assertTrue(cases.size >= 15)
         val failures = ArrayList<String>()
         for (entry in cases) {
             try {

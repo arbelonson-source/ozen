@@ -1206,7 +1206,7 @@ class CaptionPipeline(
         // dropped out), the phone's model can take seconds to load; the
         // microphone listens from now, and what is said meanwhile waits in
         // its stream for the model instead of being lost.
-        val earlySource: Flow<FloatArray>? = if (isCoveringForCloud) startCaptureOrNull() else null
+        val earlySource = if (isCoveringForCloud) startTaggedCaptureOrNull() else null
         earlyCaptureRun = if (earlySource == null) null else run
         // The real microphone only starts recording when its flow is first
         // collected: collected from here, what is said while the model
@@ -1290,7 +1290,7 @@ class CaptionPipeline(
             fan = earlyFan
         } else {
             try {
-                fan = audioFanOut(audio.startCapture(), run)
+                fan = audioFanOut(audio.startTaggedCapture(), run)
             } catch (error: Exception) {
                 fail(PipelineFailure.Kind.AudioSessionFailed, describe(error))
                 return
@@ -1342,7 +1342,7 @@ class CaptionPipeline(
         if (runID != run) return abandon(fan)
         finalsHandled = 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
-        val embedderAudio = fan.outputs[1]
+        val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
         if (!awaitsConnection) publishListening()
@@ -1438,6 +1438,7 @@ class CaptionPipeline(
         soundsOnlyAskedDuringCall = false
         starterGivenUp = false
         starterCutOff = false
+        connectionBackDuringStarter = false
         if (starterCover && waitingModelJob == null) preparing?.engine?.let { starting -> scope.launch { starting.cancelDownload() } }
         starterCover = false
         endWaitingModel()
@@ -2528,9 +2529,9 @@ class CaptionPipeline(
         return startCaptureOrNull()
     }
 
-    private fun audioFanOut(source: Flow<FloatArray>, run: UUID) = FlowAudioFanOut(
-        scope,
+    private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
         source,
+        scope,
         count = if (soundDetector == null) 2 else 3,
         onGlitch = { if (runID == run) statsData.glitchedAudioChunks += 1 },
         onFailure = { error ->
@@ -2550,6 +2551,12 @@ class CaptionPipeline(
 
     private fun startCaptureOrNull(): Flow<FloatArray>? = try {
         audio.startCapture()
+    } catch (error: Exception) {
+        null
+    }
+
+    private fun startTaggedCaptureOrNull(): Flow<CapturedChunk>? = try {
+        audio.startTaggedCapture()
     } catch (error: Exception) {
         null
     }
@@ -2993,7 +3000,7 @@ class CaptionPipeline(
     private class StopLoop : RuntimeException(null, null, false, false)
 
 
-    private suspend fun consumeEmbeddings(audioStream: Flow<FloatArray>, run: UUID) {
+    private suspend fun consumeEmbeddings(audioStream: Flow<CapturedChunk>, run: UUID) {
         var buffer = FloatList()
         var speechSamples = 0
         var silentSamples = 0
@@ -3002,13 +3009,16 @@ class CaptionPipeline(
         var speechTo = 0L
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         try {
-            audioStream.collect { chunk ->
+            audioStream.collect { captured ->
                 if (runID != run) throw StopLoop()
+                val chunk = captured.samples
                 statsData.audioChunksReceived += 1
                 // Exact zeros are what a captured phone sound delivers while nothing plays
                 // (a paused video, a quiet stretch of a call): only chunks that stop coming
-                // are a failure there, and those still reach the stall check.
-                audioWatchdog.heard(chunk, systemInterrupted || audio.capturingPlayback)
+                // are a failure there, and those still reach the stall check. Each chunk says
+                // what it was recorded from: one that waited here through a switch back to
+                // the microphone is still phone sound.
+                audioWatchdog.heard(chunk, systemInterrupted || captured.playback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
@@ -3709,8 +3719,10 @@ class CaptionPipeline(
         // Chunks that are all exact zeros (a Bluetooth or USB microphone
         // that is not routed, a blocked microphone on older Android) count
         // as arriving above, yet carry nothing; the recovery limits stop a
-        // microphone that stays silent from restarting for ever.
-        val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
+        // microphone that stays silent from restarting for ever. The silence is
+        // counted from the microphone's own chunks; ones still waiting when the
+        // recorder moved to the phone's sound say nothing about what records now.
+        val silent = !stalled && !systemInterrupted && !audio.capturingPlayback && audioWatchdog.isSilent
         if (!stalled && !silent) return
         // Before Android 10 a call turns the recording to zeros without a
         // word: asked, the capture reports it as the call, and captions come
@@ -3980,7 +3992,21 @@ class CaptionPipeline(
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
                 (server as? HomeServerEngine)?.forgetVerified()
-                if (server.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
+                val answer = server.checkAvailability(chosen.languageCode)
+                val covered = coveredSettings
+                if (refusedOnceOpened(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
+                    isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
+                ) {
+                    // As when the computer refuses the code from the start: the phone's model
+                    // carries on, the screen says the code was refused, and nothing asks again.
+                    logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, the phone's model carries on"))
+                    coverReason = EngineUnavailability.Kind.HomeServerRejected
+                    coverDetail = answer.unavailability?.detail
+                    homeServerRecheck = null
+                    onCaptionsChanged?.invoke()
+                    return@launch
+                }
+                if (answer != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
                     answered = 0
@@ -4005,6 +4031,14 @@ class CaptionPipeline(
             }
         }
     }
+
+    /**
+     * Captions waited, stopped or on the phone's model, for a saved code that would not open,
+     * and a later check found it opens but the computer refuses it: from then on only a
+     * person can help, as with a code refused from the start.
+     */
+    private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
+        HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
         homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
@@ -4170,6 +4204,11 @@ class CaptionPipeline(
     // every timed retry: each try that fails uses up one of those.
     private var starterCutOff = false
 
+    // The connection came back while a Base start was still running, so the
+    // report could not bring Base back yet: a cut-off that start ends with
+    // uses it, once.
+    private var connectionBackDuringStarter = false
+
     private fun letCutOffStarterBack() {
         if (starterCutOff) starterGivenUp = false
     }
@@ -4225,7 +4264,7 @@ class CaptionPipeline(
             ModelDownloadGate.Decision.Offline -> fail(
                 PipelineFailure.Kind.EngineUnavailable,
                 "$megabytes MB to download, no internet connection",
-                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes),
+                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes, connectionLost = true),
             )
         }
         return true
@@ -4306,11 +4345,14 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            val turnedAway = failure.reason.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi ||
-                ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) != ModelDownloadGate.Decision.Proceed
-            if (!turnedAway) {
-                starterGivenUp = true
-                starterCutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability?.kind)
+            val canDownload = ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) == ModelDownloadGate.Decision.Proceed
+            val connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives Base up.
+            if (!StarterModel.waitsForConnection(failure.reason.engineUnavailability, canDownload)) {
+                starterCutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability)
+                starterGivenUp = !(starterCutOff && connectionBack)
             }
             starterCover = false
             tearDownSession()
@@ -4318,6 +4360,7 @@ class CaptionPipeline(
             start(latest)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4627,7 +4670,10 @@ class CaptionPipeline(
         val previous = lastNetwork
         lastNetwork = conditions
         val couldDownload = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
-        if (!couldDownload && ModelDownloadGate.canRetryDownload(conditions, allowCellular)) letCutOffStarterBack()
+        if (!couldDownload && ModelDownloadGate.canRetryDownload(conditions, allowCellular)) {
+            if (starterStarting > 0) connectionBackDuringStarter = true
+            letCutOffStarterBack()
+        }
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {
@@ -5296,6 +5342,16 @@ class CaptionPipeline(
                     val server = cachedEngine(chosen)
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
+                    if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
+                        still is PipelinePhase.Failed && still.reason == failure
+                    ) {
+                        // The code opens now and the computer refuses it: only a person can
+                        // fix that, so a try shows the refusal, not the advice to restart the phone.
+                        logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
+                        homeServerRecheck = null
+                        retry()
+                        return@launch
+                    }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||
                         still !is PipelinePhase.Failed || still.reason != failure
                     ) {

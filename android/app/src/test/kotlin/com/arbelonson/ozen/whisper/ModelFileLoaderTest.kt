@@ -69,6 +69,16 @@ private class FillsThePhone(private val data: ByteArray, private val room: Int) 
     override fun sha256(file: File): String = digest(file.readBytes())
 }
 
+private class Failing(private val error: IOException, private val data: ByteArray = ByteArray(0)) : ReleaseFileFetching {
+    override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+        FileOutputStream(appendingTo, from > 0).use { it.write(data) }
+        received(data.size.toLong())
+        if (data.isEmpty()) throw error
+    }
+
+    override fun sha256(file: File): String = digest(file.readBytes())
+}
+
 private fun digest(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
 class ModelFileLoaderTest {
@@ -160,6 +170,25 @@ class ModelFileLoaderTest {
         assertTrue(keptWhileChecking, "$asked")
         assertTrue(asked.first()!! >= 5.minutes, "$asked")
         assertNull(asked.last(), "kept up after the download: $asked")
+    }
+
+    private suspend fun downloadFailure(fetcher: ReleaseFileFetching): EngineUnavailability =
+        assertFailsWith<EngineUnavailability> { loader(fetcher).load("en", cellularDownloadAllowed = true) {} }
+
+    @Test
+    fun `a download the connection cut off says so, so a starter cut off by it is tried again when the connection returns`() = runBlocking {
+        val failure = downloadFailure(Failing(java.net.SocketException("Software caused connection abort")))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
+        assertTrue(downloadFailure(Failing(java.net.SocketTimeoutException("Read timed out"))).connectionLost)
+    }
+
+    @Test
+    fun `a download that arrived damaged or that the server refused is a failed download, not a lost connection`() = runBlocking {
+        val damaged = downloadFailure(Failing(IOException("unused"), data.copyOf().also { it[7] = (it[7] + 1).toByte() }))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, damaged.kind)
+        assertFalse(damaged.connectionLost, damaged.detail)
+        assertFalse(downloadFailure(Failing(IOException("HTTP 503 from example.invalid"))).connectionLost)
     }
 
     @Test

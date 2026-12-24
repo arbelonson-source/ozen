@@ -20,6 +20,19 @@ struct StarterRetryTests {
         return settings
     }
 
+    private func cutOff() -> EngineAvailability {
+        .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "the connection was lost", connectionLost: true))
+    }
+
+    private func conditions(_ name: String) -> NetworkConditions? {
+        switch name {
+        case "offline": .offline
+        case "wifi": .wifi
+        case "mobile": .cellular
+        default: nil
+        }
+    }
+
     private func isDownloading(_ phase: PipelinePhase) -> Bool {
         if case .preparingEngine = phase { true } else { false }
     }
@@ -66,18 +79,30 @@ struct StarterRetryTests {
         for step in entry["steps"] as! [[String: Any]] {
             switch step["op"] as! String {
             case "starterDownload":
+                var then: (@MainActor @Sendable () -> Void)?
                 switch step["ends"] as! String {
                 case "works":
                     starter.availability = .available
-                    starter.duringPrepare = { starter.pendingDownload = nil }
+                    then = { starter.pendingDownload = nil }
                 case "cutOff":
-                    starter.availability = .unavailable(.modelDownloadFailed, "the connection was lost")
-                    starter.duringPrepare = nil
+                    starter.availability = cutOff()
+                case "damaged":
+                    starter.availability = .unavailable(.modelDownloadFailed, "the file did not arrive as published")
                 case "cannotLoad":
                     starter.availability = .unavailable(.modelLoadFailed, "the file can't be read")
-                    starter.duringPrepare = nil
                 default:
                     Issue.record("\(name): unknown step \(step)")
+                }
+                let after = then
+                let meanwhile = (step["connectionMeanwhile"] as? [String] ?? []).compactMap(conditions)
+                if meanwhile.isEmpty {
+                    starter.duringPrepare = after
+                } else {
+                    starter.duringPrepare = {
+                        starter.duringPrepare = after
+                        for conditions in meanwhile { monitor.change(to: conditions) }
+                        after?()
+                    }
                 }
             case "chosenDownload":
                 switch step["ends"] as! String {
@@ -89,7 +114,7 @@ struct StarterRetryTests {
                     model.duringPrepare = { model.pendingDownload = nil }
                 case "cutOff":
                     model.prepareGate = nil
-                    model.availability = .unavailable(.modelDownloadFailed, "the connection was lost")
+                    model.availability = cutOff()
                     model.duringPrepare = nil
                 default:
                     Issue.record("\(name): unknown step \(step)")
@@ -106,11 +131,10 @@ struct StarterRetryTests {
             case "timedRetry":
                 running.append(Task { await pipeline.retry() })
             case "connection":
-                switch step["to"] as! String {
-                case "offline": monitor.change(to: .offline)
-                case "wifi": monitor.change(to: .wifi)
-                case "mobile": monitor.change(to: .cellular)
-                default: Issue.record("\(name): unknown step \(step)")
+                if let conditions = conditions(step["to"] as! String) {
+                    monitor.change(to: conditions)
+                } else {
+                    Issue.record("\(name): unknown step \(step)")
                 }
             case "sees":
                 let what = step["what"] as! String
@@ -145,7 +169,7 @@ struct StarterRetryTests {
     func sharedRetryCases() async throws {
         let table = try table()
         let cases = table["cases"] as! [[String: Any]]
-        #expect(cases.count >= 11)
+        #expect(cases.count >= 15)
         for entry in cases {
             await runCase(entry, starterMegabytes: table["starterMegabytes"] as! Int, chosenMegabytes: table["chosenMegabytes"] as! Int)
         }

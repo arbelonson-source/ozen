@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.core.ConnectionCutOff
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.ModelDownloadGate
@@ -170,7 +171,9 @@ class ModelFileLoader(
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (error: Exception) {
-            if (!StorageSpaceGate.isOutOfSpace(error)) throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error")
+            if (!StorageSpaceGate.isOutOfSpace(error)) {
+                throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error", connectionLost = ConnectionCutOff.isCutOff(error))
+            }
             val left = download.pendingMegabytes()
             val missing = left?.let { StorageSpaceGate.shortfallMegabytes(it, freeBytes()) }
             throw EngineUnavailability(EngineUnavailability.Kind.NotEnoughStorage, "${file.name}: disk full: $error", left, missing)

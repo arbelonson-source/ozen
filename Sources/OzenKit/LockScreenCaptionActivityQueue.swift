@@ -2,12 +2,16 @@ import Foundation
 
 @MainActor
 public final class LockScreenCaptionActivityQueue {
-    private static let terminationWaitSeconds: TimeInterval = 2
     public var activityID: String?
     private var lastSent: Task<Void, Never>?
+    private let terminationWait: DispatchTimeInterval
     private let remove: @Sendable ([String]) async -> Void
 
-    public init(remove: @escaping @Sendable ([String]) async -> Void) {
+    public init(
+        terminationWait: DispatchTimeInterval = .seconds(2),
+        remove: @escaping @Sendable ([String]) async -> Void
+    ) {
+        self.terminationWait = terminationWait
         self.remove = remove
     }
 
@@ -33,6 +37,6 @@ public final class LockScreenCaptionActivityQueue {
             await lastSent.value
             finished.signal()
         }
-        _ = finished.wait(timeout: .now() + Self.terminationWaitSeconds)
+        _ = finished.wait(timeout: .now() + terminationWait)
     }
 }

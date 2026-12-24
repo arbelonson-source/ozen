@@ -21,8 +21,12 @@ public enum StarterModel {
         return (starter, true)
     }
 
-    public static func wasOnlyCutOff(_ kind: EngineUnavailability.Kind?) -> Bool {
-        kind == .modelDownloadFailed
+    public static func wasOnlyCutOff(_ why: EngineUnavailability?) -> Bool {
+        why?.kind == .modelDownloadFailed && why?.connectionLost == true
+    }
+
+    public static func waitsForConnection(_ why: EngineUnavailability?, canDownloadNow: Bool) -> Bool {
+        why?.kind == .waitingForWiFi || (wasOnlyCutOff(why) && !canDownloadNow)
     }
 
     public static func chosenIsFurtherAlong(chosenLeftMegabytes: Int, starterLeftMegabytes: Int?) -> Bool {
