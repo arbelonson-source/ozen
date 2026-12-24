@@ -70,8 +70,9 @@ class WhisperResultFilterSharedCasesTest {
                     )
                     val listed = item["names"]?.jsonArray?.map { it.jsonPrimitive.content }
                     val voicedChunks = item["voicedChunks"]?.jsonPrimitive?.int
-                    val actual = filters.getValue(item.text("language")!!).passText(listOf(segment), voicedChunks, listed?.let(::PromptEchoDetector)).text
-                    if (actual != expected) failures += "passText \"${segment.text}\" names $listed voiced $voicedChunks $segment: table \"$expected\", Kotlin \"$actual\""
+                    val before = item.text("before")?.let { WhisperSegmentSummary(text = it, noSpeechProb = 0f, avgLogprob = -0.2f, compressionRatio = 1f) }
+                    val actual = filters.getValue(item.text("language")!!).passText(listOfNotNull(before, segment), voicedChunks, listed?.let(::PromptEchoDetector)).text
+                    if (actual != expected) failures += "passText \"${segment.text}\" before \"${before?.text}\" names $listed voiced $voicedChunks $segment: table \"$expected\", Kotlin \"$actual\""
                 }
                 "repetitionScore" -> {
                     val input = item.text("input")!!

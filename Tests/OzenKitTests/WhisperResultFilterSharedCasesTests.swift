@@ -20,6 +20,7 @@ struct WhisperResultFilterSharedCasesTests {
         let compressionRatio: Float?
         let scoredOverTokens: Bool?
         let names: [String]?
+        let before: String?
         let voicedChunks: Int?
         let score: Float?
         let expected: String?
@@ -73,8 +74,9 @@ struct WhisperResultFilterSharedCasesTests {
                     scoredOverTokens: item.scoredOverTokens ?? false
                 )
                 let filter = filters[try #require(item.language)]!
-                let shown = filter.passText(from: [segment], voicedChunks: item.voicedChunks, echo: item.names.map { PromptEchoDetector(terms: $0) }).text
-                #expect(shown == item.expected, "text: \(segment.text), names: \(item.names ?? []), voiced: \(item.voicedChunks ?? -1), scores: \(segment.noSpeechProb) \(segment.avgLogprob) \(segment.compressionRatio)")
+                let before = item.before.map { WhisperSegmentSummary(text: $0, noSpeechProb: 0, avgLogprob: -0.2, compressionRatio: 1) }
+                let shown = filter.passText(from: [before, segment].compactMap { $0 }, voicedChunks: item.voicedChunks, echo: item.names.map { PromptEchoDetector(terms: $0) }).text
+                #expect(shown == item.expected, "text: \(segment.text), before: \(item.before ?? ""), names: \(item.names ?? []), voiced: \(item.voicedChunks ?? -1), scores: \(segment.noSpeechProb) \(segment.avgLogprob) \(segment.compressionRatio)")
             case "repetitionScore":
                 let input = try #require(item.input)
                 let wanted = try #require(item.score)

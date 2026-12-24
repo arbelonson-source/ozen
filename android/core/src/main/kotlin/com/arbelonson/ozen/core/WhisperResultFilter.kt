@@ -339,9 +339,9 @@ class WhisperResultFilter(
      * other speech in the same pass it stays too: the name was most likely
      * said, as part of the line.
      *
-     * [voicedChunks] is how much voice the whole pass held, so it vouches for
-     * a longer list read back ([isReadBack]) only when the pass wrote nothing
-     * else.
+     * [voicedChunks] is how much voice the whole pass held, so with other
+     * speech in the pass it can speak against a list read back, and not for
+     * one ([isReadBack]).
      */
     fun accepted(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null, voicedChunks: Int? = null): List<WhisperSegmentSummary> =
         sorted(segments, voicedChunks, echo, ArrayList())
@@ -364,10 +364,10 @@ class WhisperResultFilter(
         }
         if (echo == null) return candidates
         val entries = candidates.map { echo.entriesReadBack(stripSpecialTokens(it.text)) }
-        val voice = if (null in entries) null else voicedChunks
+        val alone = null !in entries
         val said = entries.sumOf { it ?: 0 }
         val kept = candidates.filterIndexed { index, segment ->
-            val readBack = entries[index] != null && isReadBack(segment, said, voice, echo)
+            val readBack = entries[index] != null && isReadBack(segment, said, alone, voicedChunks, echo)
             if (readBack) dropped.add(DropReason.NamesList)
             !readBack
         }
@@ -385,7 +385,7 @@ class WhisperResultFilter(
      * Whether a segment made only of entries of the names list, in the list's
      * order, is the prompt read back and not somebody calling ("Dana, help!"
      * with "Dana" and "help" on the list). [said] is how many entries the
-     * whole pass named.
+     * whole pass named, [alone] whether it wrote nothing else.
      *
      * Being sure isn't enough: on faint hiss ivrit.ai's Turbo wrote a
      * three-name list back, commas, full stop and all, at -0.72 to -0.76, with
@@ -397,13 +397,16 @@ class WhisperResultFilter(
      * the longer count it stays even from an unsure model, as any other shout
      * in a noisy room does.
      */
-    private fun isReadBack(segment: WhisperSegmentSummary, said: Int, voicedChunks: Int?, echo: PromptEchoDetector): Boolean {
+    private fun isReadBack(segment: WhisperSegmentSummary, said: Int, alone: Boolean, voicedChunks: Int?, echo: PromptEchoDetector): Boolean {
         val text = stripSpecialTokens(segment.text)
         val calledOut = PromptEchoDetector.isCalledOut(text)
-        if (calledOut && voicedChunks != null && voicedChunks > said) return false
+        if (alone && calledOut && voicedChunks != null && voicedChunks > said) return false
         if (!isSure(segment)) return true
-        if (voicedChunks == null) return echo.isLikelyReadBack(text)
-        return voicedChunks < (if (calledOut) minimumPhraseVoicedChunks else said + 1)
+        if (voicedChunks != null) {
+            if (voicedChunks < (if (calledOut) minimumPhraseVoicedChunks else said + 1)) return true
+            if (alone) return false
+        }
+        return echo.isLikelyReadBack(text)
     }
 
     /**
@@ -539,8 +542,10 @@ class WhisperResultFilter(
             // it is said twice: five of six ordinary sentences scored 2.5 to
             // 3.4 and were dropped. The home computer goes by the letters,
             // where they score 0.7 to 1.4, so the smaller of the two decides.
-            // Not for "toda toda toda...", which is a loop on either scale.
-            if (segment.scoredOverTokens && normalizedOnce !in ambiguousHallucinations && TextRepetition.score(text) <= compressionRatioThreshold) {
+            // Not for "toda toda toda...", which is a loop on either scale, nor
+            // for a line with a phrase said over: "hitkadem banose haze" three
+            // times, written on silence, scores under 2.4 over its letters too.
+            if (segment.scoredOverTokens && !saysAPhraseOver(text) && normalizedOnce !in ambiguousHallucinations && TextRepetition.score(text) <= compressionRatioThreshold) {
                 return Verdict.Kept
             }
             // "Come on, come on, come on, come on, let's go!" (a phrase said
@@ -944,6 +949,26 @@ class WhisperResultFilter(
             val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
             val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return null
             return if (said.size < 3) null else PhraseSaidOver(tokens.subList(0, said.size).joinToString(" "), said.copies)
+        }
+
+        /**
+         * Whether something in [text] comes back to back: two words or more
+         * twice, or one word three times. One word twice ("very very") is
+         * ordinary speech, and so is a number read out ("zero five zero five").
+         */
+        internal fun saysAPhraseOver(text: String): Boolean {
+            val words = splitOnWhisperWhitespace(text).map { normalize(it) }.filter { it.isNotEmpty() }
+            for (size in 1..words.size / 2) {
+                val compared = if (size == 1) 2 else size
+                for (start in 0..words.size - compared - size) {
+                    if ((start until start + compared).all { words[it] == words[it + size] } &&
+                        !words.subList(start, start + size).all { isSpokenNumber(it) }
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         /**

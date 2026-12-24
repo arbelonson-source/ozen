@@ -357,9 +357,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// with confidence it stays. With other speech in the same pass it
     /// stays too: the name was most likely said, as part of the line.
     ///
-    /// `voicedChunks` is how much voice the whole pass held, so it vouches
-    /// for a longer list read back (`isReadBack`) only when the pass wrote
-    /// nothing else.
+    /// `voicedChunks` is how much voice the whole pass held, so with other
+    /// speech in the pass it can speak against a list read back, and not
+    /// for one (`isReadBack`).
     public func accepted(from segments: [WhisperSegmentSummary], voicedChunks: Int? = nil, echo: PromptEchoDetector? = nil) -> [WhisperSegmentSummary] {
         sorted(segments, voicedChunks: voicedChunks, echo: echo).kept
     }
@@ -376,11 +376,11 @@ public struct WhisperResultFilter: Sendable, Equatable {
         }
         guard let echo else { return (candidates, dropped) }
         let entries = candidates.map { echo.entriesReadBack(Self.stripSpecialTokens($0.text)) }
-        let voice = entries.contains { $0 == nil } ? nil : voicedChunks
+        let alone = !entries.contains { $0 == nil }
         let said = entries.reduce(0) { $0 + ($1 ?? 0) }
         var kept: [WhisperSegmentSummary] = []
         for (segment, count) in zip(candidates, entries) {
-            if count != nil, isReadBack(segment, entries: said, voicedChunks: voice, echo: echo) {
+            if count != nil, isReadBack(segment, entries: said, alone: alone, voicedChunks: voicedChunks, echo: echo) {
                 dropped.append(.namesList)
             } else {
                 kept.append(segment)
@@ -399,7 +399,8 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// Whether a segment made only of entries of the names list, in the
     /// list's order, is the prompt read back and not somebody calling
     /// ("Dana, help!" with "Dana" and "help" on the list). `said` is how
-    /// many entries the whole pass named.
+    /// many entries the whole pass named, `alone` whether it wrote nothing
+    /// else.
     ///
     /// Being sure isn't enough: on faint hiss ivrit.ai's Turbo wrote a
     /// three-name list back, commas, full stop and all, at -0.72 to -0.76,
@@ -410,13 +411,16 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// the prompt has none of, needs only what a lone phrase does
     /// (`isUnvoicedPhrase`), and with the longer count it stays even from
     /// an unsure model, as any other shout in a noisy room does.
-    private func isReadBack(_ segment: WhisperSegmentSummary, entries said: Int, voicedChunks: Int?, echo: PromptEchoDetector) -> Bool {
+    private func isReadBack(_ segment: WhisperSegmentSummary, entries said: Int, alone: Bool, voicedChunks: Int?, echo: PromptEchoDetector) -> Bool {
         let text = Self.stripSpecialTokens(segment.text)
         let calledOut = PromptEchoDetector.isCalledOut(text)
-        if calledOut, let voicedChunks, voicedChunks > said { return false }
+        if alone, calledOut, let voicedChunks, voicedChunks > said { return false }
         guard isSure(segment) else { return true }
-        guard let voicedChunks else { return echo.isLikelyReadBack(text) }
-        return voicedChunks < (calledOut ? minimumPhraseVoicedChunks : said + 1)
+        if let voicedChunks {
+            if voicedChunks < (calledOut ? minimumPhraseVoicedChunks : said + 1) { return true }
+            if alone { return false }
+        }
+        return echo.isLikelyReadBack(text)
     }
     /// A decoding loop that stays short enough to pass the compression check
     /// still puts "lavo lavo lavo lavo lavo lavo" ("come come come...") on
@@ -755,8 +759,10 @@ public struct WhisperResultFilter: Sendable, Equatable {
             // in it is said twice: five of six ordinary sentences scored 2.5
             // to 3.4 and were dropped. The home computer goes by the letters,
             // where they score 0.7 to 1.4, so the smaller of the two decides.
-            // Not for "toda toda toda...", which is a loop on either scale.
-            if segment.scoredOverTokens, !ambiguousHallucinations.contains(Self.normalize(once)), TextRepetition.score(text) <= compressionRatioThreshold { return .kept }
+            // Not for "toda toda toda...", which is a loop on either scale, nor
+            // for a line with a phrase said over: "hitkadem banose haze" three
+            // times, written on silence, scores under 2.4 over its letters too.
+            if segment.scoredOverTokens, !Self.saysAPhraseOver(text), !ambiguousHallucinations.contains(Self.normalize(once)), TextRepetition.score(text) <= compressionRatioThreshold { return .kept }
             // "di di di di!" (enough!) and nothing else: the phone's engine
             // scores repetition over its token numbers, where a word said
             // four or five times on its own already measures 2.5 to 3.3
@@ -784,6 +790,24 @@ public struct WhisperResultFilter: Sendable, Equatable {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
         guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 3 else { return nil }
         return (tokens[..<said.size].joined(separator: " "), said.copies)
+    }
+
+    /// Whether something in `text` comes back to back: two words or more
+    /// twice, or one word three times. One word twice ("very very") is
+    /// ordinary speech, and so is a number read out ("zero five zero five").
+    static func saysAPhraseOver(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }.filter { !$0.isEmpty }
+        guard words.count >= 3 else { return false }
+        for size in 1...(words.count / 2) {
+            let compared = size == 1 ? 2 : size
+            guard words.count >= compared + size else { continue }
+            for start in 0...(words.count - compared - size)
+            where (start..<(start + compared)).allSatisfy({ words[$0] == words[$0 + size] })
+                && !words[start..<(start + size)].allSatisfy(isSpokenNumber) {
+                return true
+            }
+        }
+        return false
     }
 
     /// A sentence written two or three times over, each copy the same word
