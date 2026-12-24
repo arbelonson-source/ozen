@@ -2632,9 +2632,7 @@ public final class CaptionPipeline {
     public func commitStaleSegments(now override: TimeInterval? = nil) {
         let committed = stabilizer.commitStale(now: override ?? now())
         for segment in committed {
-            let previously = segments.last { $0.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously: previously)
+            show(segment, previously: segments.last { $0.id == segment.id })
         }
         if !committed.isEmpty {
             stats.hasOpenLine = stabilizer.hasOpenLine
@@ -2730,9 +2728,7 @@ public final class CaptionPipeline {
     /// Commits the line already shown for `id`, if any, as it stands.
     private func commitWithoutNewWords(_ id: UUID) {
         guard let segment = stabilizer.commit(id: id) else { return }
-        let previously = segments.last { $0.id == segment.id }
-        upsert(segment)
-        noteFinished(segment, previously: previously)
+        show(segment, previously: segments.last { $0.id == segment.id })
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
@@ -2891,8 +2887,7 @@ public final class CaptionPipeline {
         enriched.languageCode = activeSettings?.languageCode
         let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
-        noteFinished(segment, previously: previously)
-        upsert(segment, isNew: previously == nil)
+        show(segment, previously: previously, isNew: previously == nil)
         stats.hasOpenLine = stabilizer.hasOpenLine
         if stats.hasOpenLine { staleCommitNap?.cancel() }
         if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
@@ -3280,9 +3275,8 @@ public final class CaptionPipeline {
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
         let previously = segments.last { $0.id == line }
         if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
-        upsert(kept)
-        noteFinished(kept, previously: previously)
-        upsert(rest, isNew: true)
+        show(kept, previously: previously)
+        show(rest, previously: nil, isNew: true)
         stats.hasOpenLine = stabilizer.hasOpenLine
         moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
         lineVoices[line] = nil
@@ -3403,6 +3397,16 @@ public final class CaptionPipeline {
             segments[index].speakerClusterID = clusterID
             onCaptionsChanged?()
         }
+    }
+
+    /// The one way a line reaches the screen: opened, changed, finished, cut
+    /// off or cut in two. Everything that decides whether or how a line is
+    /// shown belongs here, so that no path can miss it. Only Delete all, a
+    /// fix or a name given by hand, and a replay taking a line back write
+    /// `segments` themselves. `previously` is the line as it was before.
+    private func show(_ line: TranscriptSegment, previously: TranscriptSegment?, isNew: Bool = false) {
+        noteFinished(line, previously: previously)
+        upsert(line, isNew: isNew)
     }
 
     /// Counts a line the first time it finishes. One finished on the guess
@@ -5383,9 +5387,7 @@ public final class CaptionPipeline {
         let finished = stabilizer.commitAll()
         guard !finished.isEmpty else { return }
         for segment in finished {
-            let previously = segments.last { $0.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously: previously)
+            show(segment, previously: segments.last { $0.id == segment.id })
         }
         stats.hasOpenLine = false
     }

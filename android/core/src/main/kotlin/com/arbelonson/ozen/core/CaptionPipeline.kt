@@ -2896,9 +2896,7 @@ class CaptionPipeline(
     fun commitStaleSegments(now: Double? = null) {
         val committed = stabilizer.commitStale(now ?: this.now())
         for (segment in committed) {
-            val previously = segments.lastOrNull { it.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously)
+            show(segment, previously = segments.lastOrNull { it.id == segment.id })
         }
         if (committed.isNotEmpty()) {
             statsData.hasOpenLine = stabilizer.hasOpenLine
@@ -2908,9 +2906,7 @@ class CaptionPipeline(
     /** Commits the line already shown for [id], if any, as it stands. */
     private fun commitWithoutNewWords(id: UUID) {
         val segment = stabilizer.commit(id) ?: return
-        val previously = segments.lastOrNull { it.id == segment.id }
-        upsert(segment)
-        noteFinished(segment, previously)
+        show(segment, previously = segments.lastOrNull { it.id == segment.id })
         statsData.hasOpenLine = stabilizer.hasOpenLine
     }
 
@@ -3105,8 +3101,7 @@ class CaptionPipeline(
         )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
-        noteFinished(segment, previously)
-        upsert(segment)
+        show(segment, previously)
         statsData.hasOpenLine = stabilizer.hasOpenLine
         if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
         if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
@@ -3543,10 +3538,8 @@ class CaptionPipeline(
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
         val keptHead = if (shownSpeaker != null) head.copy(speakerClusterID = shownSpeaker) else head
-        upsert(keptHead)
-        noteFinished(keptHead, shown)
-        upsert(tail)
-        if (alreadyFinished) noteFinished(tail, null)
+        show(keptHead, previously = shown)
+        show(tail, previously = null)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.
         val alreadyAlerted = ArrayList<KeywordMatch>()
@@ -3618,6 +3611,18 @@ class CaptionPipeline(
             setSegment(index, segments[index].copy(speakerClusterID = clusterID))
             onCaptionsChanged?.invoke()
         }
+    }
+
+    /**
+     * The one way a line reaches the screen: opened, changed, finished, cut
+     * off or cut in two. Everything that decides whether or how a line is
+     * shown belongs here, so that no path can miss it. Only Delete all, a fix
+     * or a name given by hand, and a replay taking a line back write the lines
+     * themselves. [previously] is the line as it was before.
+     */
+    private fun show(line: TranscriptSegment, previously: TranscriptSegment?) {
+        noteFinished(line, previously)
+        upsert(line)
     }
 
     /**
@@ -5713,9 +5718,7 @@ class CaptionPipeline(
         val finished = stabilizer.commitAll()
         if (finished.isEmpty()) return
         for (segment in finished) {
-            val previously = segments.lastOrNull { it.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously)
+            show(segment, previously = segments.lastOrNull { it.id == segment.id })
         }
         statsData.hasOpenLine = false
     }
