@@ -52,12 +52,15 @@ class PhasePresentationTest {
         coverDetail: String? = null,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
         coveredByStarterModel: Boolean = false,
+        soundAlertsNotWorking: Boolean = false,
+        soundsOnlyStartingAgain: Boolean = false,
     ) = PhasePresentation(
         phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining,
         pausedForSpeech, coveringForCloud, coveredEngine, coverReason, offerBackup, soundsOnly = soundsOnly,
         builtInOffered = builtInOffered, modelGettingReady = modelGettingReady, modelJustReady = modelJustReady,
         coverDetail = coverDetail, spokenLanguage = spokenLanguage, pausedForRecording = pausedForRecording, soundAlertsPaused = soundAlertsPaused,
-        coveredByStarterModel = coveredByStarterModel,
+        coveredByStarterModel = coveredByStarterModel, soundAlertsNotWorking = soundAlertsNotWorking,
+        soundsOnlyStartingAgain = soundsOnlyStartingAgain,
     )
 
     @Test
@@ -759,10 +762,10 @@ class PhasePresentationTest {
     }
 
     @Test
-    fun `a call over sounds-only says sound alerts are paused and offers no tap`() = Localization.withLanguage(UILanguage.English) {
+    fun `a call or another app over sounds-only says sound alerts are paused and offers no tap`() = Localization.withLanguage(UILanguage.English) {
         val call = present(PipelinePhase.Paused, null, interruptedBySystem = true, soundsOnly = true)
-        assertEquals("Sound alerts paused for a call", call.title)
-        assertEquals("They’ll continue on their own when the call ends", call.detail)
+        assertEquals("Sound alerts paused for a call or another app", call.title)
+        assertEquals("They’ll continue on their own once the microphone is free", call.detail)
         assertEquals(Action.None, call.action)
     }
 
@@ -896,6 +899,45 @@ class PhasePresentationTest {
     fun soundAlertsPausedChangesNothingOutsideARecordingPause() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals("Paused", present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, soundAlertsPaused = true).title)
+        }
+    }
+
+    /**
+     * The night notification shows this title: someone asleep trusts it for
+     * a smoke alarm, so it says "listening" only while something listens.
+     */
+    @Test
+    fun `sounds-only never says it listens while nothing does`() = Localization.withLanguage(UILanguage.English) {
+        for (phase in listOf(PipelinePhase.Idle, PipelinePhase.Paused)) {
+            val action = if (phase == PipelinePhase.Idle) Action.Start else Action.Resume
+            val reopening = present(phase, null, soundsOnly = true, soundsOnlyStartingAgain = true)
+            assertEquals("Sound alerts are starting again", reopening.title)
+            assertEquals(PhaseTint.Attention, reopening.tint)
+            assertEquals(action, reopening.action)
+            val deaf = present(phase, null, soundsOnly = true, soundAlertsNotWorking = true)
+            assertEquals("Sound alerts aren’t working", deaf.title)
+            assertEquals(PhaseTint.Attention, deaf.tint)
+            assertEquals(action, deaf.action)
+        }
+    }
+
+    @Test
+    fun `a call, a recording and the phone talking keep their own words while sounds alone are not heard`() = Localization.withLanguage(UILanguage.English) {
+        fun shown(interrupted: Boolean = false, recording: Boolean = false, speech: Boolean = false) = present(
+            PipelinePhase.Paused, null, interruptedBySystem = interrupted, pausedForSpeech = speech, pausedForRecording = recording,
+            soundsOnly = true, soundAlertsNotWorking = true, soundsOnlyStartingAgain = true,
+        ).title
+        assertEquals("Sound alerts paused for a call or another app", shown(interrupted = true))
+        assertEquals("Captions are paused while a recording is turned into text", shown(recording = true))
+        assertEquals("The phone is talking", shown(speech = true))
+    }
+
+    @Test
+    fun `trouble with sound alerts does not change what running or stopped captions say`() = Localization.withLanguage(UILanguage.English) {
+        for (phase in listOf(PipelinePhase.Listening, PipelinePhase.Paused, PipelinePhase.Idle)) {
+            val usual = present(phase, TranscriptionEngineKind.WhisperKit)
+            val troubled = present(phase, TranscriptionEngineKind.WhisperKit, soundAlertsNotWorking = true, soundsOnlyStartingAgain = true)
+            assertEquals(listOf(usual.title, usual.detail, usual.tint, usual.action), listOf(troubled.title, troubled.detail, troubled.tint, troubled.action))
         }
     }
 }

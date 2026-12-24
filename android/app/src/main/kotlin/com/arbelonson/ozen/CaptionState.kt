@@ -132,6 +132,8 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
+    val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
@@ -158,6 +160,8 @@ data class CaptionScreenState(
     val network: NetworkConditions? = null,
     /** Captions are off and only sounds are listened for, to spare the phone's memory through the night. */
     val soundsOnly: Boolean = false,
+    /** With [soundsOnly]: the microphone stopped and is being opened again, so nothing is listening now. */
+    val soundsOnlyStartingAgain: Boolean = false,
     /** The phone's built-in recognition can caption while the model waits for Wi-Fi (see `BuiltInWhileWaiting`). */
     val builtInOffered: Boolean = false,
     /** The model the built-in recognition stands in for is downloading or loading behind it. */
@@ -174,6 +178,7 @@ data class CaptionScreenState(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
+            soundAlertsNotWorking, soundsOnlyStartingAgain,
         )
 
     /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
@@ -203,6 +208,7 @@ data class CaptionScreenState(
         keepAwakeWhileListening = keepAwakeWhileListening,
         lastActivityAt = lastActivityAt,
         now = maxOf(now, lastActivityAt ?: 0.0),
+        isOnCharger = onCharger,
     )
 
     fun hidesButtons(autoHide: Boolean, followingLatest: Boolean, screenReaderOn: Boolean, pointerAccessOn: Boolean = false, lastTouchAt: Double, now: Double): Boolean =
@@ -287,6 +293,7 @@ object CaptionState {
         modelJustReady: Boolean = false,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
         coveredByStarterModel: Boolean = false,
+        soundsOnlyStartingAgain: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -332,6 +339,7 @@ object CaptionState {
             offerBackup = offerBackup,
             network = network,
             soundsOnly = soundsOnly,
+            soundsOnlyStartingAgain = soundsOnlyStartingAgain,
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,
@@ -582,6 +590,10 @@ object CaptionState {
 
     fun phoneSoundStopped(show: Boolean) {
         state.value = state.value.copy(phoneSoundStopped = show)
+    }
+
+    fun onCharger(on: Boolean) {
+        if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
     }
 
     fun battery(warning: BatteryWarning?) {

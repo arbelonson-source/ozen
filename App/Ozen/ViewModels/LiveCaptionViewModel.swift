@@ -2970,7 +2970,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func save(name: String, embedding: [Float]) -> Bool {
-        let profile = SpeakerProfile(name: name, embedding: embedding)
+        let profile = SpeakerProfile.another(of: name, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
         settings.speakerProfiles.append(profile)
         persist()
@@ -3006,14 +3006,23 @@ public final class LiveCaptionViewModel {
         let isAnotherSavedPerson = name != oldName && settings.speakerProfiles.contains(where: { $0.name == name })
         let lineOnly = onlyThisLine || (oldName != nil && isAnotherSavedPerson)
         let isRespelling = !lineOnly && pipeline.isRespelling(name, ofLine: segment)
-        guard let centroid = pipeline.nameSpeaker(of: segment, name: name, onlyThisLine: lineOnly) else { return false }
+        let voice: [Float]
+        switch pipeline.nameLine(segment, name: name, onlyThisLine: lineOnly) {
+        case .voice(let print): voice = print
+        case .movedWithoutVoice:
+            // The line shows the right person: saying it wasn't saved was
+            // wrong, and its conversation kept the old name in History.
+            speakerLabelsChanged()
+            return true
+        case .notNamed: return false
+        }
         if let oldName, isRespelling, !isAnotherSavedPerson, settings.speakerProfiles.contains(where: { $0.name == oldName }) {
             // Fixed here, a spelling stayed wrong in the names list and in
             // every earlier saved conversation, which the same fix made in
             // Settings reaches.
             if oldName != name { renamePerson(from: oldName, to: name) }
         } else {
-            settings.speakerProfiles.append(SpeakerProfile(name: name, embedding: centroid))
+            settings.speakerProfiles.append(.another(of: name, embedding: voice, among: settings.speakerProfiles))
             persist()
             speakerLabelsChanged()
         }

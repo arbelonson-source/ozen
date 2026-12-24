@@ -432,6 +432,20 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `on the charger the screen stays on through a long quiet, and locks as usual once unplugged`() {
+        CaptionState.clear()
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        CaptionState.onCharger(true)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 8 * 3_600))
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+        CaptionState.onCharger(false)
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        CaptionState.clear()
+    }
+
+    @Test
     fun `around the lines the state stays the same from one word or line to the next and follows what the screen shows`() {
         CaptionState.clear()
         val finished = TranscriptSegment(id = UUID.randomUUID(), text = "We met", isCommitted = true, startTimestamp = 1.0, lastUpdateTimestamp = 1.0)
@@ -669,6 +683,30 @@ class CaptionStateTest {
         assertFalse(screen.keepsScreenOn(true, 1_000.0))
         CaptionState.show(PipelinePhase.Idle, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         assertFalse(CaptionState.screen.value.soundsOnly)
+        CaptionState.clear()
+    }
+
+    @Test
+    fun `sounds-only that hears nothing says so, and still counts as chosen so the phone keeps the microphone for it`() = Localization.withLanguage(UILanguage.English) {
+        CaptionState.clear()
+        CaptionState.soundAlertsNotWorking(false)
+        val sounds = { again: Boolean ->
+            CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList(), soundsOnly = true, soundsOnlyStartingAgain = again)
+            CaptionState.screen.value
+        }
+        val staysUp = { screen: CaptionScreenState ->
+            assertTrue(screen.soundsOnly)
+            assertFalse(ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, screen.startsAgainAfterRecording))
+        }
+        sounds(false)
+        CaptionState.soundAlertsNotWorking(true, microphoneSilent = true)
+        assertEquals("Sound alerts aren’t working", CaptionState.screen.value.status.title)
+        staysUp(CaptionState.screen.value)
+        CaptionState.soundAlertsNotWorking(false)
+        assertEquals("Listening for sounds only", CaptionState.screen.value.status.title)
+        assertEquals("Sound alerts are starting again", sounds(true).status.title)
+        staysUp(CaptionState.screen.value)
+        assertEquals("Listening for sounds only", sounds(false).status.title)
         CaptionState.clear()
     }
 }

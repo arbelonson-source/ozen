@@ -69,6 +69,15 @@ public struct EmbeddingClusterer: Sendable {
     /// labels.
     private var retired: [SpeakerCluster] = []
     static let retiredLimit = 200
+    /// The numbers of the unnamed voices that dropped out of `retired`,
+    /// without their voice prints, for as long as a line can show them.
+    /// Without it a day of television took the labels off the morning's
+    /// lines, and naming one person saved the conversations of days before
+    /// again with "Unknown speaker" on every line of the others.
+    private var forgottenNumbers: [Int: Int] = [:]
+    /// The first id opened in this conversation: a voice from an earlier one
+    /// has a number of that conversation, not one of `usedNumbers`.
+    private var firstIDOfConversation = 0
     /// Unnamed voices listened for at once. A conversation only ends after
     /// a quiet stretch, and a television never gives one: every voice it
     /// played stayed a speaker for good, and a new person in the room could
@@ -106,16 +115,22 @@ public struct EmbeddingClusterer: Sendable {
         clusters.removeAll { $0.id == oldest.id }
         lastHeard[oldest.id] = nil
         retired.append(oldest)
-        if retired.count > Self.retiredLimit {
-            let overflow = retired.count - Self.retiredLimit
-            let evicted = Set(retired.prefix(overflow).map(\.number))
-            retired.removeFirst(overflow)
+        let evicted = Set(forgetOldestRetired().map(\.number))
+        if !evicted.isEmpty {
             // Free a number only once nothing shows it: a voice from an
             // earlier conversation ageing out shares its number with one
             // numbered from 1 again since, maybe still talking.
             let shown = Set((clusters + retired).filter { $0.name == nil }.map(\.number))
             usedNumbers.subtract(evicted.subtracting(shown))
         }
+    }
+
+    /// Drops the voices past `retiredLimit`, keeping only their numbers.
+    private mutating func forgetOldestRetired() -> [SpeakerCluster] {
+        let dropped = Array(retired.prefix(max(0, retired.count - Self.retiredLimit)))
+        retired.removeFirst(dropped.count)
+        for cluster in dropped { forgottenNumbers[cluster.id] = cluster.number }
+        return dropped
     }
 
     private mutating func match(embedding: [Float]) -> Int {
@@ -217,15 +232,21 @@ public struct EmbeddingClusterer: Sendable {
     public static let enrollmentWeight = 6
 
     /// Tags an existing (already-inferred) cluster with a name after the
-    /// fact — the "who is this?" flow on a transcript segment.
+    /// fact — the "who is this?" flow on a transcript segment. Its number is
+    /// free for the next stranger, as after `enroll`: left taken, the next
+    /// one was Speaker 2 with no Speaker 1 anywhere.
     public mutating func nameCluster(id: Int, name: String) {
         if let index = clusters.firstIndex(where: { $0.id == id }) {
+            if clusters[index].name == nil { usedNumbers.remove(clusters[index].number) }
             clusters[index].name = name
+            clusters[index].number = 0
         } else if let index = retired.firstIndex(where: { $0.id == id }) {
             // Someone named from an earlier conversation's line is a known
             // voice now, and is listened for again.
             var cluster = retired.remove(at: index)
+            if cluster.id >= firstIDOfConversation { usedNumbers.remove(cluster.number) }
             cluster.name = name
+            cluster.number = 0
             clusters.append(cluster)
         }
     }
@@ -237,12 +258,17 @@ public struct EmbeddingClusterer: Sendable {
         doubtful = nil
         let ended = clusters.filter { $0.name == nil }
         retired.append(contentsOf: ended)
-        if retired.count > Self.retiredLimit {
-            retired.removeFirst(retired.count - Self.retiredLimit)
-        }
+        _ = forgetOldestRetired()
         clusters.removeAll { $0.name == nil }
         for cluster in ended { lastHeard[cluster.id] = nil }
         usedNumbers.removeAll()
+        firstIDOfConversation = nextID
+    }
+
+    /// The screen was cleared: no line is left to show the number of a
+    /// voice that is no longer kept.
+    public mutating func linesCleared() {
+        forgottenNumbers = [:]
     }
 
     /// Exactly what the caption rows and the saved history show, in
@@ -254,8 +280,9 @@ public struct EmbeddingClusterer: Sendable {
     }
 
     public func displayName(forClusterID id: Int?) -> String {
-        guard let id, let cluster = clusters.first(where: { $0.id == id }) ?? retired.last(where: { $0.id == id }) else {
-            return Self.unknownSpeakerName
+        guard let id else { return Self.unknownSpeakerName }
+        guard let cluster = clusters.first(where: { $0.id == id }) ?? retired.last(where: { $0.id == id }) else {
+            return forgottenNumbers[id].map(Self.genericName) ?? Self.unknownSpeakerName
         }
         return cluster.name ?? Self.genericName(number: cluster.number)
     }
@@ -265,13 +292,16 @@ public struct EmbeddingClusterer: Sendable {
     public func displayNames() -> @Sendable (Int?) -> String {
         var generic: [Int: String] = [:]
         var names: [Int: String] = [:]
-        func label(_ cluster: SpeakerCluster) -> String {
-            if let name = cluster.name { return name }
-            if let known = generic[cluster.number] { return known }
-            let name = Self.genericName(number: cluster.number)
-            generic[cluster.number] = name
+        func label(number: Int) -> String {
+            if let known = generic[number] { return known }
+            let name = Self.genericName(number: number)
+            generic[number] = name
             return name
         }
+        func label(_ cluster: SpeakerCluster) -> String {
+            cluster.name ?? label(number: cluster.number)
+        }
+        for (id, number) in forgottenNumbers { names[id] = label(number: number) }
         for cluster in retired { names[cluster.id] = label(cluster) }
         for cluster in clusters.reversed() { names[cluster.id] = label(cluster) }
         let unknown = Self.unknownSpeakerName

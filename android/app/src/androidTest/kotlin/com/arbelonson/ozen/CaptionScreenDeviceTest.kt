@@ -2505,6 +2505,42 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun talkThatStartedAgainWhileTheAppWasAwayDoesNotBuzzOnOpeningItAndTheNextOneDoes() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val wanted = app.settings.current.value.hapticOnSpeechResume
+        val buzzed = CopyOnWriteArrayList<AlertVibration>()
+        val before = Buzz.play
+        Buzz.play = { _, vibration, _ -> buzzed += vibration }
+        fun show(segments: List<TranscriptSegment>, now: Double) = compose.runOnUiThread {
+            CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = segments, now = now)
+        }
+        try {
+            app.settings.change { it.hapticOnSpeechResume = true }
+            val hello = committed("Hello")
+            val away = committed("Are you there")
+            compose.runOnUiThread { CaptionState.clear() }
+            show(listOf(hello), 100.0)
+            compose.waitForIdle()
+            val heard = CaptionState.screen.value.speechResumed
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            show(listOf(hello, away), 130.0)
+            assertEquals(heard + 1, CaptionState.screen.value.speechResumed)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            Thread.sleep(1_000)
+            assertEquals(emptyList<AlertVibration>(), buzzed.toList())
+
+            show(listOf(hello, away, committed("Dinner is ready")), 160.0)
+            compose.waitUntil(5_000) { buzzed.isNotEmpty() }
+            assertEquals(listOf(AlertVibration.speechResumed), buzzed.toList())
+        } finally {
+            Buzz.play = before
+            app.settings.change { it.hapticOnSpeechResume = wanted }
+            compose.runOnUiThread { CaptionState.clear() }
+        }
+    }
+
+    @Test
     fun aLineWithAnImportantWordIsMarkedAndAFreshMentionBuzzesAndSaysSoForFiveSeconds() {
         val buzzed = CopyOnWriteArrayList<AlertVibration>()
         val before = Buzz.play

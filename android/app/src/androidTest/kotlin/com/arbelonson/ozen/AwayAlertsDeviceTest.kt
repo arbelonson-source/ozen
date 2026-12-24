@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.provider.Settings
@@ -147,8 +148,27 @@ class AwayAlertsDeviceTest {
 
         val door = postedWhileAway("door_bell")
         assertNotEquals(Notification.CATEGORY_ALARM, door.category)
-        assertEquals(AlertNotifier.CHANNEL_ID, door.channelId)
-        assertArrayEquals(AlertVibration.keyword.waveform().first, manager.getNotificationChannel(door.channelId).vibrationPattern)
+        assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, door.channelId)
+        assertArrayEquals(AlertVibration.pattern(SoundEvent.Importance.High).waveform().first, manager.getNotificationChannel(door.channelId).vibrationPattern)
+        val thunder = postedWhileAway("thunder")
+        assertEquals(AlertNotifier.OTHER_SOUNDS_CHANNEL_ID, thunder.channelId)
+        assertArrayEquals(AlertVibration.pattern(SoundEvent.Importance.Medium).waveform().first, manager.getNotificationChannel(thunder.channelId).vibrationPattern)
+    }
+
+    // An update must not make a phone ring that the person had made silent.
+    @Test
+    fun aSoundsChannelMadeByTheUpdateTakesOverHowTheAlertsWereSet() {
+        val silenced = NotificationChannel("test-alerts", "Alerts", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null)
+            enableVibration(false)
+        }
+        val quiet = AlertNotifier.soundsChannel(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, silenced)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, quiet.importance)
+        assertNull(quiet.sound)
+        assertFalse(quiet.shouldVibrate())
+        val fresh = AlertNotifier.soundsChannel(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, fresh.importance)
+        assertTrue(fresh.shouldVibrate())
     }
 
     @Test

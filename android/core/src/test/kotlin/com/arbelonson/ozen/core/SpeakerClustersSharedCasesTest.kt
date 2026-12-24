@@ -20,6 +20,8 @@ class SpeakerClustersSharedCasesTest {
 
     private fun vector(value: JsonArray) = FloatArray(value.size) { value[it].jsonPrimitive.float }
 
+    private fun stranger(index: Int) = FloatArray(300).also { it[index] = 1f }
+
     @Test
     fun `the same voices are the same speakers, doubts and numbers as in the shared table`() {
         val cases = table.getValue("cases").jsonArray.map { it.jsonObject }
@@ -44,10 +46,34 @@ class SpeakerClustersSharedCasesTest {
                         val id = clusterer.enroll(op.getValue("name").jsonPrimitive.content, vector(op.getValue("v").jsonArray))
                         if (id != step.getValue("id").jsonPrimitive.int) failures += "$note: enrolled speaker at step $at, table ${step.getValue("id")}, Kotlin $id"
                     }
-                    else -> clusterer.startNewConversation()
+                    "name" -> clusterer.nameCluster(op.getValue("id").jsonPrimitive.int, op.getValue("name").jsonPrimitive.content)
+                    "forgetName" -> clusterer.forgetName(op.getValue("name").jsonPrimitive.content)
+                    "strangers" -> repeat(op.getValue("count").jsonPrimitive.int) { clusterer.assign(stranger(it)) }
+                    "conversations" -> repeat(op.getValue("count").jsonPrimitive.int) {
+                        clusterer.assign(stranger(it))
+                        clusterer.startNewConversation()
+                    }
+                    "linesCleared" -> {
+                        clusterer.startNewConversation()
+                        clusterer.linesCleared()
+                    }
+                    "newConversation" -> clusterer.startNewConversation()
+                    else -> failures += "$note: no such op ${op["op"]}"
                 }
             }
-            val left = expect.getValue("clusters").jsonArray.map { it.jsonObject }
+            val names = clusterer.displayNames()
+            for (want in expect["labels"]?.jsonArray.orEmpty().map { it.jsonObject }) {
+                val id = want.getValue("id").jsonPrimitive.int
+                val shown = want.getValue("label").jsonPrimitive
+                val label = when {
+                    shown is JsonNull -> EmbeddingClusterer.unknownSpeakerName
+                    shown.isString -> shown.content
+                    else -> EmbeddingClusterer.genericName(shown.int)
+                }
+                if (clusterer.displayName(id) != label) failures += "$note: label of speaker $id, table $label, Kotlin ${clusterer.displayName(id)}"
+                if (names(id) != label) failures += "$note: saved label of speaker $id, table $label, Kotlin ${names(id)}"
+            }
+            val left = (expect.getValue("clusters") as? JsonArray ?: continue).map { it.jsonObject }
             if (clusterer.clusters.size != left.size) failures += "$note: speakers left, table ${left.size}, Kotlin ${clusterer.clusters.size}"
             for ((cluster, want) in clusterer.clusters.zip(left)) {
                 if (cluster.id != want.getValue("id").jsonPrimitive.int) failures += "$note: id, table ${want.getValue("id")}, Kotlin ${cluster.id}"
@@ -57,7 +83,7 @@ class SpeakerClustersSharedCasesTest {
                 if (cluster.name != name) failures += "$note: name of speaker ${cluster.id}, table $name, Kotlin ${cluster.name}"
             }
         }
-        assertTrue(cases.size >= 25)
+        assertTrue(cases.size >= 39)
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
     }
 }

@@ -92,6 +92,7 @@ class ModelLoadCrashDeviceTest {
         val announceBefore = ScreenReader.announce
         val heard = CopyOnWriteArrayList<String>()
         try {
+            ScreenReader.forgetSaid()
             ScreenReader.isOn = { true }
             ScreenReader.announce = { _, text -> heard += text }
             compose.activityRule.scenario.recreate()
@@ -110,7 +111,7 @@ class ModelLoadCrashDeviceTest {
     @Test
     fun switchingOfflineKeepsTheCardSayingWhyAndTheCaptionsStartOnceTheLighterModelIsIn() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
-        val lighter = requireNotNull(app.captions.loadCrash.showing.value).file
+        val lighter = requireNotNull(app.captions.loadCrash.showing.value?.lighter).file
         // Once there is Wi-Fi again the lighter model comes back from the
         // side, where the test put it. A phone without it (GitHub's emulator)
         // starts a real download instead, and the switch it leaves running
@@ -155,5 +156,54 @@ class ModelLoadCrashDeviceTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnUiThread { app.captions.listen() }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun openAfterBaseCrashed(damaged: Boolean, check: (File) -> Unit) {
+        val base = "ggml-base-q5_1.bin"
+        val file = File(app.filesDir, base)
+        val networkBefore = app.captions.networkNow
+        try {
+            compose.runOnUiThread { app.captions.pipeline.stop() }
+            modelFiles.hold()
+            if (damaged) file.writeText("half a download")
+            app.captions.networkNow = { NetworkConditions.offline }
+            app.settings.change {
+                it.spokenLanguage = UILanguage.English
+                it.phoneModelFile = base
+            }
+            PreferencesMarkerStore(app).write("loading $base")
+            app.captions.checkLoadMarker()
+            app.captions.launchHandled = false
+            compose.activityRule.scenario.recreate()
+            check(file)
+        } finally {
+            compose.runOnUiThread { app.captions.pipeline.stop() }
+            app.captions.dismissDamagedModel()
+            file.delete()
+            app.captions.networkNow = networkBefore
+            modelFiles.putBack()
+        }
+    }
+
+    // Base has no lighter model to offer, so nothing was said and nothing
+    // was checked: the same damaged file ended the app at every opening.
+    @Test
+    fun aDamagedBaseModelIsRemovedAndSaidInsteadOfEndingTheAppAtEveryOpening() = openAfterBaseCrashed(damaged = true) { file ->
+        compose.waitUntil(15_000) { app.captions.damagedModelRemoved.value }
+        assertEquals("the damaged file is still there", false, file.exists())
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-cut").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("The speech model on this phone was damaged, so Ozen removed it and will download it again.").assertExists()
+        compose.onNodeWithTag("model-load-crash").assertDoesNotExist()
+    }
+
+    @Test
+    fun baseThatIsNotDamagedWaitsForATapInsteadOfEndingTheAppAgain() = openAfterBaseCrashed(damaged = false) {
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("This phone may not have enough memory for Base", substring = true).assertExists()
+        compose.onNodeWithTag("model-load-crash-switch").assertDoesNotExist()
+        assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
+        compose.onNodeWithTag("model-load-crash-retry").performClick()
+        compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
+        compose.onNodeWithTag("model-load-crash").assertDoesNotExist()
     }
 }

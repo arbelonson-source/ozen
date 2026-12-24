@@ -70,7 +70,9 @@ status button gives in the table below, so look it up there.
 | "Listening · The model is ready, captions continue with it" | The model took over from the built-in recognition. It shows for a few seconds. | Nothing. |
 | "Listening · Over cellular data" (iPhone) or “Listening · Over mobile data” (Android) | Captions are coming from the cloud or the home computer, over a connection that costs data (mobile data) and not over Wi-Fi. The home computer uses about 120 MB an hour away from Wi-Fi; [Cloud services](cloud-services.md) gives each service's figure. | Nothing, unless the data plan is small: connect to Wi-Fi. |
 | "Listening for sounds only" | Captions are off, but the phone still listens for the doorbell, alarms and the like. | Tap it to bring the captions back. |
-| “Sound alerts paused for a call” (Android) | Captions are off, and a phone call has the microphone. | Nothing. Sound alerts continue by themselves when the call ends. |
+| “Sound alerts are starting again” (Android) | Captions are off, and the microphone stopped. Until it is back, a doorbell or a smoke alarm is not heard. | Usually nothing: Ozen opens the microphone again by itself. If the line stays, check the microphone. |
+| “Sound alerts aren’t working” (Android) | Captions are off, and the microphone sends only silence, or sounds can't be recognized right now. | Do not count on sound alerts meanwhile. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps trying. |
+| “Sound alerts paused for a call or another app” (Android) | Captions are off, and a phone call or another app has the microphone. | Nothing. Sound alerts continue by themselves once the microphone is free. |
 | "Transcription stopped" | The speech engine ended by itself. Ozen usually tries again on its own. | If the line stays, tap it to continue. If it keeps coming back, send the report (above). |
 | "Paused" (mushhe) | Paused by a tap. | Tap it to continue. |
 | "The phone is talking" (ha-telefon medaber) | The phone is saying a typed reply aloud; captions pause so they don't caption it. | Nothing. They continue by themselves when it finishes. Tapping it stops the phone talking. |
@@ -315,7 +317,8 @@ says where to look on the common ones.
   so the phone asks for Face ID or the code first.
 - **The screen turned off while listening.** After fifteen minutes with
   nothing said, the phone locks as usual to save the battery. Captions and
-  doorbell or alarm alerts keep running; unlock to read.
+  doorbell or alarm alerts keep running; unlock to read. On a charger the
+  screen stays on: keep a phone or tablet that captions all day plugged in.
 - **An empty screen with a card about "The conversation from … minutes ago"
   (ha-sicha mi-lifnei … dakot).** iOS closed the
   app in the background mid-conversation. The card opens what was said. If

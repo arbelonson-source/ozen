@@ -370,12 +370,18 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
     }
 }
 
-/** The app was ended while it set up the chosen model, most likely for lack of memory; the captions wait for her choice instead of starting on their own. */
+/** The app was ended while it set up the model, most likely for lack of memory; the captions wait for a tap instead of starting on their own. Base has no [lighter] model to offer: only another try. */
 @Composable
-internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseBytes: Long?, switching: PhoneModelSwitch?, onSwitch: () -> Unit, onRetry: () -> Unit) {
+internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel?, inUseBytes: Long?, switching: PhoneModelSwitch?, onSwitch: () -> Unit, onRetry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val title = tr("אוזן נסגרה בזמן שהכינה את מודל הדיבור", "Ozen closed while setting up the speech model")
-    val body = tr(
+    val body = if (lighter == null) {
+        tr(
+            "ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u2068%1\u2069״. סגירה של אפליקציות אחרות יכולה לעזור.",
+            "This phone may not have enough memory for %1. Closing other apps can help.",
+            listOf(model.displayName),
+        )
+    } else tr(
         "ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u2068%1\u2069״. המודל ״\u2068%2\u2069״ (%3) קל יותר.",
         "This phone may not have enough memory for %1. %2 (%3) is lighter.",
         listOf(model.displayName, lighter.displayName, ByteSize.text(lighter.bytes)),
@@ -384,7 +390,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
     // the empty screen's text: a screen reader hears why, as on the iPhone.
     val context = LocalContext.current
     LaunchedEffect(model.file) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, "$title. $body") }
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "model-load-crash-" + model.file, "$title. $body") }
     }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
@@ -401,9 +407,9 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
                 )
             }
         }
-        ReplacedModelLine(inUseBytes)
+        if (lighter != null) ReplacedModelLine(inUseBytes)
         switching?.let { LoadCrashSwitchStatus(it) }
-        if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)), onSwitch)
+        if (lighter != null && switching is PhoneModelSwitch.Failed) ModelSwitchRetry(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)), onSwitch)
         Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.End), modifier = Modifier.fillMaxWidth()) {
             Text(
                 tr("נסו שוב", "Try again"),
@@ -413,7 +419,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
             )
             // While the lighter model downloads, or waits for a connection
             // it resumes on by itself, a second tap would do nothing.
-            if (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.NotEnoughRoom) Text(
+            if (lighter != null && (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.NotEnoughRoom)) Text(
                 tr("החלפה", "Switch"),
                 color = colors.primary,
                 style = MaterialTheme.typography.labelLarge,
@@ -457,7 +463,7 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
     val context = LocalContext.current
     val latest by rememberUpdatedState(text)
     LaunchedEffect(switching::class) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, latest) }
+        AnnouncementHold.waitOut { ScreenReader.saidOnChange(context, "model-load-crash-status", switching::class.java.name, latest) }
     }
     Text(
         text,
@@ -473,8 +479,9 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     LaunchedEffect(text) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, text) }
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "listening-cut-$text", text) }
     }
+    val close = { ScreenReader.forgetSaid("listening-cut-$text"); onDismiss() }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
             .padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Page).testTag("listening-cut"),
@@ -487,7 +494,7 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
             tr("אישור", "OK"),
             color = colors.primary,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = onDismiss).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+            modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = close).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
         )
     }
 }

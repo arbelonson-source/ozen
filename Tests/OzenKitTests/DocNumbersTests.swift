@@ -31,6 +31,7 @@ struct DocNumbersTests {
         #expect(ScreenAwakePolicy.quietLockSeconds == 15 * 60)
         #expect(readme.contains("locks as usual after a quarter hour with nothing said"))
         #expect(guide.contains("After \(word(minutes(ScreenAwakePolicy.quietLockSeconds))) minutes with nothing said, the phone locks"))
+        #expect(guide.contains("On a charger the screen stays on") && readme.contains("on a charger it stays on"))
         #expect(LockScreenCaptions.clearAfterSeconds == 15 * 60)
         #expect(guide.contains("after a quarter of an hour it gives way to \"Listening\""))
         #expect(LockScreenCaptions.ageNoteAfterSeconds == 60)

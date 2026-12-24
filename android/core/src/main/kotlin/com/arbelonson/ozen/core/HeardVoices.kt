@@ -6,21 +6,25 @@ internal data class AudioSpan(val start: Long, val end: Long) {
     fun holds(speech: AudioSpan): Boolean = shared(speech) > 0 && shared(speech) * 2 >= speech.end - speech.start
 }
 
+internal class VoicePrint(val embedding: FloatArray, val isClear: Boolean)
+
 internal class HeardVoices {
-    private class Heard(val cluster: Int, val speech: AudioSpan)
+    class Heard(val cluster: Int, val speech: AudioSpan, val print: VoicePrint)
 
     private val heard = ArrayDeque<Heard>()
 
-    fun add(cluster: Int, speech: AudioSpan) {
-        heard.addLast(Heard(cluster, speech))
+    fun add(cluster: Int, speech: AudioSpan, print: VoicePrint) {
+        heard.addLast(Heard(cluster, speech, print))
         if (heard.size > LIMIT) heard.removeFirst()
     }
 
-    fun voice(during: AudioSpan): Int? {
+    fun voice(during: AudioSpan): Heard? {
         val inside = heard.filter { during.holds(it.speech) }
         val samples = HashMap<Int, Long>()
         for (one in inside) samples[one.cluster] = (samples[one.cluster] ?: 0L) + during.shared(one.speech)
-        return inside.asReversed().maxByOrNull { samples.getValue(it.cluster) }?.cluster
+        val best = inside.asReversed().maxByOrNull { samples.getValue(it.cluster) } ?: return null
+        val own = inside.filter { it.cluster == best.cluster }
+        return own.lastOrNull { it.print.isClear } ?: own.last()
     }
 
     fun clear() = heard.clear()
