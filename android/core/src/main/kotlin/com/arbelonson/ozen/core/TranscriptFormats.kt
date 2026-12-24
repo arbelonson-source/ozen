@@ -2,7 +2,7 @@ package com.arbelonson.ozen.core
 
 import java.util.Locale
 
-data class TranscribedLine(val startSeconds: Double, val endSeconds: Double, val text: String)
+data class TranscribedLine(val startSeconds: Double, val endSeconds: Double, val text: String, val speaker: String? = null)
 
 object TranscriptFormats {
     private const val LEAST_CUE_SECONDS = 0.5
@@ -32,7 +32,7 @@ object TranscriptFormats {
 
     private fun end(line: TranscribedLine): Double = maxOf(line.endSeconds, line.startSeconds + LEAST_CUE_SECONDS)
 
-    private fun cue(line: TranscribedLine, languageCode: String): String = directed(paragraph(line.text), line.text, languageCode)
+    private fun cue(line: TranscribedLine, languageCode: String): String = SpeakerLine.joined(line.speaker, directed(paragraph(line.text), line.text, languageCode))
 
     private fun paragraph(text: String): String =
         CaptionLayout.copiedText(text.split(lineBreaks).map { it.trim(::isSpace) }.filter { it.isNotEmpty() }.joinToString(" "))

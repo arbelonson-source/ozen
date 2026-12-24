@@ -8,6 +8,7 @@ nonisolated struct CaptionActivityAttributes: ActivityAttributes {
             var text: String
             var isFinal: Bool
             var sameSpeakerAsAbove: Bool? = nil
+            var label: String? = nil
         }
 
         var lines: [Line]

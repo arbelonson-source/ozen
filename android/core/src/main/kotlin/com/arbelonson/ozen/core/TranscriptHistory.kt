@@ -1916,15 +1916,15 @@ class TranscriptHistoryStore(
                 val warning = if (unsure) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 // "Unknown speaker:" on every unrecognised line says nothing;
                 // numbered voices ("Speaker 2") still tell turns apart.
-                val name = segment.speakerName
-                val line = if (name != null && name.isNotEmpty() && !TranscriptSessionSummary.isUnknownSpeakerLabel(name)) {
-                    "$star[$time] $warning$name: $said"
-                } else {
-                    "$star[$time] $warning$said"
-                }
+                val name = segment.speakerName?.takeUnless { TranscriptSessionSummary.isUnknownSpeakerLabel(it) }
+                // A Hebrew name before an English line set the whole line
+                // right to left ("?how did you sleep :סבתא"): the line's own
+                // direction mark goes first (SpeakerLine).
+                val parts = SpeakerLine.parts(name, said)
+                val line = "$star[$time] $warning${parts.name}${parts.text}"
                 // Pasted into a chat, a line opening with an English word
                 // would be laid out left to right and read out of order.
-                CaptionLayout.marked(line)
+                if (parts.mark.isEmpty()) CaptionLayout.marked(line) else parts.mark + line
             }
             val date = formattedDate(record.startedAt, record.utcOffsetSeconds ?: utcOffsetAt(record.startedAt))
             val heading = namedHeading(record.title, date) ?: tr("שיחה מתאריך %1", "Conversation from %1", listOf(date))
@@ -2089,14 +2089,11 @@ class TranscriptHistoryStore(
                 val time = formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
-                val name = line.segment.speakerName
-                val text = if (name != null && name.isNotEmpty() && !TranscriptSessionSummary.isGenericLabel(name)) {
-                    "[$time] $warning$name: $said"
-                } else {
-                    "[$time] $warning$said"
-                }
+                val name = line.segment.speakerName?.takeUnless { TranscriptSessionSummary.isGenericLabel(it) }
+                val parts = SpeakerLine.parts(name, said)
+                val text = "[$time] $warning${parts.name}${parts.text}"
                 // As in `exportText`: read in order when pasted into a chat.
-                block.add(CaptionLayout.marked(text))
+                block.add(if (parts.mark.isEmpty()) CaptionLayout.marked(text) else parts.mark + text)
             }
             if (block.isNotEmpty()) blocks.add(block.joinToString("\n"))
             return blocks.joinToString("\n\n")

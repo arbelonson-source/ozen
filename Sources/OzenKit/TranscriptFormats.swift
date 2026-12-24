@@ -4,11 +4,13 @@ public struct TranscribedLine: Sendable, Equatable {
     public var startSeconds: Double
     public var endSeconds: Double
     public var text: String
+    public var speaker: String?
 
-    public init(startSeconds: Double, endSeconds: Double, text: String) {
+    public init(startSeconds: Double, endSeconds: Double, text: String, speaker: String? = nil) {
         self.startSeconds = startSeconds
         self.endSeconds = endSeconds
         self.text = text
+        self.speaker = speaker
     }
 }
 
@@ -34,7 +36,7 @@ public enum TranscriptFormats {
     public static func srt(_ lines: [TranscribedLine], languageCode: String) -> String {
         lines.enumerated().map { index, line in
             let end = max(line.endSeconds, line.startSeconds + leastCueSeconds)
-            let cue = directed(paragraph(line.text), reading: line.text, languageCode: languageCode)
+            let cue = SpeakerLine.joined(line.speaker, directed(paragraph(line.text), reading: line.text, languageCode: languageCode))
             return "\(index + 1)\n\(stamp(line.startSeconds)) --> \(stamp(end))\n\(cue)\n"
         }
         .joined(separator: "\n")

@@ -1657,17 +1657,17 @@ public struct TranscriptHistoryStore: Sendable {
                 // reads "two pills at ten thirty" in a chat should know too.
                 let unsure = marksUncertain && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant)
                 let warning = unsure ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
-                let line: String
                 // "Unknown speaker:" on every unrecognised line says nothing;
                 // numbered voices ("Speaker 2") still tell turns apart.
-                if let name = segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isUnknownSpeakerLabel(name) {
-                    line = "\(star)[\(time)] \(warning)\(name): \(said)"
-                } else {
-                    line = "\(star)[\(time)] \(warning)\(said)"
-                }
+                let name = segment.speakerName.flatMap { TranscriptSessionSummary.isUnknownSpeakerLabel($0) ? nil : $0 }
+                // A Hebrew name before an English line set the whole line
+                // right to left ("?how did you sleep :סבתא"): the line's own
+                // direction mark goes first (`SpeakerLine`).
+                let parts = SpeakerLine.parts(name, said)
+                let line = "\(star)[\(time)] \(warning)\(parts.name)\(parts.text)"
                 // Pasted into a chat, a line opening with an English word
                 // would be laid out left to right and read out of order.
-                return CaptionLayout.marked(line)
+                return parts.mark.isEmpty ? CaptionLayout.marked(line) : parts.mark + line
             }
         let date = formattedDate(record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds ?? offset(record.startedAt))
         let heading = namedHeading(title: record.title, date: date) ?? tr("שיחה מתאריך %1", "Conversation from %1", args: ["\(date)"])
@@ -1838,14 +1838,11 @@ public struct TranscriptHistoryStore: Sendable {
             let time = formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
-            let text: String
-            if let name = line.segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isGenericLabel(name) {
-                text = "[\(time)] \(warning)\(name): \(said)"
-            } else {
-                text = "[\(time)] \(warning)\(said)"
-            }
+            let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }
+            let parts = SpeakerLine.parts(name, said)
+            let text = "[\(time)] \(warning)\(parts.name)\(parts.text)"
             // As in `exportText`: read in order when pasted into a chat.
-            block.append(CaptionLayout.marked(text))
+            block.append(parts.mark.isEmpty ? CaptionLayout.marked(text) : parts.mark + text)
         }
         if !block.isEmpty { blocks.append(block.joined(separator: "\n")) }
         return blocks.joined(separator: "\n\n")
