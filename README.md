@@ -223,11 +223,9 @@ Open a section for the details.
   mid-conversation.
 - **Speaker detection**, always on, with optional voice enrollment so a
   person's turns are labeled by name. Several 30-second recordings of one
-  person, made in different places and saved under the same name, work
-  better than one long one: on 16 Hebrew speakers in groups of four, three
-  short separate recordings named the right person 84% of the time against
-  64% for one 30-second recording, and past about a minute of recording,
-  length alone stopped helping. Unnamed voices are numbered from
+  person, made in different places, can be saved under the same name; each
+  is kept as a voice print of its own, and a line gets the name when any of
+  them matches. Unnamed voices are numbered from
   1 in each conversation, so a phone listening all week doesn't reach
   "speaker 140". Voices are told apart by [WeSpeaker CAM++](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM),
   a small (7.3M-parameter) neural speaker-embedding model run entirely
@@ -236,11 +234,11 @@ Open a section for the details.
   [Silero VAD](https://github.com/snakers4/silero-vad) in the CoreML
   conversion by [FluidAudio](https://huggingface.co/FluidInference/silero-vad-coreml) (MIT). On a LibriSpeech clustering test it separates a
   simulated four-person table correctly 96.8% of the time, against 45.8%
-  for the classic MFCC print it replaced. A conversation is harder: on 18
-  put together from 16 Hebrew speakers' recordings, two to four people
-  each, the app's own speaker code labeled who said a sentence right 79%
-  of the time up close and 64% from across a room, and up close it showed
-  more voices than there were (two people came out as three to six).
+  for the classic MFCC print it replaced. Real meetings are harder: in
+  three recorded English ones from the AMI corpus, four people around one
+  table microphone for 34 to 43 minutes, the app's own speaker code (the
+  Android one, November 2026) gave 93.7% of 1.5-second stretches of speech
+  to the right person, and showed five to seven voices instead of four.
 - **Saved speakers can be renamed**, and the new name follows onto lines
   already on screen, into the names list and into every saved
   conversation, so fixing a misspelled name also fixes last week's
