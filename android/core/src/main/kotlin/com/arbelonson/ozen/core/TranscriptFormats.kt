@@ -32,10 +32,13 @@ object TranscriptFormats {
 
     private fun end(line: TranscribedLine): Double = maxOf(line.endSeconds, line.startSeconds + LEAST_CUE_SECONDS)
 
-    private fun cue(line: TranscribedLine, languageCode: String): String = SpeakerLine.joined(line.speaker, directed(paragraph(line.text), line.text, languageCode))
+    private fun cue(line: TranscribedLine, languageCode: String): String = SpeakerLine.joined(speakerName(line.speaker), directed(paragraph(line.text), line.text, languageCode))
 
-    private fun paragraph(text: String): String =
-        CaptionLayout.copiedText(text.split(lineBreaks).map { it.trim(::isSpace) }.filter { it.isNotEmpty() }.joinToString(" "))
+    private fun paragraph(text: String): String = CaptionLayout.copiedText(oneLine(text))
+
+    private fun speakerName(name: String?): String? = name?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let(CaptionLayout::isolatingNumbers)
+
+    private fun oneLine(text: String): String = text.split(lineBreaks).map { it.trim(::isSpace) }.filter { it.isNotEmpty() }.joinToString(" ")
 
     private fun isSpace(character: Char): Boolean = character == '\t' || Character.getType(character) == Character.SPACE_SEPARATOR.toInt()
 

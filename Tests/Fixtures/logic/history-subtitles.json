@@ -235,6 +235,34 @@
     ]
    ],
    "expected": "1\n00:00:00,000 --> 00:00:03,000\nA\n"
+  },
+  {
+   "name": "a phone number in a speaker name keeps its own reading order",
+   "language": "he",
+   "startedAt": 1000,
+   "endedAt": 1003,
+   "segments": [
+    [
+     1001,
+     "שלום",
+     "דנה 050 123 4567"
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:03,000\n\u200Fדנה \u2066050 123 4567\u2069: שלום\n"
+  },
+  {
+   "name": "line breaks in a speaker name do not split the cue",
+   "language": "en",
+   "startedAt": 1000,
+   "endedAt": 1003,
+   "segments": [
+    [
+     1001,
+     "Hello",
+     "Avi\n\nCohen"
+    ]
+   ],
+   "expected": "1\n00:00:01,000 --> 00:00:03,000\nAvi Cohen: Hello\n"
   }
  ]
 }
