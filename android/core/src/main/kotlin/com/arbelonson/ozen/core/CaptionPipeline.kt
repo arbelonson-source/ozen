@@ -1732,25 +1732,41 @@ class CaptionPipeline(
         recovery.reset()
         val stops = stopCount
         val pausedBefore = phase == PipelinePhase.Paused
-        val cover = coverThroughRestart(settings)
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        val asks = coversSameModel(settings)
+        var covers = false
+        if (asks) {
+            coveredSettings = settings.copy()
+            covers = coverThroughRestart(settings)
+        }
         // What happened while the cover was asked wins: a stop, a newer
-        // restart, a pause (the notification's Stop), or a voice sample
-        // that took the microphone, which runs this restart once it ends.
+        // restart (the model taking over among them), a pause (the
+        // notification's Stop), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
         if (stopCount != stops || restartCount != mine) return
+        val requested = if (asks) coveredSettings?.copy() ?: settings else settings
         if (isRecordingVoice) {
-            restartAfterRecording = settings.copy()
+            restartAfterRecording = requested.copy()
             return
         }
         if (phase == PipelinePhase.Paused && !pausedBefore) return
         tearDownSession()
         phase = PipelinePhase.Idle
         statsData.engineRestarts += 1
-        if (cover == null || !coversSameModel(settings)) {
-            start(settings)
+        val cover = if (covers && coversSameModel(requested)) {
+            if (starterCover) StarterModel.settingsFor(requested) else BuiltInWhileWaiting.captionSettings(requested)
+        } else {
+            null
+        }
+        if (cover == null) {
+            start(requested)
             return
         }
         logEvent(PipelineEvent.Kind.Note("captions start again on what covers for the model while it gets ready"))
-        coveredSettings = settings.copy()
+        coveredSettings = requested.copy()
         nextStartCoversCloud = true
         // The starter loading again counts as a model getting ready: a
         // retry of the chosen model meanwhile would load both at once.
@@ -1769,15 +1785,14 @@ class CaptionPipeline(
      * recognition or the starter (the spoken language changed, say) goes
      * on with that cover in the new settings: waiting for the model's
      * preparation instead turned captions off until the download ended,
-     * minutes on a slow connection. Null where the cover can't caption the
-     * new settings; the start then waits for the model, as before.
+     * minutes on a slow connection. False where the cover can't caption
+     * the new settings; the start then waits for the model, as before.
      */
-    private suspend fun coverThroughRestart(settings: AppSettings): AppSettings? {
-        if (!coversSameModel(settings)) return null
-        if (starterCover) return StarterModel.settingsFor(settings)
+    private suspend fun coverThroughRestart(settings: AppSettings): Boolean {
+        if (starterCover) return StarterModel.settingsFor(settings) != null
         val builtIn = BuiltInWhileWaiting.captionSettings(settings)
         val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
-        return if (answer.unavailability == null) builtIn else null
+        return answer.unavailability == null
     }
 
     private fun coversSameModel(settings: AppSettings): Boolean {

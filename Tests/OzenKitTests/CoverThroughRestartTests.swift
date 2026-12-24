@@ -28,7 +28,7 @@ struct CoverThroughRestartTests {
     func sharedCasesDuringTheCheck() async throws {
         let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
         let cases = table["duringTheCheck"] as! [[String: Any]]
-        #expect(cases.count >= 3)
+        #expect(cases.count >= 6)
         for entry in cases {
             await runDuringTheCheck(entry)
         }
@@ -64,7 +64,10 @@ struct CoverThroughRestartTests {
         #expect(covered, "\(name): the built-in recognition never covered")
         let checkGate = PrepareGate()
         builtIn.prepareGate = checkGate
-        let restarting = Task { await pipeline.restart(settings: chosen(language)) }
+        var request = chosen(language)
+        if meanwhile == "soundAlertsOn" { request.soundAlerts = SoundAlertPreferences(isEnabled: false) }
+        if meanwhile == "cellularDownloadsOff" { request.allowCellularModelDownload = true }
+        let restarting = Task { await pipeline.restart(settings: request) }
         #expect(await eventually { builtIn.heldPrepares == 1 }, "\(name): the restart never asked the built-in recognition")
         builtIn.prepareGate = nil
         var recording: Task<[Float], Never>?
@@ -76,6 +79,14 @@ struct CoverThroughRestartTests {
             recording = Task { await pipeline.captureEnrollmentSamples(seconds: 0.5) }
             let started = await eventually { pipeline.isRecordingVoice && audio.calls.filter { $0 == "startCapture" }.count > captures }
             #expect(started, "\(name): the recording never started")
+        case "modelReady":
+            await modelGate.open()
+            let handedOver = await eventually { pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit }
+            #expect(handedOver, "\(name): the model never took over while the check was held")
+        case "soundAlertsOn":
+            pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true))
+        case "cellularDownloadsOff":
+            await pipeline.setAllowCellularModelDownload(false)
         default:
             await pipeline.restart(settings: chosen(.german))
             #expect(pipeline.activeSettings?.spokenLanguage == .german, "\(name): the newer change never ran")
@@ -87,8 +98,16 @@ struct CoverThroughRestartTests {
             _ = await recording.value
         }
 
-        if expect["after"] as! String == "paused" {
+        let after = expect["after"] as! String
+        if after == "paused" {
             #expect(pipeline.phase == .paused, "\(name): the pause was undone: \(pipeline.phase)")
+        } else if after == "model" {
+            let wanted = UILanguage(rawValue: expect["language"] as! String)!
+            let model = await eventually(within: .seconds(3)) {
+                pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit &&
+                    pipeline.activeSettings?.whisperModelVariant == Self.variant && pipeline.activeSettings?.spokenLanguage == wanted
+            }
+            #expect(model, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
         } else {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
             let captions = await eventually(within: .seconds(3)) {
@@ -98,8 +117,23 @@ struct CoverThroughRestartTests {
             #expect(captions, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
         }
         #expect(model.heldPrepares <= 1, "\(name): the same model was prepared twice at once")
+        expectLiveChangesKept(expect, in: pipeline, "\(name), on the built-in recognition")
         await modelGate.open()
+        if expect["soundAlerts"] != nil || expect["cellularDownloads"] != nil {
+            let handedOver = await eventually { pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit }
+            #expect(handedOver, "\(name): the model never took over")
+            expectLiveChangesKept(expect, in: pipeline, "\(name), on the chosen model")
+        }
         pipeline.stop()
+    }
+
+    private func expectLiveChangesKept(_ expect: [String: Any], in pipeline: CaptionPipeline, _ name: String) {
+        if let on = expect["soundAlerts"] as? Bool {
+            #expect(pipeline.activeSettings?.soundAlerts.isEnabled == on, "\(name): the sound alerts switch went back")
+        }
+        if let allowed = expect["cellularDownloads"] as? Bool {
+            #expect(pipeline.activeSettings?.allowCellularModelDownload == allowed, "\(name): the mobile data download switch went back")
+        }
     }
 
     @Test("the starter starting again for a new language holds off the chosen model's retry until it is done", .timeLimit(.minutes(1)))
@@ -188,8 +222,9 @@ struct CoverThroughRestartTests {
         #expect(pipeline.coversWithStarter == (cover == "starter"), "\(name): the wrong cover")
         if entry["builtInRefuses"] as? Bool == true { builtIn.availability = refusal }
 
+        let restartsBefore = pipeline.stats.engineRestarts
         let restarting = Task { await pipeline.restart(settings: chosen(language)) }
-        #expect(await eventually { pipeline.stats.engineRestarts >= 1 || pipeline.activeSettings?.spokenLanguage == language }, "\(name): captions never started again")
+        #expect(await eventually { pipeline.stats.engineRestarts > restartsBefore }, "\(name): captions never started again")
         let captions = await eventually(within: .seconds(3)) {
             pipeline.phase == .listening && pipeline.isCoveringForCloud && pipeline.activeSettings?.spokenLanguage == language
         }

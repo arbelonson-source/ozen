@@ -62,6 +62,24 @@
       "language": "french",
       "meanwhile": "restartInGerman",
       "expect": {"after": "builtIn", "language": "german"}
+    },
+    {
+      "name": "the chosen model gets ready while the change to French asks whether the built-in recognition can caption it: the model takes over in French",
+      "language": "french",
+      "meanwhile": "modelReady",
+      "expect": {"after": "model", "language": "french"}
+    },
+    {
+      "name": "sound alerts are turned on while the change to French asks whether the built-in recognition can caption it: they stay on, also once the model takes over",
+      "language": "french",
+      "meanwhile": "soundAlertsOn",
+      "expect": {"after": "builtIn", "language": "french", "soundAlerts": true}
+    },
+    {
+      "name": "downloads over mobile data are turned off while the change to French asks whether the built-in recognition can caption it: they stay off, also once the model takes over",
+      "language": "french",
+      "meanwhile": "cellularDownloadsOff",
+      "expect": {"after": "builtIn", "language": "french", "cellularDownloads": false}
     }
   ]
 }

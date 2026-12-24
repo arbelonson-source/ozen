@@ -40,7 +40,7 @@ class CoverThroughRestartTest {
 
     @Test
     fun `every shared case of something happening while the restart asks the built-in recognition`() = runTest {
-        assertTrue(duringTheCheck.size >= 3)
+        assertTrue(duringTheCheck.size >= 6)
         for (entry in duringTheCheck) runDuringTheCheck(entry, this)
     }
 
@@ -72,7 +72,11 @@ class CoverThroughRestartTest {
         assertTrue(eventually { pipeline.phase == PipelinePhase.Listening && pipeline.isCoveringForCloud && model.heldPrepares == 1 }, "$name: the built-in recognition never covered")
         val checkGate = PrepareGate()
         builtIn.prepareGate = checkGate
-        val restarting = scope.async { pipeline.restart(chosen(language)) }
+        val request = chosen(language).apply {
+            if (meanwhile == "soundAlertsOn") soundAlerts = SoundAlertPreferences(isEnabled = false)
+            if (meanwhile == "cellularDownloadsOff") allowCellularModelDownload = true
+        }
+        val restarting = scope.async { pipeline.restart(request) }
         assertTrue(eventually { builtIn.heldPrepares == 1 }, "$name: the restart never asked the built-in recognition")
         builtIn.prepareGate = null
         var recording: kotlinx.coroutines.Deferred<FloatArray>? = null
@@ -84,6 +88,15 @@ class CoverThroughRestartTest {
                 val started = eventually { pipeline.isRecordingVoice && audio.calls.count { it == "startCapture" } > captures }
                 assertTrue(started, "$name: the recording never started")
             }
+            "modelReady" -> {
+                modelGate.open()
+                val handedOver = eventually {
+                    pipeline.phase == PipelinePhase.Listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit
+                }
+                assertTrue(handedOver, "$name: the model never took over while the check was held")
+            }
+            "soundAlertsOn" -> pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled = true))
+            "cellularDownloadsOff" -> pipeline.setAllowCellularModelDownload(false)
             else -> {
                 pipeline.restart(chosen(UILanguage.fromRawValue("german")!!))
                 assertEquals("german", pipeline.activeSettings?.spokenLanguage?.rawValue, "$name: the newer change never ran")
@@ -96,8 +109,16 @@ class CoverThroughRestartTest {
             recording.await()
         }
 
-        if (expect.getValue("after").jsonPrimitive.content == "paused") {
+        val after = expect.getValue("after").jsonPrimitive.content
+        if (after == "paused") {
             assertEquals(PipelinePhase.Paused, pipeline.phase, "$name: the pause was undone")
+        } else if (after == "model") {
+            val wanted = expect.getValue("language").jsonPrimitive.content
+            val onModel = eventually(3.seconds) {
+                pipeline.phase == PipelinePhase.Listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit &&
+                    pipeline.activeSettings?.spokenLanguage?.rawValue == wanted
+            }
+            assertTrue(onModel, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
         } else {
             val wanted = expect.getValue("language").jsonPrimitive.content
             val captions = eventually(3.seconds) {
@@ -107,8 +128,25 @@ class CoverThroughRestartTest {
             assertTrue(captions, "$name: ${pipeline.phase}, ${pipeline.activeSettings?.spokenLanguage}")
         }
         assertTrue(model.heldPrepares <= 1, "$name: the same model was prepared twice at once")
+        assertLiveChangesKept(expect, pipeline, "$name, on the built-in recognition")
         modelGate.open()
+        if (expect.containsKey("soundAlerts") || expect.containsKey("cellularDownloads")) {
+            val handedOver = eventually {
+                pipeline.phase == PipelinePhase.Listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit
+            }
+            assertTrue(handedOver, "$name: the model never took over")
+            assertLiveChangesKept(expect, pipeline, "$name, on the chosen model")
+        }
         pipeline.stop()
+    }
+
+    private fun assertLiveChangesKept(expect: JsonObject, pipeline: CaptionPipeline, name: String) {
+        expect["soundAlerts"]?.jsonPrimitive?.boolean?.let { on ->
+            assertEquals(on, pipeline.activeSettings?.soundAlerts?.isEnabled, "$name: the sound alerts switch went back")
+        }
+        expect["cellularDownloads"]?.jsonPrimitive?.boolean?.let { allowed ->
+            assertEquals(allowed, pipeline.activeSettings?.allowCellularModelDownload, "$name: the mobile data download switch went back")
+        }
     }
 
     @Test
@@ -201,8 +239,9 @@ class CoverThroughRestartTest {
         assertEquals(cover == "starter", pipeline.coversWithStarter, "$name: the wrong cover")
         if (entry["builtInRefuses"]?.jsonPrimitive?.boolean == true) builtIn.availability = refusal()
 
+        val restartsBefore = pipeline.stats.engineRestarts
         val restarting = scope.async { pipeline.restart(chosen(language)) }
-        assertTrue(eventually { pipeline.stats.engineRestarts >= 1 }, "$name: captions never started again")
+        assertTrue(eventually { pipeline.stats.engineRestarts > restartsBefore }, "$name: captions never started again")
         val captions = eventually(3.seconds) {
             pipeline.phase == PipelinePhase.Listening && pipeline.isCoveringForCloud && pipeline.activeSettings?.spokenLanguage == language
         }

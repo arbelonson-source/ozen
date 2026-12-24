@@ -1433,25 +1433,38 @@ public final class CaptionPipeline {
         recovery.reset()
         let stops = stopCount
         let pausedBefore = phase == .paused
-        let cover = await coverThroughRestart(settings)
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        let asks = coversSameModel(as: settings)
+        var covers = false
+        if asks {
+            coveredSettings = settings
+            covers = await coverThroughRestart(settings)
+        }
         // What happened while the cover was asked wins: a stop, a newer
-        // restart, a pause (the notification's Stop), or a voice sample
-        // that took the microphone, which runs this restart once it ends.
+        // restart (the model taking over among them), a pause (the
+        // notification's Stop), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
         guard stopCount == stops, restartCount == mine else { return }
+        let requested = asks ? coveredSettings ?? settings : settings
         guard !isRecordingVoice else {
-            restartAfterRecording = settings
+            restartAfterRecording = requested
             return
         }
         if phase == .paused, !pausedBefore { return }
         tearDownSession()
         phase = .idle
         stats.engineRestarts += 1
-        guard let cover, coversSameModel(as: settings) else {
-            await start(settings: settings)
+        guard covers, coversSameModel(as: requested),
+              let cover = starterCover ? StarterModel.settingsFor(requested) : BuiltInWhileWaiting.captionSettings(for: requested)
+        else {
+            await start(settings: requested)
             return
         }
         logEvent(.note("captions start again on what covers for the model while it gets ready"))
-        coveredSettings = settings
+        coveredSettings = requested
         nextStartCoversCloud = true
         // The starter loading again counts as a model getting ready: a
         // retry of the chosen model meanwhile would load both at once.
@@ -1466,14 +1479,13 @@ public final class CaptionPipeline {
     /// recognition or the starter (the spoken language changed, say) goes
     /// on with that cover in the new settings: waiting for the model's
     /// preparation instead turned captions off until the download ended,
-    /// minutes on a slow connection. Nil where the cover can't caption the
-    /// new settings; the start then waits for the model, as before.
-    private func coverThroughRestart(_ settings: AppSettings) async -> AppSettings? {
-        guard coversSameModel(as: settings) else { return nil }
-        if starterCover { return StarterModel.settingsFor(settings) }
+    /// minutes on a slow connection. False where the cover can't caption
+    /// the new settings; the start then waits for the model, as before.
+    private func coverThroughRestart(_ settings: AppSettings) async -> Bool {
+        if starterCover { return StarterModel.settingsFor(settings) != nil }
         let builtIn = BuiltInWhileWaiting.captionSettings(for: settings)
         let answer = await probeEngine(for: builtIn).checkAvailability(languageCode: builtIn.languageCode)
-        return answer.unavailability == nil ? builtIn : nil
+        return answer.unavailability == nil
     }
 
     private func coversSameModel(as settings: AppSettings) -> Bool {
