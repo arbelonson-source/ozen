@@ -22,10 +22,10 @@ struct ProblemSnapshotTests {
             device: "thermal 1",
             utcOffsetSeconds: 0
         )
+        try #require(lines.count == 3 + ProblemSnapshot.lineCount)
         #expect(lines[0] == "PROBLEM MARKED: engine whisperKit model small lang he microphone AirPods [bluetooth]")
         #expect(lines[1].contains("restarts 2"))
         #expect(lines[2] == "  thermal 1")
-        try #require(lines.count == 3 + ProblemSnapshot.lineCount)
         #expect(lines.last == "  line (live, sure -, 00:00:00): line 6")
         #expect(lines[3].hasSuffix("line 3"))
     }
