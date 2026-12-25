@@ -36,6 +36,17 @@ class SoundAlertJobTests(unittest.TestCase):
         self.assertIn("steps.replay.outcome == 'success'", condition)
 
 
+class NightlyReportTests(unittest.TestCase):
+    def test_every_check_is_reported_under_its_own_name(self):
+        jobs = NIGHTLY[NIGHTLY.index("\njobs:\n"):]
+        checks = {name: re.search(r"^    name: (.*)", job(name), re.M).group(1)
+                  for name in re.findall(r"^  ([a-z-]+):$", jobs, re.M) if name != "nightly-report"}
+        report = job("nightly-report")
+        reported = dict(re.findall(r'- id: (\S+)\n\s+job: "(.*)"', report))
+        self.assertEqual(reported, checks)
+        self.assertEqual(set(re.search(r"needs: \[(.*)\]", report).group(1).split(", ")), set(checks))
+
+
 class CarbonMonoxideInTheSetTests(unittest.TestCase):
     def test_the_mixed_set_holds_the_synthetic_carbon_monoxide_alarms(self):
         mixing = (ROOT / "scripts/sound-alerts/mix-alarm-set.py").read_text()
