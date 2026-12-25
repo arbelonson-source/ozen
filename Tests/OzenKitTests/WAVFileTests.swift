@@ -13,9 +13,9 @@ struct WAVFileTests {
     }
 
     @Test("a mono 16-bit header that says how much audio follows")
-    func header() {
+    func header() throws {
         let wav = WAVFile.pcm16([0, 0.5, -0.5], sampleRate: 16_000)
-        #expect(wav.count == 44 + 6)
+        try #require(wav.count == 44 + 6)
         #expect(String(decoding: wav[0..<4], as: UTF8.self) == "RIFF")
         #expect(uint32(wav, at: 4) == 36 + 6)
         #expect(String(decoding: wav[8..<16], as: UTF8.self) == "WAVEfmt ")

@@ -114,7 +114,7 @@ struct VoiceEvidenceTests {
     }
 
     @Test("after a drop inside a chunk, the scorer sees only audio from the drop on, with the samples just before it as context")
-    func dropInsideAChunk() {
+    func dropInsideAChunk() throws {
         let recorder = Recorder([])
         var evidence = VoiceEvidence(score: recorder.score)
         let samples = (0..<(chunk * 3)).map { Float($0) }
@@ -122,19 +122,19 @@ struct VoiceEvidenceTests {
         evidence.append(Array(samples[0..<(chunk + 1000)]))
         evidence.drop(prefix: cut)
         evidence.append(Array(samples[(chunk + 1000)...]))
-        #expect(recorder.inputs.count == 2)
+        try #require(recorder.inputs.count == 2)
         #expect(Array(recorder.inputs[1].suffix(chunk)) == Array(samples[cut..<(cut + chunk)]))
         #expect(Array(recorder.inputs[1].prefix(VoiceEvidence.contextSamples)) == Array(samples[(cut - VoiceEvidence.contextSamples)..<cut]))
     }
 
     @Test("the scorer sees each chunk after the end of the one before, in arrival pieces of any size")
-    func context() {
+    func context() throws {
         let recorder = Recorder([])
         var evidence = VoiceEvidence(score: recorder.score)
         let samples = (0..<(chunk * 2)).map { Float($0) }
         evidence.append(Array(samples[0..<1000]))
         evidence.append(Array(samples[1000...]))
-        #expect(recorder.inputs.count == 2)
+        try #require(recorder.inputs.count == 2)
         #expect(recorder.inputs[0].count == VoiceEvidence.contextSamples + chunk)
         #expect(recorder.inputs[0].prefix(VoiceEvidence.contextSamples).allSatisfy { $0 == 0 })
         #expect(Array(recorder.inputs[1].prefix(VoiceEvidence.contextSamples)) == Array(samples[(chunk - VoiceEvidence.contextSamples)..<chunk]))
@@ -152,12 +152,12 @@ struct VoiceEvidenceTests {
     }
 
     @Test("a quiet stretch does not stop the next sound from being scored with its own lead-in")
-    func soundAfterQuietIsScored() {
+    func soundAfterQuietIsScored() throws {
         let recorder = Recorder([0.9])
         var evidence = VoiceEvidence(score: recorder.score)
         evidence.append([Float](repeating: 0, count: chunk))
         evidence.append([Float](repeating: 0.01, count: chunk))
-        #expect(recorder.inputs.count == 1)
+        try #require(recorder.inputs.count == 1)
         #expect(evidence.hasVoice(inFirst: chunk * 2) == true)
         #expect(recorder.inputs[0].count == VoiceEvidence.contextSamples + chunk)
         #expect(recorder.inputs[0][VoiceEvidence.contextSamples - 1] == 0)

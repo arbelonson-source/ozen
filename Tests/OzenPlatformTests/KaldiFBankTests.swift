@@ -35,11 +35,11 @@ struct KaldiFBankTests {
         let samples = try SpeakerFixtureLoading.readSamples(named: clip.wavFile)
 
         let frames = try #require(KaldiFBank().frames(samples: samples, sampleRate: fixture.sampleRate))
-        #expect(frames.count == clip.frameCount)
+        try #require(frames.count == clip.frameCount)
 
         for (frameIndex, expectedFrame) in clip.firstFrames.enumerated() {
             let actualFrame = frames[frameIndex]
-            #expect(actualFrame.count == expectedFrame.count)
+            try #require(actualFrame.count == expectedFrame.count)
             for bin in expectedFrame.indices {
                 let expected = expectedFrame[bin]
                 let actual = actualFrame[bin]

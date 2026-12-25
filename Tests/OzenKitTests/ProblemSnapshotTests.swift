@@ -5,7 +5,7 @@ import Testing
 @Suite("ProblemSnapshot")
 struct ProblemSnapshotTests {
     @Test("says which engine, model and microphone were running, and what the captions last said")
-    func lines() {
+    func lines() throws {
         var settings = AppSettings.default
         settings.whisperModelVariant = "small"
         var stats = PipelineStats()
@@ -22,23 +22,23 @@ struct ProblemSnapshotTests {
             device: "thermal 1",
             utcOffsetSeconds: 0
         )
+        try #require(lines.count == 3 + ProblemSnapshot.lineCount)
         #expect(lines[0] == "PROBLEM MARKED: engine whisperKit model small lang he microphone AirPods [bluetooth]")
         #expect(lines[1].contains("restarts 2"))
         #expect(lines[2] == "  thermal 1")
-        #expect(lines.count == 3 + ProblemSnapshot.lineCount)
         #expect(lines.last == "  line (live, sure -, 00:00:00): line 6")
         #expect(lines[3].hasSuffix("line 3"))
     }
 
     @Test("a line held to mark the problem goes in too, after the newest four, marked as held")
-    func heldOlderLine() {
+    func heldOlderLine() throws {
         let segments = (1...8).map { index in
             TranscriptSegment(id: UUID(), text: "line \(index)", isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 0)
         }
         let lines = ProblemSnapshot.lines(
             settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: segments, held: segments[1], device: "-", utcOffsetSeconds: 0
         )
-        #expect(lines.count == 3 + ProblemSnapshot.lineCount + 1)
+        try #require(lines.count == 3 + ProblemSnapshot.lineCount + 1)
         #expect(lines.last == "  line (held, final, sure -, 00:00:00): line 2")
         #expect(ProblemSnapshot.isCaptionLine(lines.last ?? ""))
         #expect(lines[3].hasSuffix("line 5"))
@@ -81,9 +81,9 @@ struct ProblemSnapshotTests {
     }
 
     @Test("with nothing running and nothing said there is still a line to find")
-    func empty() {
+    func empty() throws {
         let lines = ProblemSnapshot.lines(settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(), segments: [], device: "-", utcOffsetSeconds: 0)
-        #expect(lines.count == 3)
+        try #require(lines.count == 3)
         #expect(lines[0].hasSuffix("microphone -"))
     }
 
